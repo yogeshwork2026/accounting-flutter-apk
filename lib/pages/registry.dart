@@ -1,0 +1,69 @@
+// Which Flutter screen draws each page of the menu, and which form each Create menu entry opens.
+import 'package:flutter/widgets.dart';
+import 'common.dart';
+import 'dashboard.dart';
+import 'categories.dart';
+import 'stock.dart';
+import 'parties.dart';
+import 'activity.dart';
+import 'doc.dart';
+import 'challans.dart';
+import 'daybook.dart';
+import 'purchases.dart';
+import 'payments.dart';
+import 'expenses.dart';
+import 'transfers.dart';
+import 'reports_more.dart';
+import 'extra_pages.dart';
+import 'bank_details.dart';
+import 'admin_pages.dart';
+import '../ui/widgets.dart';
+export 'common.dart' show PageArgs;
+
+typedef PageBuilder = Widget Function(PageArgs a);
+
+final Map<String, PageBuilder> _views = {
+  'Dashboard': (a) => DashboardPage(a),
+  'Categories': (a) => CategoriesPage(a),
+  'Products & Stocks': (a) => StockPage(a),
+  'Products': (a) => StockPage(a),
+  'Stock': (a) => StockPage(a),
+  'Customers': (a) => PartiesPage(a, kind: 'Debtor'),
+  'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
+  'Activity Log': (a) => ActivityPage(a),
+  'Quotations': (a) => QuotationsPage(a),
+  'Challans': (a) => AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav)),
+  'Day Book': (a) => DayBookPage(a),
+  'Purchases': (a) => PurchasesPage(a),
+  'Customer Payments': (a) => CustomerPaymentsPage(a),
+  'Supplier Payments': (a) => SupplierPaymentsPage(a),
+  'Opening Balance': (a) => OpeningBalancePage(a),
+  'Expenses': (a) => ExpensesPage(a),
+  'Incomes': (a) => ExpensesPage(a, defaultKind: 'Income'),
+  'Transfer': (a) => TransfersPage(a),
+  'General Entry': (a) => GeneralEntryPage(a),
+  'Vouchers': (a) => VouchersPage(a),
+  'Challan Report': (a) => ChallanReportPage(a),
+  'GST Summary': (a) => GstSummaryPage(a),
+  'Debtors & Creditors': (a) => DebtorsCreditorsPage(a),
+  'Reports': (a) => ReportsPage(a),
+  'Sales Register': (a) => SalesRegisterPage(a),
+  'Ledger': (a) => LedgerPage(a),
+  'Receivables': (a) => ReceivablesPage(a),
+  'Bank Details': (a) => BankDetailsPage(a),
+  'Users': (a) => UsersPage(a),
+  'Settings': (a) => SettingsPage(a),
+};
+
+PageBuilder? pageView(String page) => _views[page];
+
+/// Create menu → opens the form (full page; inside the shell on desktop so the header and sidebar stay)
+void Function()? createForm(String k) => switch (k) {
+      'sale' || 'quote' || 'challan' => () => openDoc(k),
+      'purchase' => () => openPurchaseForm(),
+      'receipt' => () => openModal((ctx) => AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: () => Navigator.of(ctx).pop())), title: 'New receipt', page: true, wide: true),
+      'payment' => () => openModal((ctx) => AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: () => Navigator.of(ctx).pop())), title: 'New payment', page: true, wide: true),
+      'general' => () => openModal((ctx) => const GeneralCreate(), title: 'Expense / income / transfer', page: true),
+      'party' => () => openModal((ctx) => AppCard(title: 'New general entry', ic: 'Repeat', child: GeneralEntryForm(onSaved: (_) => Navigator.of(ctx).pop())), title: 'General entry (party to party)', page: true, wide: true),
+      _ => null,
+    };

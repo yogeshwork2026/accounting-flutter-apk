@@ -1,0 +1,255 @@
+// App-wide state: who is logged in, the open page, appearance (theme / density / font), alerts.
+// Port of the state that lives in App.jsx.
+import 'package:flutter/material.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../core/store.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+
+final store = AppStore();
+final ctl = AppCtl();
+
+const NO_ACCESS = 'You do not have permission to access this feature.';
+
+const ICONS = {
+  'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
+  'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
+  'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt',
+  'Payments': 'Wallet', 'Expenses': 'TrendingDown', 'Incomes': 'TrendingUp', 'Transfer': 'ArrowLeftRight', 'General Entry': 'Repeat', 'Vouchers': 'BookOpen', 'Reports': 'BarChart3',
+  'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
+};
+const TINTS = {
+  'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
+  'Quotations': 'teal', 'Challans': 'blue', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
+  'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
+  'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
+};
+const DESC = {
+  'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': '', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
+  'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
+  'Challans': 'Made by managers, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
+  'Stock': 'Live stock, average cost and value', 'Customers': 'Debtors accounts, dues and ledgers', 'Suppliers': 'Creditors accounts and payables',
+  'Debtors & Creditors': 'Who you receive from and who you pay', 'Purchases': 'Supplier purchase invoices',
+  'Customer Payments': 'Money received from customers – clears opening balance, then challans', 'Supplier Payments': 'Money paid to suppliers', 'Opening Balance': 'Balances brought forward',
+  'Expenses': 'Day-to-day business expenses', 'Incomes': 'Business income and miscellaneous receipts', 'Transfer': 'Move money between Cash, bank, OD and UPI accounts',
+  'General Entry': "Party-to-party payment – lowers the From party's receivable and the To party's payable", 'Vouchers': 'Journal entries and day book', 'Ledger': 'Account-wise ledger',
+  'Receivables': 'Outstanding challans by age', 'Bank Details': 'Bank, OD & UPI balances and transactions', 'Challan Report': 'Daily / weekly / monthly challan summary', 'Reports': 'Financial statements',
+  'Sales Register': 'Bill-wise sales with tax', 'Users': 'Logins and roles', 'Settings': 'Company profile and preferences',
+};
+const PAY_KIDS = [
+  ['Customer Payments', 'Receipt'],
+  ['Supplier Payments', 'Payment']
+];
+const GROUPS = [
+  ['Overview', ['Dashboard', 'Day Book']],
+  ['Product Inventory', ['Categories', 'Products & Stocks']],
+  ['Parties', ['Customers', 'Suppliers']],
+  ['Sales & Purchase', ['Quotations', 'Challans', 'Purchases']],
+  ['Payments', ['Customer Payments', 'Supplier Payments', 'Opening Balance']],
+  ['Accounts', ['Expenses', 'Incomes', 'Transfer', 'General Entry', 'Ledger', 'Receivables', 'Bank Details']],
+  ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
+  ['Administration', ['Users', 'Activity Log', 'Settings']],
+];
+const HIDDEN = ['Reports', 'AI Assistant', 'Debtors & Creditors', 'Vouchers'];
+final VIEW0 = [...TABS['admin']!, 'Products', 'Stock'];
+
+String label(String t) {
+  if (t == 'Customers') return 'Debtors';
+  if (t == 'Suppliers') return 'Creditors';
+  if (t == 'Categories') return 'Categories & Sub-Category';
+  for (final k in PAY_KIDS) {
+    if (k[0] == t) return k[1];
+  }
+  return t;
+}
+
+String navLabel(String t) {
+  for (final k in PAY_KIDS) {
+    if (k[0] == t) return 'Payments · ${k[1]}';
+  }
+  return label(t);
+}
+
+String pageTitle(String t) => navLabel(t);
+
+String? groupOf(String t) {
+  for (final g in GROUPS) {
+    if ((g[1] as List).contains(t)) return g[0] as String;
+  }
+  return null;
+}
+
+class AppCtl extends ChangeNotifier {
+  M? me;
+  String tab = '';
+  M? nav;
+  String? denied;
+  int pageKey = 0;
+  bool collapsed = false, dark = false;
+  String density = 'compact', font = 'inter';
+  // alerts under the bell (/reports/alerts)
+  List<M> alerts = [];
+  M alertSummary = {'totalAlerts': 0};
+  int alertPage = 1, alertPages = 1, alertTotal = 0;
+  bool alertBusy = false;
+
+  void init() {
+    final p = Api.prefs;
+    dark = p.getString('theme') == 'dark';
+    density = p.getString('density') ?? 'compact';
+    font = p.getString('font2') ?? 'inter';
+    collapsed = p.getString('sbc') == '1';
+    me = Api.getToken() != null ? Api.savedUser() : null;
+    userGd = str(me?['defaultGodown']);
+    _applyLook();
+  }
+
+  void _applyLook() {
+    Look.c = dark ? Tk.darkTk : Tk.light;
+    Look.z = density == 'comfortable' ? Dz.comfortable : Dz.compact;
+    Look.font = font == 'outfit' ? 'Outfit' : 'Inter';
+  }
+
+  void setDark(bool v) {
+    dark = v;
+    Api.prefs.setString('theme', v ? 'dark' : 'light');
+    _applyLook();
+    notifyListeners();
+  }
+
+  void setDensity(String v) {
+    density = v;
+    Api.prefs.setString('density', v);
+    _applyLook();
+    notifyListeners();
+  }
+
+  void setFont(String v) {
+    font = v;
+    Api.prefs.setString('font2', v);
+    _applyLook();
+    notifyListeners();
+  }
+
+  void toggleCollapse() {
+    collapsed = !collapsed;
+    Api.prefs.setString('sbc', collapsed ? '1' : '0');
+    notifyListeners();
+  }
+
+  // pages this login may open (menu shows them minus HIDDEN)
+  List<String> allowed() => me == null ? [] : pagesOf(me!, store.db);
+  List<String> tabs() => allowed().where((t) => !HIDDEN.contains(t)).toList();
+  String cur() {
+    final a = allowed();
+    if (a.contains(tab)) return tab;
+    final t = tabs();
+    return t.isNotEmpty ? t.first : '';
+  }
+
+  String home() {
+    final t = tabs();
+    return t.contains('Dashboard') ? 'Dashboard' : (t.isNotEmpty ? t.first : '');
+  }
+
+  /// go(page, nav): nav carries where the user came from (back: 'Dashboard') and the dates / party / tab to open the page with
+  void go(String t, [M? o]) {
+    if (t.isNotEmpty && !allowed().contains(t) && VIEW0.contains(t)) {
+      // the admin may have just granted this page: ask the server before saying no
+      refreshMe().then((changed) {
+        if (changed && allowed().contains(t)) go(t, o);
+      });
+      denied = t;
+      notify(NO_ACCESS);
+      notifyListeners();
+      return;
+    }
+    denied = null;
+    tab = t;
+    nav = o;
+    pageKey++;
+    notifyListeners();
+    refreshLive();
+  }
+
+  // ── live data (round 3: no offline copy) ──
+  DateTime _lastLive = DateTime.now();
+
+  /// reloads the book, the user's permissions and the alerts from the server. Called when a page opens
+  /// (at most every 8 seconds), when the app comes back to the front, and by pull-to-refresh / Refresh.
+  Future<void> refreshLive({bool force = false}) async {
+    if (me == null || store.db == null) return;
+    if (!force && DateTime.now().difference(_lastLive).inSeconds < 8) return;
+    _lastLive = DateTime.now();
+    await Future.wait([refreshMe(), store.up()]);
+    fetchAlerts();
+  }
+
+  /// fresh role / permissions / default godown from /auth/me; true when something changed
+  Future<bool> refreshMe() async {
+    final cur = me;
+    if (cur == null) return false;
+    try {
+      final u = await Api.me();
+      if (u['id'] == null || u['id'] != cur['id'] || me == null) return false;
+      final merged = {...cur, ...u};
+      if (jsonOf(merged) == jsonOf(cur)) return false;
+      me = merged;
+      userGd = str(merged['defaultGodown']);
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void login(M u) {
+    me = u;
+    userGd = str(u['defaultGodown']);
+    tab = '';
+    nav = null;
+    notifyListeners();
+    store.load(onAuthFail: logout);
+    fetchAlerts();
+    refreshMe();
+  }
+
+  Future<void> logout() async {
+    await Api.logout();
+    me = null;
+    store.clear();
+    notifyListeners();
+  }
+
+  Future<void> fetchAlerts([int page = 1, bool append = false]) async {
+    alertBusy = true;
+    notifyListeners();
+    try {
+      await DataLayer.whenSaved();
+      final d = await Api.report('alerts', {'page': page, 'pageSize': 10});
+      final rows = d is Map ? maps(d['rows'] ?? d['items']) : maps(d);
+      final sm = d is Map && d['summary'] is Map ? Map<String, dynamic>.from(d['summary']) : <String, dynamic>{};
+      final tot = sm['totalAlerts'] ??
+          (d is Map ? d['total'] : null) ??
+          (sm.isNotEmpty ? n0(sm['pendingChallans']) + n0(sm['pendingPurchases']) + n0(sm['lowStock']) + n0(sm['unpaidCount']) : rows.length);
+      alerts = append ? [...alerts, ...rows] : rows;
+      alertSummary = {...sm, 'totalAlerts': tot};
+      alertPage = d is Map ? n0(d['page'] ?? 1).toInt() : 1;
+      alertPages = d is Map ? n0(d['pages'] ?? 1).toInt() : 1;
+      alertTotal = d is Map ? n0(d['total'] ?? rows.length).toInt() : rows.length;
+    } catch (e, st) {
+      trace('alerts failed: $e $st');
+    }
+    alertBusy = false;
+    notifyListeners();
+  }
+
+  /// activity log: every green "Saved / Done / Received" message is stored with the user and the time
+  void log(String msg) {
+    final u = me;
+    if (u == null) return;
+    Api.api('/logs', method: 'POST', body: {'at': now(), 'uid': u['id'], 'by': u['name'], 'role': u['role'], 'msg': msg}).catchError((_) => null);
+  }
+}

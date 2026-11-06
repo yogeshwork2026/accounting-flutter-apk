@@ -1,0 +1,523 @@
+// Port of src/db.js (the sync strategy) + the useStore hook from App.jsx.
+//   • reads  — loadAll() pulls the whole book via GET /api/data, because the accounting rules in logic.dart need it in memory.
+//   • writes — saveTables() diffs the new book against the last saved snapshot and sends each change through its own
+//              module route (parties / products / challans / vouchers …), in order, exactly like the web app.
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'api.dart';
+import 'js.dart';
+import 'logic.dart';
+
+final _uuidRe = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(#.*)?$');
+final _pUuidRe = RegExp(r'^P:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(#.*)?$');
+String _fixCase(String x) {
+  final i = x.indexOf('#');
+  return i < 0 ? x.toLowerCase() : x.substring(0, i).toLowerCase() + x.substring(i).toUpperCase();
+}
+
+dynamic normKey(dynamic val) {
+  if (val is! String || val.isEmpty) return val;
+  final t = val.trim();
+  if (_uuidRe.hasMatch(t)) return _fixCase(t);
+  if (_pUuidRe.hasMatch(t)) return 'P:${_fixCase(t.substring(2))}';
+  return t;
+}
+
+class DataLayer {
+  static M? _snapshot;
+  static Future<void> _queue = Future.value();
+  static void Function(Object e)? onError;
+
+  static Future<M> loadAll() async {
+    try {
+      trace('loadAll start');
+      // /data has the book; /settings adds what /data leaves out (Godown role permissions, Cash challan
+      // company option, second phone) — the same two sources the React app reads.
+      final got = await Future.wait([Api.api('/data'), Api.settingsGet().catchError((_) => null)]);
+      final full = got[0];
+      final co = got[1] is Map ? asMap(got[1]) : <String, dynamic>{};
+      trace('loadAll got ${full.runtimeType}');
+      if (full is Map && full['products'] != null) {
+        final obMap = <String, M>{};
+        for (final p in maps(full['purchases'])) {
+          if (truthy(p['ob'])) {
+            obMap[str(p['pid'])] = {'qty': p['qty'], 'rate': p['rate'] ?? (n0(p['qty']) != 0 ? r2(n0(p['amt']) / n0(p['qty'])) : 0), 'amt': p['amt']};
+          }
+        }
+        final products = maps(full['products']).map((p) {
+          final ob = obMap[str(p['id'])];
+          return <String, dynamic>{...p, 'obQty': ob != null ? ob['qty'] : (p['obQty'] ?? 0), 'obRate': ob != null ? ob['rate'] : (p['obRate'] ?? 0), 'obAmt': ob != null ? ob['amt'] : (p['obAmt'] ?? 0)};
+        }).toList();
+        var settings = maps(full['settings']);
+        if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Plywood Accounts', 'banks': [], 'godowns': []}];
+        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode']) {
+          if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
+        }
+        if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Plywood Accounts';
+        final data = <String, dynamic>{
+          'parties': maps(full['parties']),
+          'cats': maps(full['cats']),
+          'products': products,
+          'purchases': maps(full['purchases']),
+          'quotes': maps(full['quotes']),
+          'challans': maps(full['challans']),
+          'vouchers': maps(full['vouchers']),
+          'users': maps(full['users']),
+          'settings': settings,
+          'logs': maps(full['logs']),
+        };
+        trace('loadAll mapped');
+        _snapshot = deepCopy(data) as M;
+        trace('loadAll copied');
+        return data;
+      }
+    } on ApiError catch (e) {
+      if (e.auth) {
+        await Api.logout();
+        throw ApiError('Session expired — please log in again', auth: true);
+      }
+      debugPrint('Falling back from /api/data to individual endpoints: ${e.message}');
+    }
+    // fallback: master routes one by one
+    late List<dynamic> res;
+    try {
+      res = await Future.wait([
+        Api.parties.list(),
+        Api.products.list(),
+        Api.categories.list(),
+        Api.banks.list(),
+        Api.godowns.list(),
+        Api.settingsGet(),
+        Api.headsGet(),
+        Api.vouchers.list({'type': 'Opening', 'pageSize': 500}),
+      ]);
+    } on ApiError catch (e) {
+      if (e.auth) {
+        await Api.logout();
+        throw ApiError('Session expired — please log in again', auth: true);
+      }
+      throw ApiError('Could not load data from the server: ${e.message}');
+    }
+    final cats = maps(res[2]).map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], if (truthy(c['parentId'])) 'parent': c['parentId']}).toList();
+    final parties = maps(res[0])
+        .map((p) => <String, dynamic>{
+              'id': p['id'],
+              'type': p['type'],
+              'name': p['name'],
+              'company': str(p['company']),
+              'email': str(p['email']),
+              'mobile': str(p['mobile']),
+              'address': str(p['address']),
+              'gst': str(p['gst']),
+              'group': str(p['area'] ?? p['group']),
+              'loc': truthy(p['loc']) ? p['loc'] : 'City',
+              'code': str(p['code']),
+              'creditLimit': p['creditLimit'] == null ? '' : n0(p['creditLimit']),
+              'creditDays': p['creditDays'] ?? '',
+              'obG': n0(p['obG']),
+              'obGSide': p['obGSide'] ?? (p['type'] == 'Supplier' ? 'Cr' : 'Dr'),
+              'obGBank': str(p['obGBank']),
+              'obC': n0(p['obC']),
+              'obCSide': p['obCSide'] ?? (p['type'] == 'Supplier' ? 'Cr' : 'Dr'),
+              'obCBank': str(p['obCBank']),
+            })
+        .toList();
+    final products = maps(res[1])
+        .map((p) => <String, dynamic>{
+              'id': p['id'],
+              'code': str(p['code']),
+              'cid': str(p['categoryId'] ?? p['cid']),
+              'name': p['name'],
+              'unit': p['unit'],
+              'hsn': str(p['hsn']),
+              'gst': p['gst'] == null ? 18 : n0(p['gst']),
+              'sell': p['sell'] == null ? '' : n0(p['sell']),
+              'sqft': p['sqft'] == null ? '' : n0(p['sqft']),
+              'alt': str(p['altUnit'] ?? p['alt']),
+              'af': p['altFactor'] == null ? (p['af'] == null ? '' : n0(p['af'])) : n0(p['altFactor']),
+              'obQty': n0(p['obQty']),
+              'obRate': n0(p['obRate']),
+              'obAmt': n0(p['obAmt']),
+            })
+        .toList();
+    final company = asMap(res[5]), heads = asMap(res[6]);
+    final expC = asList(heads['expCats']).map((h) => h is String ? h : str((h as Map)['name'])).toList();
+    final incC = asList(heads['incCats']).map((h) => h is String ? h : str((h as Map)['name'])).toList();
+    final s0 = <String, dynamic>{
+      'id': 'co',
+      'ver': 7,
+      'name': truthy(company['name']) ? company['name'] : 'Plywood Accounts',
+      'address': str(company['address']),
+      'phone': str(company['phone']),
+      'phone2': str(company['phone2']),
+      'gst': str(company['gst']),
+      'bank': str(company['bank']),
+      'terms': str(company['terms']),
+      'waAfterOk': company['waAfterOk'] ?? true,
+      'cashShowCo': truthy(company['cashShowCo']),
+      'rolePerms': company['rolePerms'],
+      'banks': maps(res[3]).map((b) => {'id': b['id'], 'name': b['name'], 'kind': b['kind']}).toList(),
+      'godowns': maps(res[4]).map((g) => {'id': g['id'], 'name': g['name']}).toList(),
+      if (truthy(company['logo'])) 'logo': company['logo'],
+      if (truthy(company['obDate'])) 'obDate': str(company['obDate']).substring(0, 10),
+      if (expC.isNotEmpty) 'expCats': expC,
+      if (expC.isNotEmpty) 'expDirect': heads['expDirect'] ?? [],
+      if (incC.isNotEmpty) 'incCats': incC,
+      if (incC.isNotEmpty) 'incDirect': heads['incDirect'] ?? [],
+    };
+    final purchases = <M>[];
+    for (final p in products) {
+      if (n0(p['obQty']) > 0) {
+        purchases.add({'id': 'OB_${p['id']}', 'date': s0['obDate'] ?? today(), 'pid': p['id'], 'qty': n0(p['obQty']), 'rate': n0(p['obRate']), 'amt': n0(p['obQty']) * n0(p['obRate']), 'adj': true, 'ob': true});
+      }
+    }
+    final ov = res[7] is List ? res[7] : asList(asMap(res[7])['rows']);
+    final vouchers = maps(ov).map((v) => <String, dynamic>{...v, 'dr': normKey(v['dr']), 'cr': normKey(v['cr']), 'ob': normKey(v['ob'])}).toList();
+    final data = <String, dynamic>{'parties': parties, 'cats': cats, 'products': products, 'purchases': purchases, 'quotes': <M>[], 'challans': <M>[], 'vouchers': vouchers, 'users': <M>[], 'settings': [s0], 'logs': <M>[]};
+    _snapshot = deepCopy(data) as M;
+    return data;
+  }
+
+  // ── frontend record shape → module API body ──
+  static M _partyBody(M p) => {
+        'id': p['id'],
+        'type': p['type'],
+        'code': p['code'],
+        'name': p['name'],
+        'company': p['company'],
+        'email': p['email'],
+        'mobile': p['mobile'],
+        'address': p['address'],
+        'gst': p['gst'],
+        'area': truthy(p['group']) ? p['group'] : p['area'],
+        'loc': p['loc'],
+        'creditLimit': p['creditLimit'],
+        'creditDays': p['creditDays'],
+        'obG': p['obG'] != null && p['obG'] != '' ? n0(p['obG']) : 0,
+        'obGSide': p['obGSide'] ?? (p['type'] == 'Supplier' ? 'Cr' : 'Dr'),
+        'obGBank': str(p['obGBank']),
+        'obC': p['obC'] != null && p['obC'] != '' ? n0(p['obC']) : 0,
+        'obCSide': p['obCSide'] ?? (p['type'] == 'Supplier' ? 'Cr' : 'Dr'),
+        'obCBank': str(p['obCBank']),
+      };
+  static M _productBody(M p) => {
+        'id': p['id'],
+        if (truthy(p['code'])) 'code': p['code'],
+        'categoryId': p['cid'],
+        'name': p['name'],
+        'unit': p['unit'],
+        'hsn': p['hsn'],
+        'gst': p['gst'],
+        'sell': p['sell'],
+        'sqft': p['sqft'],
+        'altUnit': p['alt'],
+        'altFactor': p['af'],
+        'obQty': p['obQty'] != null && p['obQty'] != '' ? n0(p['obQty']) : 0,
+        'obRate': p['obRate'] != null && p['obRate'] != '' ? n0(p['obRate']) : 0,
+      };
+  static M _catBody(M c) => {'id': c['id'], if (truthy(c['code'])) 'code': c['code'], 'name': c['name'], 'parentId': truthy(c['parent']) ? c['parent'] : null};
+  static M _bankBody(M b) => {'id': b['id'], 'name': b['name'], 'kind': b['kind']};
+  static M _godownBody(M g) => {'id': g['id'], 'name': g['name']};
+  static List<M> _banksOf(M? d) => maps(firstSettings(d)?['banks']);
+  static List<M> _godownsOf(M? d) => maps(firstSettings(d)?['godowns']);
+  static List<M> _catsSorted(dynamic cats) => [...maps(cats).where((c) => !truthy(c['parent'])), ...maps(cats).where((c) => truthy(c['parent']))];
+
+  static M _voucherBody(M v) => {
+        'id': v['id'],
+        'date': v['date'],
+        'type': v['type'],
+        'dr': normKey(v['dr']),
+        'cr': normKey(v['cr']),
+        'amt': v['amt'],
+        'nar': v['nar'],
+        'ref': v['ref'],
+        'bill': v['bill'],
+        'cat': v['cat'],
+        'chq': v['chq'],
+        'vno': v['vno'],
+        'against': v['against'],
+        'ch': v['ch'],
+        'depBank': normKey(v['depBank']),
+        'depOn': v['depOn'],
+        'dep': v['dep'],
+        'ob': normKey(v['ob']),
+      };
+  static M _challanBody(M c) => {
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'items']) k: c[k],
+      };
+  static M _quoteBody(M q) => {
+        for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'items']) k: q[k],
+      };
+
+  static List<M> _extractInvoices(dynamic list) {
+    final inv = <String, M>{};
+    for (final p in maps(list)) {
+      if (truthy(p['adj'])) continue;
+      final key = truthy(p['inv']) ? str(p['inv']) : 'L_${p['id']}';
+      inv.putIfAbsent(
+          key,
+          () => {
+                'id': key,
+                'no': truthy(p['invNo']) ? p['invNo'] : null,
+                'date': p['date'],
+                'supplierId': truthy(p['sup']) ? p['sup'] : null,
+                'sup': truthy(p['sup']) ? p['sup'] : null,
+                'billNo': truthy(p['billNo']) ? p['billNo'] : null,
+                'mode': truthy(p['mode']) ? p['mode'] : null,
+                'bill': truthy(p['bill']) ? p['bill'] : 'CASH',
+                'inter': truthy(p['inter']),
+                'roundOff': n0(p['round']),
+                'partPaid': n0(p['part']),
+                'partMode': truthy(p['partMode']) ? p['partMode'] : null,
+                'advAmt': n0(p['advAmt']),
+                'advAmt2': n0(p['advAmt2']),
+                'part2': n0(p['part2']),
+                'partMode2': truthy(p['partMode2']) ? p['partMode2'] : null,
+                'pays': p['pays'] is List && (p['pays'] as List).isNotEmpty ? p['pays'] : null,
+                'paidNow': p['paidNow'] == null ? null : n0(p['paidNow']),
+                'clientPosted': true,
+                'pending': truthy(p['pend']) || truthy(p['rej']),
+                'rejected': truthy(p['rej']),
+                'okBy': truthy(p['okBy']) ? p['okBy'] : null,
+                'source': truthy(p['src']) ? p['src'] : null,
+                'madeBy': truthy(p['by']) ? p['by'] : null,
+                'items': <M>[],
+              });
+      (inv[key]!['items'] as List).add({
+        'pid': p['pid'],
+        'productId': p['pid'],
+        'gd': truthy(p['gd']) ? p['gd'] : null,
+        'godownId': truthy(p['gd']) ? p['gd'] : null,
+        'qty': n0(p['qty']),
+        'amt': n0(p['amt']),
+        'amount': n0(p['amt']),
+        'gst': n0(p['gst']),
+        'gstRate': n0(p['gst']),
+        'tax': n0(p['tax']),
+      });
+    }
+    return inv.values.toList();
+  }
+
+  static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate}) async {
+    final old = {for (final r in prev) str(r['id']): jsonOf(body(r))};
+    for (final r in cur) {
+      final b = body(r), was = old[str(r['id'])];
+      if (was == null) {
+        // Products / categories: the server picks the next free code itself. Sending a code on create hits a server check
+        // that fails, so a hand-typed code is set with an update right after (the update path checks codes correctly).
+        final codeRoute = route == Api.products || route == Api.categories;
+        final code = str(b['code']).trim();
+        final custom = codeRoute && code.isNotEmpty && !RegExp(r'^(PROD|CAT|SUBCAT)-\d+$', caseSensitive: false).hasMatch(code);
+        final created = await route.create(codeRoute ? ({...b}..remove('code')) : b);
+        if (created is Map && created['id'] != null && str(r['id']) != str(created['id'])) {
+          final oldId = str(r['id']);
+          r['id'] = created['id'];
+          onIdChange?.call(oldId, str(created['id']));
+        }
+        if (custom && created is Map && created['id'] != null) {
+          await route.update(str(created['id']), b);
+        } else if (codeRoute && created is Map && truthy(created['code'])) {
+          r['code'] = created['code'];
+        }
+      } else if (jsonOf(b) != was) {
+        if (skipUpdate != null && skipUpdate(b, asMap(_decode(was)))) continue;
+        await route.update(str(r['id']), b);
+      }
+    }
+  }
+
+  static dynamic _decode(String s) {
+    try {
+      return jsonDecode(s);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> _syncDeletes(Crud route, List<M> cur, List<M> prev) async {
+    final ids = cur.map((r) => str(r['id'])).toSet();
+    for (final r in prev) {
+      if (ids.contains(str(r['id']))) continue;
+      try {
+        await route.remove(str(r['id']));
+      } on ApiError catch (e) {
+        if (e.status != 404) rethrow;
+      }
+    }
+  }
+
+  static const _companyFields = ['name', 'address', 'phone', 'gst', 'bank', 'terms', 'logo', 'obDate', 'waAfterOk'];
+  static const _headFields = ['expCats', 'incCats', 'expDirect', 'incDirect'];
+
+  static Future<void> _persist(M data, M? prev0) async {
+    final prev = prev0 ?? <String, dynamic>{};
+    final c = asMap(firstSettings(data)), pc = asMap(firstSettings(prev));
+    await _syncUpserts(Api.categories, _catsSorted(data['cats']), _catsSorted(prev['cats']), _catBody);
+    await _syncUpserts(Api.products, maps(data['products']), maps(prev['products']), _productBody);
+    await _syncUpserts(Api.parties, maps(data['parties']), maps(prev['parties']), _partyBody, onIdChange: (oldId, newId) {
+      for (final v in maps(data['vouchers'])) {
+        if (truthy(v['ob']) && str(v['ob']).startsWith('P:$oldId#')) v['ob'] = str(v['ob']).replaceFirst('P:$oldId#', 'P:$newId#');
+        if (v['dr'] == 'P:$oldId') v['dr'] = 'P:$newId';
+        if (v['cr'] == 'P:$oldId') v['cr'] = 'P:$newId';
+      }
+    });
+    await _syncUpserts(Api.banks, _banksOf(data), _banksOf(prev), _bankBody);
+    await _syncUpserts(Api.godowns, _godownsOf(data), _godownsOf(prev), _godownBody);
+    final coChanged = _companyFields.where((k) => !same(c[k], pc[k])).toList();
+    if (coChanged.isNotEmpty) await Api.settingsUpdate({for (final k in coChanged) k: c[k] ?? (k == 'logo' ? '' : null)});
+    if (_headFields.any((k) => !same(c[k], pc[k]))) await Api.headsReplace({for (final k in _headFields) k: c[k] ?? []});
+
+    if (!same(data['challans'], prev['challans'])) {
+      await _syncUpserts(Api.challans, maps(data['challans']), maps(prev['challans']), _challanBody,
+          // only "paid" differs and this change did not move it: the server already has the right figure, skip the write
+          skipUpdate: (b, w) => jsonOf({...b, 'paid': 0}) == jsonOf({...w, 'paid': 0}) && paidBase[str(b['id'])] == jsonOf(b['paid']));
+      await _syncDeletes(Api.challans, maps(data['challans']), maps(prev['challans']));
+    }
+    if (!same(data['vouchers'], prev['vouchers'])) {
+      bool managedOb(M v) => str(v['ob']).startsWith('P:') || str(v['ob']).startsWith('S:');
+      final cv = maps(data['vouchers']).where((v) => !managedOb(v)).toList();
+      final pv = maps(prev['vouchers']).where((v) => !managedOb(v)).toList();
+      await _syncUpserts(Api.vouchers, cv, pv, _voucherBody);
+      await _syncDeletes(Api.vouchers, cv, pv);
+    }
+    if (!same(data['quotes'], prev['quotes'])) {
+      await _syncUpserts(Api.quotations, maps(data['quotes']), maps(prev['quotes']), _quoteBody);
+      await _syncDeletes(Api.quotations, maps(data['quotes']), maps(prev['quotes']));
+    }
+    if (!same(data['purchases'], prev['purchases'])) {
+      final ci = _extractInvoices(data['purchases']), pi = _extractInvoices(prev['purchases']);
+      await _syncUpserts(Api.purchases, ci, pi, (i) => i);
+      await _syncDeletes(Api.purchases, ci, pi);
+    }
+    await _syncDeletes(Api.parties, maps(data['parties']), maps(prev['parties']));
+    await _syncDeletes(Api.products, maps(data['products']), maps(prev['products']));
+    await _syncDeletes(Api.categories, _catsSorted(data['cats']), _catsSorted(prev['cats']).reversed.toList());
+    await _syncDeletes(Api.banks, _banksOf(data), _banksOf(prev));
+    await _syncDeletes(Api.godowns, _godownsOf(data), _godownsOf(prev));
+  }
+
+  /// Diff-based save. Writes are queued so they apply in order; the baseline only advances after a save fully succeeds.
+  static Future<void> saveTables(M data, {void Function(M revert)? onOfflineRevert}) {
+    _queue = _queue.then((_) async {
+      lastFailed = false;
+      await _persist(data, _snapshot);
+      _snapshot = deepCopy(data) as M;
+    }).catchError((e) {
+      lastFailed = true;
+      if (e is ApiError && e.offline && _snapshot != null) onOfflineRevert?.call(deepCopy(_snapshot) as M);
+      onError?.call(e);
+    });
+    return _queue;
+  }
+
+  static Future<void> whenSaved() => _queue;
+  static Map<String, String> paidBase = {};
+  static bool lastFailed = false;
+}
+
+/// The live book for the logged-in user (React's useStore): db, up(fn), replace, error.
+class AppStore extends ChangeNotifier {
+  M? db;
+  String err = '';
+  int dataVersion = 0; // bumps after every save anywhere (React's useDataVersion)
+  StreamSubscription? _sub;
+  Timer? _dcT;
+  void Function(String msg)? toast;
+
+  AppStore() {
+    _sub = Api.changes.stream.listen((_) => emitDataChanged());
+  }
+
+  void emitDataChanged([bool now = false]) {
+    _dcT?.cancel();
+    if (now) {
+      dataVersion++;
+      notifyListeners();
+    } else {
+      _dcT = Timer(const Duration(milliseconds: 200), () {
+        dataVersion++;
+        notifyListeners();
+      });
+    }
+  }
+
+  Future<void> load({void Function()? onAuthFail}) async {
+    DataLayer.onError = (e) {
+      toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
+    };
+    try {
+      final d = await DataLayer.loadAll();
+      trace('load: got db');
+      db = d;
+      err = '';
+    } on ApiError catch (e) {
+      if (e.auth) {
+        onAuthFail?.call();
+      } else {
+        err = e.message.isNotEmpty ? e.message : 'Could not reach the server';
+      }
+    } catch (e, st) {
+      trace('loadAll failed: $e\n$st');
+      err = 'Could not reach the server';
+    }
+    notifyListeners();
+  }
+
+  void clear() {
+    db = null;
+    err = '';
+    notifyListeners();
+  }
+
+  /// change the book in memory, then save the difference to the server
+  Future<void> up([void Function(M d)? fn]) async {
+    if (db == null) return;
+    if (fn != null) {
+      // "paid" on each challan as the book works it out before this change: a save then sends only the challans whose
+      // paid amount this change really moves (a receipt, an approval…), not every challan whose stored figure is old.
+      final base = deepCopy(db) as M;
+      settle(base);
+      DataLayer.paidBase = {for (final ch in maps(base['challans'])) str(ch['id']): jsonOf(ch['paid'])};
+      final c = deepCopy(db) as M;
+      fn(c);
+      settle(c);
+      db = c;
+      notifyListeners();
+      await DataLayer.saveTables(c, onOfflineRevert: (rev) {
+        db = rev;
+        notifyListeners();
+      });
+      if (DataLayer.lastFailed) {
+        // the server refused (permission, validation…): show what the server really has, not the unsaved change
+        try {
+          db = await DataLayer.loadAll();
+          notifyListeners();
+        } catch (_) {}
+      }
+      emitDataChanged(true);
+      return;
+    }
+    // refresh the live book from the server (after direct module writes)
+    try {
+      await DataLayer.whenSaved();
+      final d = await DataLayer.loadAll();
+      db = d;
+      notifyListeners();
+      emitDataChanged(true);
+    } catch (_) {}
+  }
+
+  /// up(fn) that tells whether the server took the change (false: it refused, the error was shown, the book was reloaded)
+  Future<bool> save(void Function(M d) fn) async {
+    await up(fn);
+    return !DataLayer.lastFailed;
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}

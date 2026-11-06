@@ -1,0 +1,1375 @@
+// Port of the App.jsx layout: sidebar, top bar (search, Create, sync, date, theme, appearance, alerts, user menu),
+// page header with breadcrumb, command palette (Ctrl+K), keyboard shortcut list (F1) and the "no access" card.
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../ui/icons.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import '../pages/registry.dart';
+import 'ctl.dart';
+
+const CREATE = [
+  ['sale', 'Sale (without challan)'],
+  ['purchase', 'Purchase'],
+  ['receipt', 'Receipt'],
+  ['payment', 'Payment'],
+  ['general', 'Expense / income / transfer'],
+  ['party', 'General entry (party to party)']
+];
+const GD_KEY = {'challan': 'challan', 'receipt': 'receipt', 'sale': 'sale', 'purchase': 'purchase', 'payment': 'payment', 'general': 'party', 'quote': 'quote'};
+const _CREATE_IC = {'sale': 'Receipt', 'purchase': 'ShoppingCart', 'receipt': 'ArrowDownLeft', 'payment': 'ArrowUpRight', 'general': 'Repeat', 'party': 'Users', 'challan': 'FileText', 'quote': 'FileText'};
+const _FKEY = {'payment': 'F5', 'receipt': 'F6', 'party': 'F7', 'sale': 'F8', 'purchase': 'F9'};
+
+List<List<String>> createList(M? u) {
+  if (u == null) return [];
+  if (u['role'] == 'admin') return CREATE;
+  if (isGodown(u)) {
+    final r = godownRights(store.db, str(u['role']))['create']!;
+    return GD_CREATE.where((x) => r.contains(x[0])).map((x) => [GD_KEY[x[0]]!, x[1]]).toList();
+  }
+  // round 3: a manager can create what their pages allow (the server checks the same rules on every save)
+  final pages = pagesOf(u, store.db);
+  bool has(List<String> l) => l.any(pages.contains);
+  return [
+    ['challan', 'Challan'],
+    ['quote', 'Quotation'],
+    ['sale', 'Sale (without challan)'],
+    if (has(['Purchases'])) ['purchase', 'Purchase'],
+    if (has(['Customer Payments'])) ['receipt', 'Receipt'],
+    if (has(['Supplier Payments'])) ['payment', 'Payment'],
+    if (has(['Expenses', 'Incomes', 'Transfer'])) ['general', 'Expense / income / transfer'],
+    if (has(['General Entry'])) ['party', 'General entry (party to party)'],
+  ];
+}
+
+void openCreate(String k) {
+  if (!createList(ctl.me).any((c) => c[0] == k)) {
+    notify(NO_ACCESS);
+    return;
+  }
+  final f = createForm(k);
+  if (f == null) {
+    notify('This entry form is not available in the app', 'info');
+    return;
+  }
+  f();
+}
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  bool menuOpen = false; // mobile drawer
+  bool payOpen = true;
+  Timer? _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_key);
+    ctl.addListener(_r);
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    ctl.removeListener(_r);
+    _clock?.cancel();
+    super.dispose();
+  }
+
+  String? _lastCur;
+  M? _lastNav;
+  bool _goingBack = false;
+  final List<(String, M?)> _hist = []; // pages visited, for the phone back button
+  void _r() {
+    // moving to another page closes any full-page form open inside the shell
+    final c = ctl.cur();
+    if (_lastCur != null && c != _lastCur) {
+      shellNavKey.currentState?.popUntil((r) => r.isFirst);
+      if (!_goingBack && _lastCur!.isNotEmpty) {
+        _hist.add((_lastCur!, _lastNav));
+        if (_hist.length > 40) _hist.removeAt(0);
+      }
+    }
+    _lastCur = c;
+    _lastNav = ctl.nav;
+    if (mounted) setState(() {});
+  }
+
+  /// phone back: the previous page, else home
+  void _back() {
+    _goingBack = true;
+    try {
+      final home = ctl.home();
+      final nav = ctl.nav;
+      if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
+        ctl.go(str(nav['back']));
+      } else if (_hist.isNotEmpty) {
+        final h = _hist.removeLast();
+        ctl.go(h.$1, h.$2);
+      } else {
+        ctl.go(home);
+      }
+    } finally {
+      _goingBack = false;
+    }
+  }
+
+  bool _modalOpen() => (navKey.currentState?.canPop() ?? false) || shellNavCanPop();
+
+  bool _key(KeyEvent e) {
+    if (e is! KeyDownEvent || ctl.me == null || store.db == null) return false;
+    final hw = HardwareKeyboard.instance;
+    final k = e.logicalKey;
+    if ((hw.isControlPressed || hw.isMetaPressed) && k == LogicalKeyboardKey.keyK || hw.isAltPressed && k == LogicalKeyboardKey.keyG) {
+      if (!_modalOpen()) _cmdk();
+      return true;
+    }
+    if ((hw.isControlPressed || hw.isMetaPressed) && k == LogicalKeyboardKey.backslash) {
+      ctl.toggleCollapse();
+      return true;
+    }
+    if (k == LogicalKeyboardKey.f1) {
+      if (!_modalOpen()) _keyHelp();
+      return true;
+    }
+    const fk = {'F5': 'payment', 'F6': 'receipt', 'F7': 'party', 'F8': 'sale', 'F9': 'purchase'};
+    final f = fk[k.keyLabel];
+    if (f != null && !_modalOpen()) {
+      openCreate(f);
+      return true;
+    }
+    return false;
+  }
+
+  void _cmdk() {
+    final items = <M>[];
+    for (final g in _groups()) {
+      for (final t in g.value) {
+        items.add({'id': t, 'name': navLabel(t), 'group': g.key});
+      }
+    }
+    openModal((ctx) => _Cmdk(items: items), maxWidth: 520);
+  }
+
+  void _keyHelp() => openModal((ctx) => const _KeyHelp(), title: 'Keyboard shortcuts', maxWidth: 560);
+
+  List<MapEntry<String, List<String>>> _groups() {
+    final tabs = ctl.tabs();
+    return [
+      for (final g in GROUPS)
+        if ((g[1] as List).any((t) => tabs.contains(t))) MapEntry(g[0] as String, (g[1] as List).cast<String>().where(tabs.contains).toList())
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mob = MediaQuery.sizeOf(context).width <= 900;
+    final cur = ctl.cur();
+    final side = mob ? _phoneDrawer(cur) : _side(cur, mob);
+    final body = mob
+        ? Column(children: [_phoneBar(cur), Expanded(child: _main(cur, mob: true)), _phoneNav(cur)])
+        : Column(children: [_top(mob), Expanded(child: _main(cur))]);
+    if (mob) {
+      final atHome = cur == ctl.home() || cur.isEmpty;
+      final cl = createList(ctl.me);
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (menuOpen) {
+            setState(() => menuOpen = false);
+          } else if (shellNavCanPop()) {
+            shellNavKey.currentState!.maybePop();
+          } else if (!atHome) {
+            _back();
+          } else {
+            SystemNavigator.pop();
+          }
+        },
+        child: Stack(children: [
+        Positioned.fill(child: body),
+        if (cl.isNotEmpty && !menuOpen)
+          Positioned(
+            right: 16,
+            bottom: 64 + 16 + MediaQuery.paddingOf(context).bottom,
+            child: FloatingActionButton(
+              heroTag: null,
+              tooltip: 'Create entry',
+              backgroundColor: C.ac,
+              foregroundColor: Colors.white,
+              onPressed: _createSheet,
+              child: const Icon(Icons.add, size: 28),
+            ),
+          ),
+        if (menuOpen) Positioned.fill(child: GestureDetector(onTap: () => setState(() => menuOpen = false), child: Container(color: C.overlay))),
+        AnimatedPositioned(duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic, left: menuOpen ? 0 : -320, top: 0, bottom: 0, width: 304, child: side),
+      ]),
+      );
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [side, Expanded(child: body)]);
+  }
+
+  // ───────── sidebar ─────────
+  Widget _side(String cur, bool mob) {
+    final col = ctl.collapsed && !mob;
+    final co = str(asMap(firstSettings(store.db))['name']);
+    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
+    void go(String t) {
+      setState(() => menuOpen = false);
+      ctl.go(t);
+    }
+
+    Widget navBtn(String t, {bool kid = false, String? text}) {
+      final on = t == cur;
+      final b = badge[t] ?? 0;
+      final w = Hover(
+        onTap: () => go(t),
+        builder: (h) => Container(
+          margin: const EdgeInsets.only(bottom: 1),
+          padding: EdgeInsets.symmetric(horizontal: col ? 0 : 9, vertical: col ? 8 : 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            color: on ? null : (h ? C.acSoft : null),
+            gradient: on ? LinearGradient(colors: [C.ac, C.acH]) : null,
+            boxShadow: on ? [BoxShadow(color: C.ac.withValues(alpha: .4), offset: const Offset(0, 2), blurRadius: 6)] : null,
+          ),
+          child: Row(mainAxisAlignment: col ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+            Ic(ICONS[t] ?? 'FileText', size: kid ? 14 : 16, color: on ? Colors.white : C.navTx),
+            if (!col) ...[
+              const SizedBox(width: 9),
+              Expanded(child: Text(text ?? label(t), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: on ? FontWeight.w600 : FontWeight.w500, color: on ? Colors.white : C.navTx, ls: 0))),
+              if (b > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(color: on ? Colors.white.withValues(alpha: .25) : C.ac, borderRadius: BorderRadius.circular(99)),
+                  child: Text('$b', style: ts(size: 9.5, w: FontWeight.w600, color: Colors.white, height: 1.65, style: FontStyle.italic)),
+                ),
+            ],
+          ]),
+        ),
+      );
+      return col ? Tooltip(message: label(t), waitDuration: const Duration(milliseconds: 300), child: w) : w;
+    }
+
+    final groups = _groups();
+    return Container(
+      width: mob ? 280 : (col ? 60 : 224),
+      decoration: BoxDecoration(color: C.navBg, border: Border(right: BorderSide(color: C.bd))),
+      child: Column(children: [
+        Hover(
+          onTap: () => go(ctl.home()),
+          builder: (_) => SizedBox(
+            height: 52,
+            child: Row(mainAxisAlignment: col ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+              if (!col) const SizedBox(width: 16),
+              const _Logo(),
+              if (!col) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(co.isEmpty ? 'Plywood Accounts' : co, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13.5, w: FontWeight.w600, ls: -.1, height: 1.2)),
+                  Text('Accounting Suite', style: ts(size: Z.fsXs, color: C.mu, height: 1.2)),
+                ])),
+                const SizedBox(width: 10),
+              ],
+            ]),
+          ),
+        ),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), children: [
+            for (var gi = 0; gi < groups.length; gi++) ...[
+              if (!col) Padding(padding: const EdgeInsets.fromLTRB(8, 12, 8, 4), child: Text(groups[gi].key.toUpperCase(), style: ts(size: 10.5, w: FontWeight.w600, color: C.mu, ls: .84))),
+              if (col && gi > 0) Container(height: 1, color: C.bd, margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 6)),
+              for (final t in groups[gi].value) navBtn(t),
+            ],
+          ]),
+        ),
+        Container(
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bd))),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Hover(
+            onTap: mob ? () => setState(() => menuOpen = false) : ctl.toggleCollapse,
+            builder: (h) => Container(
+              padding: EdgeInsets.symmetric(horizontal: col ? 0 : 9, vertical: 6),
+              decoration: BoxDecoration(color: h ? C.acSoft : null, borderRadius: BorderRadius.circular(8)),
+              child: Row(mainAxisAlignment: col ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+                RotatedBox(quarterTurns: col ? 2 : 0, child: Ic('ChevronsLeft', size: 16, color: C.navTx)),
+                if (!col) ...[const SizedBox(width: 9), Text('Collapse menu', style: ts(w: FontWeight.w500, color: C.navTx))],
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // ───────── top bar ─────────
+  Widget _top(bool mob) {
+    final me = ctl.me!;
+    final cl = createList(me);
+    final total = n0(ctl.alertSummary['totalAlerts']).toInt();
+    final narrow = MediaQuery.sizeOf(context).width < 1100;
+    return Container(
+      height: 52,
+      padding: EdgeInsets.symmetric(horizontal: mob ? 10 : 20),
+      decoration: BoxDecoration(color: C.card, border: Border(bottom: BorderSide(color: C.bd))),
+      child: Row(children: [
+        IconBtn(mob ? 'Menu' : 'PanelLeft', tip: 'Menu', box: 34, onTap: () => mob ? setState(() => menuOpen = !menuOpen) : ctl.toggleCollapse()),
+        const SizedBox(width: 10),
+        if (!mob)
+          Hover(
+            onTap: _cmdk,
+            builder: (h) => Container(
+              width: narrow ? 220 : 340,
+              height: 34,
+              padding: const EdgeInsets.only(left: 10, right: 8),
+              decoration: BoxDecoration(color: C.card, border: Border.all(color: h ? C.bdInH : C.bdIn), borderRadius: BorderRadius.circular(8)),
+              child: Row(children: [
+                Ic('Search', size: 14, color: C.ph),
+                const SizedBox(width: 7),
+                Expanded(child: Text('Search pages…', style: ts(color: C.ph))),
+                const Kbd('Ctrl K'),
+              ]),
+            ),
+          )
+        else
+          IconBtn('Search', box: 34, onTap: _cmdk, tip: 'Search pages'),
+        const Spacer(),
+        if (cl.isNotEmpty) ...[
+          _Drop(
+            width: 290,
+            button: (open) => Btn.primary(mob ? '' : 'Create', icon: 'Plus', height: 34, tip: 'Entries without a challan', onTap: open),
+            panel: (close) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              const _DdLbl('Create entry'),
+              for (final c in cl)
+                _DdItem(icon: 'Plus', text: c[1], trail: _FKEY[c[0]] != null ? Kbd(_FKEY[c[0]]!) : null, onTap: () {
+                  close();
+                  openCreate(c[0]);
+                }),
+              const SizedBox(height: 4),
+            ]),
+          ),
+          const SizedBox(width: 10),
+        ],
+        const _SyncBadge(),
+        if (!mob && !narrow) ...[
+          const SizedBox(width: 10),
+          Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+            child: Row(children: [
+              Ic('Calendar', size: 13, color: C.mu),
+              const SizedBox(width: 6),
+              Text(DateFormat('EEE, d MMM, y').format(DateTime.now()), style: ts(size: Z.fsSm, color: C.mu)),
+            ]),
+          ),
+        ],
+        const SizedBox(width: 6),
+        IconBtn(ctl.dark ? 'Sun' : 'Moon', box: 34, tip: ctl.dark ? 'Light mode' : 'Dark mode', onTap: () => ctl.setDark(!ctl.dark)),
+        const SizedBox(width: 4),
+        _Drop(
+          width: 240,
+          button: (open) => IconBtn('Palette', box: 34, tip: 'Appearance', onTap: open),
+          panel: (close) => ListenableBuilder(
+            listenable: ctl,
+            builder: (_, __) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              const _DdLbl('Theme'),
+              _Tg(v: ctl.dark ? 'd' : 'l', c: (v) => ctl.setDark(v == 'd'), o: const [
+                ['l', 'Light', 'Sun'],
+                ['d', 'Dark', 'Moon']
+              ]),
+              const _DdLbl('Density'),
+              _Tg(v: ctl.density, c: ctl.setDensity, o: const [
+                ['compact', 'Compact', 'Rows'],
+                ['comfortable', 'Comfortable', 'Monitor']
+              ]),
+              const _DdLbl('Font'),
+              _Tg(v: ctl.font, c: ctl.setFont, o: const [
+                ['inter', 'Inter', 'Type'],
+                ['outfit', 'Outfit', 'Type']
+              ]),
+            ]),
+          ),
+        ),
+        const SizedBox(width: 4),
+        _Drop(
+          width: 340,
+          button: (open) => IconBtn('Bell',
+              box: 34,
+              tip: 'Alerts',
+              onTap: () {
+                ctl.fetchAlerts();
+                open();
+              },
+              badge: total > 0
+                  ? Container(
+                      constraints: const BoxConstraints(minWidth: 16),
+                      height: 16,
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: const Color(0xFFD53D4F), borderRadius: BorderRadius.circular(8)),
+                      child: Text('$total', style: ts(size: 9.5, w: FontWeight.w700, color: Colors.white, height: 1)),
+                    )
+                  : null),
+          panel: (close) => ListenableBuilder(listenable: ctl, builder: (_, __) => _alerts(close)),
+        ),
+        const SizedBox(width: 6),
+        _Drop(
+          width: 250,
+          button: (open) => Hover(
+            onTap: open,
+            builder: (h) => Container(
+              height: 34,
+              padding: const EdgeInsets.fromLTRB(2, 2, 8, 2),
+              decoration: BoxDecoration(color: h ? C.mutedBg : null, borderRadius: BorderRadius.circular(99)),
+              child: Row(children: [
+                Avatar(str(me['name']), size: 28, font: 10.5, brand: true),
+                if (!mob) ...[
+                  const SizedBox(width: 8),
+                  Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(str(me['name']), style: ts(size: Z.fsSm, w: FontWeight.w600, height: 1.15)),
+                    Text(ROLES[me['role']] ?? str(me['role']), style: ts(size: Z.fsXs, color: C.mu, height: 1.15)),
+                  ]),
+                  const SizedBox(width: 8),
+                  Ic('ChevronDown', size: 13, color: C.mu),
+                ],
+              ]),
+            ),
+          ),
+          panel: (close) {
+            final tabs = ctl.tabs();
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(color: C.hd, border: Border(bottom: BorderSide(color: C.bd))),
+                child: Row(children: [
+                  Avatar(str(me['name']), size: 36, font: 12, brand: true),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(str(me['name']), style: ts(w: FontWeight.w600)),
+                    Text('@${me['username']} · ${ROLES[me['role']] ?? me['role']}', style: ts(size: Z.fsXs, color: C.mu)),
+                  ])),
+                ]),
+              ),
+              if (tabs.contains('Settings'))
+                _DdItem(icon: 'Settings', text: 'Settings', onTap: () {
+                  close();
+                  ctl.go('Settings');
+                }),
+              if (tabs.contains('Users'))
+                _DdItem(icon: 'KeyRound', text: 'Users & passwords', onTap: () {
+                  close();
+                  ctl.go('Users');
+                }),
+              _DdItem(icon: 'Zap', text: 'Quick search', trail: const Kbd('Ctrl K'), onTap: () {
+                close();
+                _cmdk();
+              }),
+              _DdItem(icon: 'Zap', text: 'Keyboard shortcuts', trail: const Kbd('F1'), onTap: () {
+                close();
+                _keyHelp();
+              }),
+              _DdItem(icon: 'Layers', text: 'My default godown', trail: Text(_gdName(), style: ts(size: Z.fsXs, color: C.mu)), onTap: () {
+                close();
+                _myGodown();
+              }),
+              _DdItem(icon: 'Globe', text: 'Server address', onTap: () {
+                close();
+                openModal((ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()), title: 'Server address', maxWidth: 460);
+              }),
+              Container(height: 1, color: C.bd, margin: const EdgeInsets.symmetric(vertical: 4)),
+              _DdItem(icon: 'LogOut', text: 'Sign out', bad: true, onTap: () {
+                close();
+                ctl.logout();
+              }),
+            ]);
+          },
+        ),
+      ]),
+    );
+  }
+
+  Widget _alerts(VoidCallback close) {
+    final total = n0(ctl.alertSummary['totalAlerts']).toInt();
+    final tabs = ctl.tabs();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: C.hd, border: Border(bottom: BorderSide(color: C.bd))),
+        child: Row(children: [
+          Ic('Bell', size: 15, color: C.tx),
+          const SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Alerts', style: ts(w: FontWeight.w600)),
+            Text(total > 0 ? '$total things need attention' : 'You are all caught up', style: ts(size: Z.fsXs, color: C.mu)),
+          ]),
+        ]),
+      ),
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 360),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.extentAfter < 25 && !ctl.alertBusy && ctl.alertPage < ctl.alertPages) ctl.fetchAlerts(ctl.alertPage + 1, true);
+            return false;
+          },
+          child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+            for (final a in ctl.alerts) _alertRow(a, tabs, close),
+            if (ctl.alertBusy) Padding(padding: const EdgeInsets.all(8), child: Center(child: Text('Loading...', style: ts(size: 12, color: C.mu)))),
+            if (ctl.alertPage < ctl.alertPages && !ctl.alertBusy)
+              Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Center(child: LinkBtn('Load more (${ctl.alertTotal - ctl.alerts.length} remaining)', onTap: () => ctl.fetchAlerts(ctl.alertPage + 1, true)))),
+            if (ctl.alerts.isEmpty && !ctl.alertBusy)
+              Padding(
+                padding: const EdgeInsets.all(22),
+                child: Column(children: [
+                  const Tile('CheckCircle', c: 'green'),
+                  const SizedBox(height: 8),
+                  Text('All clear', style: ts(w: FontWeight.w600)),
+                  Text('No pending approvals, dues or low stock', style: ts(size: Z.fsSm, color: C.mu)),
+                ]),
+              ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _alertRow(M a, List<String> tabs, VoidCallback close) {
+    final t = str(a['type']), cat = str(a['category']);
+    final icon = (t == 'pending_challan' || cat == 'challan')
+        ? 'Clock'
+        : (t == 'pending_purchase' || cat == 'purchase')
+            ? 'ShoppingCart'
+            : (t == 'low_stock' || cat == 'stock')
+                ? 'Package'
+                : 'IndianRupee';
+    final col = (a['severity'] == 'danger' || a['tone'] == 'rose') ? 'rose' : (a['severity'] == 'warning' || a['tone'] == 'amber') ? 'amber' : 'blue';
+    return Hover(
+      onTap: () {
+        close();
+        final g = str(a['go']);
+        if (tabs.contains(g)) ctl.go(g, a['meta'] is Map ? Map<String, dynamic>.from(a['meta']) : null);
+      },
+      builder: (h) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(color: h ? C.mutedBg : null, border: Border(bottom: BorderSide(color: C.bd))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Tile(icon, c: col, box: 32, icon: 14, radius: 9),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(str(a['title']), style: ts(w: FontWeight.w600)),
+            if (truthy(a['subtitle'])) Text(str(a['subtitle']), style: ts(size: Z.fsXs, color: C.mu)),
+          ])),
+        ]),
+      ),
+    );
+  }
+
+  // ───────── main area ─────────
+  Widget _main(String cur, {bool mob = false}) {
+    final denied = ctl.denied;
+    final nav = ctl.nav;
+    final view = denied == null ? pageView(cur) : null;
+    final grp = groupOf(cur);
+    final w = MediaQuery.sizeOf(context).width;
+    final padH = w <= 900 ? 12.0 : 22.0;
+    Widget header() => Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 18),
+          child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              if (nav?['back'] != null && nav!['back'] != cur) ...[
+                Btn('Back to ${nav['back']}', icon: 'ArrowLeft', tip: 'Back to ${nav['back']}', onTap: () => ctl.go(str(nav['back']))),
+                const SizedBox(width: 14),
+              ],
+              Tile(ICONS[cur] ?? 'FileText', c: TINTS[cur] ?? 'blue', box: 44, icon: 20, radius: 12),
+              const SizedBox(width: 14),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(pageTitle(cur), style: ts(size: Z.fsH - 1, w: FontWeight.w700, ls: -.2, height: 1.2)),
+                const SizedBox(height: 4),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Hover(
+                      onTap: () => ctl.go(ctl.home()),
+                      builder: (h) => Row(children: [
+                            Ic('Home', size: 12, color: h ? C.acTx : C.mu),
+                            const SizedBox(width: 4),
+                            Text('Home', style: ts(size: Z.fsXs, color: h ? C.acTx : C.mu)),
+                          ])),
+                  _sep(),
+                  if (grp != null) ...[Text(grp, style: ts(size: Z.fsXs, color: C.mu)), _sep()],
+                  Text(pageTitle(cur), style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w600)),
+                ]),
+              ]),
+            ]),
+            if ((DESC[cur] ?? '').isNotEmpty) Text(DESC[cur]!, style: ts(size: Z.fsSm, color: C.mu)),
+          ]),
+        );
+    Widget content;
+    if (denied != null) {
+      content = _NoAccess(page: pageTitle(denied));
+    } else if (view == null) {
+      content = cur.isEmpty ? _Welcome(name: str(ctl.me!['name'])) : PendingPage(page: cur);
+    } else {
+      content = KeyedSubtree(key: ValueKey('$cur|${jsonOf(nav)}|${ctl.pageKey}'), child: view(PageArgs(nav: nav)));
+    }
+    final scroll = SingleChildScrollView(
+      // phone: pull down to load the latest data (filters on the page stay as they are)
+      physics: mob ? const AlwaysScrollableScrollPhysics() : null,
+      padding: EdgeInsets.fromLTRB(padH, mob ? 12 : 18, padH, mob ? 96 : 88),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (denied == null && cur.isNotEmpty && !mob) header(),
+        content,
+      ]),
+    );
+    final pageBody = Container(
+      color: C.bg,
+      child: mob ? RefreshIndicator(color: C.ac, backgroundColor: C.card, onRefresh: () => ctl.refreshLive(force: true), child: scroll) : scroll,
+    );
+    // a nested navigator: full-page forms (Create, edit) open over the page but under the header and sidebar
+    return HeroControllerScope.none(
+      child: Navigator(
+        key: shellNavKey,
+        pages: [MaterialPage(key: const ValueKey('shell-page'), child: pageBody)],
+        onDidRemovePage: (_) {},
+      ),
+    );
+  }
+
+  // ───────── phone: app bar, bottom navigation, bottom sheets ─────────
+  Future<void> _sheet(Widget Function(VoidCallback close) build) => showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: C.card,
+        showDragHandle: true,
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        builder: (ctx) => ListenableBuilder(
+          listenable: ctl,
+          builder: (_, __) => SafeArea(top: false, child: SingleChildScrollView(child: build(() => Navigator.of(ctx).pop()))),
+        ),
+      );
+
+  Widget _sheetItem(String icon, String text, VoidCallback onTap, {String? sub, bool bad = false, Widget? trail}) => ListTile(
+        leading: Ic(icon, size: 20, color: bad ? C.bad : C.tx2),
+        title: Text(text, style: ts(size: 15, w: FontWeight.w500, color: bad ? C.bad : C.tx)),
+        subtitle: sub != null ? Text(sub, style: ts(size: 12, color: C.mu)) : null,
+        trailing: trail,
+        onTap: onTap,
+        minLeadingWidth: 24,
+      );
+
+  void _createSheet() => _sheet((close) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Create entry', style: ts(size: 17, w: FontWeight.w700))),
+        for (final c in createList(ctl.me))
+          _sheetItem(_CREATE_IC[c[0]] ?? 'Plus', c[1], () {
+            close();
+            openCreate(c[0]);
+          }),
+        const SizedBox(height: 8),
+      ]));
+
+  void _alertsSheet() {
+    ctl.fetchAlerts();
+    _sheet((close) => _alerts(close));
+  }
+
+  String _gdName() {
+    final db = store.db;
+    if (db == null) return '';
+    final g = godowns(db).where((x) => str(x['id']) == userGd).firstOrNull;
+    return g == null ? 'Not set' : str(g['name']);
+  }
+
+  /// round 3: every user can pick their own default godown (the admin can also set it under Users)
+  void _myGodown() {
+    var v = userGd;
+    openModal(
+      (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text('New challan and purchase lines start with this godown. You can still change the godown on any line.', style: ts(size: Z.fsXs, color: C.mu)),
+          const SizedBox(height: 10),
+          Fld(l: 'Default godown', ns: true, v: v, c: (x) => ss(() => v = x), o: [
+            ['', 'No default (first godown)'],
+            ...godowns(store.db!).map((g) => [str(g['id']), str(g['name'])])
+          ]),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
+            const SizedBox(width: 8),
+            Btn.primary('Save', icon: 'Save', onTap: () async {
+              try {
+                final u = await Api.updateMe({'defaultGodown': v});
+                if (u['id'] == null) throw ApiError('The server did not save the godown');
+                await ctl.refreshMe();
+                userGd = str(u['defaultGodown']);
+                notify('Saved default godown');
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              } catch (e) {
+                notify(e is ApiError && e.status == 404 ? 'Update the server to the round 7 backend to save a default godown' : (e is ApiError ? e.message : 'Could not save default godown'));
+              }
+            }),
+          ]),
+        ]),
+      ),
+      title: 'My default godown',
+      maxWidth: 440,
+    );
+  }
+
+  // phone: a native-style navigation drawer, with the signed-in user at the top and the account options at the bottom
+  Widget _phoneDrawer(String cur) {
+    final me = ctl.me!;
+    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Plywood Accounts');
+    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
+    final groups = _groups();
+    void close() => setState(() => menuOpen = false);
+    void go(String t) {
+      close();
+      ctl.go(t);
+    }
+
+    Widget item(String icon, String text, VoidCallback onTap, {bool on = false, int b = 0, bool bad = false, Widget? trail}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+          child: Material(
+            color: on ? C.acSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(99),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(99),
+              onTap: onTap,
+              child: SizedBox(
+                height: 46,
+                child: Row(children: [
+                  const SizedBox(width: 16),
+                  Ic(icon, size: 19, color: bad ? C.bad : (on ? C.acTx : C.tx2)),
+                  const SizedBox(width: 14),
+                  Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 14.5, w: on ? FontWeight.w700 : FontWeight.w500, color: bad ? C.bad : (on ? C.acTx : C.tx)))),
+                  if (b > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                      decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(99)),
+                      child: Text('$b', style: ts(size: 11, w: FontWeight.w700, color: Colors.white)),
+                    ),
+                  if (trail != null) trail,
+                  const SizedBox(width: 14),
+                ]),
+              ),
+            ),
+          ),
+        );
+    Widget head(String t) => Padding(padding: const EdgeInsets.fromLTRB(26, 14, 16, 6), child: Text(t, style: ts(size: 12, w: FontWeight.w700, color: C.mu, ls: .3)));
+    final top = MediaQuery.paddingOf(context).top;
+    return Material(
+      color: C.card,
+      elevation: 16,
+      shadowColor: Colors.black54,
+      borderRadius: const BorderRadius.horizontal(right: Radius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // profile header
+        Container(
+          padding: EdgeInsets.fromLTRB(20, top + 18, 16, 16),
+          decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [C.ac, C.acH])),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: .35), shape: BoxShape.circle),
+                child: Avatar(str(me['name']), size: 52, font: 18, brand: true),
+              ),
+              const Spacer(),
+              IconButton(onPressed: close, tooltip: 'Close', icon: const Icon(Icons.close, color: Colors.white)),
+            ]),
+            const SizedBox(height: 12),
+            Text(str(me['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 17, w: FontWeight.w700, color: Colors.white)),
+            const SizedBox(height: 2),
+            Text('@${me['username']} · ${ROLES[me['role']] ?? me['role']}', style: ts(size: 12.5, color: Colors.white.withValues(alpha: .9))),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final t in [(Icons.storefront_outlined, co), (Icons.warehouse_outlined, 'Godown: ${_gdName()}')])
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(99)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(t.$1, size: 14, color: Colors.white),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(constraints: const BoxConstraints(maxWidth: 190), child: Text(t.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, w: FontWeight.w600, color: Colors.white))),
+                  ]),
+                ),
+            ]),
+          ]),
+        ),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.only(top: 6, bottom: 12), children: [
+            for (final g in groups) ...[
+              head(g.key),
+              for (final t in g.value) item(ICONS[t] ?? 'FileText', label(t), () => go(t), on: t == cur, b: badge[t] ?? 0),
+            ],
+            Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1, color: C.bd, indent: 20, endIndent: 20)),
+            head('Account'),
+            item(ctl.dark ? 'Sun' : 'Moon', ctl.dark ? 'Light theme' : 'Dark theme', () => ctl.setDark(!ctl.dark),
+                trail: Switch(value: ctl.dark, onChanged: (v) => ctl.setDark(v))),
+            item('Type', ctl.density == 'compact' ? 'Larger text' : 'Smaller text', () => ctl.setDensity(ctl.density == 'compact' ? 'comfortable' : 'compact'),
+                trail: Switch(value: ctl.density == 'comfortable', onChanged: (v) => ctl.setDensity(v ? 'comfortable' : 'compact'))),
+            item('Layers', 'My default godown', () {
+              close();
+              _myGodown();
+            }),
+            item('Globe', 'Server address', () {
+              close();
+              openModal((ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()), title: 'Server address', maxWidth: 460);
+            }),
+            item('LogOut', 'Sign out', () {
+              close();
+              ctl.logout();
+            }, bad: true),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _phoneBar(String cur) {
+    final atHome = cur == ctl.home() || cur.isEmpty;
+    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Plywood Accounts');
+    final total = n0(ctl.alertSummary['totalAlerts']).toInt();
+    final title = ctl.denied != null ? label(ctl.denied!) : (atHome ? co : label(cur));
+    Widget act(IconData ic, String tip, VoidCallback onTap, {int badge = 0}) => IconButton(
+          tooltip: tip,
+          onPressed: onTap,
+          icon: Badge(isLabelVisible: badge > 0, label: Text(badge > 99 ? '99+' : '$badge'), backgroundColor: const Color(0xFFD53D4F), child: Icon(ic, size: 23, color: C.tx)),
+        );
+    return Material(
+      color: C.card,
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          height: 56,
+          padding: const EdgeInsets.only(left: 4, right: 4),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
+          child: Row(children: [
+            atHome
+                ? IconButton(tooltip: 'Menu', onPressed: () => setState(() => menuOpen = true), icon: Icon(Icons.menu, size: 24, color: C.tx))
+                : IconButton(tooltip: 'Back', onPressed: _back, icon: Icon(Icons.arrow_back, size: 24, color: C.tx)),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 18, w: FontWeight.w700, height: 1.2)),
+              ]),
+            ),
+            const _SyncBadge(),
+            act(Icons.search, 'Search pages', _cmdk),
+            act(Icons.notifications_none, 'Alerts', _alertsSheet, badge: total),
+            const SizedBox(width: 2),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _phoneNav(String cur) {
+    final tabs = ctl.tabs();
+    final items = <(String, IconData, IconData, String)>[
+      for (final t in [
+        ('Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard, 'Home'),
+        ('Challans', Icons.receipt_long_outlined, Icons.receipt_long, 'Challans'),
+        ('Customer Payments', Icons.south_west, Icons.south_west, 'Receipt'),
+        ('Day Book', Icons.menu_book_outlined, Icons.menu_book, 'Day Book'),
+        ('Products & Stocks', Icons.inventory_2_outlined, Icons.inventory_2, 'Stock'),
+      ])
+        if (tabs.contains(t.$1)) t,
+    ].take(4).toList();
+    final idx = items.indexWhere((x) => x.$1 == cur);
+    return NavigationBar(
+      height: 64,
+      backgroundColor: C.card,
+      indicatorColor: C.acSoft,
+      surfaceTintColor: Colors.transparent,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      selectedIndex: idx < 0 ? items.length : idx,
+      onDestinationSelected: (i) {
+        if (i == items.length) {
+          setState(() => menuOpen = true);
+        } else {
+          ctl.go(items[i].$1);
+        }
+      },
+      destinations: [
+        for (final x in items) NavigationDestination(icon: Icon(x.$2, color: C.tx2), selectedIcon: Icon(x.$3, color: C.acTx), label: x.$4),
+        NavigationDestination(icon: Icon(Icons.apps, color: C.tx2), selectedIcon: Icon(Icons.apps, color: C.acTx), label: 'Menu'),
+      ],
+    );
+  }
+
+  Widget _sep() => Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('/', style: ts(size: 10, color: C.ph, height: 1)));
+}
+
+class _Logo extends StatelessWidget {
+  final double size;
+  const _Logo({this.size = 30});
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: C.logo, borderRadius: BorderRadius.circular(size * .3)),
+        child: Ic('Package', size: size * .57, color: Colors.white),
+      );
+}
+
+class Logo extends _Logo {
+  const Logo({super.size});
+}
+
+// ───────── dropdown helpers (.ddw / .dd) ─────────
+class _Drop extends StatefulWidget {
+  final Widget Function(VoidCallback open) button;
+  final Widget Function(VoidCallback close) panel;
+  final double width;
+  const _Drop({required this.button, required this.panel, this.width = 220});
+  @override
+  State<_Drop> createState() => _DropState();
+}
+
+class _DropState extends State<_Drop> {
+  final _c = OverlayPortalController();
+  final _link = LayerLink();
+  final _grp = Object();
+  void _toggle() => _c.isShowing ? _c.hide() : _c.show();
+  @override
+  Widget build(BuildContext context) => TapRegion(
+        groupId: _grp,
+        child: CompositedTransformTarget(
+          link: _link,
+          child: OverlayPortal(
+            controller: _c,
+            overlayChildBuilder: (ctx) {
+              final sw = MediaQuery.sizeOf(ctx).width;
+              final w = sw <= 600 ? sw - 16 : widget.width;
+              return CallbackShortcuts(
+                bindings: {const SingleActivator(LogicalKeyboardKey.escape): _c.hide},
+                child: Stack(children: [
+                  CompositedTransformFollower(
+                    link: _link,
+                    targetAnchor: Alignment.bottomRight,
+                    followerAnchor: Alignment.topRight,
+                    offset: const Offset(0, 8),
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: TapRegion(
+                        groupId: _grp,
+                        onTapOutside: (_) => _c.hide(),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            width: w,
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10), boxShadow: C.shPop),
+                            child: widget.panel(_c.hide),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              );
+            },
+            child: widget.button(_toggle),
+          ),
+        ),
+      );
+}
+
+class _DdLbl extends StatelessWidget {
+  final String t;
+  const _DdLbl(this.t);
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Text(t.toUpperCase(), style: ts(size: Z.fsXs, w: FontWeight.w600, color: C.mu, ls: .6)));
+}
+
+class _DdItem extends StatelessWidget {
+  final String icon, text;
+  final Widget? trail;
+  final VoidCallback onTap;
+  final bool bad;
+  const _DdItem({required this.icon, required this.text, required this.onTap, this.trail, this.bad = false});
+  @override
+  Widget build(BuildContext context) => Hover(
+        onTap: onTap,
+        builder: (h) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          color: h ? (bad ? C.badBg : C.mutedBg) : null,
+          child: Row(children: [
+            Ic(icon, size: 15, color: bad ? C.bad : C.mu),
+            const SizedBox(width: 9),
+            Expanded(child: Text(text, style: ts(color: bad ? C.bad : C.tx))),
+            if (trail != null) trail!,
+          ]),
+        ),
+      );
+}
+
+class _Tg extends StatelessWidget {
+  final String v;
+  final void Function(String) c;
+  final List<List<String>> o;
+  const _Tg({required this.v, required this.c, required this.o});
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(color: C.tabList, borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          for (final x in o)
+            Expanded(
+              child: Hover(
+                onTap: () => c(x[0]),
+                builder: (h) => Container(
+                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+                  decoration: BoxDecoration(
+                      color: v == x[0] ? C.card : null, border: Border.all(color: v == x[0] ? C.bd : Colors.transparent), borderRadius: BorderRadius.circular(6), boxShadow: v == x[0] ? C.sh : null),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Ic(x[2], size: 13, color: v == x[0] ? C.tx : C.mu),
+                    const SizedBox(width: 5),
+                    Flexible(child: Text(x[1], maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w500, color: v == x[0] ? C.tx : C.mu))),
+                  ]),
+                ),
+              ),
+            ),
+        ]),
+      );
+}
+
+// ───────── sync badge (offline outbox) ─────────
+class _SyncBadge extends StatelessWidget {
+  const _SyncBadge();
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: Api.offlineState,
+        builder: (_, __, ___) {
+          // round 3: no offline mode. Only shows if an older app version left unsent entries on this device.
+          final n = Api.outbox().length;
+          if (n == 0) return const SizedBox.shrink();
+          final tone = C.info;
+          return Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Hover(
+              onTap: () => _outbox(),
+              builder: (h) => Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                decoration: BoxDecoration(color: C.infoBg, border: Border.all(color: C.infoBd), borderRadius: BorderRadius.circular(99)),
+                child: Row(children: [
+                  Ic('Cloud', size: 14, color: tone),
+                  const SizedBox(width: 6),
+                  Text(Api.isSyncing() ? 'Syncing…' : '$n to sync', style: ts(size: Z.fsSm, w: FontWeight.w600, color: tone)),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+
+  void _outbox() => openModal(
+        (ctx) => ValueListenableBuilder<int>(
+          valueListenable: Api.offlineState,
+          builder: (_, __, ___) {
+            final l = Api.outbox();
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Text('Entries saved by an older version of the app while offline, waiting to be sent.',
+                  style: ts(color: C.mu)),
+              const SizedBox(height: 10),
+              Tbl(
+                h: const ['Entry', 'Made at', 'Status', ''],
+                empty: 'Nothing waiting',
+                rows: [
+                  for (final i in l)
+                    [
+                      str(i['label']).isEmpty ? str(i['path']) : str(i['label']),
+                      fmtD(str(i['at']).length >= 10 ? str(i['at']).substring(0, 10) : i['at']),
+                      i['status'] == 'failed' ? Tag('Failed: ${i['error'] ?? ''}', fg: C.bad, bg: C.badBg, border: C.badBd) : const Tag('Waiting'),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (i['status'] == 'failed') Btn('Retry', sm: true, onTap: () => Api.retry(str(i['key']))),
+                        const SizedBox(width: 6),
+                        Btn.bad('Discard', sm: true, onTap: () async {
+                          if (await askConfirm('Discard this entry? It will not be sent to the server.')) Api.discard(str(i['key']));
+                        }),
+                      ]),
+                    ]
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Btn.primary('Sync now', icon: 'Cloud', onTap: () async {
+                  final n = await Api.syncNow();
+                  if (n > 0) {
+                    notify('Sent $n entr${n == 1 ? 'y' : 'ies'} to the server');
+                    store.up();
+                  }
+                }),
+              ]),
+            ]);
+          },
+        ),
+        title: 'Offline entries',
+        maxWidth: 640,
+      );
+}
+
+// ───────── command palette ─────────
+class _Cmdk extends StatefulWidget {
+  final List<M> items;
+  const _Cmdk({required this.items});
+  @override
+  State<_Cmdk> createState() => _CmdkState();
+}
+
+class _CmdkState extends State<_Cmdk> {
+  String q = '';
+  int i = 0;
+  List<M> get list => widget.items.where((t) => '${t['name']} ${t['group']} ${DESC[t['id']] ?? ''}'.toLowerCase().contains(q.toLowerCase())).toList();
+  void _open(M t) {
+    Navigator.of(context).pop();
+    ctl.go(str(t['id']));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = list;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Focus(
+        onKeyEvent: (_, e) {
+          if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+          if (e.logicalKey == LogicalKeyboardKey.arrowDown) {
+            setState(() => i = (i + 1).clamp(0, l.isEmpty ? 0 : l.length - 1));
+            return KeyEventResult.handled;
+          }
+          if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
+            setState(() => i = (i - 1).clamp(0, l.isEmpty ? 0 : l.length - 1));
+            return KeyEventResult.handled;
+          }
+          if (e.logicalKey == LogicalKeyboardKey.enter && i < l.length) {
+            _open(l[i]);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Container(
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
+          child: Row(children: [
+            Ic('Search', size: 16, color: C.mu),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                autofocus: true,
+                style: ts(size: 13),
+                cursorColor: C.ac,
+                decoration: InputDecoration(border: InputBorder.none, hintText: 'Search pages and actions…', hintStyle: ts(size: 13, color: C.ph), isDense: true),
+                onChanged: (v) => setState(() {
+                  q = v;
+                  i = 0;
+                }),
+              ),
+            ),
+            const Kbd('Esc'),
+          ]),
+        ),
+      ),
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 360),
+        child: l.isEmpty
+            ? const Empty(t: 'No match', s: 'Try another word')
+            : ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 6), children: [
+                for (var n = 0; n < l.length; n++)
+                  MouseRegion(
+                    onEnter: (_) => setState(() => i = n),
+                    child: GestureDetector(
+                      onTap: () => _open(l[n]),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                        decoration: BoxDecoration(color: n == i ? C.acSoft : null, borderRadius: BorderRadius.circular(7)),
+                        child: Row(children: [
+                          Tile(ICONS[l[n]['id']] ?? 'FileText', c: TINTS[l[n]['id']] ?? 'blue', box: 24, icon: 13, radius: 6),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(str(l[n]['name']), style: ts(color: n == i ? C.acTx : C.tx))),
+                          Text(str(l[n]['group']), style: ts(size: Z.fsXs, color: C.mu)),
+                        ]),
+                      ),
+                    ),
+                  ),
+              ]),
+      ),
+      Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bd))),
+        child: Wrap(spacing: 12, children: [
+          for (final x in [
+            ['↑ ↓', 'move'],
+            ['Enter', 'open'],
+            ['Ctrl \\', 'toggle menu']
+          ])
+            Row(mainAxisSize: MainAxisSize.min, children: [Kbd(x[0]), const SizedBox(width: 4), Text(x[1], style: ts(size: Z.fsXs, color: C.mu))]),
+        ]),
+      ),
+    ]);
+  }
+}
+
+const KEYS = [
+  ['F1', 'Show / hide this list'],
+  ['Ctrl + K  or  Alt + G', 'Go to a page or action'],
+  ['Ctrl + \\', 'Collapse / expand the menu'],
+  ['F5', 'New payment (to supplier)'],
+  ['F6', 'New receipt (from customer)'],
+  ['F7', 'New general entry (party to party)'],
+  ['F8', 'New sale (without challan)'],
+  ['F9', 'New purchase invoice'],
+  ['Enter', 'Next field (Tally style)'],
+  ['↑ / ↓', 'Move through a dropdown, even before it is opened'],
+  ['Esc', 'Close the dropdown or small pop-up'],
+];
+
+class _KeyHelp extends StatelessWidget {
+  const _KeyHelp();
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final k in KEYS)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              SizedBox(
+                  width: 220,
+                  child: Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    for (final p in k[0].split(RegExp(r'\s+(?=\+|or)|(?<=\+|or)\s+')))
+                      p == '+' || p == 'or' ? Text(p, style: ts(color: C.mu)) : Kbd(p.trim()),
+                  ])),
+              Expanded(child: Text(k[1], style: ts())),
+            ]),
+          ),
+      ]);
+}
+
+class _NoAccess extends StatelessWidget {
+  final String page;
+  const _NoAccess({required this.page});
+  @override
+  Widget build(BuildContext context) => AppCard(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 30),
+          child: Column(children: [
+            Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(color: C.badBg, borderRadius: BorderRadius.circular(16)),
+                alignment: Alignment.center,
+                child: Ic('Lock', size: 26, color: C.bad)),
+            const SizedBox(height: 12),
+            Text(NO_ACCESS, style: ts(size: 16, w: FontWeight.w700), textAlign: TextAlign.center),
+            const SizedBox(height: 6),
+            Text('$page is not part of your login. Ask your admin to tick it for you on the Users → Permissions screen.', style: ts(color: C.mu), textAlign: TextAlign.center),
+            const SizedBox(height: 14),
+            Btn.primary('Back to dashboard', icon: 'ArrowLeft', onTap: () => ctl.go(ctl.tabs().isNotEmpty ? ctl.tabs().first : '')),
+          ]),
+        ),
+      );
+}
+
+class _Welcome extends StatelessWidget {
+  final String name;
+  const _Welcome({required this.name});
+  @override
+  Widget build(BuildContext context) => AppCard(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 30),
+          child: Column(children: [
+            const Tile('Plus', box: 56, icon: 26),
+            const SizedBox(height: 12),
+            Text('Welcome, $name', style: ts(size: 16, w: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Text('Use the Create button at the top to add an entry. Ask your admin if you need to see more pages.', style: ts(color: C.mu), textAlign: TextAlign.center),
+          ]),
+        ),
+      );
+}
+
+/// a page that has not been ported to Flutter yet (honest placeholder)
+class PendingPage extends StatelessWidget {
+  final String page;
+  const PendingPage({super.key, required this.page});
+  @override
+  Widget build(BuildContext context) => AppCard(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 30),
+          child: Column(children: [
+            const Tile('Clock', c: 'amber', box: 56, icon: 26),
+            const SizedBox(height: 12),
+            Text('${pageTitle(page)} is not available in the app yet', style: ts(size: 16, w: FontWeight.w700), textAlign: TextAlign.center),
+            const SizedBox(height: 6),
+            Text('This screen still works in the web app. Nothing is lost – the data is on the same server.', style: ts(color: C.mu), textAlign: TextAlign.center),
+          ]),
+        ),
+      );
+}
+
+// ───────── server address (desktop / Android) ─────────
+class ServerBox extends StatefulWidget {
+  final bool restartOnSave;
+  const ServerBox({super.key, this.restartOnSave = true});
+  @override
+  State<ServerBox> createState() => _ServerBoxState();
+}
+
+class _ServerBoxState extends State<ServerBox> {
+  late final tc = TextEditingController(text: Api.serverUrl());
+  String st = '';
+  Future<void> _test() async {
+    final u = tc.text.trim().replaceAll(RegExp(r'/+$'), '');
+    if (!RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch(u)) {
+      setState(() => st = 'Enter an address like https://accounts.myshop.in');
+      return;
+    }
+    setState(() => st = 'Checking…');
+    if (await Api.health(u)) {
+      await Api.setServerUrl(u);
+      setState(() => st = 'Connected.');
+      if (ctl.me != null) {
+        await ctl.logout();
+      }
+      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+      notify('Connected to $u', 'ok');
+    } else {
+      setState(() => st = 'Could not reach $u. Check the address and the internet.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('Server address', style: ts(size: Z.fsSm, w: FontWeight.w500, color: C.tx2)),
+        const SizedBox(height: 5),
+        Row(children: [
+          Expanded(
+            child: SizedBox(
+              height: Z.hIn,
+              child: TextField(controller: tc, style: ts(size: Z.fsSm), decoration: inputDeco(ph: 'https://accounts.myshop.in'), onSubmitted: (_) => _test()),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Btn('Use', onTap: _test),
+        ]),
+        if (st.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(st, style: ts(size: Z.fsXs, color: C.mu))),
+      ]);
+}

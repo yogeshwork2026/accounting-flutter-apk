@@ -1,0 +1,136 @@
+// Plywood Accounts – pure Flutter client (Windows / Linux desktop and Android) for the same backend as the React web app.
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'app/ctl.dart';
+import 'app/login.dart';
+import 'app/shell.dart';
+import 'pages/dev.dart';
+import 'core/api.dart';
+import 'core/js.dart';
+import 'ui/icons.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
+
+String? devOpen;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kDebugMode) {
+    final tf = Platform.environment['PLY_TRACE'];
+    if (tf != null) {
+      final f = File(tf);
+      setTraceSink((m) => f.writeAsStringSync('${DateTime.now().toIso8601String().substring(11, 23)} $m\n', mode: FileMode.append));
+    }
+    FlutterError.onError = (d) {
+      stderr.writeln(d.toString());
+      trace(d.toString());
+      FlutterError.presentError(d);
+    };
+    PlatformDispatcher.instance.onError = (e, st) {
+      stderr.writeln('UNCAUGHT: $e\n$st');
+      trace('UNCAUGHT: $e\n$st');
+      return true;
+    };
+  }
+  await Api.init();
+  ctl.init();
+  Toasts.logHook = ctl.log;
+  Pager.globalSize = () => Api.pageSizePref() > 0 ? Api.pageSizePref() : 10;
+  Pager.setGlobalSize = (n) {
+    Api.prefs.setInt('pgsz', n);
+    store.emitDataChanged(true);
+  };
+  store.toast = (m) => notify(m);
+  Api.onAuthFail = () {
+    if (ctl.me != null) {
+      notify('Session expired — please log in again');
+      ctl.logout();
+    }
+  };
+  // the server's search endpoints that feed the big dropdowns (products / debtors / creditors / all parties)
+  remoteSources['products'] = (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 15});
+  remoteSources['customers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Customer'});
+  remoteSources['suppliers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Supplier'});
+  remoteSources['parties'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15});
+  // development helpers for screenshots: PLY_PAGE=<menu page>, PLY_OPEN=<action>
+  if (kDebugMode) {
+    ctl.tab = Platform.environment['PLY_PAGE'] ?? '';
+    final open = Platform.environment['PLY_OPEN'];
+    if (open != null) devOpen = open;
+  }
+  if (ctl.me != null) {
+    store.load(onAuthFail: ctl.logout);
+    ctl.fetchAlerts();
+    ctl.refreshMe(); // permissions may have changed since the last sign-in
+  }
+  // back in front (phone unlocked, window focused) → latest data from the server
+  AppLifecycleListener(onResume: () => ctl.refreshLive());
+  runApp(const PlywoodApp());
+}
+
+class PlywoodApp extends StatelessWidget {
+  const PlywoodApp({super.key});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([ctl, store]),
+        builder: (_, __) => MaterialApp(
+          title: 'Plywood Accounts',
+          debugShowCheckedModeBanner: false,
+          navigatorKey: navKey,
+          theme: buildTheme(),
+          locale: const Locale('en', 'IN'),
+          supportedLocales: const [Locale('en', 'IN'), Locale('en', 'US')],
+          localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
+          builder: (ctx, child) => Stack(children: [if (child != null) Positioned.fill(child: child), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
+          home: const _Root(),
+        ),
+      );
+}
+
+class _Root extends StatelessWidget {
+  const _Root();
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Listenable.merge([ctl, store]), builder: (_, __) => _build());
+
+  Widget _build() {
+    Widget body;
+    if (ctl.me == null) {
+      body = const LoginScreen();
+    } else if (store.err.isNotEmpty) {
+      body = _Splash(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Ic('AlertTriangle', size: 26, color: C.bad),
+        const SizedBox(height: 8),
+        Text(store.err, style: ts(w: FontWeight.w700, size: 14), textAlign: TextAlign.center),
+        const SizedBox(height: 2),
+        Text('Check that the server is running and the address below is right.', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        Btn.primary('Retry', onTap: () => store.load(onAuthFail: ctl.logout)),
+        const SizedBox(height: 14),
+        const SizedBox(width: 420, child: ServerBox()),
+        const SizedBox(height: 8),
+        LinkBtn('Sign out', onTap: ctl.logout),
+      ]));
+    } else if (store.db == null) {
+      body = const _Splash(child: Loader(label: 'Loading your data…'));
+    } else {
+      body = const Shell();
+      final o = devOpen;
+      if (o != null) {
+        devOpen = null;
+        Future.delayed(const Duration(seconds: 2), () => runDevAction(o));
+      }
+    }
+    return Scaffold(backgroundColor: C.bg, body: SafeArea(child: body));
+  }
+}
+
+class _Splash extends StatelessWidget {
+  final Widget child;
+  const _Splash({required this.child});
+  @override
+  Widget build(BuildContext context) => Container(color: C.authBg, alignment: Alignment.center, padding: const EdgeInsets.all(24), child: child);
+}
+

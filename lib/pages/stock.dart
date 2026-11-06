@@ -1,0 +1,676 @@
+// Port of Stock / ProductForm (pages.jsx): Products & Stocks list from /reports/products-stocks, add / edit product with
+// opening stock, inline stock adjust + selling price, transfer between godowns, delete, CSV export.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../app/ctl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../core/store.dart';
+import '../ui/icons.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'common.dart';
+import 'registry.dart' show createForm;
+
+String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
+
+M prodErr(M f, M db, bool sh) {
+  final e = <String, dynamic>{};
+  String t(String k) => str(f[k]).trim();
+  bool bad(String k, {double max = double.infinity}) {
+    final v = double.tryParse(t(k));
+    return v == null || v < 0 || v > max;
+  }
+
+  if (t('cat').isEmpty && sh) e['cat'] = 'Category is required';
+  if (t('name').isEmpty) {
+    if (sh || str(f['name']).isNotEmpty) e['name'] = 'Product name is required';
+  } else if (productsOf(db).any((p) => !eqId(p['id'], f['id']) && str(p['name']).trim().toLowerCase() == t('name').toLowerCase())) {
+    e['name'] = 'This product already exists';
+  }
+  if (t('unit').isEmpty && sh) e['unit'] = 'Primary unit is required';
+  if (t('sqft').isEmpty) {
+    if (sh) e['sqft'] = 'Sq.ft per unit is required';
+  } else if (bad('sqft')) {
+    e['sqft'] = 'Sq.ft must be 0 or more';
+  }
+  if (t('hsn').isEmpty) {
+    if (sh || str(f['hsn']).isNotEmpty) e['hsn'] = 'HSN code is required';
+  } else {
+    final h = vHsn(t('hsn'));
+    if (h.isNotEmpty) e['hsn'] = h;
+  }
+  if (t('gst').isEmpty) {
+    if (sh) e['gst'] = 'GST % is required';
+  } else if (bad('gst', max: 40)) {
+    e['gst'] = 'Enter valid GST % (0-40)';
+  }
+  if (t('obQty').isEmpty) {
+    if (sh) e['obQty'] = 'Opening qty is required';
+  } else if (bad('obQty')) {
+    e['obQty'] = 'Opening qty must be 0 or more';
+  }
+  if (t('obRate').isEmpty) {
+    if (sh) e['obRate'] = 'Rate per unit is required';
+  } else if (bad('obRate')) {
+    e['obRate'] = 'Rate per unit must be 0 or more';
+  }
+  if (t('sell').isNotEmpty && bad('sell')) e['sell'] = 'Selling price must be 0 or more';
+  return e;
+}
+
+// purchases and challans made after the opening (so a new target quantity replaces the stock instead of adding to it)
+double _txnNet(M db, dynamic id) {
+  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && !truthy(x['adj']) && !truthy(x['pend'])), (x) => n0(x['qty']));
+  final sold = sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], id)), (i) => n0(i['qty'])));
+  return buy - sold;
+}
+
+class ProductForm extends StatefulWidget {
+  final M? init;
+  final VoidCallback done;
+  const ProductForm({super.key, this.init, required this.done});
+  @override
+  State<ProductForm> createState() => _ProductFormState();
+}
+
+class _ProductFormState extends State<ProductForm> {
+  late final M db = store.db!;
+  M? get init => widget.init;
+  late M f;
+  bool sh = false;
+
+  dynamic parentOf(dynamic id) => catsOf(db).where((c) => eqId(c['id'], id)).firstOrNull?['parent'];
+
+  @override
+  void initState() {
+    super.initState();
+    final i = init;
+    final curStock = i != null ? (i['stock'] != null ? n0(i['stock']) : stockQty(db, i['id'])) : null;
+    final curAvg = i != null ? (i['avgCost'] != null ? n0(i['avgCost']) : avg(db, i['id'])) : null;
+    final sp = truthy(i?['cid']) ? parentOf(i!['cid']) : null;
+    f = {
+      'code': str(i?['code']).ifEmpty(nextProductCode(productsOf(db))),
+      'name': '',
+      'unit': 'Sheet',
+      'hsn': '',
+      'alt': '',
+      'af': '',
+      ...?i,
+      'cat': truthy(sp) ? sp : str(i?['cid']),
+      'sub': truthy(sp) ? i!['cid'] : '',
+      'gst': str(i?['gst'] ?? 18),
+      'sell': truthy(i?['sell']) ? str(i!['sell']) : '',
+      'sqft': truthy(i?['sqft']) ? str(i!['sqft']) : '',
+      'obQty': curStock != null ? numStr(curStock) : '0',
+      'obRate': curAvg != null ? numStr(curAvg) : '0',
+    };
+    for (final k in ['code', 'name', 'unit', 'hsn', 'cat', 'sub', 'gst', 'sell', 'sqft', 'obQty', 'obRate']) {
+      f[k] = str(f[k]);
+    }
+  }
+
+  void s(String k, String v) => setState(() {
+        final prev = {...f};
+        f[k] = v;
+        // typing a size like "8x4" in the name fills square feet per unit (until it is changed by hand)
+        if (k == 'name' && (str(prev['sqft']).isEmpty || num0(prev['sqft']) == sizeSqft(prev['name']))) {
+          final sq = sizeSqft(v);
+          f['sqft'] = sq != 0 ? numStr(sq) : '';
+        }
+      });
+
+  void save() {
+    setState(() => sh = true);
+    if (prodErr(f, db, true).isNotEmpty) return notify('Please fix the highlighted fields');
+    final p = {...f}..removeWhere((k, _) => k == 'cat' || k == 'sub' || k == 'cid');
+    final targetQty = str(f['obQty']).isEmpty ? 0.0 : num0(f['obQty']).toDouble();
+    final targetRate = str(f['obRate']).isEmpty ? 0.0 : num0(f['obRate']).toDouble();
+    final id = init != null ? init!['id'] : uid('I');
+    final adjustedObQty = r2(targetQty - (init != null ? _txnNet(db, id) : 0));
+    final finalCode = str(p['code']).trim().toUpperCase().ifEmpty(truthy(init?['code']) ? str(init!['code']).trim().toUpperCase() : nextProductCode(productsOf(db)));
+    final dup = productsOf(db).where((x) => !eqId(x['id'], id) && str(x['code']).toUpperCase() == finalCode).firstOrNull;
+    if (dup != null) return notify('Product code "$finalCode" already exists for ${dup['name']}. Must be unique.');
+    final rec = {
+      ...p,
+      'code': finalCode,
+      'cid': truthy(f['sub']) ? f['sub'] : f['cat'],
+      'name': str(p['name']).trim(),
+      'hsn': str(p['hsn']).trim(),
+      'gst': num0(p['gst']),
+      'sell': str(p['sell']).isEmpty ? '' : r2(num0(p['sell']).toDouble()),
+      'sqft': str(p['sqft']).isEmpty ? '' : num0(p['sqft']),
+      'af': truthy(p['alt']) ? num0(p['af']) : '',
+      'obQty': adjustedObQty,
+      'obRate': targetRate,
+    };
+    // list-only fields from the report are not part of the product record
+    for (final k in ['stock', 'avgCost', 'value', 'byGodown', 'categoryName', 'categoryId']) {
+      rec.remove(k);
+    }
+    if (init != null) {
+      final t = deepCopy(db) as M;
+      setObStock(t, init!['id'], adjustedObQty, targetRate);
+      if (stockQty(t, init!['id']) < 0) return notify('Stock cannot be negative: more has already been sold');
+    }
+    store.up((d) {
+      if (init != null) {
+        final x = productsOf(d).where((x) => eqId(x['id'], id)).firstOrNull;
+        if (x != null) x.addAll(rec);
+      } else {
+        (d['products'] as List).add({...rec, 'id': id});
+      }
+      setObStock(d, id, adjustedObQty, targetRate);
+    });
+    notify('Saved product ${rec['name']}');
+    Navigator.of(context).pop();
+    widget.done();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = prodErr(f, db, sh);
+    String? er(String k) => e[k] == null ? null : str(e[k]);
+    final subs = truthy(f['cat']) ? catsOf(db).where((c) => eqId(c['parent'], f['cat'])).toList() : <M>[];
+    final unit = str(f['unit']).ifEmpty('Sheet');
+    final obVal = num0(f['obQty']) > 0 && num0(f['obRate']) > 0 ? money(num0(f['obQty']) * num0(f['obRate'])) : '₹0.00';
+    final avgCost = init != null ? (avg(db, init!['id']) != 0 ? avg(db, init!['id']) : num0(f['obRate']).toDouble()) : num0(f['obRate']).toDouble();
+    final below = num0(f['sell']) > 0 && avgCost > 0 && num0(f['sell']) < avgCost;
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AppCard(
+          title: 'Product Master & Specifications',
+          ic: 'Package',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Grid(cols: subs.isNotEmpty ? 3 : 2, children: [
+              Fld(
+                  l: 'Category',
+                  req: true,
+                  e: er('cat'),
+                  v: f['cat'],
+                  c: (v) => setState(() {
+                        f['cat'] = v;
+                        f['sub'] = '';
+                      }),
+                  o: catsOf(db).where((c) => !truthy(c['parent'])).map((c) => [c['id'], c['name']]).toList()),
+              if (subs.isNotEmpty)
+                Fld(
+                    l: 'Sub-category (optional)',
+                    ns: true,
+                    v: f['sub'],
+                    c: (v) => s('sub', v),
+                    o: [
+                      ['', '— none (use category) —'],
+                      ...subs.map((c) => [c['id'], c['name']])
+                    ],
+                    hint: '"${catsOf(db).where((c) => eqId(c['id'], f['cat'])).firstOrNull?['name'] ?? ''}" has sub-categories'),
+              Fld(l: 'Product name', req: true, e: er('name'), v: f['name'], c: (v) => s('name', v), ph: 'e.g. 18mm 8x4 BWP', autoFocus: init == null),
+            ]),
+            Grid(cols: 2, children: [
+              Fld(l: 'Primary unit (stock kept in this)', req: true, ns: true, e: er('unit'), v: f['unit'], c: (v) => s('unit', v), o: UNITS),
+              Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        AppCard(
+          title: 'Opening Stock, Pricing & Tax',
+          ic: 'IndianRupee',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Grid(cols: 3, children: [
+              Fld(l: 'Opening qty ($unit)', req: true, t: 'number', e: er('obQty'), v: f['obQty'], c: (v) => s('obQty', v), ph: '0'),
+              Fld(l: 'Rate per unit (₹)', req: true, t: 'number', e: er('obRate'), v: f['obRate'], c: (v) => s('obRate', v), ph: '0.00'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(padding: const EdgeInsets.only(bottom: 5), child: Text('Opening stock value', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2))),
+                  Container(
+                    height: Z.hIn,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(color: C.mutedBg, border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(8)),
+                    child: Text(obVal, style: ts(w: FontWeight.w600)),
+                  ),
+                ]),
+              ),
+            ]),
+            Grid(cols: 3, children: [
+              Fld(l: 'HSN code', req: true, e: er('hsn'), okm: truthy(f['hsn']) && e['hsn'] == null ? 'Valid HSN' : '', v: f['hsn'], c: (v) => s('hsn', v), ml: 8, ph: '4, 6 or 8 digits'),
+              Fld(l: 'GST %', req: true, t: 'number', e: er('gst'), v: f['gst'], c: (v) => s('gst', v), dl: GST_RATES.map((x) => '$x').toList(), hint: 'Default rate used on bills'),
+              Fld(
+                l: 'Selling price per $unit (₹, excl. GST)',
+                t: 'number',
+                e: er('sell') ?? (below ? 'Selling price (${money(num0(f['sell']))}) is below avg cost (${money(avgCost)})' : null),
+                inputStyle: below ? ts(color: C.bad, w: FontWeight.w600) : null,
+                v: f['sell'],
+                c: (v) => s('sell', v),
+                ph: '0.00',
+                hint: below ? null : 'Auto-filled on new challans and quotations',
+              ),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(
+              child: Text(init != null ? 'Changing the GST % or HSN updates the default for new bills.' : 'Opening stock is credited to Opening Balance automatically.',
+                  style: ts(size: Z.fsXs, color: C.mu))),
+          Btn.primary(init != null ? 'Save changes' : 'Add product', icon: 'Save', height: 38, onTap: save),
+        ]),
+      ]),
+    );
+  }
+}
+
+class StockPage extends StatefulWidget {
+  final PageArgs a;
+  final String kind;
+  const StockPage(this.a, {super.key, this.kind = ''});
+  @override
+  State<StockPage> createState() => _StockPageState();
+}
+
+class _StockPageState extends State<StockPage> with Refetch {
+  String q = '', cf = '', gf = '';
+  int page = 1, reload = 0;
+  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+  M stk = {};
+  bool busy = false, adjBusy = false;
+  M? adj; // inline adjust {id, sell, qty}
+  String _fk = '';
+
+  void _refetch() async {
+    await DataLayer.whenSaved();
+    setS(() => reload++);
+    ctl.fetchAlerts();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final me = ctl.me!;
+    final tax = canDo(me, 'stock');
+    final G = godowns(db);
+    final fk = jsonOf([cf, q]);
+    if (fk != _fk) {
+      _fk = fk;
+      page = 1;
+    }
+    final key = jsonOf([fk, page, reload]);
+    want('list', key, () async {
+      setS(() => busy = true);
+      try {
+        final r = await Api.report('products-stocks', {'page': page, 'pageSize': 10, 'category': cf, 'search': q});
+        if (still('list', key)) setS(() => data = listOf(r));
+      } finally {
+        if (still('list', key)) setS(() => busy = false);
+      }
+    });
+    want('stock', '$reload', () async {
+      final x = await Api.report('stock');
+      if (x is Map) setS(() => stk = Map<String, dynamic>.from(x));
+    });
+
+    double sq(dynamic pid, [String? gd]) {
+      final s = asMap(stk[str(pid)]);
+      if (s.isEmpty) return 0;
+      return gd != null && gd.isNotEmpty ? n0(asMap(s['byGodown'])[gd]) : n0(s['qty']);
+    }
+
+    double av(dynamic pid) => n0(asMap(stk[str(pid)])['avg']);
+    final rows = maps(data['rows']);
+    final inCat = cf.isNotEmpty ? catAll(db, cf).map(str).toSet() : null;
+    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final list = rows.isNotEmpty
+        ? rows
+        : productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).toList();
+    double qty(M p) => p['stock'] != null && gf.isEmpty ? n0(p['stock']) : sq(p['id'], gf);
+    double costAvg(M p) => p['avgCost'] != null ? n0(p['avgCost']) : av(p['id']);
+    double itemVal(M p) => p['value'] != null && gf.isEmpty ? n0(p['value']) : qty(p) * costAvg(p);
+    String extra(M p, double n) => [
+          if (truthy(p['alt']) && n0(p['af']) > 0) '${numStr(r2(n / n0(p['af'])))} ${p['alt']}',
+          if (n0(p['sqft']) > 0) '${numStr(r2(n * n0(p['sqft'])))} sq.ft',
+        ].join(' · ');
+
+    void editProduct(M? p) => openModal((ctx) => ProductForm(init: p, done: _refetch), title: p != null ? 'Edit product: ${p['name']}' : 'New product', page: true, wide: true);
+
+    Future<void> del(M p) async {
+      final used = purchasesOf(db).any((x) => eqId(x['pid'], p['id']) && !truthy(x['ob'])) ||
+          challansOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id']))) ||
+          quotesOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id'])));
+      if (used) return notify('Product has transactions; cannot delete');
+      if (!await askConfirm('Delete product ${p['name']}?')) return;
+      try {
+        await Api.products.remove(str(p['id']));
+        store.up((d) {
+          d['products'] = productsOf(d).where((x) => !eqId(x['id'], p['id'])).toList();
+          d['purchases'] = purchasesOf(d).where((x) => !eqId(x['pid'], p['id'])).toList();
+          d['vouchers'] = vouchersOf(d).where((v) => v['ob'] != 'S:${p['id']}').toList();
+        });
+        _refetch();
+        notify('Deleted ${p['name']}');
+      } catch (e) {
+        notify(e is ApiError ? e.message : 'Error deleting product');
+      }
+    }
+
+    Future<void> saveAdj(M p) async {
+      final a = adj;
+      if (a == null) return;
+      final target = str(a['qty']).isEmpty ? 0.0 : double.tryParse(str(a['qty']));
+      if (target == null || target < 0) return notify('Quantity must be 0 or more');
+      final newSell = str(a['sell']).isEmpty ? '' : r2(num0(a['sell']).toDouble());
+      if (newSell is double && newSell < 0) return notify('Enter a valid selling price');
+      final id = p['id'];
+      final adjusted = r2(target - _txnNet(db, id));
+      final inDb = productsOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? p;
+      final rate = p['avgCost'] != null && n0(p['avgCost']) > 0 ? n0(p['avgCost']) : (n0(inDb['obRate']) != 0 ? n0(inDb['obRate']) : avg(db, id));
+      final t = deepCopy(db) as M;
+      setObStock(t, id, adjusted, rate);
+      if (stockQty(t, id) < 0) return notify('Stock cannot be negative: more has already been sold');
+      setState(() => adjBusy = true);
+      try {
+        await store.up((d) {
+          final r = productsOf(d).where((x) => eqId(x['id'], id)).firstOrNull;
+          if (r != null) {
+            r['sell'] = newSell;
+            r['obQty'] = adjusted;
+            r['obRate'] = rate;
+          }
+          setObStock(d, id, adjusted, rate);
+        });
+        setS(() => adj = null);
+        _refetch();
+        notify('Saved changes for ${p['name']}');
+      } catch (e) {
+        notify(e is ApiError ? e.message : 'Error saving changes');
+      } finally {
+        setS(() => adjBusy = false);
+      }
+    }
+
+    void transfer(M p) {
+      final from = gf.isNotEmpty ? gf : str(G[0]['id']);
+      openModal((ctx) => _TransferForm(pid: p['id'], from: from, to: str(G.firstWhere((g) => g['id'] != from)['id']), done: _refetch), title: 'Transfer stock: ${prod(db, p['id'])['name']}', maxWidth: 560);
+    }
+
+    const tones = ['blue', 'teal', 'amber', 'purple', 'green', 'rose'];
+    final page0 = n0(data['page'] ?? 1).toInt().clamp(1, 1 << 30);
+    final multiG = G.length > 1 && gf.isEmpty;
+    final h = [
+      'S No',
+      'Code',
+      'Category',
+      'Product',
+      if (tax) ...['HSN', 'GST'],
+      'Selling price',
+      if (multiG) ...G.map((g) => str(g['name'])),
+      gf.isNotEmpty ? 'Qty in ${gdName(db, gf)}' : 'Total qty',
+      'Avg cost/unit',
+      'Value',
+      if (tax) ''
+    ];
+
+    Widget qtyCell(M p, double n) {
+      final isAdj = adj?['id'] == p['id'];
+      if (isAdj) {
+        final aq = num0(adj!['qty']).toDouble();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Btn('−', sm: true, tip: 'Decrease 1', onTap: () => setState(() => adj!['qty'] = numStr(r2((aq - 1).clamp(0, double.infinity))))),
+            const SizedBox(width: 4),
+            SizedBox(
+                width: 70,
+                height: 26,
+                child: _MiniInput(v: str(adj!['qty']), c: (v) => setState(() => adj!['qty'] = v), onEnter: () => saveAdj(p), onEsc: () => setState(() => adj = null), center: true)),
+            const SizedBox(width: 4),
+            Btn('+', sm: true, tip: 'Increase 1', onTap: () => setState(() => adj!['qty'] = numStr(r2(aq + 1)))),
+            const SizedBox(width: 4),
+            Text(str(p['unit']), style: ts(size: 12, color: C.mu)),
+          ]),
+          if (extra(p, aq).isNotEmpty) Text(extra(p, aq), style: ts(size: 11, color: C.mu)),
+        ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(numStr(n), style: ts(size: 13.5, w: FontWeight.w700, color: n <= 0 ? const Color(0xFFEF4444) : C.tx)),
+          const SizedBox(width: 6),
+          Text(str(p['unit']), style: ts(size: 12, color: C.mu, w: FontWeight.w500)),
+          if (n <= 5) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(color: n <= 0 ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(4)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Ic('AlertTriangle', size: 9, color: n <= 0 ? const Color(0xFFDC2626) : const Color(0xFFB45309)),
+                const SizedBox(width: 2),
+                Text(n <= 0 ? 'Out of stock' : 'Low', style: ts(size: 10, w: FontWeight.w600, color: n <= 0 ? const Color(0xFFDC2626) : const Color(0xFFB45309))),
+              ]),
+            ),
+          ],
+        ]),
+        if (extra(p, n).isNotEmpty) Text(extra(p, n), style: ts(size: 11.5, color: C.mu)),
+      ]);
+    }
+
+    final purchaseForm = createForm('purchase');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AppCard(
+        title: 'Products & stock',
+        action: Wrap(spacing: 8, runSpacing: 6, children: [
+          if (tax)
+            Btn.primary('Add product', icon: 'Plus', onTap: () {
+              setState(() => adj = null);
+              editProduct(null);
+            }),
+          if (tax)
+            Btn('New purchase entry',
+                icon: 'ShoppingCart',
+                onTap: purchaseForm),
+          Btn('Export CSV',
+              icon: 'Download',
+              onTap: () => csv('products', [
+                    'Category',
+                    'Product',
+                    'HSN',
+                    'GST %',
+                    'Unit',
+                    'Selling price',
+                    ...G.map((g) => g['name']),
+                    'Total qty',
+                    'Sq.ft',
+                    'Avg cost',
+                    'Value'
+                  ], [
+                    for (final p in list)
+                      [
+                        catName(db, p['cid'] ?? p['categoryId']),
+                        p['name'],
+                        p['hsn'],
+                        p['gst'],
+                        p['unit'],
+                        p['sell'],
+                        ...G.map((g) => numStr(sq(p['id'], str(g['id'])))),
+                        numStr(sq(p['id'])),
+                        n0(p['sqft']) > 0 ? numStr(r2(sq(p['id']) * n0(p['sqft']))) : '',
+                        r2(costAvg(p)),
+                        r2(itemVal(p))
+                      ]
+                  ])),
+        ]),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search product, size, HSN or category', maxWidth: 280),
+              Select(v: cf, c: (v) => setState(() => cf = v), o: catTree(db).map((c) => [c['id'], catName(db, c['id'])]).toList(), blank: 'All categories', width: 260),
+              if (G.length > 1)
+                Seg(v: gf, c: (v) => setState(() => gf = v), o: [
+                  ['', 'All godowns'],
+                  ...G.map((g) => [str(g['id']), str(g['name'])])
+                ]),
+            ]),
+          ),
+          Tbl(
+            loading: busy && rows.isEmpty,
+            empty: 'No products found',
+            h: h,
+            rows: [
+              for (var i = 0; i < list.length; i++)
+                () {
+                  final p = list[i], n = qty(p), a = costAvg(p), v = itemVal(p);
+                  final isAdj = adj?['id'] == p['id'];
+                  final ci = catsOf(db).indexWhere((c) => eqId(c['id'], p['cid'] ?? p['categoryId']));
+                  final tone = tones[(ci < 0 ? 0 : ci) % 6];
+                  return [
+                    sno(i, page0, n0(data['pageSize'] ?? 10).toInt()),
+                    Text(str(p['code']).ifEmpty('–'), style: ts(w: FontWeight.w600)),
+                    str(p['categoryName']).ifEmpty(catName(db, p['cid'] ?? p['categoryId'])),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Tile('Package', c: tone, box: 26, icon: 13, radius: 7),
+                      const SizedBox(width: 8),
+                      Text(str(p['name']), style: ts(w: FontWeight.w600)),
+                    ]),
+                    if (tax) ...[str(p['hsn']).ifEmpty('–'), '${numStr(n0(p['gst'] ?? 18))}%'],
+                    isAdj
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text('₹', style: ts(size: 13, color: C.mu)),
+                            const SizedBox(width: 4),
+                            SizedBox(
+                                width: 85,
+                                height: 28,
+                                child: _MiniInput(v: str(adj!['sell']), c: (v) => setState(() => adj!['sell'] = v), onEnter: () => saveAdj(p), onEsc: () => setState(() => adj = null), autofocus: true, ph: '0.00')),
+                          ])
+                        : (n0(p['sell']) > 0 ? money(p['sell']) : '–'),
+                    if (multiG) ...G.map((g) => '${numStr(asMap(p['byGodown'])[g['id']] != null ? n0(asMap(p['byGodown'])[g['id']]) : sq(p['id'], str(g['id'])))} ${p['unit']}'),
+                    qtyCell(p, n),
+                    money(a),
+                    money(isAdj ? num0(adj!['qty']) * a : v),
+                    if (tax)
+                      isAdj
+                          ? Row(mainAxisSize: MainAxisSize.min, children: [
+                              Btn.primary('Save', icon: 'Check', sm: true, onTap: adjBusy ? null : () => saveAdj(p)),
+                              const SizedBox(width: 6),
+                              Btn('Cancel', icon: 'X', sm: true, onTap: adjBusy ? null : () => setState(() => adj = null)),
+                            ])
+                          : Row(mainAxisSize: MainAxisSize.min, children: [
+                              Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
+                                setState(() => adj = null);
+                                editProduct(productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p);
+                              }),
+                              const SizedBox(width: 4),
+                              Btn('Adjust', icon: 'Sliders', sm: true, onTap: () => setState(() => adj = {'id': p['id'], 'sell': p['sell'] != null && p['sell'] != '' ? str(p['sell']) : '', 'qty': numStr(n)})),
+                              if (G.length > 1) ...[const SizedBox(width: 4), Btn('Transfer', icon: 'ArrowRight', sm: true, onTap: () => transfer(p))],
+                              const SizedBox(width: 4),
+                              Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p)),
+                            ]),
+                  ];
+                }(),
+            ],
+            foot: [
+              '',
+              Text('${numStr(n0(data['total'] ?? list.length))} products', style: ts(w: FontWeight.w600)),
+              if (tax) ...['', ''],
+              '',
+              if (multiG) ...G.map((_) => ''),
+              '',
+              '',
+              '',
+              Text(money(sum(list, itemVal)), style: ts(w: FontWeight.w600)),
+              if (tax) '',
+            ],
+          ),
+          if (n0(data['pages']) > 1) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// small inline number box used by Adjust
+class _MiniInput extends StatefulWidget {
+  final String v;
+  final void Function(String) c;
+  final VoidCallback onEnter, onEsc;
+  final bool autofocus, center;
+  final String? ph;
+  const _MiniInput({required this.v, required this.c, required this.onEnter, required this.onEsc, this.autofocus = false, this.center = false, this.ph});
+  @override
+  State<_MiniInput> createState() => _MiniInputState();
+}
+
+class _MiniInputState extends State<_MiniInput> {
+  late final tc = TextEditingController(text: widget.v);
+  @override
+  void didUpdateWidget(_MiniInput o) {
+    super.didUpdateWidget(o);
+    if (tc.text != widget.v) tc.value = TextEditingValue(text: widget.v, selection: TextSelection.collapsed(offset: widget.v.length));
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onEsc},
+        child: TextField(
+          controller: tc,
+          autofocus: widget.autofocus,
+          textAlign: widget.center ? TextAlign.center : TextAlign.start,
+          style: ts(size: 13, w: widget.center ? FontWeight.w600 : FontWeight.w400),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+          onChanged: widget.c,
+          onSubmitted: (_) => widget.onEnter(),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: widget.ph,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(4), borderSide: BorderSide(color: C.ac)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(4), borderSide: BorderSide(color: C.ac, width: 1.5)),
+            filled: true,
+            fillColor: C.card,
+          ),
+        ),
+      );
+}
+
+class _TransferForm extends StatefulWidget {
+  final dynamic pid;
+  final String from, to;
+  final VoidCallback done;
+  const _TransferForm({required this.pid, required this.from, required this.to, required this.done});
+  @override
+  State<_TransferForm> createState() => _TransferFormState();
+}
+
+class _TransferFormState extends State<_TransferForm> {
+  late M tr = {'qty': '', 'from': widget.from, 'to': widget.to, 'date': today()};
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final G = godowns(db);
+    final p = prod(db, widget.pid);
+    void save() {
+      final n = num0(tr['qty']).toDouble(), have = stockQty(db, widget.pid, str(tr['from']));
+      if (!(n > 0)) return notify('Enter the quantity to move');
+      if (tr['from'] == tr['to']) return notify('Pick two different godowns');
+      if (n > have) return notify('Only ${numStr(have)} in ${gdName(db, tr['from'])}');
+      if (!truthy(tr['date'])) return notify('Select the date');
+      store.up((d) => transferStock(d, widget.pid, str(tr['from']), str(tr['to']), n, str(tr['date'])));
+      Navigator.of(context).pop();
+      widget.done();
+      notify('Saved transfer of ${numStr(n)} ${p['unit']} ${p['name']} from ${gdName(db, tr['from'])} to ${gdName(db, tr['to'])}');
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Grid(cols: 2, children: [
+        Fld(l: 'From godown', ns: true, v: tr['from'], c: (v) => setState(() => tr['from'] = v), o: G.map((g) => [g['id'], '${g['name']} · ${numStr(stockQty(db, widget.pid, str(g['id'])))}']).toList()),
+        Fld(l: 'To godown', ns: true, v: tr['to'], c: (v) => setState(() => tr['to'] = v), o: G.map((g) => [g['id'], g['name']]).toList()),
+        Fld(l: 'Qty (${p['unit']})', t: 'number', v: tr['qty'], c: (v) => setState(() => tr['qty'] = v), hint: 'Available ${numStr(stockQty(db, widget.pid, str(tr['from'])))}'),
+        Fld(l: 'Date', t: 'date', req: true, v: tr['date'], c: (v) => setState(() => tr['date'] = v)),
+      ]),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('Moves stock only; total stock, average cost and accounts do not change.', style: ts(size: Z.fsXs, color: C.mu))),
+      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save transfer', icon: 'Save', onTap: save)),
+    ]);
+  }
+}

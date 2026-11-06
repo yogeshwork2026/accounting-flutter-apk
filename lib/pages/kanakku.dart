@@ -1,0 +1,195 @@
+// Port of kanakku.jsx: KPI tiles, the Debtors / Creditors KPI strip and the party overview shown on a ledger.
+import 'package:flutter/material.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../ui/icons.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'common.dart';
+
+const _BILL_TYPES = ['Sale', 'Purchase', 'Sale Return', 'Purchase Return', 'Opening'];
+
+class KTile extends StatelessWidget {
+  final String ic, k, v;
+  final String? sub;
+  final String tone;
+  final bool strip;
+  const KTile({super.key, required this.ic, required this.k, required this.v, this.sub, this.tone = 'blue', this.strip = false});
+  @override
+  Widget build(BuildContext context) {
+    final (bg, fg) = switch (tone) {
+      'green' => (C.okBg, C.ok),
+      'amber' => (C.warnBg, C.warn),
+      'teal' => (const Color(0x2400BAD1), const Color(0xFF00BAD1)),
+      'purple' => (C.acSoft2, C.acIc),
+      'red' => (C.badBg, C.bad),
+      _ => (C.acSoft, C.acIc),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(10), boxShadow: strip ? C.sh : null),
+      child: Row(children: [
+        Container(width: 38, height: 38, decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)), alignment: Alignment.center, child: Ic(ic, size: 18, color: fg)),
+        const SizedBox(width: 12),
+        Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(k, style: ts(size: 12, color: C.mu)),
+          Text(v, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 16, w: FontWeight.w700)),
+          if (sub != null) Text(sub!, style: ts(size: 11.5, color: C.mu)),
+        ])),
+      ]),
+    );
+  }
+}
+
+/// Debtors / Creditors list: KPI tiles (worked out from the book in memory)
+class PartyKpis extends StatelessWidget {
+  final M db;
+  final String kind;
+  const PartyKpis({super.key, required this.db, required this.kind});
+  @override
+  Widget build(BuildContext context) {
+    final sup = kind == 'Creditor' || kind == 'Supplier';
+    final ps = partiesOf(db).where((p) => sup ? p['type'] == 'Supplier' : p['type'] != 'Supplier').map((p) => (p, r2((sup ? -1 : 1) * bal(db, 'P:${p['id']}')))).toList();
+    final due = ps.where((x) => x.$2 > 0.005).toList(), adv = ps.where((x) => x.$2 < -0.005).toList();
+    final out = r2(sum(due, (x) => x.$2));
+    final city = ps.where((x) => x.$1['loc'] == 'Outer').length;
+    final over = sup ? 0 : ps.where((x) => n0(x.$1['creditLimit']) > 0 && x.$2 > n0(x.$1['creditLimit'])).length;
+    return Padding(
+      padding: EdgeInsets.only(bottom: Z.gap + 2),
+      child: CardGrid(cols: 4, gap: 12, minW: 200, equal: true, children: [
+        KTile(strip: true, ic: 'FileText', tone: 'blue', k: sup ? 'Creditors' : 'Debtors', v: '${ps.length}', sub: city > 0 ? '${ps.length - city} city · $city outer' : 'Accounts'),
+        KTile(strip: true, ic: 'Clock', tone: 'amber', k: sup ? 'Total payable' : 'Total receivable', v: money(out), sub: '${due.length}${sup ? ' to pay' : ' with dues'}'),
+        KTile(strip: true, ic: 'Wallet', tone: 'green', k: sup ? 'Advance paid' : 'Advance received', v: money(-sum(adv, (x) => x.$2)), sub: '${adv.length} accounts'),
+        KTile(
+            strip: true,
+            ic: 'TrendingUp',
+            tone: over > 0 ? 'red' : 'teal',
+            k: sup ? 'Settled' : 'Over credit limit',
+            v: '${sup ? ps.length - due.length - adv.length : over}',
+            sub: sup ? 'Nothing due either way' : (over > 0 ? 'Need follow-up' : 'All within limit')),
+      ]),
+    );
+  }
+}
+
+/// Overview of one debtor / creditor: profile, KPIs, recent entries
+class PartyOverview extends StatelessWidget {
+  final M db;
+  final dynamic id;
+  const PartyOverview({super.key, required this.db, required this.id});
+  @override
+  Widget build(BuildContext context) {
+    final p = partyById(db, id);
+    if (p == null) return const SizedBox();
+    final a = 'P:$id', sup = p['type'] == 'Supplier';
+    final vs = ledgerVs(db, a).where((v) => v['type'] != 'Opening' || n0(v['amt']) != 0).toList();
+    bool billed(M v) => _BILL_TYPES.contains(v['type']) && v['type'] != 'Opening' && (sup ? v['cr'] == a : v['dr'] == a);
+    bool settled(M v) => !_BILL_TYPES.contains(v['type']) && (sup ? v['dr'] == a : v['cr'] == a);
+    final tBilled = r2(sum(vs.where(billed), (v) => n0(v['amt']))), tSettled = r2(sum(vs.where(settled), (v) => n0(v['amt'])));
+    final b = r2(bal(db, a)), due = sup ? -b : b;
+    final dates = vs.map((v) => str(v['date'])).where((d) => d.isNotEmpty).toList()..sort();
+    final last = dates.isEmpty ? null : dates.last;
+    final recent = [...vs]..sort((x, y) {
+        final c = str(y['date']).compareTo(str(x['date']));
+        return c != 0 ? c : str(y['createdAt']).compareTo(str(x['createdAt']));
+      });
+    final meta = <List<String>>[
+      if (truthy(p['mobile'])) ['Phone', str(p['mobile'])],
+      if (truthy(p['area']) || truthy(p['city'])) ['MapPin', [p['area'], p['city']].where(truthy).map(str).join(', ')],
+      if (truthy(p['gst'])) ['FileText', str(p['gst'])],
+      if (last != null) ['Calendar', 'Last entry ${fmtD(last)}'],
+    ];
+    final cl = n0(p['creditLimit']);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            border: Border.all(color: C.bdCard),
+            borderRadius: BorderRadius.circular(10),
+            gradient: LinearGradient(colors: [C.acSoft, C.card.withValues(alpha: 0)], stops: const [0, .6], begin: const Alignment(-1, -.4), end: const Alignment(1, .4)),
+          ),
+          child: Wrap(spacing: 14, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Container(
+              width: 52,
+              height: 52,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), gradient: LinearGradient(colors: [C.logo, C.ac], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+              child: Text(initials(p['name']), style: ts(size: 18, w: FontWeight.w700, color: Colors.white)),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 180),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(str(p['name']), style: ts(size: 16, w: FontWeight.w700)),
+                Text([p['code'], truthy(p['company']) && p['company'] != p['name'] ? p['company'] : ''].where(truthy).map(str).join(' · '), style: ts(color: C.mu)),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                  decoration: BoxDecoration(color: due > 0.005 ? C.warnBg : C.okBg, borderRadius: BorderRadius.circular(99)),
+                  child: Text(
+                      due > 0.005
+                          ? '${sup ? 'Payable' : 'Receivable'} ${money(due)}'
+                          : due < -0.005
+                              ? 'Advance ${money(-due)}'
+                              : 'Settled',
+                      style: ts(size: 11.5, w: FontWeight.w600, color: due > 0.005 ? C.warn : C.ok)),
+                ),
+              ]),
+            ),
+            Wrap(spacing: 16, runSpacing: 6, children: [
+              for (final m in meta)
+                Row(mainAxisSize: MainAxisSize.min, children: [Ic(m[0], size: 13, color: C.tx2), const SizedBox(width: 5), Text(m[1], style: ts(color: C.tx2))]),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        CardGrid(cols: 4, gap: 12, minW: 190, equal: true, children: [
+          KTile(ic: 'FileText', tone: 'blue', k: sup ? 'Total purchases' : 'Total sales', v: money(tBilled), sub: '${vs.where(billed).length} bills'),
+          KTile(ic: 'Wallet', tone: 'green', k: sup ? 'Total paid' : 'Total received', v: money(tSettled), sub: '${vs.where(settled).length} entries'),
+          KTile(ic: 'Clock', tone: due > 0.005 ? 'amber' : 'teal', k: 'Outstanding', v: money(due > 0 ? due : 0), sub: due < -0.005 ? 'Advance ${money(-due)}' : 'GST + Cash accounts'),
+          KTile(
+              ic: 'TrendingUp',
+              tone: 'purple',
+              k: cl != 0 ? 'Credit limit' : 'Collection',
+              v: cl != 0 ? money(cl) : (tBilled != 0 ? '${(tSettled / tBilled * 100).clamp(0, 100).round()}%' : '–'),
+              sub: cl != 0 ? (due > cl ? 'Crossed' : 'Within limit') : (sup ? 'Paid of billed' : 'Received of billed')),
+        ]),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(10), boxShadow: C.sh),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Recent transactions', style: ts(size: 14, w: FontWeight.w700)),
+            const SizedBox(height: 10),
+            if (recent.isEmpty)
+              Text('No entries yet', style: ts(color: C.mu))
+            else
+              for (final v in recent.take(5)) _recentRow(v, a, recent.take(5).last == v),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _recentRow(M v, String a, bool lastRow) {
+    final dr = v['dr'] == a;
+    final other = str(dr ? v['cr'] : v['dr']);
+    final showOther = v['type'] != 'Opening' && other.isNotEmpty && !other.startsWith('P:') && !RegExp(r'^(Sales|Purchase)').hasMatch(other);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      decoration: BoxDecoration(border: lastRow ? null : Border(bottom: BorderSide(color: C.bd))),
+      child: Row(children: [
+        Container(width: 8, height: 8, decoration: BoxDecoration(color: dr ? C.ac : C.ok, shape: BoxShape.circle)),
+        const SizedBox(width: 10),
+        Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${v['type']}${truthy(v['ref']) ? ' · ${v['ref']}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
+          Text('${fmtD(v['date'])}${showOther ? ' · ${acc(db, other)}' : ''}', style: ts(size: 11.5, color: C.mu)),
+        ])),
+        Text('${money(v['amt'])} ${dr ? 'Dr' : 'Cr'}', style: ts(w: FontWeight.w600, color: dr ? C.acTx : C.ok)),
+      ]),
+    );
+  }
+}

@@ -1,0 +1,657 @@
+// Port of the Quotation / Challan form (pages.jsx: BillChoice, Totals, QtyRate, RateHints, Doc, Convert, Quotations).
+// The first thing asked is the bill type: Tax challan (pakka) or Cash challan (kachcha). It decides numbering, tax,
+// ledger accounts and reports. A line is entered as { pid, gd, uu, uq, rm, rv, gst } and stored in the product's base unit.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../app/ctl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../core/store.dart';
+import '../ui/icons.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'challans.dart' show shortMsg;
+import 'common.dart';
+import 'parties.dart' show PartyForm, saveParty;
+import 'print.dart';
+
+String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
+
+List<List<dynamic>> prodOpts(M db, bool stock) => productsOf(db)
+    .map((p) => [
+          p['id'],
+          p['name'],
+          [catName(db, p['cid']), p['unit'], if (stock) 'stock ${numStr(stockQty(db, p['id']))}', if (truthy(p['hsn'])) 'HSN ${p['hsn']}'].where(truthy).map(str).join(' · ')
+        ])
+    .toList();
+
+List<List<dynamic>> partyOpts(M db, [String? type]) => partiesOf(db)
+    .where((p) => type == 'Supplier' ? p['type'] == 'Supplier' : p['type'] != 'Supplier')
+    .map((p) => [p['id'], p['name'], [p['code'], p['mobile'], p['group'], p['loc']].where(truthy).map(str).join(' · ')])
+    .toList();
+
+M blankLine(M db) => {'pid': '', 'gd': myGd(db), 'uu': '', 'uq': '', 'rm': 'u', 'rv': '', 'gst': ''};
+
+double _fac(M p, dynamic uu) => n0((unitsOf(p).where((u) => u[0] == uu).firstOrNull ?? const [null, 1])[1]).toDouble().ifZero(1);
+
+extension on double {
+  double ifZero(double o) => this == 0 ? o : this;
+}
+
+/// changing the unit or the "rate per" keeps the same quantity and price, shown in the new unit
+M relLine(M db, M l, String k, String v) {
+  if (!truthy(l['pid']) || (k != 'uu' && k != 'rm')) return {...l, k: v};
+  final p = prod(db, l['pid']), cur = lineVals(p, l), n = {...l, k: v}, f = _fac(p, n['uu']);
+  return {
+    ...n,
+    'uq': str(l['uq']).isEmpty ? '' : numStr(r4(n0(cur['qty']) / f)),
+    'rv': str(l['rv']).isEmpty ? '' : numStr(r4(n['rm'] == 's' && n0(p['sqft']) != 0 ? n0(cur['rate']) / n0(p['sqft']) : n0(cur['rate']) * f)),
+  };
+}
+
+/// Tax Challan / Cash Challan picker
+class BillChoice extends StatelessWidget {
+  final String v;
+  final void Function(String) c;
+  const BillChoice({super.key, required this.v, required this.c});
+  Widget _opt(String k, String title, String sub, String ic) {
+    final on = v == k;
+    final bd = on ? (k == 'GST' ? C.info : C.warn) : C.bdIn;
+    final bg = on ? (k == 'GST' ? C.infoBg : C.warnBg) : C.card;
+    return Hover(
+      builder: (h) => GestureDetector(
+        onTap: () => c(k),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: bg, border: Border.all(color: h && !on ? C.acIc : bd, width: 1.5), borderRadius: BorderRadius.circular(10)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [Ic(ic, size: 15, color: C.tx), const SizedBox(width: 6), Text(title, style: ts(w: FontWeight.w600))]),
+              const SizedBox(height: 2),
+              Text(sub, style: ts(size: Z.fsXs, color: C.mu)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: 'Bill type', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+                TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad)),
+              ]))),
+          LayoutBuilder(builder: (ctx, cons) {
+            final a = _opt('GST', 'Tax Challan', 'GST added on rates · shows in GST reports', 'FileText');
+            final b = _opt('CASH', 'Cash Challan', 'No tax · tracked separately', 'Banknote');
+            if (cons.maxWidth < 520) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [a, const SizedBox(height: 8), b]);
+            return Row(children: [Expanded(child: a), const SizedBox(width: 8), Expanded(child: b)]);
+          }),
+        ]),
+      );
+}
+
+Widget docTotals(Calc k, String bill, bool inter) => Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 340),
+        child: Totals([
+          [bill == 'GST' ? 'Taxable value' : 'Sub total', money(k.taxable)],
+          if (bill == 'GST' && !inter) ...[
+            ['CGST', money(k.cgst)],
+            ['SGST', money(k.sgst)]
+          ],
+          if (bill == 'GST' && inter) ['IGST', money(k.igst)],
+          ['Total', money(k.total), true],
+        ]),
+      ),
+    );
+
+/// unit / qty / rate / GST fields of one line
+List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint}) {
+  final p = prod(db, l['pid']), us = unitsOf(p), sq = n0(p['sqft']), v = truthy(l['pid']) ? lineVals(p, l) : {'qty': 0}, f = _fac(p, l['uu']);
+  final qh = [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
+  return [
+    if (us.length > 1)
+      SizedBox(
+          width: 170,
+          child: Fld(l: 'Unit', ns: true, v: l['uu'], c: (x) => set('uu', x), o: us.map((u) => [u[0], n0(u[1]) == 1 ? u[0] : '${u[0]} (${numStr(u[1])} ${p['unit']})']).toList())),
+    SizedBox(width: 150, child: Fld(l: 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh)),
+    SizedBox(width: 160, child: Fld(l: gst ? 'Rate (excl. GST)' : 'Rate', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x))),
+    if (gst) SizedBox(width: 110, child: Fld(l: 'GST %', t: 'number', req: true, v: l['gst'], c: (x) => set('gst', x), dl: GST_RATES.map((x) => '$x').toList(), hint: 'e.g. 9 for half')),
+  ];
+}
+
+/// clickable rates under the rate field: selling price, last rate given to this customer, last purchase rate, average cost
+Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use) {
+  final p = prod(db, pid);
+  final H = <List<dynamic>>[
+    ['Selling', n0(p['sell']) > 0 ? n0(p['sell']) : null],
+    ['Last to this party', truthy(party) ? lastSale(db, party, pid) : null],
+    ['Last purchase', lastBuy(db, pid)],
+    ['Avg cost', avg(db, pid) != 0 ? avg(db, pid) : null],
+  ].where((h) => h[1] != null).toList();
+  if (H.isEmpty) return const SizedBox();
+  return Wrap(spacing: 12, runSpacing: 2, children: [
+    for (final h in H)
+      Tooltip(
+        message: 'Use ${money(h[1])}',
+        child: InkWell(
+          onTap: () => use(n0(h[1])),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: '${h[0]} ', style: ts(size: Z.fsXs, color: C.acTx)),
+            TextSpan(text: money(h[1]), style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w700)),
+          ])),
+        ),
+      ),
+  ]);
+}
+
+M madeBy(M? me) => {'by': str(me?['name']), 'byId': me?['id'] ?? ''};
+
+/// open the quotation / challan / sale form as a full page. Returns when it closes.
+Future<void> openDoc(String kind, {M? init}) {
+  final okEdit = init != null && init['status'] == 'Approved' && kind != 'quote';
+  final title = kind == 'quote'
+      ? 'New Quotation'
+      : kind == 'sale'
+          ? 'Sale without challan'
+          : init != null
+              ? 'Edit challan ${init['no']}${okEdit ? ' (approved)' : ''}'
+              : 'New Challan';
+  return openModal((ctx) => DocForm(kind: kind, init: init), title: title, page: true, wide: true);
+}
+
+/// New quotation / challan / sale without challan, or (init) editing a challan.
+/// A manager's challan stays Pending until the admin approves it. The admin can edit an approved challan: its own stock
+/// and receivable are left out while editing; on save its sale entries are replaced, never added twice.
+class DocForm extends StatefulWidget {
+  final String kind; // quote | challan | sale
+  final M? init;
+  const DocForm({super.key, required this.kind, this.init});
+  @override
+  State<DocForm> createState() => _DocFormState();
+}
+
+class _DocFormState extends State<DocForm> {
+  M get db0 => store.db!;
+  M? get init => widget.init;
+  String get kind => widget.kind;
+  bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
+  bool get kc => kind != 'quote';
+  M get db => okEdit ? {...db0, 'challans': challansOf(db0).where((h) => !eqId(h['id'], init!['id'])).toList()} : db0;
+
+  late String date = str(init?['date']).ifEmpty(today());
+  late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), paper = str(init?['paperNo']), bill = str(init?['bill']);
+  late String party = str(init?['party']);
+  bool? ov;
+  late List<M> items;
+
+  @override
+  void initState() {
+    super.initState();
+    ov = init != null ? truthy(init!['inter']) : null;
+    final d = db;
+    items = init != null
+        ? maps(init!['items']).map((i) => <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i)}).toList()
+        : [blankLine(d)];
+  }
+
+  double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
+
+  /// challan: quantity can never go above the stock left in that godown (other lines of the same product and godown count too)
+  double? room(M d, int i, [List<M>? list]) {
+    final ls = list ?? items, l = ls[i];
+    if (!truthy(l['pid'])) return null;
+    var other = 0.0;
+    for (var j = 0; j < ls.length; j++) {
+      if (j != i && eqId(ls[j]['pid'], l['pid']) && ls[j]['gd'] == l['gd']) other += base(d, ls[j]);
+    }
+    return [0.0, r4(stockQty(d, l['pid'], str(l['gd'])) - other)].reduce((a, b) => a > b ? a : b);
+  }
+
+  void setL(int i, String k, String v) {
+    final d = db;
+    final n = [for (var j = 0; j < items.length; j++) j == i ? relLine(d, items[j], k, v) : items[j]];
+    if (kc && truthy(n[i]['pid']) && (k == 'uq' || k == 'gd') && base(d, n[i]) > (room(d, i, n) ?? 0)) {
+      final m = room(d, i, n) ?? 0, p = prod(d, n[i]['pid']), f = _fac(p, n[i]['uu']);
+      notify('Only ${numStr(m)} ${p['unit']} available${godowns(d).length > 1 ? ' in ${gdName(d, n[i]['gd'])}' : ''} for ${p['name']}');
+      n[i] = {...n[i], 'uq': numStr((m / f * 1e4).floor() / 1e4)};
+    }
+    setState(() => items = n);
+  }
+
+  double? rateOf(M d, dynamic pid) {
+    final p = prod(d, pid);
+    if (n0(p['sell']) > 0) return n0(p['sell']);
+    if (kc && avg(d, pid) > 0) return r2(avg(d, pid));
+    return null;
+  }
+
+  /// picking a product fills its selling price as the rate (average cost when no selling price) and the godown that has stock
+  void pick(int i, String pid) {
+    final d = db, p = prod(d, pid), G = godownsMineFirst(d);
+    final gd = kc ? str((G.where((g) => stockQty(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
+    final r = rateOf(d, pid);
+    setState(() => items = [
+          for (var j = 0; j < items.length; j++)
+            j == i ? {...items[j], 'pid': pid, 'gd': gd, 'uu': p['unit'], 'rm': 'u', 'gst': str(p['gst'] ?? 18), 'rv': r != null ? numStr(r) : items[j]['rv']} : items[j]
+        ]);
+  }
+
+  void useRate(int i, double r) => setState(() => items = [
+        for (var j = 0; j < items.length; j++) j != i ? items[j] : {...items[j], 'rm': 'u', 'rv': numStr(r4(r * _fac(prod(db, items[j]['pid']), items[j]['uu'])))}
+      ]);
+
+  void addLine() => setState(() => items = [...items, blankLine(db)]);
+
+  List<M> okLines(M d) => items
+      .where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && str(l['rv']).isNotEmpty && n0(l['rv']) >= 0)
+      .map((l) => <String, dynamic>{'pid': l['pid'], if (kc) 'gd': l['gd'], 'gst': n0(l['gst']), ...lineVals(prod(d, l['pid']), l)})
+      .toList();
+
+  bool interOf(M d) {
+    final pObj = partyById(d, party);
+    return bill == 'GST' && (ov ?? isInter(firstSettings(d), pObj));
+  }
+
+  Future<void> save() async {
+    final d = db, me = ctl.me, gst = bill == 'GST', c0 = firstSettings(d) ?? {};
+    if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or Cash Challan');
+    if (date.isEmpty) return notify('Select the date');
+    if (party.isEmpty) return notify('Select the customer');
+    if (okEdit && challansOf(db0).any((r) => live(r) && eqId(r['ret'], init!['id']))) return notify('This challan has a sale return. Delete the return first, then edit the challan.');
+    if (items.isEmpty || !items.any((l) => truthy(l['pid']))) return notify('Add at least one product');
+    for (var idx = 0; idx < items.length; idx++) {
+      final it = items[idx];
+      if (!truthy(it['pid'])) return notify('Select product in line ${idx + 1}');
+      if (!(n0(it['uq']) > 0)) return notify('Enter quantity for line ${idx + 1}');
+      if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter rate for line ${idx + 1}');
+      if (gst && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Enter GST % for line ${idx + 1}');
+    }
+    if (gst && !truthy(c0['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
+    final ok = okLines(d), inter = interOf(d);
+    if (kc) {
+      final s = shortage(d, ok);
+      if (s != null) return notify(shortMsg(d, s));
+    }
+    final k = calc({'bill': bill, 'inter': inter, 'items': ok});
+    final ci = kc ? creditIssue(d, party, k.total) : '';
+    if (ci.isNotEmpty) {
+      if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
+      if (!await askConfirm('${pname(d, party)}: $ci\n\nSave anyway?', title: 'Credit Limit Warning', danger: false)) return;
+    }
+    var no = str(init?['no']);
+    final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase()};
+    final saved = await store.save((d) {
+      if (kind == 'quote') {
+        (d['quotes'] as List).add({'id': uid('Q'), 'no': nextNo(quotesOf(d), 'QT-'), 'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok, 'status': 'Open'});
+        no = str((d['quotes'] as List).last['no']);
+      } else if (init != null) {
+        final c = challansOf(d).firstWhere((h) => eqId(h['id'], init!['id']));
+        final wasOk = c['status'] == 'Approved', oldNo = c['no'], oldParty = c['party'];
+        if (billOf(c) != bill || fy(str(c['date'])) != fy(date)) no = nextNo(challansOf(d), billPrefix(bill, date));
+        c.addAll({'no': no, 'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok, ...tr, 'editedBy': str(me?['name'])});
+        if (wasOk) {
+          d['vouchers'] = vouchersOf(d).where((v) => !(v['type'] == 'Sale' && v['ref'] == oldNo && v['dr'] == 'P:$oldParty')).toList();
+          for (final i in maps(c['items'])) {
+            i['cost'] = r4(avg(d, i['pid']));
+          }
+          for (final v in saleEntries(c)) {
+            (d['vouchers'] as List).add({...v, 'date': c['date']});
+          }
+        }
+      } else {
+        final c = {
+          'id': uid('H'),
+          'no': nextNo(challansOf(d), billPrefix(bill, date)),
+          'date': date,
+          'at': now(),
+          'party': party,
+          'bill': bill,
+          'inter': inter,
+          'items': ok,
+          'paid': 0,
+          'status': 'Pending',
+          ...tr,
+          ...madeBy(me),
+          if (kind == 'sale') ...{'direct': true, 'paperNo': paper.trim()},
+        };
+        no = str(c['no']);
+        (d['challans'] as List).add(c);
+      }
+    });
+    if (!saved) return; // refused by the server: its message is shown and the form stays open
+    notify('Saved ${kind == 'quote' ? 'quotation ' : gst ? 'Tax challan ' : 'cash challan '}$no${okEdit ? ' – stock, sale and party balance updated' : init != null ? '' : ' – waiting for admin approval'}');
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  void newParty() => openModal(
+      (ctx) => PartyForm(
+          kind: 'Customer',
+          save: (f) {
+            String? id;
+            store.up((d) => id = str(saveParty(d, f)['id']));
+            Navigator.of(ctx).pop();
+            setState(() => party = id ?? '');
+          }),
+      title: 'New Customer',
+      page: true,
+      wide: true);
+
+  @override
+  Widget build(BuildContext context) {
+    final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
+    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, 'items': ok});
+    final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
+    final profit = profitOf(d, {'items': ok});
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
+        const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addLine,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (okEdit) _hint('This challan is approved. Saving updates its stock, sale entries and the party balance. To change the money received on it, use Payments in the list.'),
+          if (kind == 'sale') _hint('For a challan written by hand: enter it here with its products. It is saved as approved, so stock, profit and the party balance update at once.'),
+          FormSec(ic: 'FileText', t: '${kind == 'quote' ? 'Quotation' : 'Challan'} details', d: 'Bill type, date and customer', cols: 1, children: [
+            BillChoice(v: bill, c: (v) => setState(() => bill = v)),
+            Grid(cols: 4, children: [
+              Fld(l: 'Date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v), hint: kind == 'quote' ? null : 'The number follows the financial year of this date'),
+              if (kind == 'sale') Fld(l: 'Paper challan no', v: paper, c: (v) => setState(() => paper = v), ph: 'Number on the hand-made challan'),
+              if (kc) ...[
+                Fld(l: 'Vehicle no', v: vehicle, c: (v) => setState(() => vehicle = v), ph: 'e.g. CG04 AB 1234'),
+                Fld(l: 'Driver name', v: driver, c: (v) => setState(() => driver = v), ph: 'Optional'),
+              ],
+            ]),
+            Grid(cols: 4, fullRow: gst ? null : const [0], children: [
+              Pick(
+                  l: 'Customer',
+                  req: true,
+                  v: party,
+                  c: (v) => setState(() => party = v),
+                  remote: 'customers',
+                  o: partyOpts(d),
+                  onNew: newParty,
+                  e: credit.isNotEmpty ? '⚠ $credit' : null),
+              if (gst)
+                Fld(
+                    l: 'Supply type',
+                    v: inter ? 'I' : 'S',
+                    c: (v) => setState(() => ov = v == 'I'),
+                    o: const [
+                      ['S', 'Intra-state (CGST + SGST)'],
+                      ['I', 'Inter-state (IGST)']
+                    ],
+                    hint: pObj != null && !truthy(pObj['gst']) ? 'Party has no GSTIN – treated as local sale' : null),
+            ]),
+          ]),
+          FormSec(
+            ic: 'Package',
+            t: 'Products',
+            d: '${ok.length} line${ok.length == 1 ? '' : 's'} · Alt + N adds a line',
+            cols: 1,
+            action: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addLine),
+            children: [
+              for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
+              const SizedBox(height: 6),
+              docTotals(k, bill, inter),
+              if (me?['role'] == 'admin' && ok.isNotEmpty)
+                Align(
+                    alignment: Alignment.centerRight,
+                    child: Text.rich(TextSpan(children: [
+                      TextSpan(text: 'Profit on this ${kind == 'quote' ? 'quotation' : 'sale'} (at average cost): ', style: ts(size: Z.fsXs, color: C.mu)),
+                      TextSpan(text: money(profit), style: ts(size: Z.fsXs, w: FontWeight.w700, color: profit < 0 ? C.bad : C.ok)),
+                    ]))),
+            ],
+          ),
+          FormFoot(
+            note: Text.rich(TextSpan(style: ts(color: C.mu), children: [
+              const TextSpan(text: 'Total '),
+              TextSpan(text: money(k.total), style: ts(w: FontWeight.w700, color: C.tx)),
+              const TextSpan(text: ' · Ctrl S saves · Esc / Back closes'),
+            ])),
+            children: [
+              Btn('Cancel', onTap: () => Navigator.of(context).pop()),
+              Btn.primary(init != null ? 'Save changes' : 'Save ${kind == 'quote' ? 'quotation' : kind == 'sale' ? 'sale' : 'challan'}', icon: 'Save', onTap: save),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _hint(String s) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(s, style: ts(size: Z.fsXs, color: C.mu)));
+
+  Widget _line(M d, int i, List<M> G, bool gst) {
+    final it = items[i];
+    final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it) : {'qty': 0, 'rate': 0};
+    final amt = n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
+    return Container(
+      key: ValueKey('line$i'),
+      padding: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd, style: BorderStyle.solid))),
+      child: LayoutBuilder(builder: (ctx, cons) {
+        final pw = cons.maxWidth < 600 ? cons.maxWidth : (cons.maxWidth * .32).clamp(240.0, 420.0);
+        return Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.start, children: [
+          SizedBox(
+              width: pw,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Pick(l: 'Product', req: true, remote: 'products', v: str(it['pid']), c: (v) => pick(i, v), o: prodOpts(d, kc)),
+                if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r)),
+              ])),
+          if (kc && G.length > 1 && truthy(it['pid']))
+            SizedBox(
+                width: 190,
+                child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${numStr(stockQty(d, it['pid'], str(g['id'])))}']).toList())),
+          ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null),
+          SizedBox(
+              width: 110,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Amount', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+                  const SizedBox(height: 5),
+                  SizedBox(height: Z.hIn, child: Align(alignment: Alignment.centerLeft, child: Text(money(amt), style: ts(w: FontWeight.w600)))),
+                ]),
+              )),
+          if (items.length > 1)
+            Padding(
+                padding: const EdgeInsets.only(top: 26),
+                child: Btn.bad('', icon: 'Trash', tip: 'Remove line', onTap: () => setState(() => items = [...items]..removeAt(i)))),
+        ]);
+      }),
+    );
+  }
+}
+
+/// Make a challan from a quotation
+class ConvertForm extends StatefulWidget {
+  final M q;
+  const ConvertForm({super.key, required this.q});
+  @override
+  State<ConvertForm> createState() => _ConvertFormState();
+}
+
+class _ConvertFormState extends State<ConvertForm> {
+  M get db => store.db!;
+  M get q => widget.q;
+  late String bill = str(q['bill']);
+  bool? ov;
+  String date = today();
+
+  bool get inter {
+    final party = partyById(db, q['party']);
+    return bill == 'GST' && (ov ?? (q['bill'] == 'GST' && q['inter'] != null ? truthy(q['inter']) : isInter(firstSettings(db), party)));
+  }
+
+  Future<void> go() async {
+    final me = ctl.me, co = firstSettings(db) ?? {};
+    final k = calc({'bill': bill, 'inter': inter, 'items': q['items']});
+    if (bill.isEmpty) return notify('Select the bill type');
+    if (bill == 'GST' && !truthy(co['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
+    // each line is taken from the first godown that has enough stock
+    final G = godownsMineFirst(db);
+    final items = maps(q['items'])
+        .map((i) => <String, dynamic>{
+              ...i,
+              'gst': i['gst'] ?? prod(db, i['pid'])['gst'] ?? 18,
+              'gd': str((G.where((g) => stockQty(db, i['pid'], str(g['id'])) >= n0(i['qty'])).firstOrNull ?? G[0])['id']),
+            })
+        .toList();
+    final s = shortage(db, items);
+    if (s != null) return notify(shortMsg(db, s));
+    final ci = creditIssue(db, q['party'], k.total);
+    if (ci.isNotEmpty) {
+      if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
+      if (!await askConfirm('${pname(db, q['party'])}: $ci\n\nSave anyway?', title: 'Credit Limit Warning', danger: false)) return;
+    }
+    if (date.isEmpty) return notify('Select the date');
+    final it = inter;
+    store.up((d) {
+      final c = {
+        'id': uid('H'),
+        'no': nextNo(challansOf(d), billPrefix(bill, date)),
+        'date': date,
+        'at': now(),
+        'party': q['party'],
+        'bill': bill,
+        'inter': it,
+        'items': items,
+        'paid': 0,
+        'status': 'Pending',
+        'from': q['no'],
+        ...madeBy(me),
+      };
+      (d['challans'] as List).add(c);
+      final z = quotesOf(d).where((z) => eqId(z['id'], q['id'])).firstOrNull;
+      if (z != null) z['status'] = 'Converted';
+    });
+    notify('Saved challan from ${q['no']} – waiting for admin approval');
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = calc({'bill': bill, 'inter': inter, 'items': q['items']});
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      BillChoice(v: bill, c: (v) => setState(() => bill = v)),
+      Fld(l: 'Challan date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v)),
+      if (bill == 'GST')
+        Fld(
+            l: 'Supply type',
+            v: inter ? 'I' : 'S',
+            c: (v) => setState(() => ov = v == 'I'),
+            o: const [
+              ['S', 'Intra-state (CGST + SGST)'],
+              ['I', 'Inter-state (IGST)']
+            ]),
+      const SizedBox(height: 8),
+      docTotals(k, bill, inter),
+      Align(alignment: Alignment.centerLeft, child: Btn.primary('Create challan', icon: 'Receipt', onTap: go)),
+    ]);
+  }
+}
+
+String itemsText(M db, M c) => maps(c['items']).map((i) => '${prod(db, i['pid'])['name']} ×${qtyText(prod(db, i['pid']), i)}').join(', ');
+
+/// Quotations page: list from /api/quotations (paginated); print, make challan, delete, new
+class QuotationsPage extends StatefulWidget {
+  final PageArgs a;
+  const QuotationsPage(this.a, {super.key});
+  @override
+  State<QuotationsPage> createState() => _QuotationsPageState();
+}
+
+class _QuotationsPageState extends State<QuotationsPage> with Refetch {
+  int page = 1, reload = 0;
+  bool busy = false;
+  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+
+  void _refetch() async {
+    await DataLayer.whenSaved();
+    setS(() => reload++);
+    ctl.fetchAlerts();
+  }
+
+  Future<void> _del(M q) async {
+    if (!await askConfirm('Delete quotation ${q['no']}?')) return;
+    try {
+      if (truthy(q['id'])) await Api.quotations.remove(str(q['id']));
+      store.up((d) => d['quotes'] = quotesOf(d).where((x) => !eqId(x['id'], q['id'])).toList());
+      _refetch();
+      notify('Deleted quotation ${q['no']}');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not delete quotation');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!, me = ctl.me;
+    final key = jsonOf([page, reload]);
+    want('list', key, () async {
+      setS(() => busy = true);
+      try {
+        final d = await Api.quotations.list({'page': page, 'pageSize': 10});
+        if (still('list', key)) setS(() => data = listOf(d));
+      } finally {
+        if (still('list', key)) setS(() => busy = false);
+      }
+    });
+    M inMem(M q) => quotesOf(db).where((x) => eqId(x['id'], q['id'])).firstOrNull ?? q;
+    final rows = maps(data['rows']);
+    final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    return AppCard(
+      title: 'Quotations',
+      action: canCreate(me, db, 'quote')
+          ? Btn.primary('New quotation', icon: 'Plus', onTap: () async {
+              await openDoc('quote');
+              _refetch();
+            })
+          : null,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Tbl(
+          loading: busy,
+          empty: 'No quotations',
+          h: const ['S No', 'No', 'Date', 'Party', 'Bill', 'Items', 'Total', 'Status', ''],
+          rows: [
+            for (var i = 0; i < rows.length; i++)
+              () {
+                final q = rows[i];
+                return [
+                  sno(i, pg, 10),
+                  Text(str(q['no']), style: ts(w: FontWeight.w600)),
+                  str(q['date']),
+                  Who(str(q['partyName']).ifEmpty(pname(db, q['party']))),
+                  billTag(str(q['bill'])),
+                  cut(itemsText(db, q), 160),
+                  money(q['total'] ?? total(q)),
+                  statusTag(str(q['status'])),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(inMem(q), 'quote')),
+                    if (!isGodown(me) && q['status'] == 'Open')
+                      Padding(padding: const EdgeInsets.only(left: 6), child: Btn.primary('Make challan', icon: 'ArrowRight', sm: true, onTap: () async {
+                        final r = await openModal<bool>((ctx) => ConvertForm(q: inMem(q)), title: 'Make challan from ${q['no']}', maxWidth: 560);
+                        if (r == true) _refetch();
+                      })),
+                    if (!isGodown(me)) Padding(padding: const EdgeInsets.only(left: 6), child: Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(q))),
+                  ]),
+                ];
+              }(),
+          ],
+        ),
+        Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+      ]),
+    );
+  }
+}

@@ -1,0 +1,1042 @@
+// Port of payments.jsx: Receipt (money from customers) and Payment (money to suppliers) pages, their entry forms
+// (also opened from the Create menu), edit / view / delete, and cheques in hand.
+import 'package:flutter/material.dart';
+import '../app/ctl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../core/store.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'common.dart';
+import 'doc.dart' show partyOpts;
+import 'print.dart';
+
+const ACCT = [
+  ['GST', 'GST account'],
+  ['CASH', 'Cash account']
+];
+
+// ───────────────────────── Receipt ─────────────────────────
+M rcptRow(M v, Map<String, List<M>> al) => {
+      'id': v['id'],
+      'v': v,
+      'date': v['date'],
+      'no': str(v['ref'] ?? v['vno']).ifEmpty('–'),
+      'party': str(v['cr']).length > 2 ? str(v['cr']).substring(2) : '',
+      'amt': v['amt'],
+      'mode': v['dr'],
+      'note': v['nar'],
+      'bill': v['bill'],
+      'al': al[str(v['id'])] ?? <M>[],
+    };
+
+List<M> rcptRows(M db) {
+  final al = allocations(db);
+  final l = vouchersOf(db).where((v) => v['type'] == 'Receipt').map((v) => rcptRow(v, al)).toList();
+  l.sort((a, b) {
+    final c = str(b['date']).compareTo(str(a['date']));
+    return c != 0 ? c : str(b['no']).compareTo(str(a['no']));
+  });
+  return l;
+}
+
+String _alName(M x) => truthy(x['ob']) ? 'Opening' : truthy(x['ge']) ? 'General entry' : str(asMap(x['c'])['no']);
+
+String clearedText(M r) {
+  final al = maps(r['al']);
+  final t = al.map((x) => '${_alName(x)} ${money(x['amt'])}').toList();
+  final left = r2(n0(r['amt']) - sum(al, (x) => n0(x['amt'])));
+  return [...t, if (left > 0.005) 'Advance ${money(left)}'].join(' · ').ifEmpty('–');
+}
+
+M? _preview(M db, M v) {
+  final t = deepCopy(db) as M;
+  (t['vouchers'] as List).add(v);
+  return rcptRows(t).where((r) => r['id'] == v['id']).firstOrNull;
+}
+
+List<List<dynamic>> rcptModes(M db, [M? advInfo]) {
+  final info = advInfo ?? {'gst': 0, 'cash': 0, 'total': 0};
+  final gst = n0(info['gst']), cash = n0(info['cash']), tot = n0(info['total']);
+  return [
+    if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
+    if (cash > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(cash)}'],
+    if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
+    ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+    ['Cheque', 'Cheque (in hand)'],
+  ];
+}
+
+List<List<dynamic>> _remModes(M db, String? exclude, M info, String chequeLabel) => [
+      if (exclude == 'CASH' && n0(info['gst']) > 0.005) ['Advance_GST', 'Advance (GST) · ${money(info['gst'])}'],
+      if (exclude == 'GST' && n0(info['cash']) > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(info['cash'])}'],
+      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ['Cheque', chequeLabel],
+    ];
+
+String modeText(M db, M? v) {
+  if (v == null) return '–';
+  if (v['dr'] == v['cr'] && str(v['dr']).startsWith('P:')) return 'Advance adjustment';
+  if (v['dr'] == 'Cheque') return 'Cheque ${str(v['chq'])}${truthy(v['dep']) ? ' · deposited in ${acc(db, v['depBank'])}' : ' · in hand'}';
+  final m = acc(db, v['dr']).ifEmpty('Cash');
+  return m + (truthy(v['chq']) ? ' · chq ${v['chq']}' : '');
+}
+
+Widget _hintT(String s, {Color? color}) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(s, style: ts(size: Z.fsXs, color: color ?? C.mu)));
+
+/// New receipt form: on the Receipt page and from the Create menu
+class ReceiptForm extends StatefulWidget {
+  final VoidCallback? done;
+  const ReceiptForm({super.key, this.done});
+  @override
+  State<ReceiptForm> createState() => _ReceiptFormState();
+}
+
+class _ReceiptFormState extends State<ReceiptForm> {
+  M get db => store.db!;
+  static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': 'Cash', 'partMode': 'Cash', 'chq': '', 'note': ''};
+  M f = _blank();
+  bool sh = false;
+  void set(String k, String v) => setState(() => f[k] = v);
+
+  @override
+  Widget build(BuildContext context) {
+    final party = str(f['party']), bill = str(f['bill']), mode = str(f['mode']);
+    final out = party.isNotEmpty ? outstanding(db, party, bill) : 0.0, ob = party.isNotEmpty ? obDue(db, party, bill) : 0.0;
+    final amtE = vAmt(f['amt'], req: sh);
+    final advInfo = party.isNotEmpty ? partyAdvanceBreakdown(db, party) : {'gst': 0, 'cash': 0, 'total': 0};
+    final isAdv = mode.startsWith('Advance');
+    final advPool = mode == 'Advance_CASH' ? 'CASH' : (mode == 'Advance_GST' ? 'GST' : null);
+    final availAdv = isAdv ? n0(advPool == 'CASH' ? advInfo['cash'] : advPool == 'GST' ? advInfo['gst'] : advInfo['total']) : 0.0;
+    final a = r2(n0(f['amt']));
+    final advUsed = isAdv ? (availAdv < a ? availAdv : a) : 0.0;
+    final remBal = isAdv ? r2((a - advUsed) < 0 ? 0 : a - advUsed) : 0.0;
+    final remMode = str(f['partMode']).ifEmpty('Cash');
+    String rno(List<M> extra) => nextNo([...vouchersOf(db), ...extra].where((x) => x['type'] == 'Receipt').toList(), 'RCP-', 'ref');
+    M mk() => {
+          ...V('Receipt', mode, 'P:$party', a, str(f['note']).trim().ifEmpty(mode == 'Cheque' ? 'Cheque received' : 'Received'), rno([]), bill),
+          'date': f['date'],
+          if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+        };
+    final pv = party.isNotEmpty && a > 0 && !isAdv ? _preview(db, mk()) : null;
+
+    void reset() {
+      setState(() {
+        f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? 'Cash' : mode};
+        sh = false;
+      });
+      widget.done?.call();
+    }
+
+    void save() {
+      setState(() => sh = true);
+      if (party.isEmpty) return notify('Select the customer');
+      if (bill.isEmpty) return notify('Select the account');
+      if (str(f['date']).isEmpty) return notify('Select the date');
+      if (!(a > 0)) return notify('Enter a valid amount');
+      if (mode.isEmpty) return notify('Select received in');
+      if (mode == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      if (str(f['note']).trim().isEmpty) return notify('Enter note');
+      final note = str(f['note']).trim();
+      if (isAdv) {
+        final parts = advPool != null ? [{'bill': advPool, 'amt': remBal > 0.005 ? advUsed : a}] : splitAdvanceUsage(db, party, remBal > 0.005 ? advUsed : a, bill);
+        final advVs = <M>[];
+        for (final part in parts) {
+          advVs.add({
+            ...V('Receipt', 'P:$party', 'P:$party', part['amt'], remBal > 0.005 ? 'Advance adjusted (${money(part['amt'])})${note.isNotEmpty ? ' · $note' : ''}' : note.ifEmpty('Settled from Advance / Opening balance'), rno(advVs),
+                str(part['bill'])),
+            'date': f['date'],
+          });
+        }
+        if (remBal > 0.005) {
+          if (remMode == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+          final remV = {
+            ...V('Receipt', remMode, 'P:$party', remBal, '${note.ifEmpty('Received')} (${money(advUsed)} from advance)', rno(advVs), bill),
+            'date': f['date'],
+            if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+          };
+          store.up((d) => (d['vouchers'] as List).addAll([...advVs, remV]));
+          notify('Received ${money(remBal)} in ${acc(db, remMode)} + ${money(advUsed)} from advance · ${pname(db, party)}');
+        } else {
+          store.up((d) => (d['vouchers'] as List).addAll(advVs));
+          notify('Settled ${money(a)} from advance for ${pname(db, party)}');
+        }
+        return reset();
+      }
+      final v = mk();
+      store.up((d) => (d['vouchers'] as List).add(v));
+      notify('Received ${money(v['amt'])} from ${pname(db, party)} · ${v['ref']}${mode == 'Cheque' ? ' (cheque in hand)' : ''}');
+      if (mode == 'Cash') {
+        final w = cashLimitNote(db, party, str(f['date']), v['amt'], 'rec');
+        if (w.isNotEmpty) notify(w, 'info');
+      }
+      reset();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Grid(cols: 3, children: [
+        Pick(l: 'Customer', req: true, remote: 'customers', v: party, c: (v) => set('party', v), o: partyOpts(db)),
+        Fld(
+            l: 'Account',
+            req: true,
+            ns: true,
+            v: bill,
+            c: (v) => set('bill', v),
+            o: ACCT.map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
+            hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : 'Tax challans and cash challans are kept in separate accounts'),
+        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v)),
+        Fld(l: 'Amount (₹)', t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
+        Fld(l: 'Received in', req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
+        if (isAdv && remBal > 0.005)
+          Fld(l: 'Receive remaining via', req: true, ns: true, v: remMode, c: (v) => set('partMode', v), o: _remModes(db, advPool, advInfo, 'Cheque (in hand)'), hint: 'Advance pays ${money(advUsed)} · Remaining ${money(remBal)}'),
+        if (mode == 'Cheque' || (isAdv && remMode == 'Cheque')) Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => set('chq', v), ph: 'e.g. 004512'),
+        Fld(l: 'Note', req: true, v: f['note'], c: (v) => set('note', v), ph: 'UPI ref, bank of cheque, remarks'),
+      ]),
+      if (isAdv && remBal <= 0.005 && a > 0) _hintT('✓ Full receipt of ${money(a)} covered by available advance (${money(availAdv)})', color: C.ok),
+      if (pv != null) _hintT('This receipt will clear: ${clearedText(pv)}'),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (out > 0.005) Btn('Fill full outstanding', icon: 'Wand', onTap: () => set('amt', numStr(out))),
+        Btn.primary('Save receipt', icon: 'Save', onTap: save),
+      ]),
+    ]);
+  }
+}
+
+/// Cheques received and not yet deposited
+class ChequesInHand extends StatelessWidget {
+  const ChequesInHand({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final list = vouchersOf(db).where((v) => v['type'] == 'Receipt' && v['dr'] == 'Cheque' && !truthy(v['dep'])).toList()..sort((a, b) => str(a['date']).compareTo(str(b['date'])));
+    return AppCard(
+      title: 'Cheques in hand (${list.length})',
+      ic: 'Wallet',
+      child: Tbl(
+        empty: 'No cheque waiting to be deposited',
+        h: const ['Received', 'Receipt', 'Customer', 'Cheque no', 'Amount', ''],
+        rows: [
+          for (final v in list)
+            [
+              fmtD(v['date']),
+              str(v['ref']),
+              pname(db, str(v['cr']).substring(2)),
+              str(v['chq']).ifEmpty('–'),
+              money(v['amt']),
+              Btn.primary('Deposit', icon: 'Landmark', sm: true, onTap: () {
+                if (banks(db).isEmpty) return notify('Please add a bank account first in Settings');
+                openModal((ctx) => _Deposit(v: v), title: 'Deposit cheque ${str(v['chq'])}', maxWidth: 520);
+              }),
+            ]
+        ],
+        foot: ['', '', '', 'Total', money(sum(list, (v) => n0(v['amt']))), ''],
+      ),
+    );
+  }
+}
+
+class _Deposit extends StatefulWidget {
+  final M v;
+  const _Deposit({required this.v});
+  @override
+  State<_Deposit> createState() => _DepositState();
+}
+
+class _DepositState extends State<_Deposit> {
+  M get db => store.db!;
+  late String bank = str(banks(db).first['id']), date = today();
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.v;
+    void go() {
+      if (date.isEmpty) return notify('Select the deposit date');
+      if (date.compareTo(str(v['date'])) < 0) return notify('Deposit date cannot be before the receipt date');
+      store.up((d) {
+        final c = {...V('Contra', bank, 'Cheque', v['amt'], 'Cheque ${str(v['chq'])} deposited · ${pname(d, str(v['cr']).substring(2))}', str(v['ref'])), 'date': date};
+        (d['vouchers'] as List).add(c);
+        final x = vouchersOf(d).where((x) => x['id'] == v['id']).firstOrNull;
+        x?.addAll({'dep': c['id'], 'depBank': bank, 'depOn': date});
+      });
+      notify('Done – cheque ${str(v['chq'])} of ${money(v['amt'])} deposited in ${acc(db, bank)}');
+      Navigator.of(context).pop();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Text('${pname(db, str(v['cr']).substring(2))} · ${money(v['amt'])} · received ${fmtD(v['date'])}', style: ts(color: C.mu)),
+      const SizedBox(height: 8),
+      Grid(cols: 2, children: [
+        Fld(l: 'Deposit in', ns: true, v: bank, c: (x) => setState(() => bank = x), o: banks(db).map((b) => [b['id'], acc(db, b['id']).ifEmpty(str(b['name']))]).toList()),
+        Fld(l: 'Deposit date', t: 'date', req: true, v: date, c: (x) => setState(() => date = x)),
+      ]),
+      const SizedBox(height: 8),
+      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save deposit', icon: 'Save', onTap: go)),
+    ]);
+  }
+}
+
+M _flInit(M? nav) {
+  final r = range('month');
+  return nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to']), 'party': str(nav?['party'])} : {'from': r[0], 'to': r[1], 'party': ''};
+}
+
+/// Receipt page
+class CustomerPaymentsPage extends StatefulWidget {
+  final PageArgs a;
+  const CustomerPaymentsPage(this.a, {super.key});
+  @override
+  State<CustomerPaymentsPage> createState() => _CustomerPaymentsPageState();
+}
+
+class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetch {
+  late M fl = _flInit(widget.a.nav);
+  String q = '', gf = 'ALL', _fk = '';
+  int page = 1, reload = 0;
+  bool busy = false;
+  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+
+  void _refetch() async {
+    await DataLayer.whenSaved();
+    setS(() => reload++);
+  }
+
+  Future<void> _del(M r) async {
+    final v = asMap(r['v']);
+    if (!await askConfirm('Delete receipt ${r['no']} of ${money(r['amt'])}? The challans it cleared will show as due again.${truthy(v['dep']) ? ' Its bank deposit entry is removed too.' : ''}')) return;
+    try {
+      if (truthy(r['id'])) await Api.vouchers.remove(str(r['id']));
+      if (truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
+      store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != r['id'] && x['id'] != v['dep']).toList());
+      notify('Done – receipt ${r['no']} deleted');
+      _refetch();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not delete receipt');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final fk = jsonOf([fl, gf, q]);
+    if (fk != _fk) {
+      _fk = fk;
+      page = 1;
+    }
+    final key = jsonOf([page, fk, reload]);
+    want('list', key, () async {
+      setS(() => busy = true);
+      try {
+        final d = await Api.vouchers.list({
+          'type': 'Receipt',
+          'page': page,
+          'pageSize': 10,
+          if (truthy(fl['from'])) 'from': fl['from'],
+          if (truthy(fl['to'])) 'to': fl['to'],
+          if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
+          if (gf != 'ALL') 'bill': gf,
+          if (q.isNotEmpty) 'search': q,
+        });
+        if (still('list', key)) setS(() => data = listOf(d));
+      } finally {
+        if (still('list', key)) setS(() => busy = false);
+      }
+    });
+    final al = allocations(db);
+    final list = maps(data['rows']).map((v) {
+      final raw = truthy(v['dr']) ? v : (vouchersOf(db).where((x) => x['id'] == v['id']).firstOrNull ?? v);
+      return rcptRow(raw, al);
+    }).toList();
+    final custs = partiesOf(db).where((p) => p['type'] != 'Supplier').toList();
+    final advAll = sum(custs, (p) => advance(db, p['id'])), outAll = sum(custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)));
+    final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: _refetch)),
+      const SizedBox(height: 14),
+      CardGrid(cols: 4, children: [
+        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque'),
+        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
+        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used'),
+        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates'),
+      ]),
+      const SizedBox(height: 14),
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, children: [
+        Btn('Export CSV',
+            icon: 'Download',
+            onTap: () => csv('receipts', ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', 'Note'],
+                list.map((r) => [r['date'], r['no'], pname(db, r['party']), BILLS[r['bill']] ?? r['bill'], clearedText(r), modeText(db, asMap(r['v'])), r['amt'], r['note']]).toList())),
+      ]),
+      AppCard(
+        title: 'Receipt entries',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+                ['ALL', 'All'],
+                ...ACCT
+              ]),
+              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 320),
+            ]),
+          ),
+          Tbl(
+            loading: busy,
+            empty: 'No receipts found',
+            h: const ['S No', 'Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', ''],
+            rows: [
+              for (var i = 0; i < list.length; i++)
+                () {
+                  final r = list[i];
+                  return [
+                    sno(i, pg, 10),
+                    fmtD(r['date']),
+                    Text(str(r['no']), style: ts(w: FontWeight.w600)),
+                    pname(db, r['party']),
+                    billTag(str(r['bill'])),
+                    cut(clearedText(r), 220, color: C.mu),
+                    modeText(db, asMap(r['v'])),
+                    money(r['amt']),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      Btn('View', icon: 'Eye', sm: true, onTap: () => openRcptView(r)),
+                      Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                        await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
+                        _refetch();
+                      }),
+                      Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(r)),
+                    ]),
+                  ];
+                }(),
+            ],
+            foot: ['', '', '', '', '', '', 'Total', money(sum(list, (r) => n0(r['amt']))), ''],
+          ),
+          Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+        ]),
+      ),
+      const SizedBox(height: 14),
+      const ChequesInHand(),
+    ]);
+  }
+}
+
+class _EditRcpt extends StatefulWidget {
+  final M r;
+  const _EditRcpt({required this.r});
+  @override
+  State<_EditRcpt> createState() => _EditRcptState();
+}
+
+class _EditRcptState extends State<_EditRcpt> {
+  M get db => store.db!;
+  M get r => widget.r;
+  M get v => asMap(r['v']);
+  late M f = {'date': r['date'], 'bill': str(r['bill']), 'amt': numStr(r['amt']), 'mode': str(r['mode']), 'chq': str(v['chq']), 'note': str(r['note'])};
+  void set(String k, String x) => setState(() => f[k] = x);
+  @override
+  Widget build(BuildContext context) {
+    final dep = truthy(v['dep']);
+    void save() {
+      final a = r2(n0(f['amt']));
+      if (!(a > 0)) return notify('Enter a valid amount');
+      if (str(f['date']).isEmpty) return notify('Select the date');
+      if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      store.up((d) => d['vouchers'] = vouchersOf(d).map((z) {
+            if (z['id'] == r['id']) {
+              final n = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'dr': f['mode'], 'nar': f['note'], 'bill': f['bill']};
+              if (str(f['chq']).trim().isNotEmpty) {
+                n['chq'] = str(f['chq']).trim();
+              } else {
+                n.remove('chq');
+              }
+              return n;
+            }
+            if (dep && z['id'] == v['dep']) return {...z, 'amt': a};
+            return z;
+          }).toList());
+      notify('Saved changes to ${r['no']}');
+      Navigator.of(context).pop();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Totals([
+        ['Customer', pname(db, r['party'])],
+        ['Cleared now', clearedText(r)],
+      ]),
+      Grid(cols: 2, children: [
+        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
+        Fld(l: 'Amount (₹)', t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
+        Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: ACCT),
+        Fld(l: 'Received in', ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
+        if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
+        Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
+      ]),
+      _hintT('Challan balances are worked out again automatically after saving.'),
+      const SizedBox(height: 10),
+      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save changes', icon: 'Save', onTap: save)),
+    ]);
+  }
+}
+
+/// receipt voucher (print / share as PDF)
+Future<void> openRcptView(M r) {
+  final db = store.db!;
+  final p = partyById(db, r['party']) ?? {};
+  final al = maps(r['al']);
+  final left = r2(n0(r['amt']) - sum(al, (a) => n0(a['amt'])));
+  return openVoucherPrint(
+    name: str(r['no']),
+    title: 'RECEIPT VOUCHER',
+    tag: str(BILLS[r['bill']] ?? r['bill']).ifEmpty('RECEIPT'),
+    meta: [
+      ['Receipt No', str(r['no'])],
+      ['Date', fmtD(r['date'])],
+      ['Mode', modeText(db, asMap(r['v']))],
+      ['Account', str(BILLS[r['bill']] ?? r['bill'])],
+    ],
+    partyLbl: 'Received from',
+    partyLines: [str(p['name']), str(p['company']), str(p['address']), str(p['mobile']), if (truthy(p['gst'])) 'GSTIN: ${p['gst']}'],
+    sideLbl: 'Note / Remarks',
+    sideLines: [str(r['note']).ifEmpty('–')],
+    head: al.isNotEmpty || left > 0.005 ? ['Cleared', 'Date', 'Bill total', 'From this receipt', 'Balance due now'] : null,
+    rows: [
+      for (final a in al)
+        truthy(a['ge'])
+            ? ['General entry', '–', '–', money(a['amt']), '–']
+            : truthy(a['ob'])
+                ? ['Opening balance', '–', '–', money(a['amt']), money(obDue(db, r['party'], str(r['bill'])))]
+                : [str(asMap(a['c'])['no']), fmtD(asMap(a['c'])['date']), money(total(asMap(a['c']))), money(a['amt']), money(due(asMap(a['c'])))],
+      if (left > 0.005) ['Advance (kept on account)', '–', '–', money(left), '–'],
+    ],
+    amount: n0(r['amt']),
+    sign: "Customer's signature",
+  );
+}
+
+// ───────────────────────── Supplier payments ─────────────────────────
+String supCheck(M d, M v) {
+  final sup = str(v['dr']).substring(2);
+  if (v['against'] == 'INV') {
+    final inv = purchaseInvoices(d).where((i) => i['no'] == v['ref'] && eqId(i['sup'], sup)).firstOrNull;
+    if (inv == null) return 'Purchase invoice ${v['ref']} not found for this supplier';
+    if (n0(v['amt']) > n0(inv['bal']) + 0.005) return 'Amount is more than the balance ${money(inv['bal'])} on ${inv['no']}';
+  }
+  if (v['against'] == 'OB' && n0(v['amt']) > obDue(d, sup, str(v['bill'])) + 0.005) return 'Amount is more than the opening balance payable ${money(obDue(d, sup, str(v['bill'])))}';
+  return '';
+}
+
+String supAgainst(M v) => v['against'] == 'INV'
+    ? str(v['ref'])
+    : v['against'] == 'OB'
+        ? 'Opening balance${truthy(v['bill']) ? ' (${BILLS[v['bill']]})' : ''}'
+        : 'On account';
+
+List<List<dynamic>> payFrom(M db, [M? advInfo]) {
+  final info = advInfo ?? {'gst': 0, 'cash': 0, 'total': 0};
+  final gst = n0(info['gst']), cash = n0(info['cash']), tot = n0(info['total']);
+  return [
+    if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
+    if (cash > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(cash)}'],
+    if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
+    ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+    ['Cheque', 'Cheques in hand'],
+  ];
+}
+
+String payKindP(dynamic m) {
+  final s = str(m);
+  if (s.isEmpty) return '';
+  if (s.startsWith('Advance')) return 'advance';
+  if (s == 'Cash') return 'cash';
+  if (s == 'Cheque') return 'cheque';
+  return 'bank';
+}
+
+/// New payment form: on the Payment page and from the Create menu. A payment can be split over several methods.
+class PaymentForm extends StatefulWidget {
+  final VoidCallback? done;
+  const PaymentForm({super.key, this.done});
+  @override
+  State<PaymentForm> createState() => _PaymentFormState();
+}
+
+class _PaymentFormState extends State<PaymentForm> {
+  M get db => store.db!;
+  static M _blank() => {
+        'party': '',
+        'date': today(),
+        'against': 'ACC',
+        'bill': 'GST',
+        'rows': <M>[
+          {'m': '', 'amt': ''}
+        ],
+        'chq': '',
+        'note': ''
+      };
+  M f = _blank();
+  bool sh = false;
+  String _lastLim = '';
+
+  List<M> get fRows => maps(f['rows']);
+
+  @override
+  Widget build(BuildContext context) {
+    final party = str(f['party']), against = str(f['against']);
+    final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
+    final open = party.isNotEmpty ? (PI.where((i) => eqId(i['sup'], party) && n0(i['bal']) > 0.005).toList()..sort((a, b) => str(a['date']).compareTo(str(b['date'])))) : <M>[];
+    double ob(String b) => party.isNotEmpty ? obDue(db, party, b) : 0;
+    final pi = against.startsWith('I:') ? PI.where((i) => i['no'] == against.substring(2)).firstOrNull : null;
+    final obB = against.startsWith('OB:') ? against.substring(3) : '';
+    final double? lim = pi != null ? n0(pi['bal']) : obB.isNotEmpty ? ob(obB) : null;
+    final advInfo = party.isNotEmpty ? partyAdvanceBreakdown(db, party) : {'gst': 0, 'cash': 0, 'total': 0};
+    final prefBill = pi != null ? str(pi['bill']) : (obB.isNotEmpty ? obB : str(f['bill']).ifEmpty('GST'));
+    double advOf(dynamic m) => n0(m == 'Advance_CASH' ? advInfo['cash'] : m == 'Advance_GST' ? advInfo['gst'] : advInfo['total']);
+    double canPay(dynamic m) {
+      final k = payKindP(m);
+      return k == 'cash' || k == 'bank' ? r2(availToPay(db, str(m))) : k == 'advance' ? advOf(m) : double.infinity;
+    }
+
+    // a row with an empty amount takes the rest of the due (or the advance available)
+    var left = lim ?? 0.0;
+    final rows = fRows.map((x) {
+      final k = payKindP(x['m']);
+      final typed = str(x['amt']).isEmpty ? null : r2(n0(x['amt']));
+      var amt = k.isEmpty
+          ? 0.0
+          : typed ??
+              (lim != null
+                  ? (k == 'advance' ? [left, advOf(x['m'])].reduce((a, b) => a < b ? a : b) : left).clamp(0.0, double.infinity)
+                  : 0.0);
+      amt = r2(amt);
+      left = r2(left - amt);
+      return <String, dynamic>{...x, 'k': k, 'amtN': amt, 'autoE': typed == null};
+    }).toList();
+    final a = r2(sum(rows, (r) => n0(r['amtN'])));
+    final remaining = lim != null ? r2((lim - a) < 0 ? 0 : lim - a) : null;
+    final used = fRows.map((r) => str(r['m'])).toSet();
+    final opts = payFrom(db, advInfo)
+        .where((o) => !(pi != null || obB.isNotEmpty) || !str(o[0]).startsWith('Advance_') || o[0] == 'Advance_$prefBill')
+        .where((o) => payKindP(o[0]) != 'bank' || canPay(o[0]) > 0.005)
+        .map((o) => payKindP(o[0]) == 'cash' || payKindP(o[0]) == 'bank' ? [o[0], o[1], 'available ${money(canPay(o[0]))}'] : o)
+        .toList();
+
+    List<M> autoFill(List<M> rs, double? limit) {
+      if (limit == null) return rs;
+      var l = limit;
+      return rs.map((x) {
+        final k = payKindP(x['m']);
+        if (k.isEmpty) return x;
+        final isAuto = x['auto'] == true || str(x['amt']).isEmpty;
+        final amt = isAuto ? r2([l, canPay(x['m'])].reduce((p, q) => p < q ? p : q).clamp(0.0, double.infinity)) : r2(n0(x['amt']));
+        l = r2(l - amt);
+        return isAuto ? {...x, 'amt': amt > 0 ? numStr(amt) : '', 'auto': true} : x;
+      }).toList();
+    }
+
+    // re-fill automatic amounts when the bill / opening balance picked changes
+    final limKey = '$lim';
+    if (limKey != _lastLim) {
+      _lastLim = limKey;
+      final rs = autoFill(fRows, lim);
+      f['rows'] = rs;
+    }
+
+    final last = rows.isNotEmpty ? rows.last : null;
+    final canAdd = last != null && str(last['k']).isNotEmpty && (remaining == null || remaining > 0.005) && opts.any((o) => !used.contains(str(o[0])));
+    void setRow(int i, String k, String v) => setState(() {
+          final rs = [for (var j = 0; j < fRows.length; j++) j == i ? <String, dynamic>{...fRows[j], k: v, 'auto': k == 'm', if (k == 'm') 'amt': ''} : fRows[j]];
+          f['rows'] = k == 'm' ? autoFill(rs, lim) : rs;
+        });
+    void addRow() => setState(() {
+          f['rows'] = [
+            for (var i = 0; i < fRows.length; i++)
+              i == fRows.length - 1 && str(fRows[i]['amt']).isEmpty ? {...fRows[i], 'amt': n0(rows[i]['amtN']) > 0 ? numStr(rows[i]['amtN']) : '', 'auto': false} : {...fRows[i], 'auto': false},
+            {'m': '', 'amt': ''},
+          ];
+        });
+    final amtE = sh && !(a > 0)
+        ? 'Amount is missing'
+        : lim != null && a > lim + 0.005
+            ? 'Total is more than the balance ${money(lim)}'
+            : '';
+
+    void save() {
+      setState(() => sh = true);
+      if (party.isEmpty) return notify('Select the supplier');
+      if (against.isEmpty) return notify('Select against');
+      if (str(f['date']).isEmpty) return notify('Select the date');
+      for (var i = 0; i < rows.length; i++) {
+        final r = rows[i], n = rows.length > 1 ? ' (payment ${i + 1})' : '';
+        if (str(r['m']).isEmpty) return notify('Payment method is missing$n');
+        if (!(n0(r['amtN']) > 0)) return notify('Amount is missing$n');
+        if (r['k'] == 'advance' && n0(r['amtN']) > advOf(r['m']) + 0.005) return notify('Advance available is only ${money(advOf(r['m']))}$n');
+        if (r['k'] == 'cash' || r['k'] == 'bank') {
+          final e = checkPayBalance(db, str(r['m']), r['amtN']);
+          if (e.isNotEmpty) return notify('$e$n');
+        }
+      }
+      if (amtE.isNotEmpty) return notify(amtE);
+      if (rows.any((r) => r['k'] == 'cheque') && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      if (str(f['note']).trim().isEmpty) return notify('Enter note');
+      final ag = pi != null ? 'INV' : obB.isNotEmpty ? 'OB' : against, ref = pi != null ? str(pi['no']) : '';
+      final what = pi != null
+          ? 'Payment against ${pi['no']}${truthy(pi['billNo']) ? ' (bill ${pi['billNo']})' : ''}'
+          : obB.isNotEmpty
+              ? 'Against opening balance (${obB == 'GST' ? 'Tax' : 'Cash'} account)'
+              : 'Advance / on account';
+      final note = str(f['note']).trim();
+      final base = what + (note.isNotEmpty ? ' · $note' : '');
+      final vs = <M>[];
+      String vno() => nextNo([...vouchersOf(db), ...vs].where((x) => x['type'] == 'Payment').toList(), 'PAY-', 'vno');
+      for (final r in rows) {
+        if (r['k'] == 'advance') {
+          final parts = r['m'] == 'Advance' ? splitAdvanceUsage(db, party, r['amtN'], prefBill) : [{'bill': r['m'] == 'Advance_CASH' ? 'CASH' : 'GST', 'amt': r['amtN']}];
+          for (final part in parts) {
+            vs.add({
+              ...V('Payment', 'P:$party', 'P:$party', part['amt'], 'Advance adjusted (${money(part['amt'])})${pi != null ? ' · ${pi['no']}' : ' · $base'}', ref, str(part['bill'])),
+              'date': f['date'],
+              'against': ag,
+              'vno': vno()
+            });
+          }
+        } else {
+          vs.add({
+            ...V('Payment', 'P:$party', r['m'], r['amtN'], base + (rows.length > 1 ? ' (${acc(db, r['m'])})' : ''), ref, pi != null ? str(pi['bill']) : (obB.isNotEmpty ? obB : str(f['bill']))),
+            'date': f['date'],
+            'against': ag,
+            'vno': vno(),
+            if (r['k'] == 'cheque' && str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+          });
+        }
+      }
+      for (final v in vs.where((v) => v['dr'] != v['cr'])) {
+        final err = tryOn(db, (t) => supCheck(t, v));
+        if (err.isNotEmpty) return notify(err);
+      }
+      store.up((d) => (d['vouchers'] as List).addAll(vs));
+      notify('Saved ${vs.length > 1 ? '${vs.length} payment entries' : 'payment ${vs[0]['vno']}'} of ${money(a)} to ${pname(db, party)}');
+      final c = sum(rows.where((r) => r['m'] == 'Cash'), (r) => n0(r['amtN']));
+      if (c > 0) {
+        final w = cashLimitNote(db, party, str(f['date']), c, 'pay');
+        if (w.isNotEmpty) notify(w, 'info');
+      }
+      setState(() {
+        f = {..._blank(), 'party': party, 'date': f['date']};
+        sh = false;
+        _lastLim = '';
+      });
+      widget.done?.call();
+    }
+
+    final againstOpts = [
+      ['ACC', 'On account (advance)'],
+      ...BILL_KEYS.where((b) => ob(b) > 0.005).map((b) => ['OB:$b', 'Opening balance – ${BILLS[b]} account · due ${money(ob(b))}']),
+      ...open.map((i) => ['I:${i['no']}', '${i['no']}${truthy(i['billNo']) ? ' (bill ${i['billNo']})' : ''} · due ${money(i['bal'])}']),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Grid(cols: against == 'ACC' ? 4 : 3, children: [
+        Pick(
+            l: 'Supplier',
+            req: true,
+            remote: 'suppliers',
+            v: party,
+            c: (v) => setState(() {
+                  f = {...f, 'party': v, 'against': 'ACC', 'rows': <M>[{'m': '', 'amt': ''}]};
+                }),
+            o: partyOpts(db, 'Supplier'),
+            hint: party.isNotEmpty ? 'Payable now ${money((-bal(db, 'P:$party')).clamp(0, double.infinity))}' : null),
+        Fld(
+            l: 'Against',
+            req: true,
+            ns: true,
+            v: against,
+            c: (v) => setState(() => f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]}),
+            o: againstOpts,
+            hint: party.isNotEmpty && open.isEmpty ? 'No unpaid purchase invoices' : 'Pick the purchase invoice this payment is for'),
+        if (against == 'ACC') Fld(l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: ACCT),
+        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
+      ]),
+      const SizedBox(height: 6),
+      for (var i = 0; i < rows.length; i++)
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+          decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+                padding: const EdgeInsets.only(top: 30, right: 10),
+                child: CircleAvatar(radius: 11, backgroundColor: C.acSoft, child: Text('${i + 1}', style: ts(size: 11, w: FontWeight.w700, color: C.acTx)))),
+            Expanded(
+              child: Grid(cols: 2, children: [
+                Fld(
+                    l: i > 0 ? 'Another payment method' : 'Payment method',
+                    req: true,
+                    ns: true,
+                    v: rows[i]['m'],
+                    c: (v) => setRow(i, 'm', v),
+                    o: opts.where((o) => o[0] == rows[i]['m'] || !used.contains(str(o[0]))).toList(),
+                    hint: rows[i]['k'] == 'cash'
+                        ? 'Cash in hand: ${money(bal(db, 'Cash'))}'
+                        : rows[i]['k'] == 'bank'
+                            ? 'Available: ${money(availToPay(db, str(rows[i]['m'])))}'
+                            : rows[i]['k'] == 'advance'
+                                ? 'Advance available: ${money(advOf(rows[i]['m']))}'
+                                : null),
+                str(rows[i]['k']).isEmpty
+                    ? Padding(padding: const EdgeInsets.only(top: 30), child: Text('Pick a method to enter the amount', style: ts(color: C.mu)))
+                    : Fld(
+                        l: 'Amount (₹)',
+                        req: true,
+                        t: 'number',
+                        v: fRows[i]['amt'] ?? '',
+                        c: (v) => setRow(i, 'amt', v),
+                        ph: n0(rows[i]['amtN']) > 0 ? numStr(rows[i]['amtN']) : '0.00',
+                        hint: fRows[i]['auto'] == true && str(fRows[i]['amt']).isNotEmpty ? 'Filled in for you · change it if needed' : null,
+                        e: i == rows.length - 1 ? amtE : ''),
+              ]),
+            ),
+            if (i > 0)
+              Padding(
+                  padding: const EdgeInsets.only(top: 28, left: 8),
+                  child: Btn.bad('', icon: 'Trash', tip: 'Remove this payment', onTap: () => setState(() => f['rows'] = [...fRows]..removeAt(i)))),
+          ]),
+        ),
+      Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (remaining != null) Text.rich(TextSpan(children: [TextSpan(text: 'Remaining amount: ', style: ts(color: C.mu)), TextSpan(text: money(remaining), style: ts(w: FontWeight.w700, color: remaining > 0.005 ? C.bad : C.ok))])),
+        if (canAdd) Btn('Add another payment', icon: 'Plus', onTap: addRow),
+        if (rows.length > 1) Text('Total: ${money(a)}${remaining != null && remaining > 0.005 ? ' · still due ${money(remaining)}' : ''}', style: ts(color: C.mu)),
+      ]),
+      const SizedBox(height: 6),
+      Grid(cols: 2, children: [
+        if (rows.any((r) => r['k'] == 'cheque')) Fld(l: 'Cheque no', v: f['chq'], c: (v) => setState(() => f['chq'] = v), ph: 'If paid by cheque'),
+        Fld(l: 'Note', req: true, v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UTR no, remarks'),
+      ]),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (lim != null)
+          Btn('Fill full due', icon: 'Wand', onTap: () => setState(() {
+                if (fRows.length == 1 && str(fRows[0]['m']).isNotEmpty) f['rows'] = [{...fRows[0], 'amt': numStr(lim), 'auto': false}];
+              })),
+        Btn.primary('Save payment', icon: 'Save', onTap: save),
+      ]),
+    ]);
+  }
+}
+
+/// Payment page
+class SupplierPaymentsPage extends StatefulWidget {
+  final PageArgs a;
+  const SupplierPaymentsPage(this.a, {super.key});
+  @override
+  State<SupplierPaymentsPage> createState() => _SupplierPaymentsPageState();
+}
+
+class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetch {
+  late M fl = _flInit(widget.a.nav);
+  String q = '', gf = 'ALL', _fk = '';
+  int page = 1, reload = 0;
+  bool busy = false;
+  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+
+  void _refetch() async {
+    await DataLayer.whenSaved();
+    setS(() => reload++);
+  }
+
+  Future<void> _del(M v) async {
+    if (!await askConfirm('Delete payment ${v['vno']} of ${money(v['amt'])}?${v['against'] == 'INV' ? ' Invoice ${v['ref']} will show this amount as due again.' : ''}')) return;
+    try {
+      if (truthy(v['id'])) await Api.vouchers.remove(str(v['id']));
+      store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != v['id']).toList());
+      notify('Done – payment ${v['vno']} deleted');
+      _refetch();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not delete payment');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final fk = jsonOf([fl, gf, q]);
+    if (fk != _fk) {
+      _fk = fk;
+      page = 1;
+    }
+    final key = jsonOf([page, fk, reload]);
+    want('list', key, () async {
+      setS(() => busy = true);
+      try {
+        final d = await Api.vouchers.list({
+          'type': 'Payment',
+          'page': page,
+          'pageSize': 10,
+          if (truthy(fl['from'])) 'from': fl['from'],
+          if (truthy(fl['to'])) 'to': fl['to'],
+          if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
+          if (gf != 'ALL' && gf != 'ADV') 'bill': gf,
+          if (q.isNotEmpty) 'search': q,
+        });
+        if (still('list', key)) setS(() => data = listOf(d));
+      } finally {
+        if (still('list', key)) setS(() => busy = false);
+      }
+    });
+    final sups = partiesOf(db).where((p) => p['type'] == 'Supplier').toList();
+    final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
+    final list = maps(data['rows']);
+    final payable = sum(sups, (p) => (-bal(db, 'P:${p['id']}')).clamp(0, double.infinity));
+    final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: _refetch)),
+      const SizedBox(height: 14),
+      CardGrid(cols: 4, children: [
+        Stat(ic: 'IndianRupee', k: 'Paid in period', v: money(sum(list, (v) => n0(v['amt']))), sub: 'Cash + bank + cheque'),
+        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
+        Stat(ic: 'Clock', k: 'Unpaid purchase invoices', v: '${PI.where((i) => n0(i['bal']) > 0.005).length}', sub: '${money(sum(PI, (i) => n0(i['bal']).clamp(0, double.infinity)))} due'),
+        Stat(ic: 'Wallet', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates'),
+      ]),
+      const SizedBox(height: 14),
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, children: [
+        Btn('Export CSV',
+            icon: 'Download',
+            onTap: () => csv('supplier-payments', ['Date', 'Voucher', 'Supplier', 'Against', 'Mode', 'Cheque no', 'Amount', 'Note'],
+                list.map((v) => [v['date'], v['vno'], pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''), supAgainst(v), acc(db, v['cr']), str(v['chq']), v['amt'], v['nar']]).toList())),
+      ]),
+      AppCard(
+        title: 'Payment entries',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+                ['ALL', 'All'],
+                ['INV', 'Against invoice'],
+                ['ADV', 'On account'],
+                ['OB', 'Opening balance']
+              ]),
+              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 320),
+            ]),
+          ),
+          Tbl(
+            loading: busy,
+            empty: 'No payments found',
+            h: const ['S No', 'Date', 'Voucher', 'Supplier', 'Against invoice', 'Particulars', 'Mode', 'Amount', ''],
+            rows: [
+              for (var i = 0; i < list.length; i++)
+                () {
+                  final v = list[i];
+                  final iInv = v['against'] == 'INV' ? PI.where((z) => z['no'] == v['ref']).firstOrNull : null;
+                  return [
+                    sno(i, pg, 10),
+                    fmtD(v['date']),
+                    Text(str(v['vno']).ifEmpty('–'), style: ts(w: FontWeight.w600)),
+                    pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''),
+                    iInv != null ? Text('${v['ref']}${truthy(iInv['billNo']) ? ' · bill ${iInv['billNo']}' : ''}', style: ts(color: C.acTx)) : Text(supAgainst(v), style: ts(color: C.mu)),
+                    cut(str(v['nar']).ifEmpty('–'), 220),
+                    acc(db, v['cr']) + (truthy(v['chq']) ? ' · chq ${v['chq']}' : ''),
+                    money(v['amt']),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      Btn('View', icon: 'Eye', sm: true, onTap: () => openPayView(v)),
+                      Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                        await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
+                        _refetch();
+                      }),
+                      Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(v)),
+                    ]),
+                  ];
+                }(),
+            ],
+            foot: ['', '', '', '', '', '', 'Total', money(sum(list, (v) => n0(v['amt']))), ''],
+          ),
+          Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+        ]),
+      ),
+    ]);
+  }
+}
+
+class _EditPay extends StatefulWidget {
+  final M v;
+  const _EditPay({required this.v});
+  @override
+  State<_EditPay> createState() => _EditPayState();
+}
+
+class _EditPayState extends State<_EditPay> {
+  M get db => store.db!;
+  M get v => widget.v;
+  late M f = {'date': v['date'], 'amt': numStr(v['amt']), 'mode': str(v['cr']), 'chq': str(v['chq']), 'note': str(v['nar'])};
+  void set(String k, String x) => setState(() => f[k] = x);
+  @override
+  Widget build(BuildContext context) {
+    final inv = v['against'] == 'INV' ? purchaseInvoices(db).where((i) => i['no'] == v['ref']).firstOrNull : null;
+    final double? lim = inv != null ? r2(n0(inv['bal']) + n0(v['amt'])) : v['against'] == 'OB' ? r2(obDue(db, str(v['dr']).substring(2), str(v['bill'])) + n0(v['amt'])) : null;
+    void save() {
+      final a = r2(n0(f['amt']));
+      if (!(a > 0)) return notify('Enter a valid amount');
+      if (str(f['date']).isEmpty) return notify('Select the date');
+      final nv = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'cr': f['mode'], 'nar': f['note']};
+      if (str(f['chq']).trim().isNotEmpty) {
+        nv['chq'] = str(f['chq']).trim();
+      } else {
+        nv.remove('chq');
+      }
+      final err = tryOn(db, (t) {
+        t['vouchers'] = vouchersOf(t).where((z) => z['id'] != v['id']).toList();
+        return supCheck(t, nv);
+      });
+      if (err.isNotEmpty) return notify(err);
+      store.up((d) => d['vouchers'] = vouchersOf(d).map((z) => z['id'] == v['id'] ? nv : z).toList());
+      notify('Saved changes to ${v['vno']}');
+      Navigator.of(context).pop();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Totals([
+        ['Supplier', pname(db, str(v['dr']).substring(2))],
+        ['Against', supAgainst(v)],
+        if (lim != null) ['Maximum allowed', money(lim)],
+      ]),
+      Grid(cols: 2, children: [
+        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
+        Fld(
+            l: 'Amount (₹)',
+            t: 'number',
+            req: true,
+            e: vAmt(f['amt'], req: true).ifEmpty(lim != null && n0(f['amt']) > lim + 0.005 ? 'Cannot be more than ${money(lim)}' : ''),
+            v: f['amt'],
+            c: (x) => set('amt', x)),
+        Fld(l: 'Paid from', ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
+        Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
+        Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
+      ]),
+      const SizedBox(height: 10),
+      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save changes', icon: 'Save', onTap: save)),
+    ]);
+  }
+}
+
+Future<void> openPayView(M v) {
+  final db = store.db!;
+  final p = partiesOf(db).where((z) => 'P:${z['id']}' == v['dr']).firstOrNull ?? {};
+  final inv = v['against'] == 'INV' ? purchaseInvoices(db).where((i) => i['no'] == v['ref']).firstOrNull : null;
+  return openVoucherPrint(
+    name: str(v['vno']),
+    title: 'PAYMENT VOUCHER',
+    tag: 'SUPPLIER PAYMENT',
+    meta: [
+      ['Voucher No', str(v['vno'])],
+      ['Date', fmtD(v['date'])],
+      ['Paid from', acc(db, v['cr']) + (truthy(v['chq']) ? ' · cheque ${v['chq']}' : '')],
+    ],
+    partyLbl: 'Paid to',
+    partyLines: [str(p['name']), str(p['company']), str(p['address']), if (truthy(p['gst'])) 'GSTIN: ${p['gst']}'],
+    sideLbl: 'Against',
+    sideLines: [supAgainst(v), str(v['nar'])],
+    head: inv != null ? ['Purchase invoice', 'Supplier bill', 'Date', 'Invoice total', 'Total paid', 'Balance'] : null,
+    rows: [
+      if (inv != null) [str(inv['no']), str(inv['billNo']).ifEmpty('–'), fmtD(inv['date']), money(inv['total']), money(n0(inv['paid'])), money(inv['bal'])],
+    ],
+    amount: n0(v['amt']),
+    sign: "Receiver's signature",
+  );
+}

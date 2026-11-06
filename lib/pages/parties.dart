@@ -1,0 +1,666 @@
+// Port of Parties / PartyForm / saveParty / PartyLedger (pages.jsx): Debtors and Creditors lists from /reports/parties,
+// add / edit with GST & Cash opening balances, delete, and the party ledger from /reports/ledger.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../app/ctl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../core/store.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'common.dart';
+import 'print.dart';
+import 'kanakku.dart';
+
+M partyErr(M f, M? db, bool sh) {
+  final e = <String, dynamic>{};
+  final same = partiesOf(db ?? {}).where((p) => !eqId(p['id'], f['id'])).toList();
+  final type = f['type'] == 'Supplier' ? 'Supplier' : 'Customer';
+  String t(String k) => str(f[k]).trim();
+  if (t('name').isEmpty) {
+    if (sh || str(f['name']).isNotEmpty) e['name'] = '$type name is required';
+  } else if (same.any((p) => p['type'] == f['type'] && str(p['name']).trim().toLowerCase() == t('name').toLowerCase())) {
+    e['name'] = 'A ${type.toLowerCase()} with this name already exists';
+  }
+  if (t('company').isEmpty && (sh || str(f['company']).isNotEmpty)) e['company'] = 'Company name is required';
+  if (t('mobile').isEmpty) {
+    if (sh || str(f['mobile']).isNotEmpty) e['mobile'] = 'Mobile no is required';
+  } else {
+    final m = vMobile(str(f['mobile']));
+    if (m.isNotEmpty) e['mobile'] = m;
+  }
+  if (t('email').isEmpty) {
+    if (sh || str(f['email']).isNotEmpty) e['email'] = 'Email is required';
+  } else {
+    final m = vEmail(str(f['email']));
+    if (m.isNotEmpty) e['email'] = m;
+  }
+  if (t('gst').isEmpty) {
+    if (sh || str(f['gst']).isNotEmpty) e['gst'] = 'GST no is required';
+  } else {
+    final g = vGst(str(f['gst']));
+    if (g.isNotEmpty) {
+      e['gst'] = g;
+    } else {
+      final o = same.where((p) => p['gst'] == f['gst']).firstOrNull;
+      if (o != null) e['gst'] = 'This GSTIN is already used by ${o['name']}';
+    }
+  }
+  if (t('address').isEmpty && (sh || str(f['address']).isNotEmpty)) e['address'] = 'Address is required';
+  if (t('loc').isEmpty && (sh || str(f['loc']).isNotEmpty)) e['loc'] = 'City / Outer is required';
+  if (t('group').isEmpty && (sh || str(f['group']).isNotEmpty)) e['group'] = 'Area / category is required';
+  for (final k in ['obG', 'obC']) {
+    final v = str(f[k]);
+    if (v.isNotEmpty && (double.tryParse(v) == null || double.parse(v) < 0)) e[k] = 'Opening balance must be 0 or more';
+  }
+  final cl = str(f['creditLimit']);
+  if (cl.isNotEmpty && (double.tryParse(cl) == null || double.parse(cl) < 0)) e['creditLimit'] = 'Credit limit must be 0 or more';
+  final cd = str(f['creditDays']);
+  if (cd.isNotEmpty && !RegExp(r'^\d+$').hasMatch(cd)) e['creditDays'] = 'Enter whole days, e.g. 30';
+  return e;
+}
+
+const LOCS = [
+  ['City', 'City (local)'],
+  ['Outer', 'Outer (outstation)']
+];
+List<String> groupsOf(M db) => {for (final p in partiesOf(db)) str(p['group']).trim()}.where((g) => g.isNotEmpty).toList()..sort();
+List<List<String>> obSides(String type) => type == 'Supplier'
+    ? [
+        ['Cr', 'Cr – we owe the supplier (payable)'],
+        ['Dr', 'Dr – advance paid to the supplier']
+      ]
+    : [
+        ['Dr', 'Dr – customer owes us (receivable)'],
+        ['Cr', 'Cr – advance received from the customer']
+      ];
+String obHint(M db, dynamic amt, String side, String via) {
+  final a = r2(num0(amt).toDouble());
+  if (via.isEmpty || via == 'Capital') return 'Brought forward; Cash and banks do not change';
+  return '${a > 0 ? money(a) + (side == 'Cr' ? ' will be added to ' : ' will be paid out of ') : (side == 'Cr' ? 'Adds to ' : 'Paid out of ')}${acc(db, via)} · available ${money(availToPay(db, via))}';
+}
+
+/// stores the party (without the form-only opening fields) and posts / updates its GST and Cash opening balance vouchers
+M saveParty(M d, M f) {
+  final p = {...f}..removeWhere((k, _) => const ['obG', 'obGSide', 'obGBank', 'obC', 'obCSide', 'obCBank'].contains(k));
+  final id = truthy(p['id']) ? p['id'] : uid('P');
+  if (!truthy(p['code'])) {
+    p['code'] = partiesOf(d).where((x) => eqId(x['id'], id)).firstOrNull?['code'] ?? nextPartyCode(partiesOf(d), str(p['type']).ifEmpty('Customer'));
+  } else {
+    p['code'] = str(p['code']).trim().toUpperCase();
+  }
+  String bank(dynamic b) => truthy(b) && b != 'Capital' ? str(b) : '';
+  final rec = {
+    ...p,
+    'id': id,
+    'obG': str(f['obG']).isEmpty ? 0 : num0(f['obG']),
+    'obGSide': str(f['obGSide']).ifEmpty('Dr'),
+    'obGBank': bank(f['obGBank']),
+    'obC': str(f['obC']).isEmpty ? 0 : num0(f['obC']),
+    'obCSide': str(f['obCSide']).ifEmpty('Dr'),
+    'obCBank': bank(f['obCBank']),
+  };
+  if (truthy(f['id'])) {
+    d['parties'] = partiesOf(d).map((x) => eqId(x['id'], f['id']) ? {...x, ...rec} : x).toList();
+  } else {
+    (d['parties'] as List).add(rec);
+  }
+  setPartyOb(d, id, 'GST', f['obG'], str(f['obGSide']), null, str(f['obGBank']));
+  setPartyOb(d, id, 'CASH', f['obC'], str(f['obCSide']), null, str(f['obCBank']));
+  return {'id': id};
+}
+
+class PartyForm extends StatefulWidget {
+  final M? init;
+  final String kind;
+  final void Function(M f) save;
+  const PartyForm({super.key, this.init, required this.kind, required this.save});
+  @override
+  State<PartyForm> createState() => _PartyFormState();
+}
+
+class _PartyFormState extends State<PartyForm> {
+  late final M db = store.db!;
+  M? get init => widget.init;
+  late final String defaultType = str(init?['type']).ifEmpty(widget.kind == 'Creditor' || widget.kind == 'Supplier' ? 'Supplier' : 'Customer');
+  late final M g = truthy(init?['id']) ? getPartyOb(db, init!['id'], 'GST') : {'amt': 0, 'side': '', 'bank': ''};
+  late final M k = truthy(init?['id']) ? getPartyOb(db, init!['id'], 'CASH') : {'amt': 0, 'side': '', 'bank': ''};
+  // round 3: every user may pick an existing bank / Cash here (adding or editing bank accounts stays with the admin)
+  final bool canVia = true;
+  late M f;
+  bool sh = false;
+
+  String viaOf(M o, dynamic saved) => truthy(o['bank']) && o['bank'] != 'Capital' ? str(o['bank']) : (truthy(saved) && saved != 'Capital' ? str(saved) : 'Capital');
+
+  @override
+  void initState() {
+    super.initState();
+    final def = defaultType == 'Supplier' ? 'Cr' : 'Dr';
+    f = {
+      'name': '',
+      'email': '',
+      'mobile': '',
+      'address': '',
+      'company': '',
+      'gst': '',
+      'loc': 'City',
+      'creditLimit': '',
+      'creditDays': '',
+      ...?init,
+      'group': str(init?['group']).ifEmpty(str(init?['area'])),
+      'code': str(init?['code']).ifEmpty(nextPartyCode(partiesOf(db), defaultType)),
+      'type': defaultType,
+      'obG': n0(g['amt']) != 0 ? numStr(n0(g['amt'])) : (truthy(init?['obG']) ? str(init!['obG']) : ''),
+      'obGSide': str(g['side']).ifEmpty(str(init?['obGSide']).ifEmpty(def)),
+      'obGBank': viaOf(g, init?['obGBank']),
+      'obC': n0(k['amt']) != 0 ? numStr(n0(k['amt'])) : (truthy(init?['obC']) ? str(init!['obC']) : ''),
+      'obCSide': str(k['side']).ifEmpty(str(init?['obCSide']).ifEmpty(def)),
+      'obCBank': viaOf(k, init?['obCBank']),
+    };
+    for (final x in ['creditLimit', 'creditDays']) {
+      f[x] = f[x] == null ? '' : str(f[x]);
+    }
+  }
+
+  void s(String key, String v) => setState(() => f[key] = key == 'gst' ? v.toUpperCase().replaceAll(RegExp(r'\s'), '') : key == 'mobile' ? v.replaceAll(RegExp(r'\s'), '') : v);
+
+  M obErrs(bool show) {
+    final o = <String, dynamic>{};
+    final bankList = banks(db);
+    for (final r in [
+      ['obG', 'obGSide', 'obGBank', 'GST'],
+      ['obC', 'obCSide', 'obCBank', 'Cash']
+    ]) {
+      final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]).ifEmpty('Capital'), book = r[3];
+      if (!(a > 0)) continue;
+      if (side != 'Dr' && side != 'Cr') {
+        if (show) o[r[1]] = 'Select Dr or Cr';
+        continue;
+      }
+      final okVia = via == 'Capital' || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
+      if (!okVia) {
+        if (show) o[r[2]] = 'Select Capital or ${book == 'GST' ? 'a bank account' : 'Cash in hand'}';
+        continue;
+      }
+      if (via == 'Capital' || side == 'Cr') continue;
+      final old = truthy(init?['id']) ? (book == 'GST' ? g : k) : null;
+      final back = old != null && old['side'] == 'Dr' && old['bank'] == via ? n0(old['amt']) : 0;
+      final left = r2(availToPay(db, via) + back);
+      if (a > left + 0.005) o[r[2]] = '${acc(db, via)} has only ${money(left)} available; ${money(a)} is needed';
+    }
+    return o;
+  }
+
+  void onSave() {
+    setState(() => sh = true);
+    final errs = {...partyErr(f, db, true), ...obErrs(true)};
+    if (errs.isNotEmpty) {
+      final ob = errs.keys.where((x) => x.startsWith('ob')).firstOrNull;
+      return notify(ob != null && errs.length == 1 ? 'Opening balance: ${errs[ob]}' : 'Please fill all required fields correctly');
+    }
+    final type = str(f['type']).ifEmpty(defaultType);
+    final finalCode = str(f['code']).trim().toUpperCase().ifEmpty(truthy(init?['code']) ? str(init!['code']).trim().toUpperCase() : nextPartyCode(partiesOf(db), type));
+    final dup = partiesOf(db).where((p) => !eqId(p['id'], init?['id']) && str(p['code']).toUpperCase() == finalCode).firstOrNull;
+    if (dup != null) return notify('Party code "$finalCode" already exists for ${dup['name']}. Code must be unique.');
+    widget.save({
+      ...f,
+      'code': finalCode,
+      'name': str(f['name']).trim(),
+      'company': str(f['company']).trim(),
+      'mobile': str(f['mobile']).trim(),
+      'email': str(f['email']).trim(),
+      'gst': str(f['gst']).trim().toUpperCase(),
+      'address': str(f['address']).trim(),
+      'loc': str(f['loc']).ifEmpty('City'),
+      'group': str(f['group']).trim(),
+      'creditLimit': str(f['creditLimit']).isEmpty ? '' : num0(f['creditLimit']),
+      'creditDays': str(f['creditDays']).isEmpty ? '' : num0(f['creditDays']),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final type = str(f['type']).ifEmpty(defaultType);
+    final e = {...partyErr(f, db, sh), ...obErrs(sh)};
+    String? er(String k) => e[k] == null ? null : str(e[k]);
+    final okG = truthy(f['gst']) && e['gst'] == null ? 'Valid GSTIN · state code ${stateOf(f['gst'])}' : '';
+    final okM = truthy(f['mobile']) && e['mobile'] == null ? 'Valid 10-digit mobile number' : '';
+    final okE = truthy(f['email']) && e['email'] == null ? 'Valid email' : '';
+    final T = type == 'Supplier' ? 'Supplier' : 'Customer';
+    final bankList = banks(db);
+    final obDate = str(asMap(firstSettings(db))['obDate']);
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): onSave},
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FormSec(ic: 'User', t: '$T details', d: 'Name, firm and how to reach them', cols: 2, action: Tag(str(f['code'])), children: [
+          Fld(l: '$T name', req: true, e: er('name'), v: f['name'], c: (v) => s('name', v), ph: 'Enter ${T.toLowerCase()} name', autoFocus: true),
+          Fld(l: 'Company name', req: true, e: er('company'), v: f['company'], c: (v) => s('company', v), ph: 'Enter firm / company name'),
+          Fld(l: 'Mobile no', req: true, e: er('mobile'), okm: okM, v: f['mobile'], c: (v) => s('mobile', v), ml: 10, ph: '10-digit mobile number'),
+          Fld(l: 'Email', req: true, e: er('email'), okm: okE, v: f['email'], c: (v) => s('email', v), ph: 'name@example.com'),
+        ]),
+        FormSec(ic: 'MapPin', t: 'Tax & address', d: 'GSTIN decides CGST + SGST or IGST', cols: 3, fullRow: const [3], children: [
+          Fld(l: 'GST no', req: true, e: er('gst'), okm: okG, v: f['gst'], c: (v) => s('gst', v), ml: 15, ph: 'e.g. 22ABCDE1234F1Z5', hint: '15 characters; the first 2 digits are the state code'),
+          Fld(l: 'City / Outer', req: true, ns: true, e: er('loc'), v: f['loc'], c: (v) => s('loc', v), o: LOCS, hint: 'Outer = outside the city (outstation)'),
+          Fld(l: 'Area / category', req: true, e: er('group'), v: f['group'], c: (v) => s('group', v), dl: groupsOf(db), ph: 'e.g. Pandri, Nagpur', hint: 'Groups parties in lists and filters'),
+          Fld(l: 'Address', req: true, e: er('address'), v: f['address'], c: (v) => s('address', v), ph: 'Full street address, shop / office / warehouse location'),
+        ]),
+        FormSec(
+          ic: 'Scale',
+          t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
+          d: 'Choose Capital for a balance brought forward (no Cash / bank change, as in Tally), or the bank / Cash the money moved through',
+          cols: 3,
+          children: [
+            Fld(l: 'GST account (₹)', t: 'number', e: er('obG'), v: f['obG'], c: (v) => s('obG', v), ph: '0.00'),
+            Fld(l: 'GST balance type', ns: true, v: f['obGSide'], c: (v) => s('obGSide', v), o: obSides(type), e: er('obGSide')),
+            Fld(
+                l: f['obGSide'] == 'Cr' ? 'Received in (bank)' : 'Paid from (bank)',
+                ns: true,
+                v: f['obGBank'],
+                c: (v) => s('obGBank', v),
+                dis: !canVia,
+                e: er('obGBank'),
+                o: [
+                  ['Capital', 'Capital – no bank change'],
+                  ...(f['obGSide'] == 'Cr' ? bankList : banksThatCanPay(db, f['obG'], f['obGBank'])).map((b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}'])
+                ],
+                hint: canVia ? obHint(db, f['obG'], str(f['obGSide']), str(f['obGBank'])) : 'Only the admin can move bank money here'),
+            Fld(l: 'Cash account (₹)', t: 'number', e: er('obC'), v: f['obC'], c: (v) => s('obC', v), ph: '0.00'),
+            Fld(l: 'Cash balance type', ns: true, v: f['obCSide'], c: (v) => s('obCSide', v), o: obSides(type), e: er('obCSide')),
+            Fld(
+                l: f['obCSide'] == 'Cr' ? 'Received in' : 'Paid from',
+                ns: true,
+                v: f['obCBank'],
+                c: (v) => s('obCBank', v),
+                dis: !canVia,
+                e: er('obCBank'),
+                o: [
+                  ['Capital', 'Capital – no cash change'],
+                  ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}']
+                ],
+                hint: canVia ? obHint(db, f['obC'], str(f['obCSide']), str(f['obCBank'])) : 'Only the admin can move cash here'),
+          ],
+        ),
+        if (type != 'Supplier')
+          FormSec(ic: 'Wallet', t: 'Credit limit & payment terms', d: 'Optional · leave empty for no limit', cols: 2, children: [
+            Fld(
+                l: 'Credit limit (₹)',
+                t: 'number',
+                e: er('creditLimit'),
+                v: f['creditLimit'],
+                c: (v) => s('creditLimit', v),
+                ph: 'No limit',
+                hint: 'Stop new challans once total outstanding (GST + Cash) crosses this'),
+            Fld(
+                l: 'Credit days (payment terms)',
+                t: 'number',
+                e: er('creditDays'),
+                v: f['creditDays'],
+                c: (v) => s('creditDays', v),
+                ph: 'No limit',
+                hint: 'Stop new challans while an invoice older than this is unpaid'),
+          ]),
+        FormFoot(
+          note: Text.rich(TextSpan(children: [
+            TextSpan(text: 'Fields marked ', style: ts(size: Z.fsXs, color: C.mu)),
+            TextSpan(text: '*', style: ts(size: Z.fsXs, color: C.bad)),
+            TextSpan(text: ' are required · Ctrl S saves', style: ts(size: Z.fsXs, color: C.mu)),
+          ])),
+          children: [
+            Btn('Cancel', onTap: () => Navigator.of(context).pop()),
+            Btn.primary(
+                truthy(init?['id'])
+                    ? 'Save changes'
+                    : 'Save ${widget.kind == 'Debtor' ? 'debtor' : widget.kind == 'Creditor' ? 'creditor' : type.toLowerCase()}',
+                icon: 'Save',
+                onTap: onSave),
+          ],
+        ),
+      ]),
+    );
+  }
+}
+
+class PartiesPage extends StatefulWidget {
+  final PageArgs a;
+  final String kind;
+  const PartiesPage(this.a, {super.key, required this.kind});
+  @override
+  State<PartiesPage> createState() => _PartiesPageState();
+}
+
+class _PartiesPageState extends State<PartiesPage> with Refetch {
+  String q = '', gf = '', lf = '', vw = 'list';
+  int page = 1, reload = 0;
+  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+  bool busy = false;
+  String _fk = '';
+
+  String get kind => widget.kind;
+  bool get isCred => kind == 'Creditor' || kind == 'Supplier';
+
+  void _refetch() async {
+    await DataLayer.whenSaved();
+    setS(() => reload++);
+    ctl.fetchAlerts();
+  }
+
+  void _save(M f) {
+    final t = deepCopy(store.db) as M;
+    final r = saveParty(t, f);
+    if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005)) return notify('Opening balance cannot be less than what is already paid against it');
+    store.up((d) => saveParty(d, f));
+    Navigator.of(rootCtx).pop();
+    _refetch();
+    notify('Saved ${str(f['type']).toLowerCase()} ${f['name']}');
+  }
+
+  void _edit(M? p) {
+    final title = truthy(p?['id'])
+        ? 'Edit ${p!['type'] == 'Supplier' ? 'Supplier' : 'Customer'}: ${p['name']}'
+        : 'New ${kind == 'Debtor' ? 'Debtor' : kind == 'Creditor' ? 'Creditor' : 'Customer'}';
+    openModal((ctx) => PartyForm(init: p, kind: kind, save: _save), title: title, page: true, wide: true);
+  }
+
+  Future<void> _del(M p) async {
+    if (!await askConfirm('Delete ${p['name']}?')) return;
+    try {
+      if (truthy(p['id'])) await Api.parties.remove(str(p['id']));
+      store.up((d) {
+        d['parties'] = partiesOf(d).where((x) => !eqId(x['id'], p['id'])).toList();
+        d['vouchers'] = vouchersOf(d).where((v) => !str(v['ob']).startsWith('P:${p['id']}#')).toList();
+      });
+      notify('Deleted ${p['name']}');
+      _refetch();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'This party has transactions and cannot be deleted');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final db = store.db!;
+    final me = ctl.me!;
+    final full = canDo(me, 'parties');
+    final fk = jsonOf([q, gf, lf, kind]);
+    if (fk != _fk) {
+      _fk = fk;
+      page = 1;
+    }
+    final key = jsonOf([fk, page, reload]);
+    want('parties', key, () async {
+      setS(() => busy = true);
+      try {
+        final r = await Api.report('parties', {'type': kind, 'search': q, 'group': gf, 'loc': lf, 'page': page, 'pageSize': 10});
+        if (still('parties', key)) setS(() => data = listOf(r));
+      } finally {
+        if (still('parties', key)) setS(() => busy = false);
+      }
+    });
+    final groups = {for (final p in partiesOf(db)) str(p['group']).ifEmpty(str(p['area'])).trim()}.where((g) => g.isNotEmpty).toList()..sort();
+    final list = maps(data['rows']);
+    final title = kind == 'Debtor' || kind == 'Customer' ? 'Debtors' : isCred ? 'Creditors' : 'Parties';
+
+    Widget cell(dynamic v, double w) {
+      final s = str(v);
+      if (s.isEmpty || s == '–') return Text('–', style: ts());
+      return Tooltip(message: s, waitDuration: const Duration(milliseconds: 500), child: ConstrainedBox(constraints: BoxConstraints(maxWidth: w), child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts())));
+    }
+
+    Widget table;
+    if (vw == 'area') {
+      final gs = {for (final p in list) str(p['group'])}.toList()..sort();
+      table = Tbl(h: const [
+        'Area / category',
+        'City / Outer',
+        'Parties',
+        'GST due',
+        'Cash due',
+        'Balance',
+        ''
+      ], rows: [
+        for (final g in gs)
+          () {
+            final ps = list.where((p) => str(p['group']) == g).toList(), b = sum(ps, (p) => n0(p['bal'])), c = ps.where((p) => p['type'] == 'Customer');
+            return [
+              Text(g.ifEmpty('No area'), style: ts(w: FontWeight.w600)),
+              {for (final p in ps) str(p['loc']).ifEmpty('City')}.join(' / '),
+              '${ps.length}',
+              money(sum(c, (p) => n0(p['gstDue']))),
+              money(sum(c, (p) => n0(p['cashDue']))),
+              NumCell(Text('${money(b.abs())}${b > 0.005 ? ' Dr' : b < -0.005 ? ' Cr' : ''}', style: ts(color: b > 0 ? C.bad : C.ok))),
+              Btn('Show parties',
+                  sm: true,
+                  onTap: () => setState(() {
+                        gf = g;
+                        vw = 'list';
+                      })),
+            ];
+          }(),
+      ]);
+    } else {
+      table = Tbl(
+        loading: busy,
+        empty: 'No parties',
+        h: ['S No', 'Code', 'Name', 'Type', 'City / Outer', 'Area / category', 'Address', 'Mobile', 'GST', 'GST due', 'Cash due', 'Balance', if (!isCred) 'Credit', ''],
+        numCols: const {9, 10, 11},
+        rows: [
+          for (var i = 0; i < list.length; i++)
+            () {
+              final p = list[i], b = n0(p['bal']), cust = p['type'] == 'Customer', ci = cust ? str(p['creditIssue']) : '';
+              final lim = [if (n0(p['creditLimit']) > 0) money(p['creditLimit']), if (n0(p['creditDays']) > 0) '${numStr(n0(p['creditDays']))} days'].join(' · ');
+              String dueCell(dynamic x) => n0(x) > 0.005 ? money(x) : (b.abs() > 0.005 ? money(0) : '–');
+              return [
+                sno(i, n0(data['page'] ?? 1).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? 10).toInt()),
+                cell(str(p['code']).ifEmpty('–').toUpperCase(), 80),
+                ConstrainedBox(constraints: const BoxConstraints(minWidth: 130, maxWidth: 180), child: Who(str(p['name']), s: str(p['company']))),
+                cell(str(p['type']).ifEmpty('–'), 80),
+                cell(str(p['loc']).ifEmpty('City'), 90),
+                cell(str(p['group']).ifEmpty('–'), 120),
+                cell(str(p['address']).ifEmpty('–'), 160),
+                cell(str(p['mobile']).ifEmpty('–'), 105),
+                cell(str(p['gst']).ifEmpty('–'), 135),
+                dueCell(p['gstDue']),
+                dueCell(p['cashDue']),
+                NumCell(Text('${money(b.abs())} ${b > 0.005 ? 'Dr' : b < -0.005 ? 'Cr' : ''}', style: ts(color: b > 0 ? C.bad : b < -0.005 ? C.ok : C.tx))),
+                if (!isCred)
+                  ci.isNotEmpty
+                      ? Tooltip(message: ci, child: Tag('Stop', icon: 'AlertTriangle', fg: C.bad, bg: C.badBg, border: C.badBd))
+                      : lim.isNotEmpty
+                          ? cell(lim, 90)
+                          : '–',
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
+                  if (full) ...[
+                    const SizedBox(width: 4),
+                    Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit party', onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p)),
+                    const SizedBox(width: 4),
+                    Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
+                  ],
+                ]),
+              ];
+            }(),
+        ],
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      PartyKpis(db: db, kind: kind),
+      AppCard(
+        title: title,
+        action: (full || !isCred) ? Btn.primary('New ${isCred ? 'supplier' : 'customer'}', icon: 'UserPlus', tip: 'Alt + N', onTap: () => _edit(null)) : null,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
+              Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / contact / area / address', maxWidth: 300),
+                Select(v: gf, c: (v) => setState(() => gf = v), o: groups.map((g) => [g, g]).toList(), blank: 'All areas / categories', width: 220),
+                Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
+                  ['', 'All'],
+                  ['City', 'City'],
+                  ['Outer', 'Outer']
+                ]),
+              ]),
+              Seg(v: vw, c: (v) => setState(() => vw = v), o: const [
+                ['list', 'List'],
+                ['area', 'Area-wise']
+              ]),
+            ]),
+          ),
+          table,
+          if (vw == 'list' && n0(data['pages']) > 1)
+            Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+void openPartyLedger(dynamic id) => openModal((ctx) => PartyLedger(id: id), title: 'Ledger: ${pname(store.db!, id)}', maxWidth: 1180);
+
+/// Party statement from /reports/ledger: GST / Cash account filter, running balance, pages (latest page first)
+class PartyLedger extends StatefulWidget {
+  final dynamic id;
+  const PartyLedger({super.key, required this.id});
+  @override
+  State<PartyLedger> createState() => _PartyLedgerState();
+}
+
+class _PartyLedgerState extends State<PartyLedger> with Refetch {
+  String f = 'ALL';
+  dynamic page = 'last';
+  dynamic pageSize = 20;
+  bool loading = true;
+  M? data;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(listenable: store, builder: (_, __) => _build());
+  }
+
+  Widget _build() {
+    final db = store.db!;
+    final a = 'P:${widget.id}';
+    final key = jsonOf([f, page, pageSize]);
+    want('ledger', key, () async {
+      setS(() => loading = true);
+      try {
+        final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'page': page, 'pageSize': pageSize, 'order': 'asc'});
+        if (r is Map) {
+          setS(() {
+            data = Map<String, dynamic>.from(r);
+            if (page == 'last') page = n0(r['page'] ?? r['pages'] ?? 1).toInt();
+          });
+        }
+      } finally {
+        setS(() => loading = false);
+      }
+    });
+    String crdr(double n) => money(n.abs()) + (n > 0.005 ? ' Dr' : n < -0.005 ? ' Cr' : '');
+    final pb = asMap(data?['partyBalances']);
+    final gstB = pb['gst'] != null ? n0(pb['gst']) : bal(db, a, 'GST');
+    final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
+    final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);
+    final rows = maps(data?['rows']);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      PartyOverview(db: db, id: widget.id),
+      Totals([
+        ['GST account', crdr(gstB)],
+        ['Cash account', crdr(cashB)],
+        ['Total balance', crdr(totB), true],
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(children: [
+          Seg(
+              v: f,
+              c: (v) => setState(() {
+                    f = v;
+                    page = 'last';
+                  }),
+              o: const [
+                ['ALL', 'All'],
+                ['GST', 'GST account'],
+                ['CASH', 'Cash account']
+              ]),
+          const Spacer(),
+          Btn('Print / PDF', icon: 'Printer', sm: true, onTap: () async {
+            // the whole ledger (all pages) as a PDF to print, share or save
+            var all = rows;
+            try {
+              final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'pageSize': 'all', 'order': 'asc'});
+              if (r is Map && r['rows'] is List) all = maps(r['rows']);
+            } catch (_) {}
+            final p = partyById(db, widget.id) ?? {};
+            final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+            openTablePdf('ledger-${str(p['name']).ifEmpty('party')}', [
+              co,
+              'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
+              '${f == 'ALL' ? 'All accounts' : f == 'GST' ? 'GST account' : 'Cash account'} · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
+            ], const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], [
+              for (final x in all)
+                [
+                  str(x['date']),
+                  str(x['type']),
+                  {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
+                  str(x['details']),
+                  n0(x['debit']) != 0 ? money(x['debit']) : '',
+                  n0(x['credit']) != 0 ? money(x['credit']) : '',
+                  crdr(n0(x['balance'])),
+                ]
+            ], foot: ['', '', '', 'Closing balance', '', '', crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: {4, 5, 6});
+          }),
+        ]),
+      ),
+      Tbl(
+        loading: loading && data == null,
+        empty: 'No ledger entries',
+        maxHeight: MediaQuery.sizeOf(context).height * .52,
+        h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
+        numCols: const {4, 5, 6},
+        rows: [
+          for (final row in rows)
+            () {
+              final d = n0(row['debit']), c = n0(row['credit']), r = n0(row['balance']);
+              final isPay = row['type'] == 'Receipt' || row['type'] == 'Payment';
+              final link = truthy(row['linkRef']) && row['linkRef'] != 'Opening balance' && row['linkRef'] != row['ref'] ? ' · Against ${row['linkRef']}' : '';
+              final base = truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–'));
+              final detail = isPay && link.isNotEmpty ? base + link : (truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–')));
+              return [
+                str(row['date']),
+                str(row['type']),
+                truthy(row['bill']) ? billTag(str(row['bill'])) : '',
+                ConstrainedBox(constraints: const BoxConstraints(minWidth: 260, maxWidth: 440), child: Text(detail, style: ts(height: 1.35))),
+                d != 0 ? money(d) : '–',
+                c != 0 ? money(c) : '–',
+                NumCell(Text('${money(r.abs())} ${r > 0.005 ? 'Dr' : r < -0.005 ? 'Cr' : ''}', style: ts(w: FontWeight.w600, color: r > 0.005 ? C.bad : r < -0.005 ? C.ok : C.tx))),
+              ];
+            }(),
+        ],
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('Rows per page:', style: ts(size: 12, color: C.mu)),
+            const SizedBox(width: 6),
+            Seg(
+                v: str(pageSize),
+                c: (v) => setState(() {
+                      pageSize = v == 'all' ? 'all' : int.parse(v);
+                      page = 'last';
+                    }),
+                o: const [
+                  ['10', '10'],
+                  ['20', '20'],
+                  ['50', '50'],
+                  ['all', 'All']
+                ]),
+          ]),
+          Pager(page: page is int ? page : n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+        ]),
+      ),
+    ]);
+  }
+}
