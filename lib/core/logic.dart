@@ -15,6 +15,15 @@ const GD_DEFAULTS = {
   'godown_worker': {'create': ['challan', 'quote'], 'view': ['stock', 'quote']},
 };
 const GD_PAGES = {'debtors': ['Customers', 'Debtors & Creditors'], 'creditors': ['Suppliers', 'Debtors & Creditors'], 'stock': ['Products & Stocks'], 'bank': ['Bank Details'], 'quote': ['Quotations']};
+const GD_CREATE_PAGES = {
+  'challan': ['Challans'],
+  'sale': ['Challans'],
+  'quote': ['Quotations'],
+  'receipt': ['Customer Payments'],
+  'payment': ['Supplier Payments'],
+  'purchase': ['Purchases'],
+  'general': ['General Entry'],
+};
 Map<String, List<String>> godownRights(M? db, String? role) {
   final rp = asMap(asMap(firstSettings(db))['rolePerms']);
   final r = rp[role] is Map ? asMap(rp[role]) : (GD_DEFAULTS[role] != null ? asMap(GD_DEFAULTS[role]) : {'create': [], 'view': []});
@@ -29,8 +38,9 @@ const TABS = {
 const PERMS = [['approve', 'Approve, edit and delete pending challans'], ['stock', 'Add / edit products, adjust and transfer godown stock'], ['parties', 'Edit and delete customers / suppliers']];
 List<String> pagesOf(M u, [M? db]) {
   if (isGodown(u)) {
-    final view = godownRights(db, u['role'])['view']!;
-    return TABS['admin']!.where((t) => view.any((k) => (GD_PAGES[k] ?? const []).contains(t))).toList();
+    final r = godownRights(db, u['role']), view = r['view']!, create = r['create']!;
+    // round 7: what a godown user may create also gets its page in the sidebar (the same entries as the + menu)
+    return TABS['admin']!.where((t) => view.any((k) => (GD_PAGES[k] ?? const []).contains(t)) || create.any((k) => (GD_CREATE_PAGES[k] ?? const []).contains(t))).toList();
   }
   if (u['role'] == 'admin') return TABS['admin']!;
   final extra = asList(u['extra']).map(str).toList();
@@ -105,8 +115,15 @@ String money(dynamic n) {
   return '₹${inGroup(val)}';
 }
 
-/// number as JS would print it (no trailing .0)
+/// number for display: rounded to at most 2 digits after the dot (no trailing zeros, no trailing .0)
 String numStr(dynamic n) {
+  final v = r2(n0(n));
+  if (v == v.truncateToDouble() && v.abs() < 1e15) return v.toInt().toString();
+  return v.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+}
+
+/// number as JS would print it, full precision (form values that feed later sums: rates per sq.ft, unit factors)
+String numRaw(dynamic n) {
   final v = n0(n);
   if (v == v.truncateToDouble() && v.abs() < 1e15) return v.toInt().toString();
   return v.toString();
@@ -193,8 +210,16 @@ bool isInter(M? co, M? party) {
 // ───────────────────────── invoice maths ─────────────────────────
 class Calc {
   final double taxable, cgst, sgst, igst, tax, total;
-  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total);
+  /// round 8 (STP): the part of the challan moved to the party's Cash account, and the factor the tax challan was scaled by
+  final double stp, k;
+  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1]);
 }
+
+/// STP (round 8): set by the admin when approving a GST challan; that part is a Cash sale, the rest stays the tax challan
+double stpOf(M c) => billOf(c) == 'GST' && !truthy(c['ret']) ? n0(c['stp']) : 0;
+
+/// what a challan adds to one account of the party: its own bill gets the total, the Cash account gets the STP part
+double billAmt(M c, String bill) => billOf(c) == bill ? total(c) : (bill == 'CASH' ? calc(c).stp : 0);
 
 Calc calc(M c) {
   final items = maps(c['items']);
@@ -214,7 +239,12 @@ Calc calc(M c) {
   sgst = r2(sgst);
   igst = r2(igst);
   final tax = r2(cgst + sgst + igst);
-  return Calc(taxable, cgst, sgst, igst, tax, r2(taxable + tax));
+  final full = r2(taxable + tax), st = math.min(stpOf(c), full);
+  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full);
+  // the tax challan is for (total − STP), with GST worked out on that amount
+  final k = (full - st) / full, tot = r2(full - st);
+  final c2 = r2(cgst * k), s2 = r2(sgst * k), i2 = r2(igst * k), t2 = r2(c2 + s2 + i2);
+  return Calc(r2(tot - t2), c2, s2, i2, t2, tot, r2(st), k);
 }
 
 double total(M c) => calc(c).total;
@@ -267,6 +297,12 @@ double sizeSqft(dynamic name) {
   return m != null ? r2(double.parse(m.group(1)!) * double.parse(m.group(2)!)) : 0;
 }
 
+/// round 7: a product whose primary unit is square feet
+bool isSqUnit(dynamic u) => RegExp(r'^sq\.?\s*ft$', caseSensitive: false).hasMatch(str(u).trim());
+
+/// round 7: stock of a sq.ft product with "sq.ft per piece" is shown in pieces; others in their own unit → (qty, unit)
+(double, String) pieceQty(M p, double n) => isSqUnit(p['unit']) && n0(p['af']) > 0 ? (r2(n / n0(p['af'])), str(p['alt']).ifEmpty('Pcs')) : (n, str(p['unit']));
+
 List<List<dynamic>> unitsOf(M p) => [
       [truthy(p['unit']) ? str(p['unit']) : 'Pcs', 1.0],
       if (truthy(p['alt']) && n0(p['af']) > 0) [str(p['alt']), n0(p['af'])],
@@ -287,7 +323,7 @@ M lineVals(M p, M l) {
 
 M lineEntry(M p, M i) {
   final f = _factor(p, i['uu']);
-  return {'uu': i['uu'] ?? p['unit'], 'uq': numStr(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numStr(i['sqr'] ?? r4(n0(i['rate']) * f))};
+  return {'uu': i['uu'] ?? p['unit'], 'uq': numRaw(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numRaw(i['sqr'] ?? r4(n0(i['rate']) * f))};
 }
 
 String qtyText(M p, M i) => truthy(i['uu']) ? '${numStr(i['uq'])} ${i['uu']} (${numStr(i['qty'])} ${str(p['unit'])})' : '${numStr(i['qty'])} ${str(p['unit'])}';
@@ -341,6 +377,10 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
     one('Output CGST', k.cgst, 'CGST on ${c['no']}'),
     one('Output SGST', k.sgst, 'SGST on ${c['no']}'),
     one('Output IGST', k.igst, 'IGST on ${c['no']}'),
+    if (k.stp > 0)
+      reverse
+          ? V(type, 'Sales-Cash', p, k.stp, 'STP of ${c['no']} cancelled', str(c['no']), 'CASH')
+          : V(type, p, 'Sales-Cash', k.stp, 'STP (cash part) of ${c['no']}', str(c['no']), 'CASH'),
   ].whereType<M>().toList();
 }
 
@@ -353,7 +393,8 @@ int _byDate(M a, M b) {
 bool isGE(M v) => v['type'] == 'Journal' && v['cat'] == 'General entry';
 List<M> _rcptsOf(M db, dynamic party, String bill) => vouchersOf(db).where((v) => (v['type'] == 'Receipt' || isGE(v)) && v['cr'] == 'P:${str(party)}' && v['bill'] == bill).toList();
 List<M> _geDr(M db, dynamic party, String bill) => vouchersOf(db).where((v) => isGE(v) && v['dr'] == 'P:${str(party)}' && v['bill'] == bill).toList();
-List<M> _billsOf(M db, dynamic party, String bill) => challansOf(db).where((c) => live(c) && !truthy(c['ret']) && eqId(c['party'], party) && billOf(c) == bill).toList();
+List<M> _billsOf(M db, dynamic party, String bill) =>
+    challansOf(db).where((c) => live(c) && !truthy(c['ret']) && eqId(c['party'], party) && (billOf(c) == bill || (bill == 'CASH' && stpOf(c) > 0))).toList();
 List<M> _retsOf(M db, dynamic party, String bill) => challansOf(db).where((c) => live(c) && truthy(c['ret']) && eqId(c['party'], party) && billOf(c) == bill).toList();
 double _pool(M db, dynamic party, String bill) {
   final o = getPartyOb(db, party, bill);
@@ -362,7 +403,7 @@ double _pool(M db, dynamic party, String bill) {
 
 double _debt(M db, dynamic party, String bill) {
   final o = getPartyOb(db, party, bill);
-  return r2((o['side'] == 'Dr' ? n0(o['amt']) : 0) + sum(_geDr(db, party, bill), (v) => n0(v['amt'])) + sum(_billsOf(db, party, bill), total));
+  return r2((o['side'] == 'Dr' ? n0(o['amt']) : 0) + sum(_geDr(db, party, bill), (v) => n0(v['amt'])) + sum(_billsOf(db, party, bill), (c) => billAmt(c, bill)));
 }
 
 double outstanding(M db, dynamic party, String bill) => math.max(0, r2(_debt(db, party, bill) - _pool(db, party, bill)));
@@ -390,7 +431,7 @@ Map<String, List<M>> allocations(M db) {
       final dr = <M>[
         if (o['side'] == 'Dr' && n0(o['amt']) != 0) {'t': {'ob': true}, 'left': n0(o['amt'])},
         ..._geDr(db, party, bill).map((v) => {'t': {'ge': v['id']}, 'left': n0(v['amt'])}),
-        ...bs.map((c) => {'t': {'c': c}, 'left': total(c)}),
+        ...bs.map((c) => {'t': billOf(c) == bill ? {'c': c} : {'c': c, 'stp': true}, 'left': billAmt(c, bill)}),
       ];
       var i = 0, j = 0;
       while (i < cr.length && j < dr.length) {
@@ -411,7 +452,7 @@ M challanPayments(M db, M doc) {
   final rows = <M>[];
   allocations(db).forEach((rid, list) {
     for (final x in list) {
-      if (x['c'] == null || (x['c'] as M)['id'] != ch['id'] || !(n0(x['amt']) > 0)) continue;
+      if (x['c'] == null || x['stp'] == true || (x['c'] as M)['id'] != ch['id'] || !(n0(x['amt']) > 0)) continue;
       final id = rid;
       if (id.startsWith('OB:')) {
         rows.add({'kind': 'adv', 'label': 'Advance adjusted · opening balance', 'amt': x['amt']});
@@ -454,7 +495,7 @@ M settle(M d) {
   }
   allocations(d).forEach((_, l) {
     for (final x in l) {
-      if (x['c'] != null) {
+      if (x['c'] != null && x['stp'] != true) {
         final c = x['c'] as M;
         c['paid'] = r2(n0(c['paid']) + n0(x['amt']));
       }
@@ -463,8 +504,9 @@ M settle(M d) {
   return d;
 }
 
-void approveChallan(M d, dynamic id, String by) {
+void approveChallan(M d, dynamic id, String by, {double stp = 0}) {
   final c = challansOf(d).firstWhere((h) => eqId(h['id'], id));
+  if (stp > 0 && billOf(c) == 'GST') c['stp'] = r2(stp);
   c['status'] = 'Approved';
   c['okBy'] = by;
   c['okOn'] = today();
@@ -507,7 +549,9 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
     'items': lines.map((l) {
       final n = l[0].toInt(), q = l[1].toDouble();
       final i = items[n];
-      return {'pid': i['pid'], 'gd': i['gd'], 'gst': i['gst'], 'rate': i['rate'], 'cost': i['cost'], 'qty': -q, 'line': n};
+      // a challan with STP: the goods come back at the tax-challan rate (the STP part stays in the Cash account)
+      final kk = calc(c).k;
+      return {'pid': i['pid'], 'gd': i['gd'], 'gst': i['gst'], 'rate': kk < 1 ? r4(n0(i['rate']) * kk) : i['rate'], 'cost': i['cost'], 'qty': -q, 'line': n};
     }).toList(),
   };
   (d['challans'] as List).add(r);
@@ -1148,6 +1192,26 @@ void setPartyOb(M d, dynamic party, String bill, dynamic amt0, String? side, [St
       if (opp != 'Capital') 'cat': 'ob-via',
     });
   }
+}
+
+/// round 5: what is really still payable to a supplier, per open purchase invoice and per opening balance. An invoice's own
+/// balance only counts payments made against it; on-account payments, general entries and advances also reduce what is
+/// owed, so the supplier's real payable in each account (GST / Cash) is spread over the newest invoices first, then the
+/// opening balance (older items are cleared first, as everywhere else in the books).
+M supplierDues(M db, String sup) {
+  final inv = <String, double>{}, ob = <String, double>{};
+  for (final b in BILL_KEYS) {
+    var left = math.max(0.0, r2(-bal(db, 'P:$sup', b)));
+    final open = purchaseInvoices(db).where((i) => !truthy(i['pend']) && eqId(i['sup'], sup) && str(i['bill']).ifEmpty('CASH') == b && n0(i['bal']) > 0.005).toList()
+      ..sort((x, y) => str(y['date']).compareTo(str(x['date'])));
+    for (final i in open) {
+      final d = r2(math.min(n0(i['bal']), left));
+      inv[str(i['no'])] = d;
+      left = r2(left - d);
+    }
+    ob[b] = r2(math.min(obDue(db, sup, b), left));
+  }
+  return {'inv': inv, 'ob': ob};
 }
 
 double obDue(M db, dynamic party, [String? bill]) {

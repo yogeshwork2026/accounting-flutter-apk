@@ -30,7 +30,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
   String mode = 'new', cn = '', sub = '', pc = '', q = '', tf = '', pf = '';
   M stk = {};
   List<M>? cats;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   int reload = 0;
 
   @override
@@ -64,11 +64,17 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     String lvl(dynamic id) => isSub(id) ? 'Sub-category' : 'Category';
     final tops = active.where((c) => !truthy(c['parent'])).toList();
 
-    Future<void> addNew() async {
-      final name = cn.trim();
-      if (name.isEmpty) return notify('Enter the category name');
-      if (active.any((c) => !truthy(c['parent']) && str(c['name']).toLowerCase() == name.toLowerCase())) return notify('Category "$name" already exists');
-      final sn = sub.trim();
+    Future<bool> addNewWith(String name0, String sub0) async {
+      final name = name0.trim();
+      if (name.isEmpty) {
+        notify('Enter the category name');
+        return false;
+      }
+      if (active.any((c) => !truthy(c['parent']) && str(c['name']).toLowerCase() == name.toLowerCase())) {
+        notify('Category "$name" already exists');
+        return false;
+      }
+      final sn = sub0.trim();
       try {
         final created = await Api.categories.create({'name': name});
         final id = asMap(created)['id'];
@@ -76,26 +82,41 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
         setState(() => reload++);
         await store.up();
         notify('Saved category $name${sn.isNotEmpty ? ' › $sn' : ''}');
-        setS(() => cn = sub = '');
+        return true;
       } catch (e) {
         notify(e is ApiError ? e.message : 'Could not save category');
+        return false;
       }
     }
 
-    Future<void> addSub() async {
-      if (pc.isEmpty) return notify('Select the category');
-      final sn = sub.trim();
-      if (sn.isEmpty) return notify('Enter the sub-category name');
-      if (active.any((c) => eqId(c['parent'], pc) && str(c['name']).toLowerCase() == sn.toLowerCase())) return notify('Sub-category "$sn" already exists here');
+    Future<void> addNew() async {
+      if (await addNewWith(cn, sub)) setS(() => cn = sub = '');
+    }
+
+    Future<bool> addSubWith(String pc, String sub0) async {
+      bool no(String m) {
+        notify(m);
+        return false;
+      }
+
+      if (pc.isEmpty) return no('Select the category');
+      final sn = sub0.trim();
+      if (sn.isEmpty) return no('Enter the sub-category name');
+      if (active.any((c) => eqId(c['parent'], pc) && str(c['name']).toLowerCase() == sn.toLowerCase())) return no('Sub-category "$sn" already exists here');
       try {
         await Api.categories.create({'name': sn, 'parentId': pc});
         setState(() => reload++);
         await store.up();
         notify('Saved sub-category ${catName(adb, pc)} › $sn');
-        setS(() => sub = '');
+        return true;
       } catch (e) {
         notify(e is ApiError ? e.message : 'Could not save sub-category');
+        return false;
       }
+    }
+
+    Future<void> addSub() async {
+      if (await addSubWith(pc, sub)) setS(() => sub = '');
     }
 
     Future<void> del(M c) async {
@@ -139,6 +160,51 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     double val(M c) => sum(ps(c), (p) => n0(asMap(stk[str(p['id'])])['value']));
     String codeOf(M c, int i) => str(c['code']).ifEmpty((isSub(c['id']) ? 'SUBCAT-' : 'CAT-') + (i + 1).toString().padLeft(3, '0'));
 
+    void exportX() => csv('categories', ['S No', 'Code', 'Name', 'Type', 'Products', 'Stock qty', 'Stock value'],
+        [for (var i = 0; i < list.length; i++) [sno(i), codeOf(list[i], i), catName(adb, list[i]['id']), lvl(list[i]['id']), ps(list[i]).length, qty(list[i]), r2(val(list[i]))]]);
+
+    // round 5 phone layout: search, export and add on one line; the add form opens as a bottom sheet; compact cards
+    if (isPhone(context)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search category or code', maxWidth: 1000), buttons: [
+          sqBtn('Download', 'Export Excel', exportX),
+          if (can)
+            sqBtn('Plus', 'Add category', () => openModal((ctx) => _AddCatForm(tops: tops, addNew: addNewWith, addSub: addSubWith), title: 'Add category / sub-category'), primary: true),
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Seg(v: tf, c: (v) => setState(() => tf = v), o: const [
+            ['', 'All'],
+            ['cat', 'Categories'],
+            ['sub', 'Sub-categories']
+          ]),
+        ),
+        if (busy && cats == null && list.isEmpty)
+          Tbl(loading: true, h: const ['Name'], rows: const [])
+        else if (list.isEmpty)
+          Tbl(h: const ['Name'], rows: const [], empty: 'No categories found')
+        else
+          for (var i = 0; i < list.length; i++)
+            () {
+              final c = list[i], s = isSub(c['id']);
+              return PhoneCard(
+                code: codeOf(c, i),
+                title: Text(s ? catName(adb, c['id']) : str(c['name'])),
+                tag: s ? Tag(lvl(c['id'])) : Tag(lvl(c['id']), fg: C.info, bg: C.infoBg, border: C.infoBd),
+                amount: money(val(c)),
+                amountLbl: 'Stock value',
+                amountColor: C.acTx,
+                facts: [('Products', '${ps(c).length}'), ('Stock', numStr(qty(c))), if (!s && kids(c).isNotEmpty) ('Sub', '${kids(c).length}')],
+                menuTitle: str(c['name']),
+                actions: [
+                  if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, i)})),
+                  if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
+                ],
+              );
+            }(),
+      ]);
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (can) ...[
         AppCard(
@@ -176,10 +242,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
       ],
       AppCard(
         title: 'Categories & Sub-Category (${active.length})',
-        action: Btn('Export CSV',
-            icon: 'Download',
-            onTap: () => csv('categories', ['S No', 'Code', 'Name', 'Type', 'Products', 'Stock qty', 'Stock value'],
-                [for (var i = 0; i < list.length; i++) [sno(i), codeOf(list[i], i), catName(adb, list[i]['id']), lvl(list[i]['id']), ps(list[i]).length, qty(list[i]), r2(val(list[i]))]])),
+        action: Btn('Export Excel', icon: 'Download', onTap: exportX),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -278,7 +341,7 @@ class _EditCatState extends State<_EditCat> {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Wrap(spacing: 12, children: [
-        Fld(l: 'Code', v: str(ed['code']), c: (v) => setState(() => ed['code'] = v.toUpperCase()), ph: 'e.g. CAT-001', width: 180),
+        Fld(l: 'Code', v: str(ed['code']).ifEmpty('–'), c: (_) {}, dis: true, hint: 'Codes cannot be changed', width: 180),
         Fld(
             l: 'Name',
             req: true,
@@ -292,4 +355,51 @@ class _EditCatState extends State<_EditCat> {
       Btn.primary('Save changes', icon: 'Save', onTap: save),
     ]);
   }
+}
+
+
+/// round 5: the add category / sub-category form, in a bottom sheet on the phone
+class _AddCatForm extends StatefulWidget {
+  final List<M> tops;
+  final Future<bool> Function(String name, String sub) addNew;
+  final Future<bool> Function(String parent, String sub) addSub;
+  const _AddCatForm({required this.tops, required this.addNew, required this.addSub});
+  @override
+  State<_AddCatForm> createState() => _AddCatFormState();
+}
+
+class _AddCatFormState extends State<_AddCatForm> {
+  String mode = 'new', cn = '', sub = '', pc = '';
+  bool busy = false;
+  Future<void> go() async {
+    setState(() => busy = true);
+    final ok = mode == 'new' ? await widget.addNew(cn, sub) : await widget.addSub(pc, sub);
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (ok) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Seg(
+            v: mode,
+            c: (m) => setState(() {
+                  mode = m;
+                  cn = sub = pc = '';
+                }),
+            o: const [
+              ['new', 'New category'],
+              ['sub', 'Add sub-category']
+            ]),
+        const SizedBox(height: 10),
+        if (mode == 'new') ...[
+          Fld(l: 'Category name', req: true, v: cn, c: (v) => setState(() => cn = v), ph: 'e.g. Plywood', autoFocus: true),
+          Fld(l: 'Sub-category name (optional)', v: sub, c: (v) => setState(() => sub = v), ph: 'e.g. 18 mm'),
+        ] else ...[
+          Fld(l: 'Category', req: true, v: pc, c: (v) => setState(() => pc = v), o: widget.tops.map((c) => [c['id'], c['name']]).toList()),
+          Fld(l: 'Sub-category name', req: true, v: sub, c: (v) => setState(() => sub = v), ph: 'e.g. 18 mm'),
+        ],
+        const SizedBox(height: 8),
+        Btn.primary(busy ? 'Saving…' : (mode == 'new' ? 'Add category' : 'Add sub-category'), icon: 'Plus', full: true, onTap: busy ? null : go),
+      ]);
 }

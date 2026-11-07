@@ -1,6 +1,7 @@
 // Which Flutter screen draws each page of the menu, and which form each Create menu entry opens.
 import 'package:flutter/widgets.dart';
 import 'common.dart';
+import '../ui/theme.dart' show isPhone;
 import 'dashboard.dart';
 import 'categories.dart';
 import 'stock.dart';
@@ -32,7 +33,7 @@ final Map<String, PageBuilder> _views = {
   'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
   'Activity Log': (a) => ActivityPage(a),
   'Quotations': (a) => QuotationsPage(a),
-  'Challans': (a) => AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav)),
+  'Challans': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav) : AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav))),
   'Day Book': (a) => DayBookPage(a),
   'Purchases': (a) => PurchasesPage(a),
   'Customer Payments': (a) => CustomerPaymentsPage(a),

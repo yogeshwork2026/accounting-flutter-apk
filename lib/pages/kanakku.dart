@@ -9,7 +9,7 @@ import 'common.dart';
 
 const _BILL_TYPES = ['Sale', 'Purchase', 'Sale Return', 'Purchase Return', 'Opening'];
 
-class KTile extends StatelessWidget {
+class KTile extends StatelessWidget with TwoUp {
   final String ic, k, v;
   final String? sub;
   final String tone;
@@ -25,6 +25,22 @@ class KTile extends StatelessWidget {
       'red' => (C.badBg, C.bad),
       _ => (C.acSoft, C.acIc),
     };
+    if (isPhone(context)) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            Container(width: 26, height: 26, decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(ic, size: 14, color: fg)),
+            const SizedBox(width: 7),
+            Expanded(child: Text(k, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, color: C.mu, w: FontWeight.w500))),
+          ]),
+          const SizedBox(height: 6),
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(v, maxLines: 1, style: ts(size: 15.5, w: FontWeight.w700))),
+          if (sub != null) Text(sub!, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 10.5, color: C.mu)),
+        ]),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(10), boxShadow: strip ? C.sh : null),

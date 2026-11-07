@@ -21,9 +21,9 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
   late String bank = str(nav?['bankId']).ifEmpty('ALL');
   late M fl = {'from': str(nav?['from']), 'to': str(nav?['to'])};
   String type = 'ALL', search = '', _fk = '';
-  dynamic page = 'last';
+  dynamic page = phoneLayout ? 1 : 'last';
   int? lastN;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
 
   M get _q => {'bankId': bank == 'ALL' ? '' : bank, 'from': str(fl['from']), 'to': str(fl['to']), 'search': search, 'type': type == 'ALL' ? '' : type};
@@ -45,7 +45,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
     final fk = jsonOf([bank, fl, type, search]);
     if (fk != _fk) {
       _fk = fk;
-      page = 'last';
+      page = phoneLayout ? 1 : 'last';
       lastN = null;
     }
     final key = jsonOf([fk, page == lastN ? 'last' : page]);
@@ -56,7 +56,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
         if (!still('bd', key) || res is! Map) return;
         final rows = res['rows'] is List ? res['rows'] : res['data'];
         setS(() {
-          data = {'rows': rows ?? [], 'total': res['total'] ?? asList(rows).length, 'page': res['page'] ?? 1, 'pages': res['pages'] ?? 1, 'summary': res['summary'] ?? {}};
+          data = more(data, {'rows': rows ?? [], 'total': res['total'] ?? asList(rows).length, 'page': res['page'] ?? 1, 'pages': res['pages'] ?? 1, 'summary': res['summary'] ?? {}}, 20);
           if (page == 'last') page = lastN = n0(res['page'] ?? res['pages'] ?? 1).toInt();
         });
       } finally {
@@ -101,7 +101,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
 
     Color typeCol(String t) => t == 'Receipt' ? C.ok : t == 'Payment' ? C.bad : t == 'Contra' ? C.vio : C.tx2;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), children: [Btn('Export CSV', icon: 'Download', onTap: exportCsv)]),
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), children: [Btn('Export Excel', icon: 'Download', onTap: exportCsv)]),
       Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
         SizedBox(
             width: isPhone(context) ? double.infinity : 280,

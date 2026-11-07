@@ -178,8 +178,8 @@ class _ShellState extends State<Shell> {
     final cur = ctl.cur();
     final side = mob ? _phoneDrawer(cur) : _side(cur, mob);
     final body = mob
-        ? Column(children: [_phoneBar(cur), Expanded(child: _main(cur, mob: true)), _phoneNav(cur)])
-        : Column(children: [_top(mob), Expanded(child: _main(cur))]);
+        ? Column(children: [_phoneBar(cur), Expanded(child: _withBar(_main(cur, mob: true))), _phoneNav(cur)])
+        : Column(children: [_top(mob), Expanded(child: _withBar(_main(cur)))]);
     if (mob) {
       final atHome = cur == ctl.home() || cur.isEmpty;
       final cl = createList(ctl.me);
@@ -219,6 +219,10 @@ class _ShellState extends State<Shell> {
     }
     return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [side, Expanded(child: body)]);
   }
+
+  // the thin loading bar sits on the page's top edge while any request is running
+  // round 5: no progress bar at the top any more; pages show skeleton loaders while they load
+  Widget _withBar(Widget page) => page;
 
   // ───────── sidebar ─────────
   Widget _side(String cur, bool mob) {
@@ -486,10 +490,6 @@ class _ShellState extends State<Shell> {
                 close();
                 _myGodown();
               }),
-              _DdItem(icon: 'Globe', text: 'Server address', onTap: () {
-                close();
-                openModal((ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()), title: 'Server address', maxWidth: 460);
-              }),
               Container(height: 1, color: C.bd, margin: const EdgeInsets.symmetric(vertical: 4)),
               _DdItem(icon: 'LogOut', text: 'Sign out', bad: true, onTap: () {
                 close();
@@ -715,7 +715,7 @@ class _ShellState extends State<Shell> {
               try {
                 final u = await Api.updateMe({'defaultGodown': v});
                 if (u['id'] == null) throw ApiError('The server did not save the godown');
-                await ctl.refreshMe();
+                await ctl.refreshMe(force: true);
                 userGd = str(u['defaultGodown']);
                 notify('Saved default godown');
                 if (ctx.mounted) Navigator.of(ctx).pop();
@@ -828,10 +828,6 @@ class _ShellState extends State<Shell> {
             item('Layers', 'My default godown', () {
               close();
               _myGodown();
-            }),
-            item('Globe', 'Server address', () {
-              close();
-              openModal((ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()), title: 'Server address', maxWidth: 460);
             }),
             item('LogOut', 'Sign out', () {
               close();
@@ -1326,6 +1322,10 @@ class PendingPage extends StatelessWidget {
 }
 
 // ───────── server address (desktop / Android) ─────────
+/// the server address is set once at install time, so it is not shown on screen: a long press on the logo of the
+/// sign-in page (or "Change server" on the connection error screen) opens this box
+void openServerBox() => openModal((ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()), title: 'Server address', maxWidth: 460);
+
 class ServerBox extends StatefulWidget {
   final bool restartOnSave;
   const ServerBox({super.key, this.restartOnSave = true});

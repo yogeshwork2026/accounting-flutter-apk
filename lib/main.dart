@@ -9,6 +9,7 @@ import 'app/shell.dart';
 import 'pages/dev.dart';
 import 'core/api.dart';
 import 'core/js.dart';
+import 'core/logic.dart' show partiesOf;
 import 'ui/icons.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -54,6 +55,15 @@ Future<void> main() async {
   remoteSources['customers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Customer'});
   remoteSources['suppliers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Supplier'});
   remoteSources['parties'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15});
+  // round 6: phone cards show the party's full address under its name
+  cardAddressOf = (name) {
+    final db = store.db;
+    if (db == null || name.trim().isEmpty) return '';
+    final n = name.trim().toLowerCase();
+    final p = partiesOf(db).where((p) => str(p['name']).trim().toLowerCase() == n).firstOrNull;
+    if (p == null) return '';
+    return [p['address'], p['group'] ?? p['area'], p['state'], p['pincode']].where(truthy).map((x) => str(x).trim()).where((x) => x.isNotEmpty).toSet().join(', ');
+  };
   // development helpers for screenshots: PLY_PAGE=<menu page>, PLY_OPEN=<action>
   if (kDebugMode) {
     ctl.tab = Platform.environment['PLY_PAGE'] ?? '';
@@ -105,13 +115,11 @@ class _Root extends StatelessWidget {
         const SizedBox(height: 8),
         Text(store.err, style: ts(w: FontWeight.w700, size: 14), textAlign: TextAlign.center),
         const SizedBox(height: 2),
-        Text('Check that the server is running and the address below is right.', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+        Text('Check your internet connection and try again.', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
         const SizedBox(height: 12),
         Btn.primary('Retry', onTap: () => store.load(onAuthFail: ctl.logout)),
         const SizedBox(height: 14),
-        const SizedBox(width: 420, child: ServerBox()),
-        const SizedBox(height: 8),
-        LinkBtn('Sign out', onTap: ctl.logout),
+        Wrap(spacing: 18, children: [LinkBtn('Change server', onTap: openServerBox), LinkBtn('Sign out', onTap: ctl.logout)]),
       ]));
     } else if (store.db == null) {
       body = const _Splash(child: Loader(label: 'Loading your data…'));

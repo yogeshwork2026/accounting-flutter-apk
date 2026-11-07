@@ -145,7 +145,7 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
                     openK.addAll(G.map((g) => str(g['k'])));
                   }
                 })),
-        Btn('Export CSV', icon: 'Download', onTap: exp),
+        Btn('Export Excel', icon: 'Download', onTap: exp),
         Btn.primary('Print', icon: 'Printer', onTap: pdf),
       ]),
       const SizedBox(height: 12),
@@ -211,13 +211,6 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
   Future<void> _after() async {
     await store.up();
     setState(() => reload++);
-  }
-
-  Future<void> saveDate() async {
-    if (date.isEmpty) return notify('Select the date');
-    await store.up((d) => firstSettings(d)?['obDate'] = date);
-    notify('Saved opening date ${fmtD(date)}');
-    await _after();
   }
 
   Future<void> saveBalance() async {
@@ -297,18 +290,9 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
     }).toList();
     final apiRows = maps(apiData?['cashBankRows']);
     final saved = apiRows.isNotEmpty ? apiRows : fallback;
-    final phone = isPhone(context);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AppCard(
-        title: 'Opening balance date',
-        ic: 'Calendar',
-        child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
-          SizedBox(width: phone ? double.infinity : 220, child: Fld(l: 'Balances as on', t: 'date', v: date, c: (v) => setState(() => date = v))),
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: Btn.primary('Save date', icon: 'Save', onTap: saveDate)),
-        ]),
-      ),
-      const SizedBox(height: 14),
+      // round 5: the separate "Opening balance date" card is gone; the date is now part of the cash & bank opening balance form
       CardGrid(cols: 4, children: [
         Stat(ic: 'Scale', k: 'Opening debit total', v: money(dr), sub: 'Cash, bank, receivables, stock'),
         Stat(ic: 'Scale', k: 'Opening credit total', v: money(cr), sub: 'Payables, overdraft'),
@@ -320,7 +304,8 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
         title: 'Cash & bank opening balance',
         ic: 'Landmark',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Grid(cols: 3, children: [
+          Grid(cols: 4, children: [
+            Fld(l: 'Balances as on', t: 'date', v: date, c: (v) => setState(() => date = v), hint: 'Opening date for all balances'),
             Fld(l: 'Account in', ns: true, v: acct, c: changeAcct, o: accts),
             Fld(l: 'Opening amount (₹)', t: 'number', v: amt, c: (v) => setState(() => amt = v), ph: '0.00'),
             Fld(l: 'Balance type', ns: true, v: side, c: (v) => setState(() => side = v), o: _sides, dis: acct == 'Cash'),
@@ -375,8 +360,60 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   late String tab = _DC.containsKey(widget.a.nav?['tab']) ? str(widget.a.nav!['tab']) : 'recv';
   String q = '', gf = '', tf = '', lf = '', _fk = '';
   int page = 1;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'summary': {}, 'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+
+  void _export(List<M> list, double Function(M) tv) => csv(_DC[tab]![0].toLowerCase(), ['Code', 'Party', 'Type', 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'Cash account', 'Total'], [
+        for (final r in list)
+          () {
+            final p = r['p'] is Map ? asMap(r['p']) : r;
+            return [p['code'] ?? '', p['name'] ?? '', p['type'] ?? '', str(r['side']).ifEmpty(tab) == 'pay' ? 'To pay' : 'To receive', p['loc'] ?? 'City', p['group'] ?? p['area'] ?? '', p['mobile'] ?? '', r2(n0(r['g'])), r2(n0(r['c'])), r2(tv(r))];
+          }()
+      ]);
+
+  /// round 6 (phone): Type and City / Outer in a bottom sheet
+  void _filters() {
+    var t = tf, l = lf;
+    Widget lbl(String x) => Padding(padding: const EdgeInsets.only(bottom: 6, top: 6), child: Text(x, style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)));
+    openModal(
+        (ctx) => StatefulBuilder(
+            builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                  lbl('Type'),
+                  Seg(v: t, c: (v) => ss(() => t = v), o: const [
+                    ['', 'All'],
+                    ['Customer', 'Customer'],
+                    ['Supplier', 'Supplier']
+                  ]),
+                  const SizedBox(height: 8),
+                  lbl('City / Outer'),
+                  Seg(v: l, c: (v) => ss(() => l = v), o: const [
+                    ['', 'City + Outer'],
+                    ['City', 'City'],
+                    ['Outer', 'Outer']
+                  ]),
+                  const SizedBox(height: 18),
+                  Row(children: [
+                    Expanded(
+                        child: Btn('Reset', icon: 'RotateCcw', onTap: () {
+                      setState(() {
+                        tf = '';
+                        lf = '';
+                      });
+                      Navigator.of(ctx).pop();
+                    })),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Btn.primary('Apply', icon: 'Check', onTap: () {
+                      setState(() {
+                        tf = t;
+                        lf = l;
+                      });
+                      Navigator.of(ctx).pop();
+                    })),
+                  ]),
+                ])),
+        title: 'Filters');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -390,7 +427,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       setS(() => busy = true);
       try {
         final r = await Api.report('debtors-creditors', {'tab': tab, 'search': q, 'group': gf, 'type': tf, 'loc': lf, 'page': page, 'pageSize': 10});
-        if (still('dc', key)) setS(() => data = r is List ? {'summary': {}, 'rows': r, 'total': r.length, 'page': 1, 'pages': 1} : asMap(r));
+        if (still('dc', key)) setS(() => data = r is List ? {'summary': {}, 'rows': r, 'total': r.length, 'page': 1, 'pages': 1} : more(data, asMap(r), 10));
       } finally {
         if (still('dc', key)) setS(() => busy = false);
       }
@@ -412,7 +449,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       const SizedBox(height: 14),
       AppCard(
         title: '${_DC[tab]![0]} – ${_DC[tab]![1].toLowerCase()}',
-        action: Btn('Export CSV',
+        action: phoneLayout ? null : Btn('Export Excel',
             icon: 'Download',
             onTap: () => csv(_DC[tab]![0].toLowerCase(), ['Code', 'Party', 'Type', 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'Cash account', 'Total'], [
                   for (final r in list)
@@ -430,6 +467,13 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                 ['all', 'All (${rc + pc})', 'Scale'],
               ])),
           const SizedBox(height: 10),
+          // round 6 (phone): search, a filter icon (type, city / outer in a bottom sheet) and export on one line; no area / category dropdown
+          if (phoneLayout)
+            phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area'), buttons: [
+              sqBtn('Filter', 'Filters', _filters, badge: (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1)),
+              sqBtn('Download', 'Export Excel', () => _export(list, tv)),
+            ])
+          else
           Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
             SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area', maxWidth: 260),
             SizedBox(
@@ -538,9 +582,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
       taps.add(() => setState(() => open ? openM.remove(l) : openM.add(l)));
     }
 
-    final detail = [
-      for (final r in rows.where((r) => openM.contains(str(r['l']))))
-        Padding(
+    Widget detailOf(M r) => Padding(
           padding: const EdgeInsets.only(top: 14),
           child: AppCard(
             title: 'Orders & invoices with GST in ${r['l']}',
@@ -571,8 +613,9 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
                     }(),
             ),
           ),
-        ),
-    ];
+        );
+    final detail = [for (final r in rows.where((r) => openM.contains(str(r['l'])))) detailOf(r)];
+    final phone = phoneLayout;
 
     void pdf() => openTablePdf('gst-summary-$y', [_coName(db), 'GST summary · FY $y'], ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'],
         [for (final r in rows) [str(r['l']), trio(r['o']), trio(r['i']), money(r['out']), money(r['inp']), money(n0(r['out']) - n0(r['inp']))]],
@@ -583,7 +626,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
         SizedBox(width: 200, child: Fld(l: 'Financial year', ns: true, v: y, c: (v) => setState(() => y = v), o: fys.map((f) => [f, 'FY $f']).toList())),
         Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Btn('Export CSV',
+            child: Btn('Export Excel',
                 icon: 'Download',
                 onTap: () => csv('gst-summary-$y', ['Month', 'Output CGST', 'Output SGST', 'Output IGST', 'Input CGST', 'Input SGST', 'Input IGST', 'Collected', 'Paid', 'Net payable'],
                     [for (final r in rows) [r['l'], ...asList(r['o']).map((x) => r2(n0(x))), ...asList(r['i']).map((x) => r2(n0(x))), r['out'], r['inp'], r2(n0(r['out']) - n0(r['inp']))]]))),
@@ -598,6 +641,13 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
       AppCard(
         title: 'Month-wise GST',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // round 6 (phone): a tapped month opens its orders right under it, not at the end of the page
+          if (phone && rows.isNotEmpty)
+            for (var i = 0; i < rows.length; i++) ...[
+              Tbl(h: const ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'], rows: [tRows[i]], onRow: (_) => taps[i]?.call()),
+              if (openM.contains(str(rows[i]['l']))) Padding(padding: const EdgeInsets.only(bottom: 14), child: detailOf(rows[i])),
+            ]
+          else
           Tbl(
             h: const ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'],
             rows: tRows,
@@ -609,7 +659,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
           Text('Tap any month to view date-wise orders and invoices with GST. Collected = GST on approved challans. Paid = GST on accepted purchases.', style: ts(size: Z.fsXs, color: C.mu)),
         ]),
       ),
-      ...detail,
+      if (!phone) ...detail,
     ]);
   }
 }

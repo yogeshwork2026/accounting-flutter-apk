@@ -165,12 +165,12 @@ class _PurchaseFormState extends State<PurchaseForm> {
           else if (k == 'pid')
             {...lines[j], 'pid': v, 'uu': prod(db, v)['unit'], 'rm': 'u', 'gst': str(prod(db, v)['gst'] ?? 18)}
           else if (k == 'totRate')
-            {...lines[j], 'totRate': v, 'rv': n0(lines[j]['uq']) > 0 && n0(v) > 0 ? numStr(r4(n0(v) / n0(lines[j]['uq']))) : ''}
+            {...lines[j], 'totRate': v, 'rv': n0(lines[j]['uq']) > 0 && n0(v) > 0 ? numRaw(r4(n0(v) / n0(lines[j]['uq']))) : ''}
           else if (k == 'uq')
             () {
               final l = lines[j];
               final tot = str(l['totRate']).isNotEmpty ? n0(l['totRate']) : 0;
-              final calc = n0(v) > 0 && tot > 0 ? numStr(r4(tot / n0(v))) : (n0(v) > 0 && n0(l['rv']) > 0 ? str(l['rv']) : '');
+              final calc = n0(v) > 0 && tot > 0 ? numRaw(r4(tot / n0(v))) : (n0(v) > 0 && n0(l['rv']) > 0 ? str(l['rv']) : '');
               return <String, dynamic>{...l, 'uq': v, 'rv': calc.isEmpty ? str(l['rv']) : calc};
             }()
           else
@@ -627,7 +627,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   String q = '', _fk = '';
   late String tab = str(nav?['tab']).ifEmpty('ok');
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
   void _refetch() async {
@@ -665,6 +665,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      data = {...data, 'rows': []}; // round 7: a new filter shows the skeleton, not the old list
     }
     final key = jsonOf([page, fk, reload]);
     want('list', key, () async {
@@ -679,7 +680,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
           if (truthy(fl['to'])) 'to': fl['to'],
           if (q.isNotEmpty) 'search': q,
         });
-        if (still('list', key)) setS(() => data = listOf(d));
+        if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -688,12 +689,15 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     final list = maps(data['rows']);
     final tot = sum(list, (v) => n0(v['total'])), payable = sum(sups, (p) => (-bal(db, 'P:${p['id']}')).clamp(0, double.infinity));
     final all = purchaseInvoices(db);
-    final rejCount = all.where((v) => truthy(v['rej'])).length, pendCount = all.where((v) => truthy(v['pend']) && !truthy(v['rej'])).length;
-    final okCount = all.length - pendCount - rejCount;
+    // tab counts from the server, worked out with the same filters as the list (older servers: counted from the book)
+    final sm = asMap(data['summary']);
+    final rejCount = sm['rejected'] != null ? n0(sm['rejected']).toInt() : all.where((v) => truthy(v['rej'])).length;
+    final pendCount = sm['pend'] != null ? n0(sm['pend']).toInt() : all.where((v) => truthy(v['pend']) && !truthy(v['rej'])).length;
+    final okCount = sm['ok'] != null ? n0(sm['ok']).toInt() : all.length - all.where((v) => truthy(v['pend']) || truthy(v['rej'])).length;
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, children: [
-        Btn('Export CSV',
+        Btn('Export Excel',
             icon: 'Download',
             onTap: () => csv(
                 'purchases',
@@ -719,10 +723,10 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
         }),
       ]),
       CardGrid(cols: 4, children: [
-        Stat(ic: 'FileText', k: 'Purchase invoices', v: '${n0(data['total']).toInt()}', sub: 'In this list'),
-        Stat(ic: 'ShoppingCart', k: 'Total purchased', v: money(tot), sub: 'GST ${money(sum(list, (v) => n0(v['tax'])))}'),
-        Stat(ic: 'Clock', k: 'Waiting for approval', v: '$pendCount', tone: pendCount > 0 ? 'bad' : null),
-        Stat(ic: 'Truck', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates'),
+        Stat(loading: busy && maps(data['rows']).isEmpty, ic: 'FileText', k: 'Purchase invoices', v: '${n0(data['total']).toInt()}', sub: 'In this list'),
+        Stat(loading: busy && maps(data['rows']).isEmpty, ic: 'ShoppingCart', k: 'Total purchased', v: money(tot), sub: 'GST ${money(sum(list, (v) => n0(v['tax'])))}'),
+        Stat(loading: busy && maps(data['rows']).isEmpty, ic: 'Clock', k: 'Waiting for approval', v: '$pendCount', tone: pendCount > 0 ? 'bad' : null),
+        Stat(loading: busy && maps(data['rows']).isEmpty, ic: 'Truck', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates'),
       ]),
       const SizedBox(height: 14),
       AppCard(
@@ -735,7 +739,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                 ['pend', 'Pending approval ($pendCount)', 'Clock'],
                 ['ok', 'Accepted ($okCount)', 'CheckCircle'],
                 ['rejected', 'Rejected ($rejCount)', 'Ban'],
-                ['all', 'All', 'FileText'],
+                ['all', sm['all'] != null ? 'All (${n0(sm['all']).toInt()})' : 'All', 'FileText'],
               ]),
               SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search invoice no / supplier / supplier bill', maxWidth: 320),
             ]),

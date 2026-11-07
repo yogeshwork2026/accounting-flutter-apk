@@ -3,10 +3,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/widgets.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
+import '../core/logic.dart' show r2;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -38,6 +42,17 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
 }
 
 /// list response from the backend → {rows,total,page,pages,summary}
+/// phone lists keep scrolling instead of paging: page 2, 3… are added under the rows already shown.
+/// A refetch of page N (after a save) replaces only that part. Desktop keeps one page at a time.
+M more(M old, M neu, [int? pageSize]) {
+  final p = n0(neu['page']).toInt();
+  if (!phoneLayout || p <= 1) return neu;
+  final sp = n0(neu['pageSize']).toInt(); // the size the server really used comes first
+  final ps = sp > 0 ? sp : (pageSize ?? n0(old['pageSize']).toInt());
+  final keep = ps > 0 ? maps(old['rows']).take((p - 1) * ps).toList() : maps(old['rows']);
+  return {...neu, 'rows': [...keep, ...maps(neu['rows'])]};
+}
+
 M listOf(dynamic d) {
   if (d is Map) return Map<String, dynamic>.from(d);
   final l = maps(d);
@@ -55,12 +70,12 @@ class CardGrid extends StatelessWidget {
   const CardGrid({super.key, required this.cols, required this.children, this.gap = 14, this.minW = 210, this.equal});
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (_, cs) {
-        final eq0 = equal ?? children.every((c) => c is Stat);
+        final eq0 = equal ?? children.every((c) => c is TwoUp);
         final phone = isPhone(context);
         final g = phone ? 10.0 : this.gap;
         var n = cols;
         // phone: stat cards two to a row; other cards one per row
-        final mw = phone && eq0 && children.every((c) => c is Stat) ? 150.0 : minW;
+        final mw = phone && eq0 && children.every((c) => c is TwoUp) ? 150.0 : minW;
         while (n > 1 && (cs.maxWidth - g * (n - 1)) / n < mw) {
           n--;
         }
@@ -69,7 +84,7 @@ class CardGrid extends StatelessWidget {
         final rows = <Widget>[];
         for (var i = 0; i < children.length; i += n) {
           final part = children.sublist(i, i + n > children.length ? children.length : i + n);
-          final eq = equal ?? children.every((c) => c is Stat);
+          final eq = equal ?? children.every((c) => c is TwoUp);
           final row = Row(crossAxisAlignment: eq ? CrossAxisAlignment.stretch : CrossAxisAlignment.start, children: [
             for (var j = 0; j < part.length; j++) ...[if (j > 0) SizedBox(width: gap), SizedBox(width: w, child: part[j])],
           ]);
@@ -81,23 +96,82 @@ class CardGrid extends StatelessWidget {
       });
 }
 
-/// Export CSV (ui.jsx csv): written to the Downloads folder (desktop) or the app's documents folder (Android)
+/// Export to Excel (round 4: a real .xlsx file instead of CSV). Android: the system "Save as" screen opens so
+/// the file can go to Downloads / Drive / WhatsApp; desktop: saved to the Downloads folder.
 Future<void> csv(String name, List<dynamic> head, List<List<dynamic>> rows) async {
-  String q(dynamic x) => '"${str(x).replaceAll('"', '""')}"';
-  final text = '\uFEFF${[head, ...rows].map((r) => r.map(q).join(',')).join('\n')}';
   try {
-    Directory? dir;
-    if (Platform.isAndroid) {
-      dir = await getExternalStorageDirectory();
-    } else {
-      dir = await getDownloadsDirectory();
-    }
-    dir ??= await getApplicationDocumentsDirectory();
+    final bytes = xlsxBytes(name, head, rows);
     final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
-    final f = File('${dir.path}${Platform.pathSeparator}${name}_$stamp.csv');
-    await f.writeAsBytes(utf8.encode(text));
-    Toasts.push('CSV saved: ${f.path}', 'ok');
+    final file = '${name}_$stamp.xlsx';
+    if (Platform.isAndroid || Platform.isIOS) {
+      final uri = await FilePicker.saveFile(fileName: file, bytes: bytes, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', dialogTitle: 'Save Excel file');
+      if (uri != null) Toasts.push('Excel file saved: $file', 'ok');
+      return;
+    }
+    Directory? dir = await getDownloadsDirectory();
+    dir ??= await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}${Platform.pathSeparator}$file');
+    await f.writeAsBytes(bytes);
+    Toasts.push('Excel file saved: ${f.path}', 'ok');
   } catch (e) {
-    notify('Could not save the CSV file: $e');
+    notify('Could not save the Excel file: $e');
   }
+}
+
+String _xe(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), '');
+
+String _colName(int i) {
+  var n = i + 1, s = '';
+  while (n > 0) {
+    final m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = (n - 1) ~/ 26;
+  }
+  return s;
+}
+
+/// a one-sheet .xlsx: bold header row, numbers stored as numbers (so Excel can add them up), the rest as text
+Uint8List xlsxBytes(String name, List<dynamic> head, List<List<dynamic>> rows) {
+  final sb = StringBuffer('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>');
+  final all = [head, ...rows];
+  for (var r = 0; r < all.length; r++) {
+    sb.write('<row r="${r + 1}">');
+    for (var c = 0; c < all[r].length; c++) {
+      final v = all[r][c], ref = '${_colName(c)}${r + 1}', st = r == 0 ? ' s="1"' : '';
+      if (r > 0 && v is num && v.isFinite) {
+        sb.write('<c r="$ref"$st><v>${v is double ? r2(v) : v}</v></c>');
+      } else {
+        final t = str(v);
+        if (t.isEmpty) continue;
+        sb.write('<c r="$ref" t="inlineStr"$st><is><t xml:space="preserve">${_xe(t)}</t></is></c>');
+      }
+    }
+    sb.write('</row>');
+  }
+  sb.write('</sheetData></worksheet>');
+  final sheet = name.replaceAll(RegExp(r'[\\/?*\[\]:]'), ' ').trim();
+  final files = <String, String>{
+    '[Content_Types].xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    '_rels/.rels':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    'xl/workbook.xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${_xe(sheet.isEmpty ? 'Sheet1' : (sheet.length > 31 ? sheet.substring(0, 31) : sheet))}" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+    'xl/styles.xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>',
+    'xl/worksheets/sheet1.xml': sb.toString(),
+  };
+  final arc = Archive();
+  files.forEach((k, v) {
+    final b = utf8.encode(v);
+    arc.addFile(ArchiveFile(k, b.length, b));
+  });
+  return Uint8List.fromList(ZipEncoder().encode(arc));
 }

@@ -123,7 +123,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
   M fl = {'from': range('month')[0], 'to': range('month')[1]};
   String q = '', ac = '', _fk = '';
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
 
   void saved() {
@@ -168,7 +168,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
             if (q.isNotEmpty) 'search': q,
             if (ac.isNotEmpty) 'account': ac,
           });
-          if (still('list', key)) setS(() => data = listOf(d));
+          if (still('list', key)) setS(() => data = more(data, listOf(d)));
         } finally {
           if (still('list', key)) setS(() => busy = false);
         }
@@ -217,7 +217,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
         const SizedBox(height: 14),
         AppCard(
           title: 'Transfer register',
-          action: Btn('Export CSV',
+          action: Btn('Export Excel',
               icon: 'Download',
               onTap: () => csv('transfers-${str(fl['from']).ifEmpty('all')}-${str(fl['to']).ifEmpty('all')}', ['Date', 'From', 'To', 'Note', 'Amount'],
                   rows.map((v) => [v['date'], acc(db, v['cr']), acc(db, v['dr']), v['nar'], v['amt']]).toList())),
@@ -442,7 +442,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
   late M fl = {'from': nav?['from'] ?? range('month')[0], 'to': nav?['to'] ?? range('month')[1], 'party': str(nav?['party'])};
   String q = '', _fk = '';
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
 
   Future<void> del(M r) async {
@@ -494,7 +494,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
         setS(() => busy = true);
         try {
           final d = await Api.transfers.list({'page': page, 'pageSize': 10, ..._params});
-          if (still('list', key)) setS(() => data = listOf(d));
+          if (still('list', key)) setS(() => data = more(data, listOf(d)));
         } catch (e) {
           notify(_err(e, 'Could not load entries'), 'bad');
         } finally {

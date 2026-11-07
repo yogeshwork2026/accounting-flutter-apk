@@ -158,7 +158,7 @@ class AppCtl extends ChangeNotifier {
   void go(String t, [M? o]) {
     if (t.isNotEmpty && !allowed().contains(t) && VIEW0.contains(t)) {
       // the admin may have just granted this page: ask the server before saying no
-      refreshMe().then((changed) {
+      refreshMe(force: true).then((changed) {
         if (changed && allowed().contains(t)) go(t, o);
       });
       denied = t;
@@ -176,21 +176,29 @@ class AppCtl extends ChangeNotifier {
 
   // ── live data (round 3: no offline copy) ──
   DateTime _lastLive = DateTime.now();
+  DateTime _lastMe = DateTime(2000);
 
   /// reloads the book, the user's permissions and the alerts from the server. Called when a page opens
   /// (at most every 8 seconds), when the app comes back to the front, and by pull-to-refresh / Refresh.
   Future<void> refreshLive({bool force = false}) async {
     if (me == null || store.db == null) return;
-    if (!force && DateTime.now().difference(_lastLive).inSeconds < 8) return;
+    // opening a page: the page loads its own list from the server at once; the full book (used by forms and
+    // pickers) is refreshed in the background at most once a minute, and only redraws when it really changed
+    if (!force && DateTime.now().difference(_lastLive).inSeconds < 60) {
+      refreshMe();
+      return;
+    }
     _lastLive = DateTime.now();
-    await Future.wait([refreshMe(), store.up()]);
+    await Future.wait([refreshMe(force: true), store.up()]);
     fetchAlerts();
   }
 
   /// fresh role / permissions / default godown from /auth/me; true when something changed
-  Future<bool> refreshMe() async {
+  Future<bool> refreshMe({bool force = false}) async {
     final cur = me;
     if (cur == null) return false;
+    if (!force && DateTime.now().difference(_lastMe).inSeconds < 5) return false;
+    _lastMe = DateTime.now();
     try {
       final u = await Api.me();
       if (u['id'] == null || u['id'] != cur['id'] || me == null) return false;

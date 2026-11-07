@@ -2,6 +2,7 @@
 // Pick a Year, then a Month, then a Date — or a single date or a date range. Data comes from /api/reports/day-book.
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -9,17 +10,31 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 
-const _MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const _MON = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 const _TABS = [
   ['all', 'All', 'List'],
   ['payment', 'Payment', 'ArrowUpRight'],
   ['receipt', 'Receipt', 'ArrowDownLeft'],
   ['sales', 'Sales', 'Receipt'],
   ['purchase', 'Purchase', 'ShoppingCart'],
-  ['general', 'General Entry', 'Repeat']
+  ['general', 'General Entry', 'Repeat'],
 ];
 String _p2(int n) => n.toString().padLeft(2, '0');
-int _lastDay(String y, String m) => DateTime(int.parse(y), int.parse(m) + 1, 0).day;
+int _lastDay(String y, String m) =>
+    DateTime(int.parse(y), int.parse(m) + 1, 0).day;
 String _fmtLong(String d) {
   final t = DateTime.tryParse(d);
   return t == null ? d : DateFormat('EEE, d MMM y').format(t);
@@ -42,26 +57,39 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
   late M rng = {'from': '${t0.substring(0, 8)}01', 'to': t0};
   String q = '', _fk = '';
   int page = 1;
-  bool busy = false;
-  M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'counts': {}, 'days': {}, 'years': [], 'summary': {}};
+  bool busy = true /* skeleton until the first load */;
+  M data = {
+    'rows': [],
+    'total': 0,
+    'page': 1,
+    'pages': 1,
+    'counts': {},
+    'days': {},
+    'years': [],
+    'summary': {},
+  };
 
   @override
   Widget build(BuildContext context) {
     final List<String> fr = mode == 'date'
         ? [one, one]
         : mode == 'range'
-            ? [str(rng['from']), str(rng['to'])]
-            : day.isNotEmpty
-                ? [day, day]
-                : month.isNotEmpty
-                    ? ['$year-$month-01', '$year-$month-${_p2(_lastDay(year, month))}']
-                    : ['$year-01-01', '$year-12-31'];
+        ? [str(rng['from']), str(rng['to'])]
+        : day.isNotEmpty
+        ? [day, day]
+        : month.isNotEmpty
+        ? ['$year-$month-01', '$year-$month-${_p2(_lastDay(year, month))}']
+        : ['$year-01-01', '$year-12-31'];
     final from = fr[0], to = fr[1];
     final size = Pager.globalSize();
     final fk = jsonOf([tab, from, to, q]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      data = {
+        ...data,
+        'rows': [],
+      }; // round 7: a new filter shows the skeleton, not the old list
     }
     final key = jsonOf([fk, page, size, year, mode]);
     want('list', key, () async {
@@ -71,155 +99,407 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           'tab': tab,
           if (from.isNotEmpty) 'from': from,
           if (to.isNotEmpty) 'to': to,
-          'year': mode == 'browse' ? year : (from.isNotEmpty ? from : t0).substring(0, 4),
+          'year': mode == 'browse'
+              ? year
+              : (from.isNotEmpty ? from : t0).substring(0, 4),
           if (q.isNotEmpty) 'search': q,
           'page': page,
           'pageSize': size,
         });
-        if (still('list', key) && r is Map) setS(() => data = Map<String, dynamic>.from(r));
+        if (still('list', key) && r is Map)
+          setS(() => data = more(data, Map<String, dynamic>.from(r)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
     });
     final days = asMap(data['days']), counts = asMap(data['counts']);
-    int monthCount(String m) => days.entries.where((e) => e.key.length >= 7 && e.key.substring(5, 7) == m).fold(0, (a, e) => a + n0(e.value).toInt());
-    final years = {...asList(data['years']).map(str), year}.toList()..sort((a, b) => b.compareTo(a));
+    int monthCount(String m) => days.entries
+        .where((e) => e.key.length >= 7 && e.key.substring(5, 7) == m)
+        .fold(0, (a, e) => a + n0(e.value).toInt());
+    final years = {...asList(data['years']).map(str), year}.toList()
+      ..sort((a, b) => b.compareTo(a));
     final label = mode == 'date'
         ? _fmtLong(one)
         : mode == 'range'
-            ? '${str(rng['from']).ifEmpty('…')} to ${str(rng['to']).ifEmpty('…')}'
-            : day.isNotEmpty
-                ? _fmtLong(day)
-                : month.isNotEmpty
-                    ? '${_MON[int.parse(month) - 1]} $year'
-                    : 'Year $year';
+        ? '${str(rng['from']).ifEmpty('…')} to ${str(rng['to']).ifEmpty('…')}'
+        : day.isNotEmpty
+        ? _fmtLong(day)
+        : month.isNotEmpty
+        ? '${_MON[int.parse(month) - 1]} $year'
+        : 'Year $year';
     final rows = maps(data['rows']);
     final total = n0(data['total']).toInt();
     final phone = isPhone(context);
 
-    Widget chip(String top, String bottom, {required bool on, required bool has, bool today = false, required VoidCallback tap, double w = 78}) => InkWell(
-          onTap: tap,
+    Widget chip(
+      String top,
+      String bottom, {
+      required bool on,
+      required bool has,
+      bool today = false,
+      required VoidCallback tap,
+      double w = 78,
+    }) => InkWell(
+      onTap: tap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        width: w,
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        decoration: BoxDecoration(
+          color: on ? C.ac : (has ? C.acSoft : C.card),
+          border: Border.all(color: on ? C.ac : (today ? C.ac : C.bd)),
           borderRadius: BorderRadius.circular(9),
-          child: Container(
-            width: w,
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-            decoration: BoxDecoration(
-              color: on ? C.ac : (has ? C.acSoft : C.card),
-              border: Border.all(color: on ? C.ac : (today ? C.ac : C.bd)),
-              borderRadius: BorderRadius.circular(9),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              top,
+              style: ts(w: FontWeight.w700, color: on ? Colors.white : C.tx),
             ),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(top, style: ts(w: FontWeight.w700, color: on ? Colors.white : C.tx)),
-              Text(bottom, style: ts(size: 10.5, color: on ? Colors.white70 : (has ? C.acTx : C.mu)), maxLines: 1, overflow: TextOverflow.ellipsis),
-            ]),
-          ),
-        );
+            Text(
+              bottom,
+              style: ts(
+                size: 10.5,
+                color: on ? Colors.white70 : (has ? C.acTx : C.mu),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      CardGrid(cols: 4, children: [
-        Stat(ic: 'BookOpen', k: 'Entries', v: '${n0(counts['all']).toInt()}', sub: label),
-        Stat(ic: 'ArrowDownLeft', k: 'Receipts', v: '${n0(counts['receipt']).toInt()}', sub: 'Payments ${n0(counts['payment']).toInt()}'),
-        Stat(ic: 'Receipt', k: 'Sales', v: '${n0(counts['sales']).toInt()}', sub: 'Purchases ${n0(counts['purchase']).toInt()}'),
-        Stat(ic: 'Repeat', k: 'General entries', v: '${n0(counts['general']).toInt()}', sub: tab == 'all' ? 'Pick a tab to see its total' : 'Total in this tab ${money(asMap(data['summary'])['amount'] ?? 0)}'),
-      ]),
-      const SizedBox(height: 14),
-      AppCard(
-        title: 'Day Book',
-        ic: 'BookOpen',
-        action: Btn('Export CSV',
-            icon: 'Download',
-            onTap: () => csv('day-book-${from.ifEmpty('all')}-${to.ifEmpty('all')}', ['Date', 'Type', 'No', 'Party', 'Account', 'Details', 'Amount'],
-                rows.map((r) => [r['date'], r['type'], r['no'], r['party'], r['account'], r['detail'], r['amount']]).toList())),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // round 7: the period filters – inline on desktop, in a bottom sheet on phone (changes apply at once)
+    List<Widget> filterParts(
+      void Function(void Function()) up, {
+      bool sheet = false,
+    }) => [
+      Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.end,
+        children: [
           SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: _TABS.map((t) => [t[0], '${t[1]} (${n0(counts[t[0]]).toInt()})', t[2]]).toList())),
-          const SizedBox(height: 10),
-          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Seg(v: mode, c: (v) => setState(() => mode = v), o: const [
+            scrollDirection: Axis.horizontal,
+            child: Seg(
+              v: mode,
+              c: (v) => up(() => mode = v),
+              o: const [
                 ['browse', 'Year · Month · Date', 'Calendar'],
                 ['date', 'Single date'],
-                ['range', 'Date range']
-              ]),
+                ['range', 'Date range'],
+              ],
             ),
-            if (mode == 'date') SizedBox(width: phone ? double.infinity : 180, child: Fld(l: 'Date', t: 'date', v: one, c: (v) => setState(() => one = v.ifEmpty(t0)))),
-            if (mode == 'range') ...[
-              SizedBox(width: phone ? 150 : 180, child: Fld(l: 'From', t: 'date', v: rng['from'], c: (v) => setState(() => rng = {...rng, 'from': v}))),
-              SizedBox(width: phone ? 150 : 180, child: Fld(l: 'To', t: 'date', v: rng['to'], c: (v) => setState(() => rng = {...rng, 'to': v}))),
-            ],
-            SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'No, party, account, note', maxWidth: 260),
-          ]),
-          if (mode == 'browse') ...[
-            const SizedBox(height: 12),
-            Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                    width: 160,
-                    child: Fld(
-                        l: 'Year',
-                        ns: true,
-                        v: year,
-                        c: (y) => setState(() {
-                              year = y;
-                              month = '';
-                              day = '';
-                            }),
-                        o: years.map((y) => [y, y]).toList()))),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (var i = 0; i < 12; i++)
-                () {
-                  final k = _p2(i + 1), n = monthCount(k);
-                  return chip(_MON[i], n > 0 ? '$n entr${n == 1 ? 'y' : 'ies'}' : 'No Entry', on: month == k, has: n > 0, w: phone ? 74 : 86, tap: () => setState(() {
-                        month = month == k ? '' : k;
-                        day = '';
-                      }));
-                }(),
-            ]),
-            if (month.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(spacing: 5, runSpacing: 5, children: [
-                for (var i = 1; i <= _lastDay(year, month); i++)
-                  () {
-                    final d = '$year-$month-${_p2(i)}', n = n0(days[d]).toInt();
-                    return chip('$i', n > 0 ? '$n' : 'No Entry', on: day == d, has: n > 0, today: d == t0, w: 54, tap: () => setState(() => day = day == d ? '' : d));
-                  }(),
-              ]),
-            ],
-          ],
-          const SizedBox(height: 12),
-          Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(label, style: ts(w: FontWeight.w700, size: 14)),
-            Text('$total entr${total == 1 ? 'y' : 'ies'} · latest first', style: ts(color: C.mu)),
-          ]),
-          const SizedBox(height: 8),
-          Tbl(
-            loading: busy,
-            empty: 'No Entry',
-            h: const ['S No', 'Date', 'Type', 'No', 'Party', 'Account / bill', 'Details', 'Amount'],
-            rows: [
-              for (var i = 0; i < rows.length; i++)
-                () {
-                  final r = rows[i];
-                  return [
-                    sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), size),
-                    str(r['date']),
-                    Tag(str(r['type'])),
-                    Text(str(r['no']).ifEmpty('–'), style: ts(w: FontWeight.w600)),
-                    str(r['party']).ifEmpty('–'),
-                    Row(mainAxisSize: MainAxisSize.min, children: [if (truthy(r['bill'])) ...[billTag(str(r['bill'])), const SizedBox(width: 6)], Text(str(r['account']))]),
-                    cut(str(r['detail']).ifEmpty('–'), 260),
-                    money(r['amount']),
-                  ];
-                }(),
-            ],
-            foot: rows.isNotEmpty && tab != 'all' ? ['', '', '', '', '', '', 'Total ($total)', money(asMap(data['summary'])['amount'] ?? 0)] : null,
           ),
-          Pager(page: n0(data['page']).toInt().clamp(1, 1 << 30), pages: n0(data['pages']).toInt(), total: total, onPage: (p) => setState(() => page = p)),
-        ]),
+          if (mode == 'date')
+            SizedBox(
+              width: phone ? double.infinity : 180,
+              child: Fld(
+                l: 'Date',
+                t: 'date',
+                v: one,
+                c: (v) => up(() => one = v.ifEmpty(t0)),
+              ),
+            ),
+          if (mode == 'range') ...[
+            SizedBox(
+              width: phone ? 150 : 180,
+              child: Fld(
+                l: 'From',
+                t: 'date',
+                v: rng['from'],
+                c: (v) => up(() => rng = {...rng, 'from': v}),
+              ),
+            ),
+            SizedBox(
+              width: phone ? 150 : 180,
+              child: Fld(
+                l: 'To',
+                t: 'date',
+                v: rng['to'],
+                c: (v) => up(() => rng = {...rng, 'to': v}),
+              ),
+            ),
+          ],
+          if (!sheet)
+            SearchIn(
+              v: q,
+              c: (v) => setState(() => q = v),
+              ph: 'No, party, account, note',
+              maxWidth: 260,
+            ),
+        ],
       ),
-    ]);
+      if (mode == 'browse') ...[
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: 160,
+            child: Fld(
+              l: 'Year',
+              ns: true,
+              v: year,
+              c: (y) => up(() {
+                year = y;
+                month = '';
+                day = '';
+              }),
+              o: years.map((y) => [y, y]).toList(),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (var i = 0; i < 12; i++)
+              () {
+                final k = _p2(i + 1), n = monthCount(k);
+                return chip(
+                  _MON[i],
+                  n > 0 ? '$n entr${n == 1 ? 'y' : 'ies'}' : 'No Entry',
+                  on: month == k,
+                  has: n > 0,
+                  w: phone ? 74 : 86,
+                  tap: () => up(() {
+                    month = month == k ? '' : k;
+                    day = '';
+                  }),
+                );
+              }(),
+          ],
+        ),
+        if (month.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (var i = 1; i <= _lastDay(year, month); i++)
+                () {
+                  final d = '$year-$month-${_p2(i)}', n = n0(days[d]).toInt();
+                  return chip(
+                    '$i',
+                    n > 0 ? '$n' : 'No Entry',
+                    on: day == d,
+                    has: n > 0,
+                    today: d == t0,
+                    w: 54,
+                    tap: () => up(() => day = day == d ? '' : d),
+                  );
+                }(),
+            ],
+          ),
+        ],
+      ],
+    ];
+
+    void exportX() => csv(
+      'day-book-${from.ifEmpty('all')}-${to.ifEmpty('all')}',
+      ['Date', 'Type', 'No', 'Party', 'Account', 'Details', 'Amount'],
+      rows
+          .map(
+            (r) => [
+              r['date'],
+              r['type'],
+              r['no'],
+              r['party'],
+              r['account'],
+              r['detail'],
+              r['amount'],
+            ],
+          )
+          .toList(),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CardGrid(
+          cols: 4,
+          children: [
+            Stat(
+              loading: busy && maps(data['rows']).isEmpty,
+              ic: 'BookOpen',
+              k: 'Entries',
+              v: '${n0(counts['all']).toInt()}',
+              sub: label,
+            ),
+            Stat(
+              loading: busy && maps(data['rows']).isEmpty,
+              ic: 'ArrowDownLeft',
+              k: 'Receipts',
+              v: '${n0(counts['receipt']).toInt()}',
+              sub: 'Payments ${n0(counts['payment']).toInt()}',
+            ),
+            Stat(
+              loading: busy && maps(data['rows']).isEmpty,
+              ic: 'Receipt',
+              k: 'Sales',
+              v: '${n0(counts['sales']).toInt()}',
+              sub: 'Purchases ${n0(counts['purchase']).toInt()}',
+            ),
+            Stat(
+              loading: busy && maps(data['rows']).isEmpty,
+              ic: 'Repeat',
+              k: 'General entries',
+              v: '${n0(counts['general']).toInt()}',
+              sub: tab == 'all'
+                  ? 'Pick a tab to see its total'
+                  : 'Total in this tab ${money(asMap(data['summary'])['amount'] ?? 0)}',
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        AppCard(
+          title: 'Day Book',
+          ic: 'BookOpen',
+          action: phone
+              ? null
+              : Btn('Export Excel', icon: 'Download', onTap: exportX),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: TabsBar(
+                  v: tab,
+                  c: (v) => setState(() => tab = v),
+                  o: _TABS
+                      .map(
+                        (t) => [
+                          t[0],
+                          '${t[1]} (${n0(counts[t[0]]).toInt()})',
+                          t[2],
+                        ],
+                      )
+                      .toList(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (phone)
+                phoneSearchRow(
+                  search: SearchIn(
+                    v: q,
+                    c: (v) => setState(() => q = v),
+                    ph: 'No, party, account, note',
+                  ),
+                  buttons: [
+                    sqBtn(
+                      'Filter',
+                      'Filters',
+                      () => openModal(
+                        (ctx) => StatefulBuilder(
+                          builder: (ctx, ss) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ...filterParts((f) {
+                                setState(f);
+                                ss(() {});
+                              }, sheet: true),
+                              const SizedBox(height: 16),
+                              Btn.primary(
+                                'Done',
+                                icon: 'Check',
+                                onTap: () => Navigator.of(ctx).pop(),
+                              ),
+                            ],
+                          ),
+                        ),
+                        title: 'Day Book filters',
+                      ),
+                    ),
+                    sqBtn('Download', 'Export Excel', exportX),
+                  ],
+                )
+              else
+                ...filterParts(setState),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(label, style: ts(w: FontWeight.w700, size: 14)),
+                  Text(
+                    '$total entr${total == 1 ? 'y' : 'ies'} · latest first',
+                    style: ts(color: C.mu),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Tbl(
+                loading: busy,
+                empty: 'No Entry',
+                h: const [
+                  'S No',
+                  'Date',
+                  'Type',
+                  'No',
+                  'Party',
+                  'Account / bill',
+                  'Details',
+                  'Amount',
+                ],
+                rows: [
+                  for (var i = 0; i < rows.length; i++)
+                    () {
+                      final r = rows[i];
+                      return [
+                        sno(
+                          i,
+                          n0(data['page']).toInt().clamp(1, 1 << 30),
+                          size,
+                        ),
+                        str(r['date']),
+                        Tag(str(r['type'])),
+                        Text(
+                          str(r['no']).ifEmpty('–'),
+                          style: ts(w: FontWeight.w600),
+                        ),
+                        str(r['party']).ifEmpty('–'),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (truthy(r['bill'])) ...[
+                              billTag(str(r['bill'])),
+                              const SizedBox(width: 6),
+                            ],
+                            Text(str(r['account'])),
+                          ],
+                        ),
+                        cut(str(r['detail']).ifEmpty('–'), 260),
+                        money(r['amount']),
+                      ];
+                    }(),
+                ],
+                foot: rows.isNotEmpty && tab != 'all'
+                    ? [
+                        '',
+                        '',
+                        '',
+                        '',
+                        '',
+                        '',
+                        'Total ($total)',
+                        money(asMap(data['summary'])['amount'] ?? 0),
+                      ]
+                    : null,
+              ),
+              Pager(
+                page: n0(data['page']).toInt().clamp(1, 1 << 30),
+                pages: n0(data['pages']).toInt(),
+                total: total,
+                onPage: (p) => setState(() => page = p),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

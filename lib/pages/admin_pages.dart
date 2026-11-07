@@ -206,7 +206,7 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilterBar(v: fl, c: (v) => setState(() => fl = v), children: [
-        Btn('Export CSV', icon: 'Download', onTap: exp),
+        Btn('Export Excel', icon: 'Download', onTap: exp),
         Btn.primary('Print', icon: 'Printer', onTap: pdf),
       ]),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: tabs)),
@@ -439,7 +439,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
         final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
         if (x != null) x['defaultGodown'] = v;
       });
-      if (u['id'] == ctl.me?['id']) ctl.refreshMe();
+      if (u['id'] == ctl.me?['id']) ctl.refreshMe(force: true);
       notify('Saved default godown for ${u['name']}');
     } catch (e) {
       notify(_err(e, 'Could not save default godown'));
@@ -525,7 +525,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
   M f = {'dr': '', 'cr': '', 'amt': '', 'nar': ''};
   String from = '', to = '', bf = 'ALL', _fk = '';
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
   @override
@@ -541,7 +541,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
       setS(() => busy = true);
       try {
         final d = await Api.vouchers.list({'page': page, 'pageSize': 10, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to});
-        if (still('v', key)) setS(() => data = listOf(d));
+        if (still('v', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('v', key)) setS(() => busy = false);
       }

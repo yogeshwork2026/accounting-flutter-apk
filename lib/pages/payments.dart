@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 // Port of payments.jsx: Receipt (money from customers) and Payment (money to suppliers) pages, their entry forms
 // (also opened from the Create menu), edit / view / delete, and cheques in hand.
 import 'package:flutter/material.dart';
@@ -195,6 +196,16 @@ class _ReceiptFormState extends State<ReceiptForm> {
       ]),
       if (isAdv && remBal <= 0.005 && a > 0) _hintT('✓ Full receipt of ${money(a)} covered by available advance (${money(availAdv)})', color: C.ok),
       if (pv != null) _hintT('This receipt will clear: ${clearedText(pv)}'),
+      // round 5: remaining is the real outstanding of this account (after general entries, earlier receipts and advances)
+      if (party.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: 'Remaining amount: ', style: ts(color: C.mu)),
+            TextSpan(text: money(math.max(0, r2(out - a))), style: ts(w: FontWeight.w700, color: out - a > 0.005 ? C.bad : C.ok)),
+            if (a > out + 0.005 && !isAdv) TextSpan(text: '  · ${money(r2(a - out))} will stay as advance', style: ts(size: Z.fsXs, color: C.mu)),
+          ])),
+        ),
       const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 8, children: [
         if (out > 0.005) Btn('Fill full outstanding', icon: 'Wand', onTap: () => set('amt', numStr(out))),
@@ -293,7 +304,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
   late M fl = _flInit(widget.a.nav);
   String q = '', gf = 'ALL', _fk = '';
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
   void _refetch() async {
@@ -337,7 +348,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
           if (gf != 'ALL') 'bill': gf,
           if (q.isNotEmpty) 'search': q,
         });
-        if (still('list', key)) setS(() => data = listOf(d));
+        if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -351,8 +362,8 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     final advAll = sum(custs, (p) => advance(db, p['id'])), outAll = sum(custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: _refetch)),
-      const SizedBox(height: 14),
+      // round 5: on phone the new receipt opens in a bottom sheet from the + button next to the filter
+      if (!phoneLayout) ...[AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: _refetch)), const SizedBox(height: 14)],
       CardGrid(cols: 4, children: [
         Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque'),
         Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
@@ -361,10 +372,19 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
       ]),
       const SizedBox(height: 14),
       FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, children: [
-        Btn('Export CSV',
+        Btn('Export Excel',
             icon: 'Download',
             onTap: () => csv('receipts', ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', 'Note'],
                 list.map((r) => [r['date'], r['no'], pname(db, r['party']), BILLS[r['bill']] ?? r['bill'], clearedText(r), modeText(db, asMap(r['v'])), r['amt'], r['note']]).toList())),
+        if (phoneLayout)
+          Btn.primary('New receipt',
+              icon: 'Plus',
+              onTap: () => openModal(
+                  (ctx) => ReceiptForm(done: () {
+                        _refetch();
+                        Navigator.of(ctx).pop();
+                      }),
+                  title: 'New receipt')),
       ]),
       AppCard(
         title: 'Receipt entries',
@@ -581,9 +601,15 @@ class _PaymentFormState extends State<PaymentForm> {
   Widget build(BuildContext context) {
     final party = str(f['party']), against = str(f['against']);
     final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
-    final open = party.isNotEmpty ? (PI.where((i) => eqId(i['sup'], party) && n0(i['bal']) > 0.005).toList()..sort((a, b) => str(a['date']).compareTo(str(b['date'])))) : <M>[];
-    double ob(String b) => party.isNotEmpty ? obDue(db, party, b) : 0;
-    final pi = against.startsWith('I:') ? PI.where((i) => i['no'] == against.substring(2)).firstOrNull : null;
+    // real amounts still payable (after on-account payments, general entries and advances), not just the bill's own balance
+    final sd = party.isNotEmpty ? supplierDues(db, party) : <String, dynamic>{'inv': <String, double>{}, 'ob': <String, double>{}};
+    final realInv = sd['inv'] as Map<String, double>, realOb = sd['ob'] as Map<String, double>;
+    final open = party.isNotEmpty
+        ? (PI.where((i) => eqId(i['sup'], party) && (realInv[str(i['no'])] ?? 0) > 0.005).map((i) => {...i, 'bal': realInv[str(i['no'])]}).toList()
+          ..sort((a, b) => str(a['date']).compareTo(str(b['date']))))
+        : <M>[];
+    double ob(String b) => party.isNotEmpty ? (realOb[b] ?? 0) : 0;
+    final pi = against.startsWith('I:') ? open.where((i) => i['no'] == against.substring(2)).firstOrNull : null;
     final obB = against.startsWith('OB:') ? against.substring(3) : '';
     final double? lim = pi != null ? n0(pi['bal']) : obB.isNotEmpty ? ob(obB) : null;
     final advInfo = party.isNotEmpty ? partyAdvanceBreakdown(db, party) : {'gst': 0, 'cash': 0, 'total': 0};
@@ -833,7 +859,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
   late M fl = _flInit(widget.a.nav);
   String q = '', gf = 'ALL', _fk = '';
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
   void _refetch() async {
@@ -875,7 +901,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
           if (gf != 'ALL' && gf != 'ADV') 'bill': gf,
           if (q.isNotEmpty) 'search': q,
         });
-        if (still('list', key)) setS(() => data = listOf(d));
+        if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -886,8 +912,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     final payable = sum(sups, (p) => (-bal(db, 'P:${p['id']}')).clamp(0, double.infinity));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: _refetch)),
-      const SizedBox(height: 14),
+      if (!phoneLayout) ...[AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: _refetch)), const SizedBox(height: 14)],
       CardGrid(cols: 4, children: [
         Stat(ic: 'IndianRupee', k: 'Paid in period', v: money(sum(list, (v) => n0(v['amt']))), sub: 'Cash + bank + cheque'),
         Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
@@ -896,10 +921,19 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
       ]),
       const SizedBox(height: 14),
       FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, children: [
-        Btn('Export CSV',
+        Btn('Export Excel',
             icon: 'Download',
             onTap: () => csv('supplier-payments', ['Date', 'Voucher', 'Supplier', 'Against', 'Mode', 'Cheque no', 'Amount', 'Note'],
                 list.map((v) => [v['date'], v['vno'], pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''), supAgainst(v), acc(db, v['cr']), str(v['chq']), v['amt'], v['nar']]).toList())),
+        if (phoneLayout)
+          Btn.primary('New payment',
+              icon: 'Plus',
+              onTap: () => openModal(
+                  (ctx) => PaymentForm(done: () {
+                        _refetch();
+                        Navigator.of(ctx).pop();
+                      }),
+                  title: 'New payment')),
       ]),
       AppCard(
         title: 'Payment entries',

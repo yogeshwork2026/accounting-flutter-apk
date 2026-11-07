@@ -178,6 +178,8 @@ class Dz {
   const Dz(this.fs, this.fsSm, this.fsXs, this.fsH, this.fsBig, this.hIn, this.hBtn, this.tdV, this.tdH, this.gap, this.pad);
   static const compact = Dz(12.5, 11.5, 10.5, 20, 20, 32, 30, 8, 9, 12, 14);
   static const comfortable = Dz(13.5, 12.5, 11.5, 20, 20, 38, 36, 11, 14, 18, 20);
+  /// phones: slightly larger text and touch-sized inputs, with tighter gaps
+  static const phone = Dz(13.5, 12, 11, 18, 19, 40, 36, 8, 10, 10, 12);
 }
 
 /// app-wide appearance, swapped when the user toggles theme / density / font
@@ -188,7 +190,28 @@ class Look {
 }
 
 Tk get C => Look.c;
-Dz get Z => Look.z;
+
+// round 5: accounting colours – debit blue, credit red, money received green, money due red (as in Tally / Busy)
+Color get kDr => C.dark ? const Color(0xFF8AB4FF) : const Color(0xFF1F5FBF);
+Color get kCr => C.dark ? const Color(0xFFFF9A9A) : const Color(0xFFC0392B);
+Color get kGood => C.dark ? const Color(0xFF5FD38D) : const Color(0xFF15803D);
+Color get kDue => C.dark ? const Color(0xFFFF8A80) : const Color(0xFFC62828);
+
+/// the accounting colour for a money value, from its column name and text (Dr / Cr suffix, debit / credit, due, paid …)
+Color? acctTone(String head, String text) {
+  final t = text.trim(), h = head.toLowerCase();
+  if (!t.contains('₹') && !RegExp(r'^-?[0-9][0-9,]*(\.[0-9]+)?( Dr| Cr)?$').hasMatch(t)) return null;
+  final zero = RegExp(r'^₹?\s*0(\.0+)?$').hasMatch(t.replaceAll(RegExp(r' (Dr|Cr)$'), ''));
+  if (t.endsWith(' Dr')) return kDr;
+  if (t.endsWith(' Cr')) return kCr;
+  if (RegExp(r'\bdebit|^dr\b').hasMatch(h)) return kDr;
+  if (RegExp(r'\bcredit|^cr\b').hasMatch(h)) return kCr;
+  if (zero || !RegExp(r'[1-9]').hasMatch(t)) return null;
+  if (RegExp(r'due|outstanding|pending|payable|receivable|to receive|to pay|overdue').hasMatch(h)) return kDue;
+  if (RegExp(r'paid|received|advance|profit').hasMatch(h)) return kGood;
+  return null;
+}
+Dz get Z => phoneLayout ? Dz.phone : Look.z;
 
 TextStyle ts({double? size, FontWeight w = FontWeight.w400, Color? color, double? height, double? ls, FontStyle? style, TextDecoration? deco}) => TextStyle(
       fontFamily: Look.font,
@@ -221,3 +244,12 @@ ThemeData buildTheme() {
 
 /// phone-sized screen (Android APK, or a narrow desktop window): pages switch to the mobile layout
 bool isPhone(BuildContext c) => MediaQuery.sizeOf(c).width < 700;
+
+/// the same test without a BuildContext (data code that must know whether lists load page by page or keep scrolling)
+bool get phoneLayout {
+  final views = WidgetsBinding.instance.platformDispatcher.views;
+  if (views.isEmpty) return false;
+  final v = views.first;
+  if (v.physicalSize.width <= 0) return false;
+  return v.physicalSize.width / v.devicePixelRatio < 700;
+}

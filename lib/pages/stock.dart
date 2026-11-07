@@ -30,11 +30,14 @@ M prodErr(M f, M db, bool sh) {
     e['name'] = 'This product already exists';
   }
   if (t('unit').isEmpty && sh) e['unit'] = 'Primary unit is required';
-  if (t('sqft').isEmpty) {
+  if (isSqUnit(f['unit'])) {
+    // round 7: kept in sq.ft – 1 sq.ft per unit, nothing to enter
+  } else if (t('sqft').isEmpty) {
     if (sh) e['sqft'] = 'Sq.ft per unit is required';
   } else if (bad('sqft')) {
     e['sqft'] = 'Sq.ft must be 0 or more';
   }
+  if (isSqUnit(f['unit']) && t('af').isNotEmpty && bad('af')) e['af'] = 'Sq.ft per piece must be 0 or more';
   if (t('hsn').isEmpty) {
     if (sh || str(f['hsn']).isNotEmpty) e['hsn'] = 'HSN code is required';
   } else {
@@ -103,8 +106,8 @@ class _ProductFormState extends State<ProductForm> {
       'gst': str(i?['gst'] ?? 18),
       'sell': truthy(i?['sell']) ? str(i!['sell']) : '',
       'sqft': truthy(i?['sqft']) ? str(i!['sqft']) : '',
-      'obQty': curStock != null ? numStr(curStock) : '0',
-      'obRate': curAvg != null ? numStr(curAvg) : '0',
+      'obQty': curStock != null ? numRaw(curStock) : '0',
+      'obRate': curAvg != null ? numRaw(r4(curAvg)) : '0',
     };
     for (final k in ['code', 'name', 'unit', 'hsn', 'cat', 'sub', 'gst', 'sell', 'sqft', 'obQty', 'obRate']) {
       f[k] = str(f[k]);
@@ -114,10 +117,19 @@ class _ProductFormState extends State<ProductForm> {
   void s(String k, String v) => setState(() {
         final prev = {...f};
         f[k] = v;
+        // round 7: a product kept in sq.ft is 1 sq.ft per unit; its pieces are set with "Sq.ft per piece"
+        if (k == 'unit' && isSqUnit(v)) {
+          f['sqft'] = '1';
+          f['alt'] = 'Pcs';
+        } else if (k == 'unit' && isSqUnit(prev['unit'])) {
+          f['sqft'] = '';
+          f['alt'] = '';
+          f['af'] = '';
+        }
         // typing a size like "8x4" in the name fills square feet per unit (until it is changed by hand)
-        if (k == 'name' && (str(prev['sqft']).isEmpty || num0(prev['sqft']) == sizeSqft(prev['name']))) {
+        if (k == 'name' && !isSqUnit(f['unit']) && (str(prev['sqft']).isEmpty || num0(prev['sqft']) == sizeSqft(prev['name']))) {
           final sq = sizeSqft(v);
-          f['sqft'] = sq != 0 ? numStr(sq) : '';
+          f['sqft'] = sq != 0 ? numRaw(sq) : '';
         }
       });
 
@@ -142,6 +154,8 @@ class _ProductFormState extends State<ProductForm> {
       'sell': str(p['sell']).isEmpty ? '' : r2(num0(p['sell']).toDouble()),
       'sqft': str(p['sqft']).isEmpty ? '' : num0(p['sqft']),
       'af': truthy(p['alt']) ? num0(p['af']) : '',
+      // round 7: sq.ft products – 1 sq.ft per unit, pieces as the second unit (left out when no size is given)
+      if (isSqUnit(p['unit'])) ...{'sqft': 1, 'alt': num0(p['af']) > 0 ? 'Pcs' : '', 'af': num0(p['af']) > 0 ? num0(p['af']) : ''},
       'obQty': adjustedObQty,
       'obRate': targetRate,
     };
@@ -210,7 +224,10 @@ class _ProductFormState extends State<ProductForm> {
             ]),
             Grid(cols: 2, children: [
               Fld(l: 'Primary unit (stock kept in this)', req: true, ns: true, e: er('unit'), v: f['unit'], c: (v) => s('unit', v), o: UNITS),
-              Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
+              if (isSqUnit(f['unit']))
+                Fld(l: 'Sq.ft per piece', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in pieces; sell in sq.ft or pieces')
+              else
+                Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
             ]),
           ]),
         ),
@@ -277,7 +294,7 @@ class _StockPageState extends State<StockPage> with Refetch {
   int page = 1, reload = 0;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   M stk = {};
-  bool busy = false, adjBusy = false;
+  bool busy = true /* skeleton until the first load */, adjBusy = false;
   M? adj; // inline adjust {id, sell, qty}
   String _fk = '';
 
@@ -303,7 +320,7 @@ class _StockPageState extends State<StockPage> with Refetch {
       setS(() => busy = true);
       try {
         final r = await Api.report('products-stocks', {'page': page, 'pageSize': 10, 'category': cf, 'search': q});
-        if (still('list', key)) setS(() => data = listOf(r));
+        if (still('list', key)) setS(() => data = more(data, listOf(r)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -329,10 +346,12 @@ class _StockPageState extends State<StockPage> with Refetch {
     double qty(M p) => p['stock'] != null && gf.isEmpty ? n0(p['stock']) : sq(p['id'], gf);
     double costAvg(M p) => p['avgCost'] != null ? n0(p['avgCost']) : av(p['id']);
     double itemVal(M p) => p['value'] != null && gf.isEmpty ? n0(p['value']) : qty(p) * costAvg(p);
-    String extra(M p, double n) => [
-          if (truthy(p['alt']) && n0(p['af']) > 0) '${numStr(r2(n / n0(p['af'])))} ${p['alt']}',
-          if (n0(p['sqft']) > 0) '${numStr(r2(n * n0(p['sqft'])))} sq.ft',
-        ].join(' · ');
+    String extra(M p, double n) => isSqUnit(p['unit'])
+        ? '' // round 7: sq.ft products show their stock in pieces only
+        : [
+            if (truthy(p['alt']) && n0(p['af']) > 0) '${numStr(r2(n / n0(p['af'])))} ${p['alt']}',
+            if (n0(p['sqft']) > 0) '${numStr(r2(n * n0(p['sqft'])))} sq.ft',
+          ].join(' · ');
 
     void editProduct(M? p) => openModal((ctx) => ProductForm(init: p, done: _refetch), title: p != null ? 'Edit product: ${p['name']}' : 'New product', page: true, wide: true);
 
@@ -435,9 +454,9 @@ class _StockPageState extends State<StockPage> with Refetch {
       }
       return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(numStr(n), style: ts(size: 13.5, w: FontWeight.w700, color: n <= 0 ? const Color(0xFFEF4444) : C.tx)),
+          Text(numStr(pieceQty(p, n).$1), style: ts(size: 13.5, w: FontWeight.w700, color: n <= 0 ? const Color(0xFFEF4444) : C.tx)),
           const SizedBox(width: 6),
-          Text(str(p['unit']), style: ts(size: 12, color: C.mu, w: FontWeight.w500)),
+          Text(pieceQty(p, n).$2, style: ts(size: 12, color: C.mu, w: FontWeight.w500)),
           if (n <= 5) ...[
             const SizedBox(width: 6),
             Container(
@@ -456,6 +475,87 @@ class _StockPageState extends State<StockPage> with Refetch {
     }
 
     final purchaseForm = createForm('purchase');
+    void exportX() => csv('products', ['Category', 'Product', 'HSN', 'GST %', 'Unit', 'Selling price', ...G.map((g) => g['name']), 'Total qty', 'Sq.ft', 'Avg cost', 'Value'], [
+          for (final p in list)
+            [
+              catName(db, p['cid'] ?? p['categoryId']),
+              p['name'],
+              p['hsn'],
+              p['gst'],
+              p['unit'],
+              p['sell'],
+              ...G.map((g) => numStr(sq(p['id'], str(g['id'])))),
+              numStr(sq(p['id'])),
+              n0(p['sqft']) > 0 ? numStr(r2(sq(p['id']) * n0(p['sqft']))) : '',
+              r2(costAvg(p)),
+              r2(itemVal(p))
+            ]
+        ]);
+
+    // round 5 phone layout: no card title (the app bar shows it), search + export + add on one line, no category
+    // dropdown (search finds categories too), compact cards with ⋮ actions
+    if (isPhone(context)) {
+      M full(M p) => productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search product, size, HSN or category', maxWidth: 1000), buttons: [
+          sqBtn('Download', 'Export Excel', exportX),
+          if (tax && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
+          if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
+        ]),
+        if (G.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Seg(v: gf, c: (v) => setState(() => gf = v), o: [
+              ['', 'All godowns'],
+              ...G.map((g) => [str(g['id']), str(g['name'])])
+            ]),
+          ),
+        if (busy && rows.isEmpty)
+          Tbl(loading: true, h: const ['Product'], rows: const [])
+        else if (list.isEmpty)
+          Tbl(h: const ['Product'], rows: const [], empty: 'No products found')
+        else
+          for (final p in list)
+            () {
+              final n = qty(p), v = itemVal(p);
+              return PhoneCard(
+                code: str(p['code']),
+                title: Text(str(p['name'])),
+                amount: money(v),
+                amountLbl: 'Value',
+                amountColor: C.acTx,
+                facts: [
+                  ('Stock', '${numStr(pieceQty(p, n).$1)} ${pieceQty(p, n).$2}'),
+                  if (n0(p['sell']) > 0) ('Price', money(p['sell'])),
+                  if (tax) ('GST', '${numStr(n0(p['gst'] ?? 18))}%'),
+                ],
+                // round 7: no category name or sq.ft line on the card; only the stock warning
+                below: n <= 5 ? Text(n <= 0 ? 'Out of stock' : 'Low stock', style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn)) : null,
+                menuTitle: str(p['name']),
+                actions: [
+                  if (tax) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(full(p))),
+                  if (tax)
+                    Btn('Adjust stock / price',
+                        icon: 'Sliders',
+                        onTap: () => openModal(
+                            (ctx) => _PhoneAdjust(
+                                p: p,
+                                qty: numStr(n),
+                                sell: p['sell'] != null && p['sell'] != '' ? str(p['sell']) : '',
+                                save: (q2, s2) async {
+                                  setState(() => adj = {'id': p['id'], 'sell': s2, 'qty': q2});
+                                  await saveAdj(p);
+                                  return adj == null;
+                                }),
+                            title: 'Adjust ${p['name']}')),
+                  if (tax && G.length > 1) Btn('Transfer', icon: 'ArrowRight', onTap: () => transfer(p)),
+                  if (tax) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
+                ],
+              );
+            }(),
+        if (n0(data['pages']) > 1) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+      ]);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       AppCard(
         title: 'Products & stock',
@@ -469,7 +569,7 @@ class _StockPageState extends State<StockPage> with Refetch {
             Btn('New purchase entry',
                 icon: 'ShoppingCart',
                 onTap: purchaseForm),
-          Btn('Export CSV',
+          Btn('Export Excel',
               icon: 'Download',
               onTap: () => csv('products', [
                     'Category',
@@ -673,4 +773,37 @@ class _TransferFormState extends State<_TransferForm> {
       Align(alignment: Alignment.centerLeft, child: Btn.primary('Save transfer', icon: 'Save', onTap: save)),
     ]);
   }
+}
+
+
+/// round 5: Adjust (stock and selling price) in a bottom sheet on the phone
+class _PhoneAdjust extends StatefulWidget {
+  final M p;
+  final String qty, sell;
+  final Future<bool> Function(String qty, String sell) save;
+  const _PhoneAdjust({required this.p, required this.qty, required this.sell, required this.save});
+  @override
+  State<_PhoneAdjust> createState() => _PhoneAdjustState();
+}
+
+class _PhoneAdjustState extends State<_PhoneAdjust> {
+  late String q = widget.qty, s = widget.sell;
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Grid(cols: 2, children: [
+          Fld(l: 'Stock qty (${str(widget.p['unit'])})', t: 'number', v: q, c: (v) => setState(() => q = v)),
+          Fld(l: 'Selling price (₹)', t: 'number', v: s, c: (v) => setState(() => s = v), ph: '0.00'),
+        ]),
+        const SizedBox(height: 8),
+        Btn.primary(busy ? 'Saving…' : 'Save changes', icon: 'Check', full: true, onTap: busy
+            ? null
+            : () async {
+                setState(() => busy = true);
+                final ok = await widget.save(q, s);
+                if (!mounted) return;
+                setState(() => busy = false);
+                if (ok) Navigator.of(context).pop();
+              }),
+      ]);
 }

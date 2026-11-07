@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
@@ -36,7 +37,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
   String u = '', q = '';
   int page = 1;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   String _fk = '';
 
   String _time(dynamic at) {
@@ -58,7 +59,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       setS(() => busy = true);
       try {
         final d = await Api.api('/logs', params: {'page': page, 'pageSize': 10, 'user': u, 'search': q, 'from': widget.from, 'to': widget.to});
-        if (still('logs', key)) setS(() => data = listOf(d));
+        if (still('logs', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         setS(() => busy = false);
       }
@@ -74,6 +75,37 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(padding: const EdgeInsets.only(bottom: 10), child: Align(alignment: Alignment.centerLeft, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search activity', maxWidth: 280))),
+        // round 6 (phone): one tidy card per entry – user with the role on the right, date and time, then the activity in normal size
+        if (phoneLayout)
+          busy && rows.isEmpty
+              ? Column(children: [for (var i = 0; i < 5; i++) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Row(children: [Skel(28, h: 28), SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140), Skel(220)]))]))])
+              : rows.isEmpty
+                  ? Padding(padding: const EdgeInsets.all(20), child: Text('No activity recorded', textAlign: TextAlign.center, style: ts(color: C.mu)))
+                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      for (final l in rows)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                          decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Row(children: [
+                              Expanded(child: Who(str(l['by']))),
+                              const SizedBox(width: 8),
+                              Tag(ROLES[l['role']] ?? str(l['role'])),
+                            ]),
+                            const SizedBox(height: 6),
+                            Row(children: [
+                              Ic('Clock', size: 12, color: C.mu),
+                              const SizedBox(width: 5),
+                              Text(fmtD(str(l['at']).length >= 10 ? str(l['at']).substring(0, 10) : l['at']), style: ts(size: 12, w: FontWeight.w600, color: C.tx2)),
+                              Text('  ${_time(l['at'])}', style: ts(size: 12, color: C.mu)),
+                            ]),
+                            Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 8)),
+                            Text(str(l['msg']), style: ts(size: 13, height: 1.45)),
+                          ]),
+                        ),
+                    ])
+        else
         Tbl(
           loading: busy,
           empty: 'No activity recorded',

@@ -40,7 +40,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
   String q = '', cf = '', _fk = '';
   late M fl = nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to'])} : {'from': range('month')[0], 'to': range('month')[1]};
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
   late String tab = nav?['back'] != null ? 'list' : 'add';
 
@@ -160,7 +160,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
             if (cf.isNotEmpty) 'category': cf,
             if (q.isNotEmpty) 'search': q,
           });
-          if (still('list', key)) setS(() => data = listOf(d));
+          if (still('list', key)) setS(() => data = more(data, listOf(d)));
         } finally {
           if (still('list', key)) setS(() => busy = false);
         }
@@ -254,7 +254,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
         const SizedBox(height: 14),
         AppCard(
           title: kind == 'Income' ? 'Income register' : 'Expense register',
-          action: Btn('Export CSV',
+          action: Btn('Export Excel',
               icon: 'Download',
               onTap: () => csv('${word}s-${str(fl['from']).ifEmpty('all')}-${str(fl['to']).ifEmpty('all')}', ['Date', 'Category', 'Head', 'Description', from, 'Amount'],
                   rows.map((v) => [v['date'], str(v['cat']).ifEmpty('–'), head(v['cat']), v['nar'], acc(db, kind == 'Income' ? v['dr'] : v['cr']), v['amt']]).toList())),

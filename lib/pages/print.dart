@@ -61,7 +61,9 @@ class _PrintViewState extends State<_PrintView> {
     if (!ready) return const Loader();
     return SizedBox(
       height: MediaQuery.of(context).size.height - 140,
-      child: PdfPreview(
+      child: PdfPreview.builder(
+        pagesBuilder: zoomPages,
+        dpi: 220, // sharp enough to read when zoomed in
         build: (fmt) => buildDocPdf(store.db!, widget.doc, widget.kind, co),
         pdfFileName: '${widget.doc['no']}.pdf',
         canChangePageFormat: false,
@@ -83,25 +85,49 @@ Future<List<int>> _logo(M co) async {
   }
 }
 
-Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co) async {
+/// round 8: the company block for one bill — the logo ticked for this bill type (GST or Cash), and on a Kachha
+/// (Cash) challan the separate Kachha company details when they are filled in Settings
+M coForBill(M co, String bill) {
+  final out = {...co};
+  final ls = co['logos'];
+  if (ls is List) {
+    final want = bill == 'GST' ? 'gst' : 'cash';
+    final pick = maps(ls).where((l) => truthy(l[want])).firstOrNull;
+    out['logo'] = pick == null ? '' : str(pick['img']);
+  }
+  final cc = co['cashCo'];
+  if (bill != 'GST' && cc is Map && str(cc['name']).trim().isNotEmpty) {
+    for (final k in const ['name', 'address', 'city', 'state', 'pincode', 'phone', 'phone2', 'email']) {
+      out[k] = str(cc[k]);
+    }
+    out['website'] = '';
+    out['_ownCash'] = true;
+  }
+  return out;
+}
+
+Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
+  final co = coForBill(co0, billOf(doc));
   final theme = await _pdfTheme();
   final logo = await _logo(co);
   final company = str(co['name']).ifEmpty('Plywood Accounts');
   final party = partyById(db, doc['party']) ?? {};
   final b = billOf(doc), gst = b == 'GST', k = calc(doc), ret = truthy(doc['ret']);
+  // STP (round 8): the tax challan shows the rates scaled to the GST part
+  final kk = gst ? k.k : 1.0;
   final items = maps(doc['items']);
   final hsn = <String, List<double>>{};
   if (gst) {
     for (final i in items) {
       final h = str(prod(db, i['pid'])['hsn']).ifEmpty('—');
-      final base = (ret ? -n0(i['qty']) : n0(i['qty'])) * n0(i['rate']);
+      final base = (ret ? -n0(i['qty']) : n0(i['qty'])) * n0(i['rate']) * kk;
       final e = hsn.putIfAbsent(h, () => [0, 0]);
       e[0] += base;
       e[1] += base * n0(i['gst']) / 100;
     }
   }
   final pb = kind != 'quote' && !ret && doc['status'] != 'Pending' ? challanPayments(db, doc) : {'rows': [], 'paid': 0};
-  final showCo = kind == 'quote' ? '' : gst ? 'full' : truthy(co['cashShowCo']) ? 'basic' : '';
+  final showCo = kind == 'quote' ? '' : gst ? 'full' : truthy(co['cashShowCo']) || truthy(co['_ownCash']) ? 'basic' : '';
   final title = kind == 'quote' ? 'QUOTATION${gst ? ' (GST)' : ''}' : ret ? 'SALE RETURN / CREDIT NOTE' : _KIND[b]!;
   final showPay = kind != 'quote' && !ret;
   const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), head = PdfColor.fromInt(0xFFF1F5F9);
@@ -113,7 +139,8 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co) async {
   final right = {for (var i = 0; i < cols.length; i++) if (['Qty', 'Rate', 'Taxable', 'GST %', 'Amount'].contains(cols[i])) i};
   final rows = <List<String>>[];
   for (var n = 0; n < items.length; n++) {
-    final i0 = items[n], i = ret ? {...i0, 'qty': -n0(i0['qty'])} : i0, p = prod(db, i['pid']);
+    final i1 = items[n], i0 = kk < 1 ? {...i1, 'rate': n0(i1['rate']) * kk, if (truthy(i1['sqr'])) 'sqr': n0(i1['sqr']) * kk} : i1;
+    final i = ret ? {...i0, 'qty': -n0(i0['qty'])} : i0, p = prod(db, i['pid']);
     final base = n0(i['qty']) * n0(i['rate']), tx = gst ? base * n0(i['gst']) / 100 : 0;
     final sq = sqftOf(p, i);
     rows.add([
@@ -122,7 +149,7 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co) async {
       if (gst) str(p['hsn']),
       str(p['unit']),
       qtyText(p, i) + (sq > 0 ? '\n${numStr(sq)} sq.ft' : ''),
-      money(i['rate']) + (truthy(i['sqr']) ? '\n${money(i['sqr'])}/sq.ft' : ''),
+      truthy(i['sqr']) ? '${money(i['sqr'])}/sq.ft\n(= ${money(i['rate'])}/${str(p['unit'])})' : money(i['rate']) + (sq > 0 ? '\n(${money(r2(n0(i['rate']) / n0(p['sqft'])))}/sq.ft)' : ''),
       if (gst) ...[money(base), '${numStr(n0(i['gst']))}%'],
       money(base + tx),
     ]);
@@ -316,7 +343,8 @@ Future<void> openVoucherPrint({
     openModal(
         (ctx) => _PdfView(
             name: name,
-            build: (co) async {
+            build: (co0) async {
+              final co = coForBill(co0, 'GST');
               final theme = await _pdfTheme();
               final logo = await _logo(co);
               final company = str(co['name']).ifEmpty('Plywood Accounts');
@@ -462,7 +490,9 @@ class _PdfViewState extends State<_PdfView> {
     if (!ready) return const Loader();
     return SizedBox(
       height: MediaQuery.of(context).size.height - 140,
-      child: PdfPreview(
+      child: PdfPreview.builder(
+        pagesBuilder: zoomPages,
+        dpi: 220, // sharp enough to read when zoomed in
         build: (fmt) => widget.build(co),
         pdfFileName: '${widget.name}.pdf',
         canChangePageFormat: false,
@@ -472,4 +502,109 @@ class _PdfViewState extends State<_PdfView> {
       ),
     );
   }
+}
+
+
+/// the preview pages inside a pinch-to-zoom viewer (round 4): drag to move through the pages, pinch or
+/// double-tap to zoom in (up to 5x), double-tap again to fit the width
+Widget zoomPages(BuildContext context, List<PdfPreviewPageData> pages) => _ZoomPages(pages: pages);
+
+class _ZoomPages extends StatefulWidget {
+  final List<PdfPreviewPageData> pages;
+  const _ZoomPages({required this.pages});
+  @override
+  State<_ZoomPages> createState() => _ZoomPagesState();
+}
+
+class _ZoomPagesState extends State<_ZoomPages> {
+  final tc = TransformationController();
+  TapDownDetails? _tap;
+
+  @override
+  void dispose() {
+    tc.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (tc.value.getMaxScaleOnAxis() > 1.01) {
+      tc.value = Matrix4.identity();
+    } else {
+      final p = _tap?.localPosition ?? Offset.zero;
+      // zoom 2.5x around the tapped point
+      tc.value = Matrix4.identity()
+        ..translate(-p.dx * 1.5, -p.dy * 1.5)
+        ..scale(2.5);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (ctx, cs) {
+        final w = cs.maxWidth;
+        return Container(
+          color: Colors.grey.shade300,
+          child: Stack(children: [
+            GestureDetector(
+              onDoubleTapDown: (d) => _tap = d,
+              onDoubleTap: _toggle,
+              child: InteractiveViewer(
+                transformationController: tc,
+                constrained: false,
+                minScale: 1,
+                maxScale: 5,
+                boundaryMargin: EdgeInsets.zero,
+                child: SizedBox(
+                  width: w,
+                  child: Column(children: [
+                    for (final p in widget.pages)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                        child: Container(
+                          decoration: const BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2))]),
+                          child: AspectRatio(aspectRatio: p.width / p.height, child: Image(image: p.image, fit: BoxFit.contain, filterQuality: FilterQuality.medium)),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                  ]),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 10,
+              bottom: 10,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final z in const [
+                  [Icons.zoom_in, 1.4],
+                  [Icons.zoom_out, 1 / 1.4]
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Material(
+                      color: Colors.white,
+                      shape: const CircleBorder(),
+                      elevation: 2,
+                      child: IconButton(
+                        icon: Icon(z[0] as IconData, color: Colors.black87),
+                        onPressed: () {
+                          final cur = tc.value.getMaxScaleOnAxis();
+                          final next = (cur * (z[1] as double)).clamp(1.0, 5.0);
+                          final c = Offset(w / 2, cs.maxHeight / 2);
+                          // keep the middle of the screen in place while zooming
+                          final scene = tc.toScene(c);
+                          if (next <= 1.001) {
+                            tc.value = Matrix4.identity();
+                            return;
+                          }
+                          tc.value = Matrix4.identity()
+                            ..translate(c.dx - scene.dx * next, c.dy - scene.dy * next)
+                            ..scale(next);
+                        },
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ]),
+        );
+      });
 }

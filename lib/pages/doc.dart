@@ -22,7 +22,7 @@ List<List<dynamic>> prodOpts(M db, bool stock) => productsOf(db)
     .map((p) => [
           p['id'],
           p['name'],
-          [catName(db, p['cid']), p['unit'], if (stock) 'stock ${numStr(stockQty(db, p['id']))}', if (truthy(p['hsn'])) 'HSN ${p['hsn']}'].where(truthy).map(str).join(' · ')
+          [catName(db, p['cid']), p['unit'], if (stock) () { final (q, u) = pieceQty(p, stockQty(db, p['id'])); return 'stock ${numStr(q)}${u != str(p['unit']) ? ' $u' : ''}'; }(), if (truthy(p['hsn'])) 'HSN ${p['hsn']}'].where(truthy).map(str).join(' · ')
         ])
     .toList();
 
@@ -45,8 +45,8 @@ M relLine(M db, M l, String k, String v) {
   final p = prod(db, l['pid']), cur = lineVals(p, l), n = {...l, k: v}, f = _fac(p, n['uu']);
   return {
     ...n,
-    'uq': str(l['uq']).isEmpty ? '' : numStr(r4(n0(cur['qty']) / f)),
-    'rv': str(l['rv']).isEmpty ? '' : numStr(r4(n['rm'] == 's' && n0(p['sqft']) != 0 ? n0(cur['rate']) / n0(p['sqft']) : n0(cur['rate']) * f)),
+    'uq': str(l['uq']).isEmpty ? '' : numRaw(r4(n0(cur['qty']) / f)),
+    'rv': str(l['rv']).isEmpty ? '' : numRaw(r4(n['rm'] == 's' && n0(p['sqft']) != 0 ? n0(cur['rate']) / n0(p['sqft']) : n0(cur['rate']) * f)),
   };
 }
 
@@ -115,17 +115,51 @@ Widget docTotals(Calc k, String bill, bool inter) => Align(
     );
 
 /// unit / qty / rate / GST fields of one line
-List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint}) {
+/// round 5: a "Rate per" choice (per unit or per sq.ft) shows when the product has sq.ft per unit; [row] lays Qty, Rate and GST % out on one line (phone sheet)
+List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint, bool row = false, Widget? tail}) {
   final p = prod(db, l['pid']), us = unitsOf(p), sq = n0(p['sqft']), v = truthy(l['pid']) ? lineVals(p, l) : {'qty': 0}, f = _fac(p, l['uu']);
   final qh = [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
+  final uName = str(l['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
+  final perSq = l['rm'] == 's' && sq != 0;
+  final rv = n0(l['rv']);
+  final rh = sq == 0 || isSqUnit(p['unit']) || str(l['rv']).isEmpty ? null : perSq ? '= ${money(r2(rv * sq * f))} per $uName' : '= ${money(r2(rv / f / sq))} per sq.ft';
+  final unit = us.length > 1
+      ? Fld(l: 'Unit', ns: true, v: l['uu'], c: (x) => set('uu', x), o: us.map((u) => [u[0], n0(u[1]) == 1 ? u[0] : '${u[0]} (${numStr(u[1])} ${p['unit']})']).toList())
+      : null;
+  // round 7: a product kept in sq.ft has no "Per Sq.Ft / Per sq.ft" choice – its rate is already per sq.ft
+  final sqUnit = isSqUnit(p['unit']) && isSqUnit(str(l['uu']).ifEmpty(str(p['unit'])));
+  final per = sq != 0 && !isSqUnit(p['unit'])
+      ? Fld(l: 'Rate per', ns: true, v: perSq ? 's' : 'u', c: (x) => set('rm', x), o: [
+          ['u', 'Per $uName'],
+          ['s', 'Per sq.ft']
+        ])
+      : null;
+  final qty = Fld(l: 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh);
+  final rate = Fld(l: row ? (perSq || sqUnit ? 'Rate/sq.ft' : 'Rate') : gst ? 'Rate (excl. GST)${perSq || sqUnit ? ' /sq.ft' : ''}' : 'Rate${perSq || sqUnit ? ' /sq.ft' : ''}', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x), hint: rh);
+  final g = gst ? Fld(l: 'GST %', t: 'number', req: true, v: l['gst'], c: (x) => set('gst', x), dl: GST_RATES.map((x) => '$x').toList(), hint: row ? null : 'e.g. 9 for half') : null;
+  if (row) {
+    return [
+      if (unit != null || per != null)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (unit != null) Expanded(child: unit),
+          if (unit != null && per != null) const SizedBox(width: 10),
+          if (per != null) Expanded(child: per),
+        ]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(flex: 4, child: qty),
+        const SizedBox(width: 8),
+        Expanded(flex: 4, child: rate),
+        if (g != null) ...[const SizedBox(width: 8), Expanded(flex: 3, child: g)],
+        if (tail != null) ...[const SizedBox(width: 8), Expanded(flex: 4, child: tail)],
+      ]),
+    ];
+  }
   return [
-    if (us.length > 1)
-      SizedBox(
-          width: 170,
-          child: Fld(l: 'Unit', ns: true, v: l['uu'], c: (x) => set('uu', x), o: us.map((u) => [u[0], n0(u[1]) == 1 ? u[0] : '${u[0]} (${numStr(u[1])} ${p['unit']})']).toList())),
-    SizedBox(width: 150, child: Fld(l: 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh)),
-    SizedBox(width: 160, child: Fld(l: gst ? 'Rate (excl. GST)' : 'Rate', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x))),
-    if (gst) SizedBox(width: 110, child: Fld(l: 'GST %', t: 'number', req: true, v: l['gst'], c: (x) => set('gst', x), dl: GST_RATES.map((x) => '$x').toList(), hint: 'e.g. 9 for half')),
+    if (unit != null) SizedBox(width: 170, child: unit),
+    SizedBox(width: 150, child: qty),
+    if (per != null) SizedBox(width: 140, child: per),
+    SizedBox(width: 160, child: rate),
+    if (g != null) SizedBox(width: 110, child: g),
   ];
 }
 
@@ -223,7 +257,7 @@ class _DocFormState extends State<DocForm> {
     if (kc && truthy(n[i]['pid']) && (k == 'uq' || k == 'gd') && base(d, n[i]) > (room(d, i, n) ?? 0)) {
       final m = room(d, i, n) ?? 0, p = prod(d, n[i]['pid']), f = _fac(p, n[i]['uu']);
       notify('Only ${numStr(m)} ${p['unit']} available${godowns(d).length > 1 ? ' in ${gdName(d, n[i]['gd'])}' : ''} for ${p['name']}');
-      n[i] = {...n[i], 'uq': numStr((m / f * 1e4).floor() / 1e4)};
+      n[i] = {...n[i], 'uq': numRaw((m / f * 1e4).floor() / 1e4)};
     }
     setState(() => items = n);
   }
@@ -242,12 +276,12 @@ class _DocFormState extends State<DocForm> {
     final r = rateOf(d, pid);
     setState(() => items = [
           for (var j = 0; j < items.length; j++)
-            j == i ? {...items[j], 'pid': pid, 'gd': gd, 'uu': p['unit'], 'rm': 'u', 'gst': str(p['gst'] ?? 18), 'rv': r != null ? numStr(r) : items[j]['rv']} : items[j]
+            j == i ? {...items[j], 'pid': pid, 'gd': gd, 'uu': p['unit'], 'rm': 'u', 'gst': str(p['gst'] ?? 18), 'rv': r != null ? numRaw(r) : items[j]['rv']} : items[j]
         ]);
   }
 
   void useRate(int i, double r) => setState(() => items = [
-        for (var j = 0; j < items.length; j++) j != i ? items[j] : {...items[j], 'rm': 'u', 'rv': numStr(r4(r * _fac(prod(db, items[j]['pid']), items[j]['uu'])))}
+        for (var j = 0; j < items.length; j++) j != i ? items[j] : {...items[j], 'rm': 'u', 'rv': numRaw(r4(r * _fac(prod(db, items[j]['pid']), items[j]['uu'])))}
       ]);
 
   void addLine() => setState(() => items = [...items, blankLine(db)]);
@@ -267,6 +301,7 @@ class _DocFormState extends State<DocForm> {
     if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or Cash Challan');
     if (date.isEmpty) return notify('Select the date');
     if (party.isEmpty) return notify('Select the customer');
+    if (phoneLayout) setState(() => items = items.where((l) => truthy(l['pid'])).toList());
     if (okEdit && challansOf(db0).any((r) => live(r) && eqId(r['ret'], init!['id']))) return notify('This challan has a sale return. Delete the return first, then edit the challan.');
     if (items.isEmpty || !items.any((l) => truthy(l['pid']))) return notify('Add at least one product');
     for (var idx = 0; idx < items.length; idx++) {
@@ -397,11 +432,19 @@ class _DocFormState extends State<DocForm> {
           FormSec(
             ic: 'Package',
             t: 'Products',
-            d: '${ok.length} line${ok.length == 1 ? '' : 's'} · Alt + N adds a line',
+            d: '${ok.length} line${ok.length == 1 ? '' : 's'}${phoneLayout ? '' : ' · Alt + N adds a line'}',
             cols: 1,
-            action: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addLine),
+            action: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: phoneLayout ? () => editLine(null) : addLine),
             children: [
-              for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
+              if (phoneLayout) ...[
+                for (var i = 0; i < items.length; i++)
+                  if (truthy(items[i]['pid'])) _phoneLine(d, i, gst),
+                if (!items.any((l) => truthy(l['pid'])))
+                  Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Text('No products yet. Tap "Add product" to pick a category and product.', textAlign: TextAlign.center, style: ts(size: Z.fsSm, color: C.mu))),
+              ] else
+                for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
               const SizedBox(height: 6),
               docTotals(k, bill, inter),
               if (me?['role'] == 'admin' && ok.isNotEmpty)
@@ -431,6 +474,62 @@ class _DocFormState extends State<DocForm> {
 
   Widget _hint(String s) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(s, style: ts(size: Z.fsXs, color: C.mu)));
 
+  double lineAmt(M d, M it, bool gst) {
+    final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it) : {'qty': 0, 'rate': 0};
+    return n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
+  }
+
+  /// round 5 (phone): add / edit one product line in a bottom sheet
+  Future<void> editLine(int? at) async {
+    var i = at;
+    final backup = at != null ? {...items[at]} : null;
+    if (i == null) {
+      setState(() => items = [...items.where((l) => truthy(l['pid'])), blankLine(db)]);
+      i = items.length - 1;
+    }
+    final idx = i;
+    final ok = await openModal<bool>((ctx) => _LineSheet(host: this, i: idx, isNew: at == null), title: at == null ? 'Add product' : 'Edit product');
+    if (!mounted || ok == true || idx >= items.length) return;
+    setState(() => backup == null ? items.removeAt(idx) : items[idx] = backup);
+  }
+
+  /// round 5 (phone): an added line – product, its category, qty × rate and amount, with a trash icon
+  Widget _phoneLine(M d, int i, bool gst) {
+    final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = n0(p['sqft']), perSq = it['rm'] == 's' && sq != 0;
+    final uName = str(it['uu']).ifEmpty(str(p['unit']));
+    final rateTxt = perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
+    final sqTxt = sq != 0 && !isSqUnit(p['unit']) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
+    return InkWell(
+      key: ValueKey('pl$i'),
+      onTap: () => editLine(i),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(str(p['name']), style: ts(w: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 1),
+              Text(catName(d, p['cid']).ifEmpty('—'), style: ts(size: Z.fsXs, color: C.mu)),
+              const SizedBox(height: 4),
+              Text('${numStr(n0(it['uq']))} $uName × $rateTxt${gst ? ' + ${numStr(n0(it['gst']))}% GST' : ''}$sqTxt', style: ts(size: Z.fsXs, color: C.tx2)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(money(lineAmt(d, it, gst)), style: ts(w: FontWeight.w700)),
+            const SizedBox(height: 2),
+            IconButton(
+                tooltip: 'Remove line',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => items = [...items]..removeAt(i)),
+                icon: Ic('Trash', size: 17, color: C.bad)),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   Widget _line(M d, int i, List<M> G, bool gst) {
     final it = items[i];
     final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it) : {'qty': 0, 'rate': 0};
@@ -452,7 +551,7 @@ class _DocFormState extends State<DocForm> {
           if (kc && G.length > 1 && truthy(it['pid']))
             SizedBox(
                 width: 190,
-                child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${numStr(stockQty(d, it['pid'], str(g['id'])))}']).toList())),
+                child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList())),
           ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null),
           SizedBox(
               width: 110,
@@ -471,6 +570,94 @@ class _DocFormState extends State<DocForm> {
         ]);
       }),
     );
+  }
+}
+
+/// round 5 (phone): the "Add product" bottom sheet – category, product, Qty | Rate | GST on one line, rate per unit or sq.ft, amount
+class _LineSheet extends StatefulWidget {
+  final _DocFormState host;
+  final int i;
+  final bool isNew;
+  const _LineSheet({required this.host, required this.i, required this.isNew});
+  @override
+  State<_LineSheet> createState() => _LineSheetState();
+}
+
+class _LineSheetState extends State<_LineSheet> {
+  _DocFormState get h => widget.host;
+  int get i => widget.i;
+  late String cat = truthy(h.items[i]['pid']) ? _top(h.db, prod(h.db, h.items[i]['pid'])['cid']) : '';
+
+  static String _top(M d, dynamic cid) {
+    final c = catsOf(d).where((c) => eqId(c['id'], cid)).firstOrNull;
+    return c == null ? '' : str(truthy(c['parent']) ? c['parent'] : c['id']);
+  }
+
+  void _do(void Function() f) {
+    f();
+    setState(() {});
+  }
+
+  void done() {
+    final it = h.items[i];
+    if (!truthy(it['pid'])) return notify('Select the product');
+    if (!(n0(it['uq']) > 0)) return notify('Enter the quantity');
+    if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter the rate');
+    if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Enter GST %');
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (i >= h.items.length) return const SizedBox.shrink();
+    final d = h.db, it = h.items[i], gst = h.bill == 'GST', G = godowns(d), has = truthy(it['pid']);
+    final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
+    final opts = prodOpts(d, h.kc).where((o) => cat.isEmpty || _top(d, prod(d, o[0])['cid']) == cat).toList();
+    final amt = h.lineAmt(d, it, gst);
+    final amtBox = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Amount', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+        const SizedBox(height: 5),
+        Container(
+          height: Z.hIn,
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bd)),
+          child: FittedBox(child: Text(money(amt), style: ts(w: FontWeight.w700))),
+        ),
+      ]),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Fld(
+          l: 'Category',
+          ns: true,
+          v: cat,
+          c: (v) => setState(() => cat = v),
+          o: [
+            ['', 'All categories'],
+            ...tops.map((c) => [c['id'], str(c['name'])])
+          ]),
+      Pick(l: 'Product', req: true, remote: cat.isEmpty ? 'products' : null, v: str(it['pid']), c: (v) => _do(() => h.pick(i, v)), o: opts),
+      if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r))),
+      if (has && h.kc && G.length > 1)
+        Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
+      if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : amtBox),
+      if (has && gst)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(children: [
+            Expanded(child: Text('Amount incl. ${numStr(n0(it['gst']))}% GST', style: ts(size: Z.fsSm, color: C.tx2))),
+            Text(money(amt), style: ts(size: 16, w: FontWeight.w700)),
+          ]),
+        ),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(child: Btn('Cancel', onTap: () => Navigator.of(context).pop(false))),
+        const SizedBox(width: 10),
+        Expanded(child: Btn.primary(widget.isNew ? 'Add' : 'Save', icon: 'Check', onTap: done)),
+      ]),
+    ]);
   }
 }
 
@@ -574,7 +761,7 @@ class QuotationsPage extends StatefulWidget {
 
 class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   int page = 1, reload = 0;
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
   void _refetch() async {
@@ -603,7 +790,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
       setS(() => busy = true);
       try {
         final d = await Api.quotations.list({'page': page, 'pageSize': 10});
-        if (still('list', key)) setS(() => data = listOf(d));
+        if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }

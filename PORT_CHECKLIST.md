@@ -64,3 +64,30 @@ no "coming in the next stage" screens are left.
 - [ ] WhatsApp share after approving a challan
 - [ ] Voice and camera input
 - [ ] Superadmin screens
+
+## Round 4 — APK & software points (needs the round 8 backend)
+### UI
+- [x] i. No page numbers on the phone: lists load more rows as you scroll ("Loading more…" / "All N records shown"). The desktop keeps its pager
+- [x] ii. Tighter spacing on the phone, slightly larger phone text and touch-sized inputs; KPI cards two to a row (Debtors / Creditors too)
+- [x] iii. The total card at the end of phone lists is gone (Sales Register and every list)
+- [x] iv. A thin progress bar under the top bar whenever the app is waiting for the server (plus the "Saving…" loader for writes)
+- [x] v. Phone cards show the key details first; "More details" opens the rest
+- [x] vi. Debtors / Creditors cards: name, firm, full address, mobile, GST due, Cash due, area, GSTIN
+- [x] vii. Row buttons became one ⋮ button that opens a bottom sheet with the actions
+- [x] viii. Page opens no longer reload the whole book (at most once a minute in the background); see "Speed" below
+- [x] ix. Debtor / Creditor ledger on the phone: only the GST account and Cash account tiles (tap to filter) and the table, loading more as you scroll
+- [x] x. Short inputs (amounts, quantities, dates, codes, GST %, pincode) take half the width on the phone, two to a row
+- [x] xi. The server address is no longer shown anywhere. To change it: long-press the logo on the sign-in page (or "Change server" on the connection error screen)
+### Functionality
+- [x] i. Codes cannot be edited (category / sub-category edit shows the code read-only; party and product codes were already fixed)
+- [x] ii. Settings → Company logos: several logos, each ticked "GST invoice" and / or "Cash invoice"; the print uses the ticked one
+- [x] iii. Numbers show at most 2 digits after the dot, rounded (tables, cards, quantities, prints). Rates per sq.ft keep their precision inside the forms so totals do not drift
+- [x] iv. Purchases tabs: the counts now come from the server with the same filters as the list, so "Accepted (n)" always lists n rows. Challans already worked this way
+- [x] v. Settings → Kachha challan company details (name, address, phones, email): printed on Cash challans instead of the company profile
+- [x] vi. STP on GST challan approval (admin): the tax challan becomes (total − STP) with GST worked out on that amount, the STP goes to the party's Cash account. Ledgers, dues, receipts, Debtors, P&L (cash sales) and the print follow it
+- [x] vii. "Invalid database query parameter or payload structure": now the message names the field; dates typed as dd/mm/yyyy are accepted; numbers sent for text fields are stored as text; an OD limit with commas (5,00,000) is read correctly
+- [x] viii. Invoice preview: pinch, double-tap or the + / − buttons to zoom (sharper pages). Export now makes a real Excel (.xlsx) file; on Android the system "Save as" screen opens (Downloads, Drive, WhatsApp…)
+- [x] ix. Every dropdown on the phone has a search box (General Entry parties and all others)
+### Speed (point 3)
+- [x] Backend: the book used by all reports is cached and refreshed only after a write (reports 2–10x faster); responses are gzip-compressed (/data 593 KB → 115 KB)
+- [x] App: no full reload on every page open, no double "settle" on save, no redraw when nothing changed. Release APK / desktop builds are faster than the debug builds used for testing

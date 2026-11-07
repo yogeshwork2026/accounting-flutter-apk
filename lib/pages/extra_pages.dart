@@ -38,9 +38,9 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
   M? get nav => widget.a.nav;
   late String a = str(nav?['acct']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
   String bf = 'ALL', _fk = '';
-  dynamic page = 'last';
+  dynamic page = phoneLayout ? 1 : 'last';
   int? lastN; // the page number 'last' turned out to be
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   M d = {'opening': 0, 'rows': [], 'closing': 0, 'debit': 0, 'credit': 0, 'total': 0, 'page': 1, 'pages': 1};
 
   M get _q => {'account': a, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to};
@@ -65,7 +65,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final fk = jsonOf([a, from, to, bf]);
     if (fk != _fk) {
       _fk = fk;
-      page = 'last';
+      page = phoneLayout ? 1 : 'last';
       lastN = null;
     }
     final isAll = a == 'ALL', badRange = from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0;
@@ -77,7 +77,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
           final x = await Api.report('ledger', {..._q, 'page': page, 'pageSize': 20});
           if (still('led', key) && x is Map) {
             setS(() {
-              d = Map<String, dynamic>.from(x);
+              d = more(d, Map<String, dynamic>.from(x), 20);
               if (page == 'last') {
                 page = lastN = n0(x['page'] ?? x['pages'] ?? 1).toInt();
               }
@@ -92,11 +92,12 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final pg = page is int ? page as int : n0(d['page'] ?? 1).toInt().clamp(1, 1 << 30);
     final opening = n0(d['opening']), debit = n0(d['debit']), credit = n0(d['credit']), closing = n0(d['closing']);
     final phone = isPhone(context);
+    if (phone) return _phoneLedger(A, rows, pg, isAll, badRange, opening, debit, credit, closing);
 
     return AppCard(
       title: 'Account ledger',
       ic: 'BookMarked',
-      action: Btn('Export CSV', icon: 'Download', onTap: exportCsv),
+      action: Btn('Export Excel', icon: 'Download', onTap: exportCsv),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
           SizedBox(width: phone ? double.infinity : 280, child: Fld(l: 'Account', ns: true, v: a, c: (v) => setState(() => a = v), o: A)),
@@ -151,9 +152,9 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                       str(rows[i]['type']),
                       truthy(rows[i]['bill']) ? billTag(str(rows[i]['bill'])) : '',
                       cut(str(rows[i]['details']), 320),
-                      n0(rows[i]['debit']) != 0 ? money(rows[i]['debit']) : '',
-                      n0(rows[i]['credit']) != 0 ? money(rows[i]['credit']) : '',
-                      crdr(n0(rows[i]['balance'])),
+                      n0(rows[i]['debit']) != 0 ? Text(money(rows[i]['debit']), style: ts(w: FontWeight.w600, color: kDr)) : '',
+                      n0(rows[i]['credit']) != 0 ? Text(money(rows[i]['credit']), style: ts(w: FontWeight.w600, color: kCr)) : '',
+                      Text(crdr(n0(rows[i]['balance'])), style: ts(w: FontWeight.w600, color: n0(rows[i]['balance']) < -0.005 ? kCr : kDr)),
                     ]
                 ],
           foot: isAll ? null : ['', '', '', '', 'Total (this period)', money(debit), money(credit), crdr(closing)],
@@ -162,6 +163,118 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
       ]),
     );
   }
+
+  /// round 5 (phone): ledger in an accounting layout – account picker, filters in a bottom sheet, an Opening / Debit / Credit / Closing strip,
+  /// then one line per entry with the debit in blue, the credit in red and the running Dr / Cr balance
+  Widget _phoneLedger(List<List<dynamic>> A, List<M> rows, int pg, bool isAll, bool badRange, double opening, double debit, double credit, double closing) {
+    final nf = (from != _fromDefault ? 1 : 0) + (to.isNotEmpty ? 1 : 0) + (bf != 'ALL' ? 1 : 0);
+    void filters() {
+      var f = from, t = to, b = bf;
+      openModal(
+          (ctx) => StatefulBuilder(
+              builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                    Row(children: [
+                      Expanded(child: Fld(l: 'From', t: 'date', v: f, c: (v) => ss(() => f = v))),
+                      const SizedBox(width: 10),
+                      Expanded(child: Fld(l: 'To', t: 'date', v: t, c: (v) => ss(() => t = v))),
+                    ]),
+                    _lbl('Bill type', Seg(v: b, c: (v) => ss(() => b = v), o: _BILL_FILTER)),
+                    const SizedBox(height: 18),
+                    Row(children: [
+                      Expanded(
+                          child: Btn('Reset', icon: 'RotateCcw', onTap: () {
+                        setState(() {
+                          from = _fromDefault;
+                          to = '';
+                          bf = 'ALL';
+                        });
+                        Navigator.of(ctx).pop();
+                      })),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Btn.primary('Apply', icon: 'Check', onTap: () {
+                        setState(() {
+                          from = f;
+                          to = t;
+                          bf = b;
+                        });
+                        Navigator.of(ctx).pop();
+                      })),
+                    ]),
+                  ])),
+          title: 'Ledger filters');
+    }
+
+    Widget sumCell(String k, String v, Color? c) => Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(k.toUpperCase(), style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5)),
+            const SizedBox(height: 3),
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(v, style: ts(size: 13.5, w: FontWeight.w700, color: c ?? C.tx))),
+          ]),
+        );
+    Color balC(double b) => b < -0.005 ? kCr : kDr;
+    final period = [if (from.isNotEmpty) fmtD(from), if (to.isNotEmpty) fmtD(to)].join(' – ');
+
+    Widget entry(M r, int i) => ledgerLine(
+        date: r['date'],
+        type: str(r['type']),
+        details: str(r['details']),
+        debit: n0(r['debit']),
+        credit: n0(r['credit']),
+        balance: isAll ? null : n0(r['balance']),
+        billTag: truthy(r['bill']) ? billTag(str(r['bill'])) : null);
+
+    Widget cont(M r) => Container(
+          padding: const EdgeInsets.fromLTRB(58, 0, 12, 10),
+          child: Row(children: [
+            Expanded(child: Text(str(r['details']), style: ts(size: 11.5, color: C.tx2), maxLines: 2, overflow: TextOverflow.ellipsis)),
+            Text('${money(r['credit'])} Cr', style: ts(size: 12.5, w: FontWeight.w600, color: kCr)),
+          ]),
+        );
+    Widget band(String l, double v, {bool strong = false}) => ledgerBand(l, v, strong: strong);
+
+    final list = <Widget>[];
+    if (!isAll && (opening != 0 || from.isNotEmpty) && n0(d['page'] ?? 1) == 1) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
+    for (var i = 0; i < rows.length; i++) {
+      list.add(truthy(rows[i]['cont']) ? cont(rows[i]) : entry(rows[i], i));
+    }
+    final pages = n0(d['pages'] ?? 1).toInt();
+    if (!isAll && rows.isNotEmpty && pg >= pages) list.add(band('Closing balance', closing, strong: true));
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      phoneSearchRow(
+        search: Combo(v: a, c: (v) => setState(() => a = v), o: A, ph: 'Select account'),
+        buttons: [sqBtn('Filter', 'Filters', filters, badge: nf), sqBtn('Download', 'Export Excel', exportCsv)],
+      ),
+      if (badRange) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('The From date is after the To date. Change one of them to see entries.', style: ts(color: C.bad, size: 13))),
+      Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(isAll ? 'All accounts' : acc(store.db!, a), style: ts(size: 14.5, w: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
+            if (bf != 'ALL') billTag(bf),
+          ]),
+          if (period.isNotEmpty) Text(period, style: ts(size: 11.5, color: C.mu)),
+          Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 9)),
+          if (!isAll) ...[
+            Row(children: [sumCell('Opening', crdr(opening), balC(opening)), sumCell('Closing', crdr(closing), balC(closing))]),
+            const SizedBox(height: 10),
+          ],
+          Row(children: [
+            sumCell('Debit total', money(debit), kDr),
+            sumCell('Credit total', money(credit), kCr),
+            if (isAll) sumCell('Difference', money(r2(debit - credit)), r2(debit - credit).abs() > 0.005 ? kDue : kGood),
+          ]),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      ledgerBox(list, loading: busy && rows.isEmpty, empty: 'No entries for this account and period'),
+      Pager(page: pg, pages: pages, total: n0(d['total'] ?? rows.length).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+    ]);
+  }
+
+  late final String _fromDefault = from;
 }
 
 // ───────────────────────── Receivables (unpaid, party-wise) ─────────────────────────
@@ -174,7 +287,7 @@ class ReceivablesPage extends StatefulWidget {
 
 class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
   String bf = 'ALL', lf = '';
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   List<M> data = [];
   int age(dynamic d) {
     final t = DateTime.tryParse(str(d));
@@ -212,7 +325,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
     return AppCard(
       title: 'Unpaid – party-wise',
       ic: 'Clock',
-      action: Btn('Export CSV',
+      action: Btn('Export Excel',
           icon: 'Download',
           onTap: () => csv('unpaid-party-wise-$bf', ['Party', 'City / Outer', 'Area', 'Mobile', 'Bills due', 'GST', 'Cash', '0-30 days', '31-60 days', '60+ days', 'Total'], [
                 for (final r in rows)
@@ -287,14 +400,18 @@ class SalesRegisterPage extends StatefulWidget {
 class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
   M? get nav => widget.a.nav;
   late String bf = str(nav?['bf']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
-  String q = '';
-  bool busy = false;
+  String q = '', _srKey = '';
+  bool busy = true /* skeleton until the first load */;
   List<M> data = [];
 
   @override
   Widget build(BuildContext context) {
     final admin = ctl.me?['role'] == 'admin';
     final key = jsonOf([bf, from, to, q]);
+    if (key != _srKey) {
+      _srKey = key;
+      data = []; // round 7: a new filter shows the skeleton, not the old list
+    }
     want('sr', key, () async {
       setS(() => busy = true);
       try {
@@ -311,11 +428,33 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
     return AppCard(
       title: 'Sales register',
       ic: 'Receipt',
-      action: Btn('Export CSV',
+      action: phone ? null : Btn('Export Excel',
           icon: 'Download',
           onTap: () => csv('sales-register', ['Date', 'No', 'Party', 'GSTIN', 'Bill', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Due', if (admin) 'Profit'],
               rows.map((r) => admin ? r : r.sublist(0, 12)).toList())),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // round 6 (phone): search with a filter icon (period, From / To, bill type in a bottom sheet) and export
+        if (phone)
+          phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Number / party'), buttons: [
+            sqBtn('Filter', 'Filters', () => openFilterSheet({'from': from, 'to': to, 'bill': bf}, (m) => setState(() {
+                      from = str(m['from']);
+                      to = str(m['to']);
+                      bf = str(m['bill']).ifEmpty('ALL');
+                    }),
+                reset: {'from': '', 'to': '', 'bill': 'ALL'},
+                extra: (f, set) => [
+                      _lbl(
+                          'Bill type',
+                          Seg(v: str(f['bill']), c: (v) => set({...f, 'bill': v}), o: const [
+                            ['ALL', 'All'],
+                            ['GST', 'Tax challan'],
+                            ['CASH', 'Cash challan']
+                          ])),
+                    ]),
+                badge: (from.isNotEmpty || to.isNotEmpty ? 1 : 0) + (bf != 'ALL' ? 1 : 0)),
+            sqBtn('Download', 'Export Excel', () => csv('sales-register', ['Date', 'No', 'Party', 'GSTIN', 'Bill', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Due', if (admin) 'Profit'], rows.map((r) => admin ? r : r.sublist(0, 12)).toList())),
+          ])
+        else
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
           Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -331,12 +470,12 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
           Padding(padding: const EdgeInsets.only(bottom: 12), child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Number / party', maxWidth: 240)),
         ]),
         CardGrid(cols: 3, children: [
-          Stat(k: 'Bills', v: '${rows.length}'),
-          Stat(k: 'Taxable / bill value', v: money(t(5))),
-          Stat(k: 'GST', v: money(t(6) + t(7) + t(8))),
-          Stat(k: 'Total billed', v: money(t(9))),
-          if (admin) Stat(k: 'Profit (at avg cost)', v: money(t(12)), tone: t(12) < 0 ? 'bad' : 'ok'),
-          Stat(k: 'Outstanding', v: money(t(11)), tone: t(11) > 0 ? 'bad' : null),
+          Stat(loading: busy && data.isEmpty, k: 'Bills', v: '${rows.length}'),
+          Stat(loading: busy && data.isEmpty, k: 'Taxable / bill value', v: money(t(5))),
+          Stat(loading: busy && data.isEmpty, k: 'GST', v: money(t(6) + t(7) + t(8))),
+          Stat(loading: busy && data.isEmpty, k: 'Total billed', v: money(t(9))),
+          if (admin) Stat(loading: busy && data.isEmpty, k: 'Profit (at avg cost)', v: money(t(12)), tone: t(12) < 0 ? 'bad' : 'ok'),
+          Stat(loading: busy && data.isEmpty, k: 'Outstanding', v: money(t(11)), tone: t(11) > 0 ? 'bad' : null),
         ]),
         const SizedBox(height: 12),
         Tbl(
@@ -413,6 +552,7 @@ class _CompanyProfileState extends State<CompanyProfile> {
       if (mounted && res is Map) {
         setState(() {
           f = {...f, ...Map<String, dynamic>.from(res)};
+          if (!ccDirty) cc = {...asMap(f['cashCo'])};
           loaded = true;
         });
       }
@@ -460,8 +600,31 @@ class _CompanyProfileState extends State<CompanyProfile> {
     }
   }
 
+  /// round 8: several logos. Until the first change, the single old logo counts as one ticked for both bills.
+  List<M> get logos {
+    final l = f['logos'];
+    if (l is List) return maps(l);
+    final one = str(f['logo']);
+    return one.startsWith('data:') ? [{'id': 'L0', 'img': one, 'gst': true, 'cash': true}] : [];
+  }
+
+  Future<void> saveLogos(List<M> ls, String ok) async {
+    // the first logo ticked for GST bills is also kept as the single "logo" (older apps and the web app print that one)
+    final main = ls.where((x) => truthy(x['gst'])).firstOrNull ?? ls.firstOrNull;
+    final body = {'logos': ls, 'logo': main == null ? '' : str(main['img'])};
+    try {
+      await Api.settingsUpdate(body);
+      setState(() => f = {...f, ...body});
+      await store.up();
+      if (ok.isNotEmpty) notify(ok, 'ok');
+    } catch (e) {
+      notify(_err(e, 'Could not save the logos'));
+    }
+  }
+
   Future<void> loadLogo() async {
-    final files = await FilePicker.pickFiles(type: FileType.image, dialogTitle: 'Pick the company logo');
+    if (logos.length >= 6) return notify('Up to 6 logos can be kept. Remove one first.');
+    final files = await FilePicker.pickFiles(type: FileType.image, dialogTitle: 'Pick a company logo');
     if (files.isEmpty) return;
     try {
       final bytes = await files.first.readAsBytes();
@@ -474,54 +637,91 @@ class _CompanyProfileState extends State<CompanyProfile> {
       final png = await img.toByteData(format: ui.ImageByteFormat.png);
       if (png == null) return notify('Could not read this image');
       final url = 'data:image/png;base64,${base64Encode(png.buffer.asUint8List())}';
-      await _patch({'logo': url}, '');
-      notify('Saved company logo');
+      final first = logos.isEmpty;
+      await saveLogos([...logos, {'id': 'L${DateTime.now().millisecondsSinceEpoch}', 'img': url, 'gst': first, 'cash': first}], 'Saved company logo');
     } catch (_) {
       notify('Could not read this image');
     }
   }
 
+  Widget _logosCard() {
+    final ls = logos;
+    Widget thumb(String img) {
+      Widget? w;
+      if (img.startsWith('data:')) {
+        try {
+          w = Image.memory(base64Decode(img.substring(img.indexOf(',') + 1)), height: 56, fit: BoxFit.contain);
+        } catch (_) {}
+      }
+      return Container(
+        width: 96,
+        height: 68,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
+        child: w ?? const Tile('Building', box: 44, icon: 24),
+      );
+    }
+
+    void tick(int i, String k, bool v) {
+      final n = [for (final x in ls) {...x}];
+      n[i][k] = v;
+      saveLogos(n, v ? 'Saved: this logo prints on ${k == 'gst' ? 'GST' : 'Cash (Kachha)'} invoices' : 'Saved: this logo no longer prints on ${k == 'gst' ? 'GST' : 'Cash (Kachha)'} invoices');
+    }
+
+    return AppCard(
+      title: 'Company logos',
+      ic: 'Image',
+      action: Btn(ls.isEmpty ? 'Upload logo' : 'Add logo', icon: 'Upload', sm: true, onTap: loadLogo),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Tick where each logo prints: GST invoice (Tax challan) and / or Cash invoice (Kachha challan). When more than one is ticked, the first one is used. PNG / JPG, resized to 360 px.',
+            style: ts(size: Z.fsXs, color: C.mu)),
+        const SizedBox(height: 10),
+        if (ls.isEmpty) Text('No logo yet.', style: ts(color: C.mu)),
+        for (var i = 0; i < ls.length; i++)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              thumb(str(ls[i]['img'])),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(spacing: 4, runSpacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  for (final k in const [
+                    ['gst', 'GST invoice'],
+                    ['cash', 'Cash invoice']
+                  ])
+                    InkWell(
+                      onTap: () => tick(i, k[0], !truthy(ls[i][k[0]])),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Checkbox(value: truthy(ls[i][k[0]]), visualDensity: VisualDensity.compact, onChanged: (v) => tick(i, k[0], v == true)),
+                        Text(k[1], style: ts(w: FontWeight.w600)),
+                        const SizedBox(width: 6),
+                      ]),
+                    ),
+                ]),
+              ),
+              IconBtn('Trash', tip: 'Remove this logo', onTap: () async {
+                if (!await askConfirm('Remove this logo?')) return;
+                saveLogos([for (var j = 0; j < ls.length; j++) if (j != i) ls[j]], 'Removed logo');
+              }),
+            ]),
+          ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pe = vPhone(str(f['phone'])), ge = vGst(str(f['gst'])), pe2 = vPhone(str(f['phone2']));
-    final logo = str(f['logo']);
-    Widget? logoImg;
-    if (logo.startsWith('data:')) {
-      try {
-        logoImg = Image.memory(base64Decode(logo.substring(logo.indexOf(',') + 1)), height: 64, fit: BoxFit.contain);
-      } catch (_) {}
-    }
     Widget sec(String t) => Padding(padding: const EdgeInsets.only(top: 12, bottom: 6), child: Sec(t));
     Widget fld(String l, String k, {String? ph, String? e, String? okm, int? ml, String? hint, bool req = false, List<dynamic>? o}) =>
         Fld(l: l, v: str(f[k]), c: (v) => s(k, v), ph: ph, e: e, okm: okm, ml: ml, hint: hint, req: req, o: o);
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): saveProfile},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        AppCard(
-          title: 'Company logo',
-          ic: 'Image',
-          child: Wrap(spacing: 14, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Container(
-              width: 96,
-              height: 72,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
-              child: logoImg ?? const Tile('Building', box: 48, icon: 26),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(str(f['name']).ifEmpty('Your company'), style: ts(w: FontWeight.w700)),
-                Text('Printed on Tax challans, and on Kachha challans when ticked below. PNG / JPG, resized to 360 px.', style: ts(size: Z.fsXs, color: C.mu)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, children: [
-                  Btn(logo.isNotEmpty ? 'Change logo' : 'Upload logo', icon: 'Upload', onTap: loadLogo),
-                  if (logo.isNotEmpty) Btn.bad('Remove', icon: 'Trash', onTap: () => _patch({'logo': ''}, 'Removed logo')),
-                ]),
-              ]),
-            ),
-          ]),
-        ),
+        _logosCard(),
         const SizedBox(height: 14),
         AppCard(
           title: 'Company Profile',
@@ -577,6 +777,68 @@ class _CompanyProfileState extends State<CompanyProfile> {
             ]),
           ]),
         ),
+        const SizedBox(height: 14),
+        _cashCoCard(),
+      ]),
+    );
+  }
+
+  /// round 8: company details printed on the Kachha (Cash) challan instead of the main company profile
+  late M cc = {...asMap(f['cashCo'])};
+  bool ccDirty = false, ccSaving = false;
+  Widget _cashCoCard() {
+    if (!ccDirty && f['cashCo'] is Map && cc.isEmpty) cc = {...asMap(f['cashCo'])};
+    final pe = vPhone(str(cc['phone'])), pe2 = vPhone(str(cc['phone2']));
+    Widget fld(String l, String k, {String? ph, String? e, int? ml, List<dynamic>? o}) => Fld(
+        l: l,
+        v: str(cc[k]),
+        c: (v) => setState(() {
+              ccDirty = true;
+              cc[k] = v;
+            }),
+        ph: ph,
+        e: e,
+        ml: ml,
+        o: o);
+    Future<void> save() async {
+      if (pe.isNotEmpty) return notify(pe);
+      if (pe2.isNotEmpty) return notify('Second phone: $pe2');
+      setState(() => ccSaving = true);
+      try {
+        final body = {for (final k in const ['name', 'address', 'city', 'state', 'pincode', 'phone', 'phone2', 'email']) if (str(cc[k]).trim().isNotEmpty) k: str(cc[k]).trim()};
+        await Api.settingsUpdate({'cashCo': body.isEmpty ? null : body});
+        setState(() {
+          f = {...f, 'cashCo': body.isEmpty ? null : body};
+          ccDirty = false;
+        });
+        await store.up();
+        notify(body.isEmpty ? 'Cleared: Kachha challans use the company profile' : 'Saved Kachha challan company details', 'ok');
+      } catch (e) {
+        notify(_err(e, 'Could not save Kachha challan details'));
+      } finally {
+        if (mounted) setState(() => ccSaving = false);
+      }
+    }
+
+    return AppCard(
+      title: 'Kachha challan company details',
+      ic: 'Receipt',
+      action: ccDirty ? toneTag('Unsaved changes', 'warn') : null,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Printed on Cash (Kachha) challans in place of the company profile above. Leave the name empty to use the company profile.', style: ts(size: Z.fsXs, color: C.mu)),
+        const SizedBox(height: 6),
+        Grid(cols: 2, children: [
+          fld('Name on Kachha challan', 'name', ph: 'e.g. Balaji Traders'),
+          fld('Phone', 'phone', e: pe, ml: 15, ph: '98765 43210'),
+          fld('Second phone (optional)', 'phone2', e: pe2, ml: 15, ph: '98765 43211'),
+          fld('Email', 'email', ph: 'name@company.com'),
+          fld('Address', 'address', ph: 'Shop / plot, street, area'),
+          fld('City', 'city', ph: 'e.g. Raipur'),
+          fld('State', 'state', ph: 'Select state', o: STATES.map((x) => [x, x]).toList()),
+          fld('Pincode', 'pincode', ml: 6, ph: '492001'),
+        ]),
+        const SizedBox(height: 8),
+        Align(alignment: Alignment.centerLeft, child: Btn.primary(ccSaving ? 'Saving…' : 'Save Kachha details', icon: 'Save', onTap: ccSaving ? null : save)),
       ]),
     );
   }

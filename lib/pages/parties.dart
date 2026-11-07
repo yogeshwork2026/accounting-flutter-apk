@@ -333,7 +333,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
   String q = '', gf = '', lf = '', vw = 'list';
   int page = 1, reload = 0;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
-  bool busy = false;
+  bool busy = true /* skeleton until the first load */;
   String _fk = '';
 
   String get kind => widget.kind;
@@ -392,7 +392,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       setS(() => busy = true);
       try {
         final r = await Api.report('parties', {'type': kind, 'search': q, 'group': gf, 'loc': lf, 'page': page, 'pageSize': 10});
-        if (still('parties', key)) setS(() => data = listOf(r));
+        if (still('parties', key)) setS(() => data = more(data, listOf(r)));
       } finally {
         if (still('parties', key)) setS(() => busy = false);
       }
@@ -408,7 +408,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     }
 
     Widget table;
-    if (vw == 'area') {
+    if (vw == 'area' && !isPhone(context)) {
       final gs = {for (final p in list) str(p['group'])}.toList()..sort();
       table = Tbl(h: const [
         'Area / category',
@@ -442,6 +442,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       table = Tbl(
         loading: busy,
         empty: 'No parties',
+        cardKeys: const ['Mobile', 'Balance', 'GST due', 'Cash due', 'Area / category', 'GST'],
         h: ['S No', 'Code', 'Name', 'Type', 'City / Outer', 'Area / category', 'Address', 'Mobile', 'GST', 'GST due', 'Cash due', 'Balance', if (!isCred) 'Credit', ''],
         numCols: const {9, 10, 11},
         rows: [
@@ -484,6 +485,26 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       );
     }
 
+    // round 5 phone: no List / Area-wise switch and no area dropdown (search finds the area too); search + New on one line
+    if (isPhone(context)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PartyKpis(db: db, kind: kind),
+        phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / mobile / area', maxWidth: 1000), buttons: [
+          if (full || !isCred) sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
+            ['', 'All'],
+            ['City', 'City'],
+            ['Outer', 'Outer']
+          ]),
+        ),
+        table,
+        if (n0(data['pages']) > 1) Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+      ]);
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       PartyKpis(db: db, kind: kind),
       AppCard(
@@ -517,7 +538,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
   }
 }
 
-void openPartyLedger(dynamic id) => openModal((ctx) => PartyLedger(id: id), title: 'Ledger: ${pname(store.db!, id)}', maxWidth: 1180);
+// phone: a full screen that scrolls (and loads more) as one page
+void openPartyLedger(dynamic id) => openModal((ctx) => PartyLedger(id: id), title: 'Ledger: ${pname(store.db!, id)}', maxWidth: 1180, page: phoneLayout);
 
 /// Party statement from /reports/ledger: GST / Cash account filter, running balance, pages (latest page first)
 class PartyLedger extends StatefulWidget {
@@ -529,7 +551,7 @@ class PartyLedger extends StatefulWidget {
 
 class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String f = 'ALL';
-  dynamic page = 'last';
+  dynamic page = phoneLayout ? 1 : 'last'; // phone: oldest first, more rows load while scrolling
   dynamic pageSize = 20;
   bool loading = true;
   M? data;
@@ -537,6 +559,58 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(listenable: store, builder: (_, __) => _build());
+  }
+
+  /// phone: only the GST / Cash account balances (tap one to see that account) and the entries table,
+  /// which keeps loading as you scroll
+  Widget _phone(List<M> rows, double gstB, double cashB, String Function(double) crdr) {
+    Widget acct(String k, String label, double b) {
+      final on = f == k;
+      return Expanded(
+        child: Material(
+          color: on ? C.acSoft : C.card,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() {
+              f = on ? 'ALL' : k;
+              page = 1;
+              data = null;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: ts(size: 12, w: FontWeight.w600, color: on ? C.acTx : C.mu)),
+                const SizedBox(height: 3),
+                FittedBox(fit: BoxFit.scaleDown, child: Text(crdr(b), style: ts(size: 16, w: FontWeight.w700, color: b > 0.005 ? kDr : b < -0.005 ? kCr : C.tx))),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Row(children: [acct('GST', 'GST account', gstB), const SizedBox(width: 10), acct('CASH', 'Cash account', cashB)]),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
+        child: Text(f == 'ALL' ? 'All entries · tap an account to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu)),
+      ),
+      // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
+      ledgerBox([
+        for (final row in rows)
+          ledgerLine(
+            date: row['date'],
+            type: str(row['type']),
+            details: (truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']))).trim(),
+            debit: n0(row['debit']),
+            credit: n0(row['credit']),
+            balance: n0(row['balance']),
+            billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
+          ),
+      ], loading: loading && data == null, empty: 'No ledger entries'),
+      Pager(page: n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p)),
+    ]);
   }
 
   Widget _build() {
@@ -549,7 +623,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'page': page, 'pageSize': pageSize, 'order': 'asc'});
         if (r is Map) {
           setS(() {
-            data = Map<String, dynamic>.from(r);
+            data = more(data ?? {}, Map<String, dynamic>.from(r), pageSize is int ? pageSize as int : null);
             if (page == 'last') page = n0(r['page'] ?? r['pages'] ?? 1).toInt();
           });
         }
@@ -563,6 +637,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);
     final rows = maps(data?['rows']);
+    if (isPhone(context)) return _phone(rows, gstB, cashB, crdr);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       PartyOverview(db: db, id: widget.id),
       Totals([

@@ -1,4 +1,5 @@
 // Development-only helpers (debug builds): open a screen directly for screenshots.
+import 'challans.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -12,6 +13,8 @@ import 'registry.dart';
 void runDevAction(String a) {
   final db = store.db!;
   switch (a) {
+    case 'cashledger':
+      ctl.go('Ledger', {'acct': 'Cash'});
     case 'ledger':
       final p = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
       openPartyLedger(p['id']);
@@ -22,8 +25,10 @@ void runDevAction(String a) {
     case 'newchallan':
       openDoc('challan');
     case 'print':
-      final c = challansOf(db).where((c) => c['bill'] == 'GST').lastOrNull ?? challansOf(db).last;
+      final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull ?? challansOf(db).where((c) => c['bill'] == 'GST').lastOrNull ?? challansOf(db).last;
       openPrint(c, 'challan');
+    case 'printcash':
+      openPrint(challansOf(db).where((c) => c['bill'] != 'GST' && c['status'] == 'Approved').last, 'challan');
     case 'cmdk':
       break;
     case 'toast':
@@ -43,6 +48,15 @@ void runDevAction(String a) {
     case 'acceptlast': // the admin's Accept on the newest pending purchase
       final v = purchaseInvoices(db).where((p) => truthy(p['pend']) && !truthy(p['rej'])).lastOrNull;
       if (v != null) store.save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name']))).then((ok) => trace('accept ${v['no']} ok=$ok'));
+    case 'approveform': // the approval pop-up of the oldest pending GST challan (STP field)
+      final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
+      if (c != null) openModal((ctx) => ApproveForm(c: c), title: 'Approve ${c['no']}');
+    case 'approvestp': // approve the oldest pending GST challan with STP = 40% of its total
+      final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
+      if (c != null) {
+        final s = r2(total(c) * .4);
+        store.save((d) => approveChallan(d, c['id'], str(ctl.me?['name']), stp: s)).then((ok) => trace('approvestp ${c['no']} party=${c['party']} total=${total(c)} stp=$s ok=$ok'));
+      }
     case 'gdquote':
       final pr = maps(db['products']).first, cu = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
       store.up((d) => (d['quotes'] as List).add({'id': uid('Q'), 'no': nextNo(quotesOf(d), 'QT-'), 'date': today(), 'party': cu['id'], 'bill': 'GST', 'inter': false, 'items': [{'pid': pr['id'], 'qty': 1, 'rate': 100, 'gst': 18}], 'status': 'Open'}));

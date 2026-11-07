@@ -48,7 +48,7 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final u = TextEditingController(), p = TextEditingController();
   String? eu, ep;
-  bool show = false, busy = false, srv = false;
+  bool show = false, busy = false;
 
   void _r() {
     if (mounted) setState(() {});
@@ -197,7 +197,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _panel() => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 40),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-          const Align(alignment: Alignment.centerLeft, child: Logo(size: 44)),
+          Align(alignment: Alignment.centerLeft, child: GestureDetector(onLongPress: openServerBox, child: const Logo(size: 44))),
           const SizedBox(height: 14),
           Text('Welcome back', style: ts(size: 20, w: FontWeight.w600, ls: -.3)),
           Padding(padding: const EdgeInsets.only(top: 2, bottom: 14), child: Text('Sign in to your accounting workspace', style: ts(color: C.mu))),
@@ -205,8 +205,6 @@ class _LoginScreenState extends State<LoginScreen> {
           _field('Password', p, 'Lock', '••••••••', ep, pw: true),
           const SizedBox(height: 6),
           Btn.primary(busy ? 'Signing in…' : 'Sign in', icon: 'LogIn', full: true, onTap: busy ? null : _submit),
-          const SizedBox(height: 16),
-          const ServerBox(),
           Container(
             margin: const EdgeInsets.only(top: 16),
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
@@ -255,12 +253,15 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(11)),
-                  alignment: Alignment.center,
-                  child: const Ic('Package', size: 21, color: Colors.white)),
+              GestureDetector(
+                onLongPress: openServerBox,
+                child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(11)),
+                    alignment: Alignment.center,
+                    child: const Ic('Package', size: 21, color: Colors.white)),
+              ),
               const SizedBox(width: 10),
               Expanded(child: Text('Plywood Accounts', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
               IconButton(
@@ -300,21 +301,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           : Text('Sign in', style: ts(size: 16, w: FontWeight.w700, color: Colors.white)),
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => setState(() => srv = !srv),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(children: [
-                        Ic('Globe', size: 16, color: C.mu),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text('Server: ${Api.serverUrl()}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13, color: C.tx2))),
-                        Icon(srv ? Icons.expand_less : Icons.expand_more, color: C.mu),
-                      ]),
-                    ),
-                  ),
-                  if (srv) const ServerBox(),
                 ]),
               ),
             ),

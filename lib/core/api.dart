@@ -20,8 +20,8 @@ class ApiError implements Exception {
   String toString() => message;
 }
 
-/// Build-time default server (flutter build ... --dart-define=API=https://accounting.rainbowsolutionandtechnology.com)
-const kDefaultServer = String.fromEnvironment('API', defaultValue: 'https://accounting.rainbowsolutionandtechnology.com');
+/// Build-time default server (flutter build ... --dart-define=API=https://accounts.myshop.in)
+const kDefaultServer = String.fromEnvironment('API', defaultValue: 'http://localhost:4000');
 
 class Api {
   Api._();
@@ -39,8 +39,7 @@ class Api {
 
   static String serverUrl() {
     final s = prefs.getString('serverUrl') ?? '';
-    if (s.isEmpty || s == 'http://localhost:4000') return kDefaultServer;
-    return s.replaceAll(RegExp(r'/+$'), '');
+    return (s.isNotEmpty ? s : kDefaultServer).replaceAll(RegExp(r'/+$'), '');
   }
 
   static Future<void> setServerUrl(String? u) async {
@@ -81,6 +80,18 @@ class Api {
       if (n != 0) params = {...params, 'pageSize': n};
     }
     final uri = Uri.parse(base + path + _qs(params));
+    active.value++;
+    try {
+      return await _send(uri, path, method, body);
+    } finally {
+      active.value--;
+    }
+  }
+
+  /// requests in flight (reads too): drives the thin progress bar under the top bar
+  static final active = ValueNotifier<int>(0);
+
+  static Future<dynamic> _send(Uri uri, String path, String method, dynamic body) async {
     if (method != 'GET') trace('API $method $path');
     http.Response r;
     try {
@@ -105,7 +116,9 @@ class Api {
     }
     dynamic d;
     try {
+      final sw = Stopwatch()..start();
       d = jsonDecode(utf8.decode(r.bodyBytes));
+      if (r.bodyBytes.length > 50000) trace('decode $path ${r.bodyBytes.length}B ${sw.elapsedMilliseconds}ms');
     } catch (_) {
       d = <String, dynamic>{};
     }

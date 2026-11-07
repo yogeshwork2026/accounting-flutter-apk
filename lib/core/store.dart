@@ -51,7 +51,7 @@ class DataLayer {
         }).toList();
         var settings = maps(full['settings']);
         if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Plywood Accounts', 'banks': [], 'godowns': []}];
-        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode']) {
+        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo']) {
           if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
         }
         if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Plywood Accounts';
@@ -244,7 +244,7 @@ class DataLayer {
         'ob': normKey(v['ob']),
       };
   static M _challanBody(M c) => {
-        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'items']) k: c[k],
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'items']) k: c[k],
       };
   static M _quoteBody(M q) => {
         for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'items']) k: q[k],
@@ -420,6 +420,8 @@ class DataLayer {
 /// The live book for the logged-in user (React's useStore): db, up(fn), replace, error.
 class AppStore extends ChangeNotifier {
   M? db;
+  M? _raw; // the book as the server last sent it (to tell whether a refresh changed anything)
+  bool _settled = false; // db has been through settle() (true after the first save)
   String err = '';
   int dataVersion = 0; // bumps after every save anywhere (React's useDataVersion)
   StreamSubscription? _sub;
@@ -450,7 +452,9 @@ class AppStore extends ChangeNotifier {
     try {
       final d = await DataLayer.loadAll();
       trace('load: got db');
-      db = d;
+      _raw = d;
+      db = deepCopy(d) as M;
+      _settled = false;
       err = '';
     } on ApiError catch (e) {
       if (e.auth) {
@@ -477,13 +481,17 @@ class AppStore extends ChangeNotifier {
     if (fn != null) {
       // "paid" on each challan as the book works it out before this change: a save then sends only the challans whose
       // paid amount this change really moves (a receipt, an approval…), not every challan whose stored figure is old.
-      final base = deepCopy(db) as M;
-      settle(base);
+      final sw = Stopwatch()..start();
+      // after the first save the book is already settled, so its own figures are the base (no second settle)
+      final base = _settled ? db! : (deepCopy(db) as M);
+      if (!_settled) settle(base);
       DataLayer.paidBase = {for (final ch in maps(base['challans'])) str(ch['id']): jsonOf(ch['paid'])};
       final c = deepCopy(db) as M;
       fn(c);
       settle(c);
+      trace('up: ${sw.elapsedMilliseconds}ms');
       db = c;
+      _settled = true;
       notifyListeners();
       await DataLayer.saveTables(c, onOfflineRevert: (rev) {
         db = rev;
@@ -493,6 +501,7 @@ class AppStore extends ChangeNotifier {
         // the server refused (permission, validation…): show what the server really has, not the unsaved change
         try {
           db = await DataLayer.loadAll();
+          _settled = false;
           notifyListeners();
         } catch (_) {}
       }
@@ -503,7 +512,11 @@ class AppStore extends ChangeNotifier {
     try {
       await DataLayer.whenSaved();
       final d = await DataLayer.loadAll();
-      db = d;
+      // nothing changed on the server: keep the screen as it is (no second round of page reloads)
+      if (db != null && jsonOf(d) == jsonOf(_raw)) return;
+      _raw = d;
+      db = deepCopy(d) as M;
+      _settled = false;
       notifyListeners();
       emitDataChanged(true);
     } catch (_) {}
