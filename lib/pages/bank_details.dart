@@ -48,6 +48,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
       page = 1;
       lastN = null;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page == lastN ? 'last' : page]);
     want('bd', key, () async {
       setS(() => busy = true);

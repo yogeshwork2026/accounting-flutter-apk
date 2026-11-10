@@ -32,6 +32,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
   M stk = {};
   List<M>? cats;
   bool busy = true /* skeleton until the first load */;
+  bool stkReady = false;
   int reload = 0;
 
   @override
@@ -50,16 +51,24 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     want('stock', '', () async {
       final x = await Api.report('stock');
       if (x is Map) setS(() => stk = Map<String, dynamic>.from(x));
+      setS(() => stkReady = true);
     });
+    // round 11: skeleton until both the categories and the stock are in, so the page draws once with the right
+    // numbers (it used to draw from the old book, then redraw with new figures and order)
+    final firstLoad = cats == null || !stkReady;
     final active = (cats != null && cats!.isNotEmpty ? cats! : catsOf(db))
         .map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], 'parent': truthy(c['parent']) ? c['parent'] : (truthy(c['parentId']) ? c['parentId'] : null)})
         .toList();
     final adb = {...db, 'cats': active};
     List<M> kids(M c) => active.where((x) => eqId(x['parent'], c['id'])).toList();
-    List<M> ps(M c) {
-      final all = catAll(adb, c['id']).map(str).toSet();
-      return productsOf(db).where((p) => all.contains(str(p['cid']))).toList();
+    // round 11 (speed): products of each category worked out once per draw (1,700 products × every category × every
+    // figure on the card was slow)
+    final byCat = <String, List<M>>{};
+    for (final p in productsOf(db)) {
+      (byCat[str(p['cid'])] ??= []).add(p);
     }
+    final psMemo = <String, List<M>>{};
+    List<M> ps(M c) => psMemo.putIfAbsent(str(c['id']), () => [for (final id in catAll(adb, c['id'])) ...?byCat[str(id)]]);
 
     bool isSub(dynamic id) => catDepth(adb, id) > 0;
     String lvl(dynamic id) => isSub(id) ? 'Sub-category' : 'Category';
@@ -194,10 +203,43 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             ['sub', 'Sub-categories']
           ]),
         ),
-        if (busy && cats == null && list.isEmpty)
+        if (firstLoad)
           Tbl(loading: true, h: const ['Name'], rows: const [])
         else if (list.isEmpty)
           Tbl(h: const ['Name'], rows: const [], empty: 'No categories found')
+        else if (tf.isEmpty)
+          // round 11: "All" shows each category as one card with its sub-categories listed inside it
+          for (final c in list.where((c) => !isSub(c['id'])))
+            _CatGroup(
+              code: codeOf(c, list.indexOf(c)),
+              name: str(c['name']),
+              value: money(val(c)),
+              products: ps(c).length,
+              stock: stockTxt(c),
+              onTap: () => openProducts(c),
+              actions: [
+                Btn('View products', icon: 'Package', onTap: () => openProducts(c)),
+                Btn('Share stock', icon: 'Share2', onTap: () => shareCat(c)),
+                if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, list.indexOf(c))})),
+                if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
+              ],
+              subs: [
+                for (final k in list.where((k) => eqId(k['parent'], c['id'])))
+                  _SubRow(
+                    name: str(k['name']),
+                    value: money(val(k)),
+                    products: ps(k).length,
+                    stock: stockTxt(k),
+                    onTap: () => openProducts(k),
+                    actions: [
+                      Btn('View products', icon: 'Package', onTap: () => openProducts(k)),
+                      Btn('Share stock', icon: 'Share2', onTap: () => shareCat(k)),
+                      if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...k, 'code': codeOf(k, list.indexOf(k))})),
+                      if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(k)),
+                    ],
+                  ),
+              ],
+            )
         else
           for (var i = 0; i < list.length; i++)
             () {
@@ -280,7 +322,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             ]),
           ),
           Tbl(
-            loading: busy && cats == null,
+            loading: firstLoad,
             empty: 'No categories found',
             h: const ['S No', 'Code', 'Name', 'Type', 'Sub-categories', 'Products', 'Stock qty', 'Stock value', ''],
             numCols: const {4, 5, 6},
@@ -425,4 +467,87 @@ class _AddCatFormState extends State<_AddCatForm> {
         const SizedBox(height: 8),
         Btn.primary(busy ? 'Saving…' : (mode == 'new' ? 'Add category' : 'Add sub-category'), icon: 'Plus', full: true, onTap: busy ? null : go),
       ]);
+}
+
+
+/// round 11 (phone, "All"): a category card with its sub-categories inside it
+class _CatGroup extends StatelessWidget {
+  final String code, name, value, stock;
+  final int products;
+  final VoidCallback onTap;
+  final List<Widget> actions, subs;
+  const _CatGroup({required this.code, required this.name, required this.value, required this.stock, required this.products, required this.onTap, required this.actions, required this.subs});
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(code, style: ts(size: 11, w: FontWeight.w600, color: C.acTx, ls: .3)),
+                    Text(name, style: ts(size: 15.5, w: FontWeight.w700)),
+                    const SizedBox(height: 3),
+                    Text.rich(TextSpan(children: [
+                      TextSpan(text: 'Products ', style: ts(size: 12, color: C.mu)),
+                      TextSpan(text: '$products', style: ts(size: 12.5, w: FontWeight.w600)),
+                      TextSpan(text: '   ·   Stock ', style: ts(size: 12, color: C.mu)),
+                      TextSpan(text: stock, style: ts(size: 12.5, w: FontWeight.w600)),
+                    ])),
+                  ]),
+                ),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(value, style: ts(size: 14.5, w: FontWeight.w700, color: C.acTx)),
+                  Text('STOCK VALUE', style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5)),
+                ]),
+                moreBtn(name, actions),
+              ]),
+            ),
+          ),
+          if (subs.isNotEmpty) ...[
+            Container(
+              color: C.bg,
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+              child: Text('${subs.length} SUB-CATEGOR${subs.length == 1 ? 'Y' : 'IES'}', style: ts(size: 10, w: FontWeight.w700, color: C.mu, ls: .6)),
+            ),
+            for (var i = 0; i < subs.length; i++) ...[
+              if (i > 0) Divider(height: 1, thickness: 1, color: C.bdCard, indent: 12),
+              subs[i],
+            ],
+            const SizedBox(height: 4),
+          ],
+        ]),
+      );
+}
+
+class _SubRow extends StatelessWidget {
+  final String name, value, stock;
+  final int products;
+  final VoidCallback onTap;
+  final List<Widget> actions;
+  const _SubRow({required this.name, required this.value, required this.stock, required this.products, required this.onTap, required this.actions});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          child: Row(children: [
+            Icon(Icons.subdirectory_arrow_right, size: 16, color: C.ph),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, style: ts(size: 14, w: FontWeight.w600)),
+                Text('$products products · $stock', style: ts(size: 12, color: C.mu)),
+              ]),
+            ),
+            Text(value, style: ts(size: 13, w: FontWeight.w600, color: C.tx2)),
+            moreBtn(name, actions),
+          ]),
+        ),
+      );
 }

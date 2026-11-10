@@ -1401,14 +1401,38 @@ class _ComboState extends State<Combo> {
   final scroll = ScrollController();
   int hi = 0, lim = 10;
   bool up = false;
+  double maxH = 280, dx = 0; // round 11: list height and side shift so the open list always fits in the window
   // remote
   List<Opt> remRows = [];
   int remPage = 0, remTotal = 0, remKey = 0;
   bool remBusy = false, remErr = false;
   Timer? deb;
 
-  List<Opt> get all => [if (!widget.ns) ['', widget.blank, ''], ...opts(widget.o)];
-  Opt? get cur => all.where((x) => x[0] == widget.v).firstOrNull;
+  // round 11 (speed): the option list is converted once per list given, not on every read (1,700 products made each
+  // remote row and each key press convert the whole list again)
+  List<dynamic>? _oSrc;
+  bool? _oNs;
+  String? _oBlank;
+  List<Opt> _all = const [];
+  Map<String, Opt> _byId = const {};
+  List<Opt> get all {
+    if (!identical(_oSrc, widget.o) || _oNs != widget.ns || _oBlank != widget.blank) {
+      _oSrc = widget.o;
+      _oNs = widget.ns;
+      _oBlank = widget.blank;
+      _all = [if (!widget.ns) ['', widget.blank, ''], ...opts(widget.o)];
+      _byId = {};
+      for (final x in _all) {
+        _byId.putIfAbsent(x[0], () => x);
+      }
+    }
+    return _all;
+  }
+
+  Opt? get cur {
+    all;
+    return _byId[widget.v];
+  }
   List<Opt> get list {
     if (widget.remote != null) {
       final pinned = all.where((x) => x[0].startsWith('__') || (x[0] == '' && q.text.isEmpty)).toList();
@@ -1452,7 +1476,8 @@ class _ComboState extends State<Combo> {
   }
 
   Opt _toOpt(M r) {
-    final byId = {for (final x in all) x[0]: x};
+    all;
+    final byId = _byId;
     return byId[str(r['id'])] ?? [str(r['id']), str(r['name']), [r['code'], r['mobile'], r['unit']].where((x) => truthy(x)).map(str).join(' · ')];
   }
 
@@ -1471,6 +1496,10 @@ class _ComboState extends State<Combo> {
         remTotal = tot;
         remBusy = false;
         remErr = false;
+      });
+      // small pages: when the rows do not fill the list yet, ask for the next page straight away
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ctl.isShowing && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _more();
       });
     }).catchError((_) {
       if (k == remKey && mounted) setState(() { remBusy = false; remErr = true; });
@@ -1491,8 +1520,16 @@ class _ComboState extends State<Combo> {
     if (box != null) {
       final pos = box.localToGlobal(Offset.zero);
       final scr = MediaQuery.of(context).size;
-      final below = scr.height - pos.dy - box.size.height;
-      up = below < 240 && pos.dy > below;
+      final below = scr.height - pos.dy - box.size.height - MediaQuery.of(context).viewInsets.bottom - 12;
+      final above = pos.dy - 12;
+      // round 11: open upwards when the room below is smaller than the list and there is more room above; the list
+      // height is cut to the room it has, so it is never clipped by the bottom (or top) of the window
+      up = below < 280 && above > below;
+      maxH = math.max(120.0, math.min(280.0, up ? above : below));
+      final rich = all.any((x) => x[2].isNotEmpty) || widget.remote != null;
+      final w = math.max(box.size.width, rich ? 420.0 : 220.0).clamp(0.0, scr.width - 16);
+      final over = pos.dx + w - (scr.width - 8);
+      dx = over > 0 ? -over : 0;
     }
     lim = 10;
     final i = list.indexWhere((x) => x[0] == widget.v);
@@ -1653,7 +1690,7 @@ class _ComboState extends State<Combo> {
     final shown = widget.remote != null ? l : l.take(lim).toList();
     final box = context.findRenderObject() as RenderBox?;
     final w0 = box?.size.width ?? 220;
-    final rich = opts(widget.o).any((x) => x[2].isNotEmpty) || widget.remote != null;
+    final rich = all.any((x) => x[2].isNotEmpty) || widget.remote != null;
     final w = math.max(w0, rich ? 420.0 : 220.0).clamp(0.0, MediaQuery.of(context).size.width - 16);
     return Positioned(
       width: w,
@@ -1662,12 +1699,12 @@ class _ComboState extends State<Combo> {
         showWhenUnlinked: false,
         targetAnchor: up ? Alignment.topLeft : Alignment.bottomLeft,
         followerAnchor: up ? Alignment.bottomLeft : Alignment.topLeft,
-        offset: Offset(0, up ? -2 : 2),
+        offset: Offset(dx, up ? -2 : 2),
         child: TextFieldTapRegion(
           child: Material(
             color: Colors.transparent,
             child: Container(
-              constraints: const BoxConstraints(maxHeight: 280),
+              constraints: BoxConstraints(maxHeight: maxH),
               decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10), boxShadow: C.shPop),
               child: ListView(controller: scroll, padding: const EdgeInsets.all(4), shrinkWrap: true, children: [
                 for (var n = 0; n < shown.length; n++)
@@ -1769,6 +1806,10 @@ class _PickSheetState extends State<_PickSheet> {
         total = d is Map && d['total'] != null ? n0(d['total']).toInt() : rows.length;
         busy = false;
         err = false;
+      });
+      // small pages: when the rows do not fill the sheet yet, ask for the next page straight away
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !busy && rem.length < total && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _fetch(page + 1);
       });
     }).catchError((_) {
       if (k == key && mounted) {

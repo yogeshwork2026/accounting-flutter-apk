@@ -334,6 +334,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
     want('list', key, () async {
       setS(() => busy = true);
@@ -887,6 +888,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
     want('list', key, () async {
       setS(() => busy = true);

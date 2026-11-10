@@ -113,3 +113,13 @@ no "coming in the next stage" screens are left.
 - [x] xii. Desktop (Windows / Linux app): Category dropdown before Product on challan / quotation / sale lines; every list loads more rows as you scroll (no page buttons, serial numbers run on); ledgers and bank details start from the oldest entry like the phone; plus everything above
 - [x] xiii. Debtor / Creditor opening balance: no "Capital – no bank / cash change" choice; "Paid from / Received in" is required when there is an amount. A party saved earlier with Capital keeps it
 - [x] xiv. Dashboard "Stock in godown": "Unit: n pcs" (piece products) and "Sq.ft: n" (Sq.Ft products) shown apart
+
+## Round 11 — speed and corrections (no backend change; use backend round 12)
+- [x] Add product on a challan (1,700 products): stock for the product list is worked out in one pass of the book and kept until the book changes (it used to scan the whole book once per product, on every key press); product options, category filter and product look-ups are cached; the product dropdown asks the server for 5 products at a time
+- [x] Products kept in pieces / sheets: no sq.ft under the quantity, no "per piece" note under the rate, no "Rate per" choice, no sq.ft on the challan line, the invoice or the stock list (older lines priced per sq.ft still show it)
+- [x] Sale without challan: Exclusive GST disabled, like a new challan (phone and desktop)
+- [x] Dashboard and every list reload by themselves after any save or delete (+ menu entries, General Entry delete …); lists start again from page 1 so a deleted row does not stay on screen
+- [x] Categories: skeleton until the categories and stock are in (one draw, no jump); phone "All" shows each category as one card with its sub-categories inside
+- [x] Phone back: Categories → Products → back → Categories → back → Dashboard (no double Categories)
+- [x] Products & Stocks: skeleton until the server's first page arrives (no longer draws all 1,700 products first)
+- [x] Desktop: no Refresh / New Challan on the Dashboard; dropdown lists open upwards or shrink so they are never cut off at the bottom of the window

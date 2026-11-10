@@ -422,6 +422,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page]);
     want('dc', key, () async {
       setS(() => busy = true);

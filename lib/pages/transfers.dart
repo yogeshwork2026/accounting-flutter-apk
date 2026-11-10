@@ -154,6 +154,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     if (tab == 'list') {
       want('list', key, () async {
@@ -488,6 +489,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     if (tab == 'list') {
       want('list', key, () async {

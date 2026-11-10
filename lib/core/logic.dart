@@ -178,7 +178,26 @@ M? partyById(M db, dynamic id) {
 }
 
 String pname(M db, dynamic id) => partyById(db, id)?['name']?.toString() ?? str(id);
-M prod(M db, dynamic id) => productsOf(db).firstWhere((p) => eqId(p['id'], id), orElse: () => <String, dynamic>{});
+M prod(M db, dynamic id) {
+  // round 11 (speed): products by id, kept until the product list changes
+  final l = db['products'];
+  final n = asList(l).length;
+  if (!identical(_pbL, l) || _pbN != n) {
+    _pbL = l;
+    _pbN = n;
+    _pb = {};
+    for (final p in productsOf(db)) {
+      _pb.putIfAbsent(str(p['id']), () => p);
+    }
+  }
+  final hit = _pb[str(id)];
+  if (hit != null) return hit;
+  return productsOf(db).firstWhere((p) => eqId(p['id'], id), orElse: () => <String, dynamic>{});
+}
+
+Object? _pbL;
+int _pbN = -1;
+Map<String, M> _pb = {};
 String acc(M db, dynamic a) {
   if (!truthy(a)) return '';
   final s = str(a);
@@ -296,6 +315,47 @@ String gdOf(M db, M x) => truthy(x['gd']) ? str(x['gd']) : str(godowns(db)[0]['i
 double stockQty(M db, dynamic pid, [String? gd]) =>
     sum(purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend']) && (gd == null || gdOf(db, p) == gd)), (p) => n0(p['qty'])) -
     sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], pid) && (gd == null || gdOf(db, i) == gd)), (i) => n0(i['qty'])));
+/// round 11 (speed): the stock of every product (and per godown) worked out in ONE pass over purchases and challans,
+/// kept until the book changes. stockQty() scans the whole book for one product, so pickers that list 1,700
+/// products used to scan it 1,700 times on every key press.
+class _StockIdx {
+  final Object? pur, ch, gds;
+  final int np, nc;
+  final Map<String, double> q;
+  _StockIdx(this.pur, this.ch, this.gds, this.np, this.nc, this.q);
+}
+
+final List<_StockIdx> _stockIdx = [];
+Map<String, double> stockIndex(M db) {
+  final pur = db['purchases'], ch = db['challans'], gds = co(db)['godowns'];
+  final np = asList(pur).length, nc = asList(ch).length;
+  for (final x in _stockIdx) {
+    if (identical(x.pur, pur) && identical(x.ch, ch) && identical(x.gds, gds) && x.np == np && x.nc == nc) return x.q;
+  }
+  final q = <String, double>{};
+  void add(dynamic pid, String gd, double n) {
+    final k = str(pid);
+    q[k] = (q[k] ?? 0) + n;
+    q['$k|$gd'] = (q['$k|$gd'] ?? 0) + n;
+  }
+
+  for (final p in purchasesOf(db)) {
+    if (!truthy(p['pend'])) add(p['pid'], gdOf(db, p), n0(p['qty']).toDouble());
+  }
+  for (final c in challansOf(db)) {
+    if (!live(c)) continue;
+    for (final i in maps(c['items'])) {
+      add(i['pid'], gdOf(db, i), -n0(i['qty']).toDouble());
+    }
+  }
+  _stockIdx.insert(0, _StockIdx(pur, ch, gds, np, nc, q));
+  if (_stockIdx.length > 4) _stockIdx.removeLast();
+  return q;
+}
+
+/// same as stockQty, from the one-pass index (use it for lists and pickers)
+double stockQtyFast(M db, dynamic pid, [String? gd]) => stockIndex(db)[gd == null ? str(pid) : '${str(pid)}|$gd'] ?? 0;
+
 double avg(M db, dynamic pid) {
   final ps = purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend'])).toList();
   final q = sum(ps, (p) => n0(p['qty']));

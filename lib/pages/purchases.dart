@@ -667,6 +667,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
       page = 1;
       data = {...data, 'rows': []}; // round 7: a new filter shows the skeleton, not the old list
     }
+    page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
     want('list', key, () async {
       setS(() => busy = true);

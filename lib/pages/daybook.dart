@@ -91,6 +91,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
         'rows': [],
       }; // round 7: a new filter shows the skeleton, not the old list
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, size, year, mode]);
     want('list', key, () async {
       setS(() => busy = true);

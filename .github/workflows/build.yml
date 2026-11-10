@@ -37,11 +37,66 @@ jobs:
         run: |
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "build\windows-release.zip"
 
-      - name: Upload Windows Artifact
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress
+
+      - name: Build Windows Installer (Setup with Desktop Icon)
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer\installer.iss
+
+      - name: Upload Windows Setup Installer
         uses: actions/upload-artifact@v4
         with:
-          name: plywood-accounts-windows
+          name: plywood-accounts-windows-setup
+          path: build/plywood-accounts-windows-setup.exe
+          if-no-files-found: error
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: plywood-accounts-windows-zip
           path: build/windows-release.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux Application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Linux Release
+        run: |
+          API_URL="${{ vars.API_URL }}"
+          if [ -z "$API_URL" ]; then
+            API_URL="https://accounting.rainbowsolutionandtechnology.com"
+          fi
+          flutter build linux --release --dart-define=API="$API_URL"
+
+      - name: Package Linux Bundle
+        run: |
+          tar -czvf build/plywood-accounts-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plywood-accounts-linux
+          path: build/plywood-accounts-linux-x64.tar.gz
           if-no-files-found: error
 
   build-apk:

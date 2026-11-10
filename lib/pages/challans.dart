@@ -59,6 +59,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([page, tab, q, reload, party, from, to, nav?['bill']]);
     want('list', key, () async {
       setS(() => busy = true);

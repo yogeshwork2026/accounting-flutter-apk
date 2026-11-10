@@ -396,6 +396,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     want('parties', key, () async {
       setS(() => busy = true);
@@ -659,6 +660,11 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   Widget _build() {
     final db = store.db!;
     final a = 'P:${widget.id}';
+    final p0 = keepPage(page);
+    if (p0 != page) {
+      page = p0;
+      data = null;
+    }
     final key = jsonOf([f, page, pageSize]);
     want('ledger', key, () async {
       setS(() => loading = true);

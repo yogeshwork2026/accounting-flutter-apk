@@ -146,6 +146,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     if (tab == 'list') {
       want('list', key, () async {

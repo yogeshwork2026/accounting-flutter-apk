@@ -25,6 +25,10 @@ void runDevAction(String a) {
     case 'sqcat': // round 10: Products & Stocks filtered on the first category that has Sq.Ft products
       final p = productsOf(db).where((p) => isSqUnit(p['unit'])).firstOrNull;
       if (p != null) ctl.go('Products & Stocks', {'cat': str(p['cid']), 'back': 'Categories'});
+    case 'godown': // round 11: the Dashboard "Stock in godown" card
+      Future.delayed(const Duration(seconds: 2), () => ctl.go('Categories', {'back': 'Dashboard'}));
+    case 'addline': // round 11: new challan with the Add product sheet open (phone)
+      openDoc('challan');
     case 'users':
       ctl.go('Users');
     case 'newchallan':

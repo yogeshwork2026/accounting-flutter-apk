@@ -547,6 +547,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     want('v', key, () async {
       setS(() => busy = true);

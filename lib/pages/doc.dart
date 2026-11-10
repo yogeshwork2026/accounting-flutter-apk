@@ -18,13 +18,67 @@ import 'print.dart';
 
 String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
 
-List<List<dynamic>> prodOpts(M db, bool stock) => productsOf(db)
-    .map((p) => [
-          p['id'],
-          p['name'],
-          [catName(db, p['cid']), p['unit'], if (stock) () { final (q, u) = pieceQty(p, stockQty(db, p['id'])); return 'stock ${numStr(q)}${u != str(p['unit']) ? ' $u' : ''}'; }(), if (truthy(p['hsn'])) 'HSN ${p['hsn']}'].where(truthy).map(str).join(' · ')
-        ])
-    .toList();
+/// round 11 (speed): the product options are built once per book (and stock) and reused, instead of on every key press;
+/// category names come from one map and the stock from the one-pass index
+final List<(Object?, Object?, Object?, bool, int, List<List<dynamic>>)> _poCache = [];
+List<List<dynamic>> prodOpts(M db, bool stock) {
+  final pl = db['products'], cl = db['cats'], si = stock ? stockIndex(db) : null, n = asList(pl).length;
+  for (final x in _poCache) {
+    if (identical(x.$1, pl) && identical(x.$2, cl) && identical(x.$3, si) && x.$4 == stock && x.$5 == n) return x.$6;
+  }
+  final names = <String, String>{};
+  String cn(dynamic id) => names.putIfAbsent(str(id), () => catName(db, id));
+  final out = productsOf(db)
+      .map((p) => [
+            p['id'],
+            p['name'],
+            [cn(p['cid']), p['unit'], if (stock) () { final (q, u) = pieceQty(p, si![str(p['id'])] ?? 0); return 'stock ${numStr(q)}${u != str(p['unit']) ? ' $u' : ''}'; }(), if (truthy(p['hsn'])) 'HSN ${p['hsn']}'].where(truthy).map(str).join(' · ')
+          ])
+      .toList();
+  _poCache.insert(0, (pl, cl, si, stock, n, out));
+  if (_poCache.length > 4) _poCache.removeLast();
+  return out;
+}
+
+/// round 11 (speed): top category of every product, built once per book; [prodOptsIn] filters the options on it
+final List<(Object?, Object?, int, Map<String, String>)> _topCache = [];
+String prodTop(M db, dynamic pid) {
+  final pl = db['products'], cl = db['cats'], n = asList(pl).length;
+  Map<String, String>? m;
+  for (final x in _topCache) {
+    if (identical(x.$1, pl) && identical(x.$2, cl) && x.$3 == n) m = x.$4;
+  }
+  if (m == null) {
+    final parent = {for (final c in catsOf(db)) str(c['id']): str(c['parent'])};
+    String top(String id) => parent.containsKey(id) ? (parent[id]!.isNotEmpty && parent[id] != 'null' ? parent[id]! : id) : '';
+    m = {for (final p in productsOf(db)) str(p['id']): top(str(p['cid']))};
+    _topCache.insert(0, (pl, cl, n, m));
+    if (_topCache.length > 2) _topCache.removeLast();
+  }
+  return m[str(pid)] ?? '';
+}
+
+/// round 12: the product dropdown asks the server for 5 products at a time, also inside a category (its sub-categories
+/// included; backend round 13 – an older backend gives that category's own products)
+String prodRemote(String cat) {
+  if (cat.isEmpty) return 'products';
+  final k = 'products@$cat';
+  remoteSources[k] ??= (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 5, 'category': cat});
+  return k;
+}
+
+final List<(List<List<dynamic>>, String, List<List<dynamic>>)> _inCache = [];
+List<List<dynamic>> prodOptsIn(M db, bool stock, String cat) {
+  final all = prodOpts(db, stock);
+  if (cat.isEmpty) return all;
+  for (final x in _inCache) {
+    if (identical(x.$1, all) && x.$2 == cat) return x.$3;
+  }
+  final out = all.where((o) => prodTop(db, o[0]) == cat).toList();
+  _inCache.insert(0, (all, cat, out));
+  if (_inCache.length > 6) _inCache.removeLast();
+  return out;
+}
 
 List<List<dynamic>> partyOpts(M db, [String? type]) => partiesOf(db)
     .where((p) => type == 'Supplier' ? p['type'] == 'Supplier' : p['type'] != 'Supplier')
@@ -123,7 +177,7 @@ Widget gstIncChoice(bool inc, void Function(bool) c, {bool lockInc = false}) => 
       padding: const EdgeInsets.only(bottom: 10),
       child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text('GST on rates', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
-        Seg(v: inc ? 'inc' : 'exc', c: (v) => c(v == 'inc'), off: lockInc ? const {'exc'} : const {}, offTip: 'Challans are entered with GST-inclusive rates', o: const [
+        Seg(v: inc ? 'inc' : 'exc', c: (v) => c(v == 'inc'), off: lockInc ? const {'exc'} : const {}, offTip: 'Challans and sales are entered with GST-inclusive rates', o: const [
           ['inc', 'Inclusive GST', 'CheckCircle'],
           ['exc', 'Exclusive GST', 'Plus'],
         ]),
@@ -155,7 +209,8 @@ List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required
   final pcs = truthy(l['pid']) && sqPcs(p), af = n0(p['af']).toDouble(), pcN = str(p['alt']);
   final qh = pcs
       ? [if (str(l['uq']).isNotEmpty) '= ${numStr(v['qty'])} sq.ft' else '1 $pcN = ${numStr(af)} sq.ft', if (room != null) 'available ${numStr(r2(room / af))} $pcN'].join(' · ')
-      : [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && !isSqUnit(p['unit']) && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
+      // round 11: no sq.ft for a product kept in pieces (only an older line priced per sq.ft still shows it)
+      : [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && !isSqUnit(p['unit']) && l['rm'] == 's' && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
   final uName = str(l['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
   final perSq = l['rm'] == 's' && sq != 0;
   final rv = n0(l['rv']);
@@ -163,17 +218,17 @@ List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required
   final sqUnit = pcs || isSqUnit(p['unit']) && isSqUnit(str(l['uu']).ifEmpty(str(p['unit'])));
   // round 10: under the rate it says what the rate is for – "per sq.ft" for a sq.ft product, "per piece" for a piece product
   final hasRv = str(l['rv']).isNotEmpty;
-  final unitWord = RegExp(r'^(pcs?|pieces?|sheets?|nos?)$', caseSensitive: false).hasMatch(uName.trim()) ? 'piece' : uName;
   final rh = !truthy(l['pid'])
       ? null
       : sqUnit || perSq
           ? ['per sq.ft', if (pcs && hasRv) '1 $pcN = ${money(r2(rv * af))}', if (!pcs && perSq && hasRv) '= ${money(r2(rv * sq * f))} per $uName'].join(' · ')
-          : ['per $unitWord', if (sq != 0 && !isSqUnit(p['unit']) && hasRv) '= ${money(r2(rv / f / sq))} per sq.ft'].join(' · ');
+          : null; // round 11: a product kept in pieces needs no "per piece" note under the rate
   final unit = us.length > 1 && !pcs
       ? Fld(l: 'Unit', ns: true, v: l['uu'], c: (x) => set('uu', x), o: us.map((u) => [u[0], n0(u[1]) == 1 ? u[0] : '${u[0]} (${numStr(u[1])} ${p['unit']})']).toList())
       : null;
   // round 10: the "Rate per" choice is fixed at per piece (read-only); a new line always starts per piece
-  final per = sq != 0 && !isSqUnit(p['unit'])
+  // round 11: shown only for an older line priced per sq.ft; products kept in pieces have no sq.ft choice
+  final per = sq != 0 && !isSqUnit(p['unit']) && perSq
       ? Fld(l: 'Rate per', ns: true, dis: true, v: perSq ? 's' : 'u', c: (x) => set('rm', x), o: [
           ['u', 'Per $uName'],
           ['s', 'Per sq.ft']
@@ -268,7 +323,17 @@ class _DocFormState extends State<DocForm> {
   String get kind => widget.kind;
   bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
   bool get kc => kind != 'quote';
-  M get db => okEdit ? {...db0, 'challans': challansOf(db0).where((h) => !eqId(h['id'], init!['id'])).toList()} : db0;
+  // round 11 (speed): the book without this challan is made once per book version, not on every read
+  M? _dbE;
+  Object? _dbBase;
+  M get db {
+    if (!okEdit) return db0;
+    if (_dbE == null || !identical(_dbBase, db0)) {
+      _dbBase = db0;
+      _dbE = {...db0, 'challans': challansOf(db0).where((h) => !eqId(h['id'], init!['id'])).toList()};
+    }
+    return _dbE!;
+  }
 
   late String date = str(init?['date']).ifEmpty(today());
   late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), paper = str(init?['paperNo']), bill = str(init?['bill']);
@@ -279,7 +344,7 @@ class _DocFormState extends State<DocForm> {
   late bool inc = init != null && billOf(init!) == 'GST' ? truthy(init!['inc']) : true;
   bool get incOn => bill == 'GST' && inc;
   // round 10: Exclusive GST is disabled on a new challan (an older Exclusive challan opened for editing keeps both choices)
-  bool get lockInc => kind == 'challan' && (init == null || truthy(init!['inc']));
+  bool get lockInc => (kind == 'challan' || kind == 'sale') && (init == null || truthy(init!['inc'])); // round 11: Sale without challan too
 
   @override
   void initState() {
@@ -310,7 +375,7 @@ class _DocFormState extends State<DocForm> {
     for (var j = 0; j < ls.length; j++) {
       if (j != i && eqId(ls[j]['pid'], l['pid']) && ls[j]['gd'] == l['gd']) other += base(d, ls[j]);
     }
-    return [0.0, r4(stockQty(d, l['pid'], str(l['gd'])) - other)].reduce((a, b) => a > b ? a : b);
+    return [0.0, r4(stockQtyFast(d, l['pid'], str(l['gd'])) - other)].reduce((a, b) => a > b ? a : b);
   }
 
   void setL(int i, String k, String v) {
@@ -340,7 +405,7 @@ class _DocFormState extends State<DocForm> {
 
   void pick(int i, String pid) {
     final d = db, p = prod(d, pid), G = godownsMineFirst(d);
-    final gd = kc ? str((G.where((g) => stockQty(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
+    final gd = kc ? str((G.where((g) => stockQtyFast(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
     final r0 = rateOf(d, pid), r = r0 == null ? null : r4(r0 * incMul(gstOfP(p)));
     setState(() => items = [
           for (var j = 0; j < items.length; j++)
@@ -586,7 +651,7 @@ class _DocFormState extends State<DocForm> {
     final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = sqPer(p), perSq = it['rm'] == 's' && sq != 0;
     final uName = str(it['uu']).ifEmpty(str(p['unit']));
     final rateTxt = perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
-    final sqTxt = sq != 0 && (!isSqUnit(p['unit']) || sqPcs(p)) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
+    final sqTxt = sq != 0 && (sqPcs(p) || (!isSqUnit(p['unit']) && perSq)) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
     return InkWell(
       key: ValueKey('pl$i'),
       onTap: () => editLine(i),
@@ -634,12 +699,12 @@ class _DocFormState extends State<DocForm> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 // round 10 (desktop, as on the phone): a Category dropdown narrows the Product list
                 () {
-                  final cat = it['cat'] != null ? str(it['cat']) : (truthy(it['pid']) ? _LineSheetState._top(d, prod(d, it['pid'])['cid']) : '');
+                  final cat = it['cat'] != null ? str(it['cat']) : (truthy(it['pid']) ? prodTop(d, it['pid']) : '');
                   final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
                   return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     SizedBox(
                         width: (pw * .4).clamp(110.0, 170.0),
-                        child: Fld(l: 'Category', ns: true, v: cat, c: (v) => setState(() => items = [for (var j = 0; j < items.length; j++) j == i ? {...items[j], 'cat': v} : items[j]]), o: [
+                        child: Fld(l: 'Category', ns: true, remote: 'categories', v: cat, c: (v) => setState(() => items = [for (var j = 0; j < items.length; j++) j == i ? {...items[j], 'cat': v} : items[j]]), o: [
                           ['', 'All categories'],
                           ...tops.map((c) => [c['id'], str(c['name'])])
                         ])),
@@ -648,10 +713,10 @@ class _DocFormState extends State<DocForm> {
                         child: Pick(
                             l: 'Product',
                             req: true,
-                            remote: cat.isEmpty ? 'products' : null,
+                            remote: prodRemote(cat),
                             v: str(it['pid']),
                             c: (v) => pick(i, v),
-                            o: cat.isEmpty ? prodOpts(d, kc) : prodOpts(d, kc).where((o) => _LineSheetState._top(d, prod(d, o[0])['cid']) == cat).toList())),
+                            o: prodOptsIn(d, kc, cat))),
                   ]);
                 }(),
                 if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
@@ -659,7 +724,7 @@ class _DocFormState extends State<DocForm> {
           if (kc && G.length > 1 && truthy(it['pid']))
             SizedBox(
                 width: 190,
-                child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList())),
+                child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList())),
           ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null, inc: incOn),
           SizedBox(
               width: 110,
@@ -720,7 +785,7 @@ class _LineSheetState extends State<_LineSheet> {
     if (i >= h.items.length) return const SizedBox.shrink();
     final d = h.db, it = h.items[i], gst = h.bill == 'GST', G = godowns(d), has = truthy(it['pid']);
     final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
-    final opts = prodOpts(d, h.kc).where((o) => cat.isEmpty || _top(d, prod(d, o[0])['cid']) == cat).toList();
+    final opts = prodOptsIn(d, h.kc, cat);
     final amt = h.lineAmt(d, it, gst);
     final amtBox = Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -740,16 +805,17 @@ class _LineSheetState extends State<_LineSheet> {
       Fld(
           l: 'Category',
           ns: true,
+          remote: 'categories', // round 12: 5 categories per request, more as you scroll
           v: cat,
           c: (v) => setState(() => cat = v),
           o: [
             ['', 'All categories'],
             ...tops.map((c) => [c['id'], str(c['name'])])
           ]),
-      Pick(l: 'Product', req: true, remote: cat.isEmpty ? 'products' : null, v: str(it['pid']), c: (v) => _do(() => h.pick(i, v)), o: opts),
+      Pick(l: 'Product', req: true, remote: prodRemote(cat), v: str(it['pid']), c: (v) => _do(() => h.pick(i, v)), o: opts),
       if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r)), mul: h.incMul(it['gst'])),
       if (has && h.kc && G.length > 1)
-        Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
+        Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
       if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : amtBox, inc: h.incOn),
       if (has && gst)
         Padding(
@@ -801,7 +867,7 @@ class _ConvertFormState extends State<ConvertForm> {
         .map((i) => <String, dynamic>{
               ...i,
               'gst': i['gst'] ?? prod(db, i['pid'])['gst'] ?? 18,
-              'gd': str((G.where((g) => stockQty(db, i['pid'], str(g['id'])) >= n0(i['qty'])).firstOrNull ?? G[0])['id']),
+              'gd': str((G.where((g) => stockQtyFast(db, i['pid'], str(g['id'])) >= n0(i['qty'])).firstOrNull ?? G[0])['id']),
             })
         .toList();
     final s = shortage(db, items);
@@ -896,6 +962,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   @override
   Widget build(BuildContext context) {
     final db = store.db!, me = ctl.me;
+    page = keepPage(page);
     final key = jsonOf([page, reload]);
     want('list', key, () async {
       setS(() => busy = true);

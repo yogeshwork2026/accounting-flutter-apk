@@ -51,7 +51,10 @@ Future<void> main() async {
     }
   };
   // the server's search endpoints that feed the big dropdowns (products / debtors / creditors / all parties)
-  remoteSources['products'] = (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 15});
+  // round 11: 5 products per request (the picker asks for more as you scroll, or at once when the list does not fill it)
+  remoteSources['products'] = (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 5});
+  // round 12: main categories for the challan's Category dropdown, 5 at a time (backend round 13; older ones send all)
+  remoteSources['categories'] = (q, page) => Api.categories.list({'search': q, 'page': page, 'pageSize': 5, 'top': 1});
   remoteSources['customers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Customer'});
   remoteSources['suppliers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Supplier'});
   remoteSources['parties'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15});

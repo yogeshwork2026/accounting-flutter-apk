@@ -112,11 +112,16 @@ class _ShellState extends State<Shell> {
     try {
       final home = ctl.home();
       final nav = ctl.nav;
-      if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
-        ctl.go(str(nav['back']));
-      } else if (_hist.isNotEmpty) {
+      // round 11: back goes to the page really seen before (with its filters), so Categories → Products → back lands
+      // on Categories once, and the next back on the Dashboard (it used to show Categories twice / jump around)
+      while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {
+        _hist.removeLast();
+      }
+      if (_hist.isNotEmpty) {
         final h = _hist.removeLast();
         ctl.go(h.$1, h.$2);
+      } else if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
+        ctl.go(str(nav['back']));
       } else {
         ctl.go(home);
       }

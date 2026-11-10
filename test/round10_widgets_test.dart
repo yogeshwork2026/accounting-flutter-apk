@@ -24,17 +24,21 @@ void main() {
     expect(find.textContaining('1 Pcs = ₹1,440.00'), findsOneWidget);
   });
 
-  testWidgets('piece product: rate is per piece', (t) async {
-    await pump(t, qtyRate(db, {'pid': 'PC', 'uu': 'Pcs', 'uq': '2', 'rm': 'u', 'rv': '45', 'gst': '18'}, (_, __) {}, gst: false));
-    expect(find.text('per piece'), findsOneWidget);
+  testWidgets('round 11: piece product shows no sq.ft and no per-piece note', (t) async {
+    await pump(t, qtyRate(db, {'pid': 'PC', 'uu': 'Pcs', 'uq': '14', 'rm': 'u', 'rv': '1740.5', 'gst': '18'}, (_, __) {}, gst: false));
+    expect(find.textContaining('sq.ft'), findsNothing);
+    expect(find.textContaining('per piece'), findsNothing);
   });
 
-  testWidgets('sheet with sq.ft size: per piece and Rate per locked on per piece', (t) async {
-    await pump(t, qtyRate(db, {'pid': 'SH', 'uu': 'Sheet', 'uq': '1', 'rm': 'u', 'rv': '3200', 'gst': '18'}, (_, __) {}, gst: false));
-    expect(find.textContaining('per piece'), findsOneWidget);
-    expect(find.textContaining('= ₹100.00 per sq.ft'), findsOneWidget);
+  testWidgets('round 11: sheet with a size shows no sq.ft and no Rate per', (t) async {
+    await pump(t, qtyRate(db, {'pid': 'SH', 'uu': 'Sheet', 'uq': '14', 'rm': 'u', 'rv': '1740.5', 'gst': '18'}, (_, __) {}, gst: false));
+    expect(find.textContaining('sq.ft'), findsNothing);
+    expect(find.text('Rate per'), findsNothing);
+  });
+
+  testWidgets('older line priced per sq.ft keeps its Rate per (read-only)', (t) async {
+    await pump(t, qtyRate(db, {'pid': 'SH', 'uu': 'Sheet', 'uq': '1', 'rm': 's', 'rv': '100', 'gst': '18'}, (_, __) {}, gst: false));
     expect(find.text('Rate per'), findsOneWidget);
-    expect(find.text('Per Sheet'), findsOneWidget);
   });
 
   testWidgets('new challan: Exclusive GST cannot be picked', (t) async {

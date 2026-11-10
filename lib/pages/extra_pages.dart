@@ -105,6 +105,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
       page = 1;
       lastN = null;
     }
+    page = keepPage(page);
     final isAll = a == 'ALL', badRange = from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0;
     final key = jsonOf([fk, page == lastN ? 'last' : page]);
     if (!badRange) {

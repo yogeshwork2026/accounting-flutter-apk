@@ -22,6 +22,40 @@ class PageArgs {
 mixin Refetch<W extends StatefulWidget> on State<W> {
   final Map<String, String> _keys = {};
 
+  // round 11: the page redraws (and so refetches) whenever data changes anywhere: a delete, a save from the + menu,
+  // an approval… The dashboard and every list showed old data until the page was opened again.
+  int _dv = store.dataVersion, _pv = -1;
+  void _onStore() {
+    if (mounted && store.dataVersion != _dv) {
+      _dv = store.dataVersion;
+      setState(() {});
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    store.addListener(_onStore);
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_onStore);
+    super.dispose();
+  }
+
+  /// round 11: lists that load more rows as you scroll start again from page 1 after any change, so a deleted or
+  /// edited row on an earlier page is not left on screen
+  dynamic keepPage(dynamic page) {
+    final v = store.dataVersion;
+    if (_pv == -1 || v == _pv) {
+      _pv = v;
+      return page;
+    }
+    _pv = v;
+    return 1;
+  }
+
   /// runs [f] once for every new [key] (and again after any save anywhere in the app)
   void want(String slot, String key, Future<void> Function() f) {
     final k = '$key|${store.dataVersion}';

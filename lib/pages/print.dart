@@ -150,7 +150,8 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
     final m = inc ? 1 + n0(i2['gst']) / 100 : 1.0;
     final i = m == 1 ? i2 : {...i2, 'rate': n0(i2['rate']) * m, if (truthy(i2['sqr'])) 'sqr': n0(i2['sqr']) * m};
     // round 8: a sq.ft product already shows its sq.ft in the quantity ("2 Pcs (37.5 Sq.Ft)"), so no second sq.ft line
-    final sq = isSqUnit(p['unit']) ? 0.0 : sqftOf(p, i);
+    // round 11: a product kept in pieces / sheets shows no sq.ft, unless that line was priced per sq.ft (older challans)
+    final sq = isSqUnit(p['unit']) || !truthy(i['sqr']) ? 0.0 : sqftOf(p, i);
     final perU = n0(i['uq']) != 0 && truthy(i['uu']) ? n0(i['qty']) / n0(i['uq']) : 1.0, uName = truthy(i['uu']) ? str(i['uu']) : str(p['unit']);
     rows.add([
       '${n + 1}',

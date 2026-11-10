@@ -298,6 +298,9 @@ class _StockPageState extends State<StockPage> with Refetch {
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   M stk = {};
   bool busy = true /* skeleton until the first load */, adjBusy = false;
+  // round 11: the server's list is waited for (skeleton) instead of first drawing every product of the book (1,700 rows
+  // made opening the page slow); the book is used only when the server cannot be reached
+  bool got = false, failed = false;
   M? adj; // inline adjust {id, sell, qty}
   String _fk = '';
 
@@ -318,12 +321,21 @@ class _StockPageState extends State<StockPage> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
     want('list', key, () async {
       setS(() => busy = true);
       try {
         final r = await Api.report('products-stocks', {'page': page, 'pageSize': 10, 'category': cf, 'search': q});
-        if (still('list', key)) setS(() => data = more(data, listOf(r)));
+        if (still('list', key)) {
+          setS(() {
+            data = more(data, listOf(r));
+            got = true;
+            failed = false;
+          });
+        }
+      } catch (_) {
+        if (still('list', key)) setS(() => failed = true);
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -343,9 +355,10 @@ class _StockPageState extends State<StockPage> with Refetch {
     final rows = maps(data['rows']);
     final inCat = cf.isNotEmpty ? catAll(db, cf).map(str).toSet() : null;
     final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    final list = rows.isNotEmpty
+    final list = rows.isNotEmpty || !failed
         ? rows
-        : productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).toList();
+        : productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).take(100).toList();
+    final skel = (!got && !failed) || (busy && rows.isEmpty);
     double qty(M p) => p['stock'] != null && gf.isEmpty ? n0(p['stock']) : sq(p['id'], gf);
     double costAvg(M p) => p['avgCost'] != null ? n0(p['avgCost']) : av(p['id']);
     double itemVal(M p) => p['value'] != null && gf.isEmpty ? n0(p['value']) : qty(p) * costAvg(p);
@@ -353,7 +366,7 @@ class _StockPageState extends State<StockPage> with Refetch {
         ? (n0(p['af']) > 0 ? '= ${numStr(r2(n / n0(p['af'])))} ${str(p['alt']).ifEmpty('Pcs')}' : '') // round 10: sq.ft first, pieces under it
         : [
             if (truthy(p['alt']) && n0(p['af']) > 0) '${numStr(r2(n / n0(p['af'])))} ${p['alt']}',
-            if (n0(p['sqft']) > 0) '${numStr(r2(n * n0(p['sqft'])))} sq.ft',
+            // round 11: no sq.ft under products kept in pieces / sheets (sq.ft is only for Sq.Ft products)
           ].join(' · ');
 
     void editProduct(M? p) => openModal((ctx) => ProductForm(init: p, done: _refetch), title: p != null ? 'Edit product: ${p['name']}' : 'New product', page: true, wide: true);
@@ -533,7 +546,7 @@ class _StockPageState extends State<StockPage> with Refetch {
               ...G.map((g) => [str(g['id']), str(g['name'])])
             ]),
           ),
-        if (busy && rows.isEmpty)
+        if (skel)
           Tbl(loading: true, h: const ['Product'], rows: const [])
         else if (list.isEmpty)
           Tbl(h: const ['Product'], rows: const [], empty: 'No products found')
@@ -639,7 +652,7 @@ class _StockPageState extends State<StockPage> with Refetch {
             ]),
           ),
           Tbl(
-            loading: busy && rows.isEmpty,
+            loading: skel,
             empty: 'No products found',
             h: h,
             rows: [

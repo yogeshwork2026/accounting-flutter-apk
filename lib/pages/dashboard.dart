@@ -6,11 +6,8 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
-import '../ui/theme.dart' show phoneLayout;
 import '../ui/widgets.dart';
-import '../app/shell.dart' show createList;
 import 'challans.dart';
-import 'doc.dart' show openDoc;
 import 'common.dart';
 
 M? _kept; // the filter is kept while the app is open, so coming back shows the same view
@@ -70,14 +67,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
     final children = <Widget>[
       // round 5: on phone the Refresh and New Challan buttons are gone (pull down / the + menu do the same)
-      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: [
-        if (!phoneLayout) Btn(refreshing ? 'Refreshing…' : 'Refresh', icon: 'RotateCcw', tip: 'Load the latest figures, keeping these filters', onTap: refreshing ? null : refresh),
-        if (!phoneLayout && (ctl.me?['role'] == 'admin' || createList(ctl.me).any((c) => c[0] == 'challan')))
-          Btn.primary('New Challan', icon: 'Plus', onTap: () async {
-            await openDoc('challan');
-            ctl.refreshLive(force: true);
-          }),
-      ]),
+      // round 11: no Refresh / New Challan buttons on the desktop either (the figures reload by themselves; + Create makes a challan)
+      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const []),
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];
     final dd = d;

@@ -54,6 +54,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       _fk = fk;
       page = 1;
     }
+    page = keepPage(page);
     final key = jsonOf([page, fk]);
     want('logs', key, () async {
       setS(() => busy = true);
