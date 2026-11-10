@@ -119,7 +119,12 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
               ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? 'GST ${money(py['gst'])} · Cash ${money(py['cash'])}' : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
           tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
               ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
-          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: '${numStr(r2(n0(dd['stockQty'])))} units · ${numStr(n0(dd['products']))} products', page: 'Products & Stocks'),
+          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
+            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
+            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
+            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
+            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
+          }(), page: ctl.allowed().contains('Categories') ? 'Categories' : 'Products & Stocks'),
         ]),
         const SizedBox(height: 14),
         CardGrid(cols: 5, minW: 190, equal: true, children: [

@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/voice.dart';
 import 'icons.dart';
 import 'theme.dart';
 
@@ -616,7 +617,10 @@ class Seg extends StatelessWidget {
   final String v;
   final void Function(String) c;
   final List<List<String>> o; // [value, label, icon?]
-  const Seg({super.key, required this.v, required this.c, required this.o});
+  /// round 10: options shown greyed out that cannot be picked
+  final Set<String> off;
+  final String? offTip;
+  const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip});
   // phone: slides sideways instead of running off the screen
   @override
   Widget build(BuildContext context) => isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg();
@@ -628,10 +632,12 @@ class Seg extends StatelessWidget {
           for (final x in o)
             Padding(
               padding: const EdgeInsets.only(right: 2),
-              child: Hover(
-                onTap: () => c(x[0]),
-                builder: (h) {
-                  final on = v == x[0];
+              child: Tooltip(
+                message: off.contains(x[0]) ? (offTip ?? '') : '',
+                child: Hover(
+                onTap: off.contains(x[0]) ? null : () => c(x[0]),
+                builder: (h0) {
+                  final on = v == x[0], dis = off.contains(x[0]), h = h0 && !dis;
                   return Container(
                     height: 24,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -642,11 +648,12 @@ class Seg extends StatelessWidget {
                         borderRadius: BorderRadius.circular(7),
                         boxShadow: on ? C.sh : null),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (x.length > 2) ...[Ic(x[2], size: 13, color: on ? C.tx : C.mu), const SizedBox(width: 5)],
-                      Text(x[1], style: ts(w: on ? FontWeight.w600 : FontWeight.w500, ls: 0, height: 1.2)),
+                      if (x.length > 2) ...[Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)), const SizedBox(width: 5)],
+                      Text(x[1], style: ts(w: on ? FontWeight.w600 : FontWeight.w500, ls: 0, height: 1.2, color: dis ? C.ph : null)),
                     ]),
                   );
                 },
+              ),
               ),
             ),
         ]),
@@ -1139,6 +1146,19 @@ class _FldState extends State<Fld> {
   /// round 5: GSTIN / PAN / IFSC / vehicle no take capital letters only, and the keyboard opens in capitals
   bool get _upper => (widget.t == null || widget.t == 'text') && RegExp(r'^(gstin|gst\s*(no|number)|pan(\s*no)?|ifsc(\s*code)?|vehicle\s*no)\b', caseSensitive: false).hasMatch(widget.l.trim());
 
+  /// round 9: what was said, typed into this field (numbers for number fields; a note is added to, others replaced)
+  void _spoken(String said) {
+    if (!mounted) return;
+    var v = voiceText(said, label: widget.l, type: widget.t);
+    if (v.isEmpty) return notify(widget.t == 'number' ? 'No number heard for ${widget.l}. Try again.' : 'Nothing heard. Try again.');
+    if (widget.t == 'textarea' && ctl.text.trim().isNotEmpty) v = '${ctl.text.trimRight()} $v';
+    if (!_excluded) v = capitalizeWords(v);
+    if (_upper) v = v.toUpperCase();
+    if (widget.ml != null && v.length > widget.ml!) v = v.substring(0, widget.ml!);
+    ctl.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+    widget.c(v);
+  }
+
   bool get _excluded {
     final l = widget.l;
     return widget.noCaps || const ['password', 'number', 'date', 'time', 'email'].contains(widget.t) || RegExp(r'email|gst|phone|mobile|code|hsn|ifsc|account\s*no|pan|url|upi|website', caseSensitive: false).hasMatch(l);
@@ -1237,7 +1257,14 @@ class _FldState extends State<Fld> {
         }
         widget.c(v);
       },
-      decoration: inputDeco(ph: widget.ph, err: err, good: good, dis: widget.dis, suffix: t == 'password' ? GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu))) : null),
+      decoration: inputDeco(
+          ph: widget.ph,
+          err: err,
+          good: good,
+          dis: widget.dis,
+          suffix: t == 'password'
+              ? GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu)))
+              : micBtn(_spoken, prompt: widget.l, dis: widget.dis)),
     );
     final box = multi ? field : SizedBox(height: Z.hIn, child: field);
     if (widget.dl != null && widget.dl!.isNotEmpty) {
@@ -1264,6 +1291,26 @@ class _FldState extends State<Fld> {
     }
     return box;
   }
+}
+
+/// round 9: the mic button inside an input (Android only). Tap → speak → [onText] gets what was heard.
+Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = false, double size = 16}) {
+  if (!Voice.available || dis) return null;
+  return Tooltip(
+    message: 'Speak to type',
+    child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () async {
+        try {
+          final said = await Voice.listen(prompt: prompt);
+          if (said != null) onText(said);
+        } on VoiceError catch (e) {
+          notify(e.message);
+        }
+      },
+      child: Padding(padding: const EdgeInsets.all(7), child: Ic('Mic', size: size, color: C.acTx)),
+    ),
+  );
 }
 
 InputDecoration inputDeco({String? ph, bool err = false, bool good = false, bool dis = false, Widget? suffix, Widget? prefix}) {
@@ -1775,7 +1822,13 @@ class _PickSheetState extends State<_PickSheet> {
                   hintStyle: ts(size: 15, color: C.ph),
                   prefixIcon: Icon(Icons.search, color: C.mu),
                   suffixIcon: q.text.isEmpty
-                      ? null
+                      ? micBtn((said) {
+                          if (!mounted) return;
+                          q.text = said;
+                          lim = 40;
+                          if (widget.remote != null) _fetch(1);
+                          setState(() {});
+                        }, prompt: 'Say what to search', size: 20)
                       : IconButton(
                           icon: Icon(Icons.close, color: C.mu, size: 20),
                           onPressed: () {
@@ -1942,7 +1995,16 @@ class _SearchInState extends State<SearchIn> {
               last = v;
               widget.c(v);
             },
-            decoration: inputDeco(ph: widget.ph, prefix: Padding(padding: const EdgeInsets.only(left: 6), child: Ic('Search', size: 14, color: C.mu))),
+            decoration: inputDeco(
+                ph: widget.ph,
+                prefix: Padding(padding: const EdgeInsets.only(left: 6), child: Ic('Search', size: 14, color: C.mu)),
+                suffix: micBtn((said) {
+                  if (!mounted) return;
+                  t?.cancel();
+                  ctl.value = TextEditingValue(text: said, selection: TextSelection.collapsed(offset: said.length));
+                  last = said;
+                  widget.c(said);
+                }, prompt: 'Say what to search')),
           ),
         ),
       );
@@ -2171,7 +2233,7 @@ Future<String?> askPrompt(String msg, {String title = 'Input required', String p
         Padding(padding: const EdgeInsets.fromLTRB(0, 8, 0, 10), child: Text(msg, style: ts(size: 14, height: 1.5))),
         SizedBox(
             height: Z.hIn + 4,
-            child: TextField(controller: ctl, autofocus: true, style: ts(), decoration: inputDeco(ph: placeholder), onSubmitted: (v) => Navigator.of(ctx).pop(v))),
+            child: TextField(controller: ctl, autofocus: true, style: ts(), decoration: inputDeco(ph: placeholder, suffix: micBtn((said) => ctl.text = said, prompt: title)), onSubmitted: (v) => Navigator.of(ctx).pop(v))),
         const SizedBox(height: 14),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           Btn(cancelText, onTap: () => Navigator.of(ctx).pop(null)),
@@ -2270,6 +2332,9 @@ class Kbd extends StatelessWidget {
 
 // ───────── pager ─────────
 const PAGE_SIZES = [10, 25, 50, 100];
+
+/// round 10: lists load the next page under the rows already shown when you scroll near the end, on phone and desktop
+const bool scrollPaging = true;
 int getPageSize(dynamic prefs) => 0;
 
 class Pager extends StatelessWidget {
@@ -2285,7 +2350,8 @@ class Pager extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (total == 0) return const SizedBox();
-    if (isPhone(context)) return _MoreOnScroll(page: page, pages: pages, total: total, onPage: onPage);
+    // round 10: desktop lists also load more rows as you scroll (no page buttons), like the phone
+    if (scrollPaging || isPhone(context)) return _MoreOnScroll(page: page, pages: pages, total: total, onPage: onPage);
     final size = this.size ?? globalSize();
     final onSize = this.onSize ?? setGlobalSize;
     final P = math.max(1, pages);

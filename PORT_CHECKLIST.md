@@ -91,3 +91,25 @@ no "coming in the next stage" screens are left.
 ### Speed (point 3)
 - [x] Backend: the book used by all reports is cached and refreshed only after a write (reports 2–10x faster); responses are gzip-compressed (/data 593 KB → 115 KB)
 - [x] App: no full reload on every page open, no double "settle" on save, no redraw when nothing changed. Release APK / desktop builds are faster than the debug builds used for testing
+
+## Round 9 — APK points (needs the round 11 backend)
+- [x] i. Challan / quotation / sale without challan: no GST % input on a line. The product's GST % (Products & Stock) is used and shown read-only next to the rate. A Tax challan has **Inclusive GST / Exclusive GST** (Inclusive by default). Inclusive: the rate you type has GST in it, the total is qty × rate exactly, GST is worked back out of it. Exclusive: as before, GST is added on the rate. Older challans open as Exclusive and keep their totals. The rate hints (selling price, last rate, avg cost) are shown with GST when Inclusive
+- [x] i. Invoice print: "Rate (incl. GST)" or "Rate (excl. GST)" column, "GST on rates: Inclusive / Exclusive" in the totals and a one-line note on how the GST was worked out
+- [x] ii. Categories & Sub-Category: tap a category (card on the phone, row or "Products" button on desktop) → Products & Stocks with only that category's products (sub-categories included); "Show all" clears it on the phone
+- [x] iii. Dashboard "Stock in godown" opens Categories & Sub-Category (users without that page still get Products & Stocks)
+- [x] iv. Categories: stock count shows "piece" after the number
+- [x] v. Mic button in every text / number input, search box, dropdown search and prompt on the Android app: tap, speak, the value is typed in (numbers for number fields, digits for phone / mobile, capitals for GSTIN / PAN / vehicle no). Uses the phone's Google voice typing; not shown on desktop
+
+## Round 10 — app + desktop points (backend round 12 recommended; round 11 still works)
+- [x] i. Phone bottom bar: the last button opens **Purchase** instead of Menu (the menu is the ☰ on the home page). A user without Purchases keeps Menu
+- [x] ii. The round + (Create) button shows on the Dashboard only
+- [x] iii / ix. Products & Stocks, Categories and Sub-categories: Sq.Ft products show stock in sq.ft (with the pieces under it); piece products unchanged. A category with both shows "120 piece · 1,920 sq.ft"; Excel export has both columns
+- [x] iv. Share as PDF (Android share sheet → WhatsApp, mail…; desktop opens the PDF preview with Share / Save / Print): Account ledger, Debtor / Creditor ledger (phone and desktop), a product's stock, the listed / filtered products, a category's or sub-category's stock
+- [x] vi. New challan: "Exclusive GST" is greyed out (Inclusive only). An older Exclusive challan opened for editing keeps both choices so its totals do not change
+- [x] vii. Challan line: under the rate it says "per sq.ft" for a sq.ft product (plus the price of one piece) and "per piece" for a piece product (plus the price per sq.ft when the product has a size). "Rate per" is fixed on per piece and read-only
+- [x] viii. Product form: "Selling price per … (₹, incl. GST)" (text only)
+- [x] x. Users: the "Godown roles" button is gone; every Godown Manager / Godown Worker has a **Permissions** button for that one person (Can create / Can view). Someone never set keeps the role's old permissions. Enforced on the server (round 12 backend)
+- [x] xi. Product form: with Primary unit Sq.Ft the opening rate reads "Rate per square feet (₹)"
+- [x] xii. Desktop (Windows / Linux app): Category dropdown before Product on challan / quotation / sale lines; every list loads more rows as you scroll (no page buttons, serial numbers run on); ledgers and bank details start from the oldest entry like the phone; plus everything above
+- [x] xiii. Debtor / Creditor opening balance: no "Capital – no bank / cash change" choice; "Paid from / Received in" is required when there is an amount. A party saved earlier with Capital keeps it
+- [x] xiv. Dashboard "Stock in godown": "Unit: n pcs" (piece products) and "Sq.ft: n" (Sq.Ft products) shown apart

@@ -21,7 +21,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
   late String bank = str(nav?['bankId']).ifEmpty('ALL');
   late M fl = {'from': str(nav?['from']), 'to': str(nav?['to'])};
   String type = 'ALL', search = '', _fk = '';
-  dynamic page = phoneLayout ? 1 : 'last';
+  dynamic page = 1;
   int? lastN;
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
@@ -45,7 +45,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
     final fk = jsonOf([bank, fl, type, search]);
     if (fk != _fk) {
       _fk = fk;
-      page = phoneLayout ? 1 : 'last';
+      page = 1;
       lastN = null;
     }
     final key = jsonOf([fk, page == lastN ? 'last' : page]);

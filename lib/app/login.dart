@@ -111,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
               prefix: Padding(padding: EdgeInsets.only(left: big ? 14 : 10, right: big ? 10 : 6), child: Ic(icon, size: big ? 18 : 14, color: C.mu)),
               suffix: pw
                   ? IconBtn(show ? 'EyeOff' : 'Eye', size: big ? 18 : 14, box: big ? 40 : 28, tip: show ? 'Hide password' : 'Show password', onTap: () => setState(() => show = !show))
-                  : null,
+                  : micBtn((said) => setState(() => c.text = said.replaceAll(' ', '').toLowerCase()), prompt: label),
             )),
           ),
         ),

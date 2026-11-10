@@ -244,10 +244,10 @@ class DataLayer {
         'ob': normKey(v['ob']),
       };
   static M _challanBody(M c) => {
-        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'items']) k: c[k],
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'items']) k: c[k],
       };
   static M _quoteBody(M q) => {
-        for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'items']) k: q[k],
+        for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'inc', 'items']) k: q[k],
       };
 
   static List<M> _extractInvoices(dynamic list) {

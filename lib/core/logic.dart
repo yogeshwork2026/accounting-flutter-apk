@@ -30,7 +30,20 @@ Map<String, List<String>> godownRights(M? db, String? role) {
   return {'create': asList(r['create']).map(str).toList(), 'view': asList(r['view']).map(str).toList()};
 }
 
-bool canCreate(M? u, M? db, String k) => !isGodown(u) || godownRights(db, u?['role']).containsKey('create') && godownRights(db, u?['role'])['create']!.contains(k);
+/// round 10: a godown user may have their own rights (Users → Permissions on that person), kept in the user's `extra`
+/// list as 'gd:own', 'c:<key>', 'v:<key>' (the round 12 backend enforces the same); without them the role's rights apply
+const GD_OWN = 'gd:own';
+bool hasOwnGodownRights(M? u) => asList(u?['extra']).map(str).contains(GD_OWN);
+Map<String, List<String>> userGodownRights(M? db, M? u) {
+  if (!hasOwnGodownRights(u)) return godownRights(db, str(u?['role']));
+  final ex = asList(u?['extra']).map(str).toList();
+  return {
+    'create': ex.where((x) => x.startsWith('c:')).map((x) => x.substring(2)).toList(),
+    'view': ex.where((x) => x.startsWith('v:')).map((x) => x.substring(2)).toList(),
+  };
+}
+
+bool canCreate(M? u, M? db, String k) => !isGodown(u) || userGodownRights(db, u)['create']!.contains(k);
 const TABS = {
   'admin': ['Dashboard', 'Day Book', 'AI Assistant', 'Quotations', 'Challans', 'Categories', 'Products & Stocks', 'Customers', 'Suppliers', 'Debtors & Creditors', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', 'General Entry', 'Vouchers', 'Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Ledger', 'Receivables', 'Bank Details', 'Users', 'Activity Log', 'Settings'],
   'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Quotations', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
@@ -38,7 +51,7 @@ const TABS = {
 const PERMS = [['approve', 'Approve, edit and delete pending challans'], ['stock', 'Add / edit products, adjust and transfer godown stock'], ['parties', 'Edit and delete customers / suppliers']];
 List<String> pagesOf(M u, [M? db]) {
   if (isGodown(u)) {
-    final r = godownRights(db, u['role']), view = r['view']!, create = r['create']!;
+    final r = userGodownRights(db, u), view = r['view']!, create = r['create']!;
     // round 7: what a godown user may create also gets its page in the sidebar (the same entries as the + menu)
     return TABS['admin']!.where((t) => view.any((k) => (GD_PAGES[k] ?? const []).contains(t)) || create.any((k) => (GD_CREATE_PAGES[k] ?? const []).contains(t))).toList();
   }
@@ -77,6 +90,7 @@ String modeKind(dynamic acct, dynamic chq) => truthy(chq) || acct == 'Cheque' ? 
 // ───────────────────────── small helpers ─────────────────────────
 double r2(num n) => _round(n.toDouble(), 100);
 double r4(num n) => _round(n.toDouble(), 1e4);
+double r8(num n) => _round(n.toDouble(), 1e8);
 double _round(double n, double f) {
   if (n.isNaN || n.isInfinite) return n;
   // Math.round((n + EPSILON) * f) / f  (JS rounds .5 up toward +∞)
@@ -226,18 +240,29 @@ Calc calc(M c) {
   final taxable = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate'])));
   if (billOf(c) != 'GST') return Calc(taxable, 0, 0, 0, 0, taxable);
   double cgst = 0, sgst = 0, igst = 0;
-  for (final i in items) {
-    final t = n0(i['qty']) * n0(i['rate']) * n0(i['gst']) / 100;
+  if (truthy(c['inc'])) {
+    // round 11: rates typed including GST – the total is the inclusive amount, GST is what is left after the taxable value
+    final gross = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate']) * (1 + n0(i['gst']) / 100))), t = r2(gross - taxable);
     if (truthy(c['inter'])) {
-      igst += t;
+      igst = t;
     } else {
-      cgst += t / 2;
-      sgst += t / 2;
+      cgst = r2(t / 2);
+      sgst = r2(t - cgst);
     }
+  } else {
+    for (final i in items) {
+      final t = n0(i['qty']) * n0(i['rate']) * n0(i['gst']) / 100;
+      if (truthy(c['inter'])) {
+        igst += t;
+      } else {
+        cgst += t / 2;
+        sgst += t / 2;
+      }
+    }
+    cgst = r2(cgst);
+    sgst = r2(sgst);
+    igst = r2(igst);
   }
-  cgst = r2(cgst);
-  sgst = r2(sgst);
-  igst = r2(igst);
   final tax = r2(cgst + sgst + igst);
   final full = r2(taxable + tax), st = math.min(stpOf(c), full);
   if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full);
@@ -303,6 +328,15 @@ bool isSqUnit(dynamic u) => RegExp(r'^sq\.?\s*ft$', caseSensitive: false).hasMat
 /// round 7: stock of a sq.ft product with "sq.ft per piece" is shown in pieces; others in their own unit → (qty, unit)
 (double, String) pieceQty(M p, double n) => isSqUnit(p['unit']) && n0(p['af']) > 0 ? (r2(n / n0(p['af'])), str(p['alt']).ifEmpty('Pcs')) : (n, str(p['unit']));
 
+/// round 10: Products & Stocks, categories and sub-categories show a sq.ft product's stock in sq.ft; others in their own unit
+(double, String) stockShow(M p, double n) => isSqUnit(p['unit']) ? (r2(n), 'sq.ft') : (n, str(p['unit']));
+
+/// round 8: a sq.ft product with a piece size is sold in pieces only, its rate entered per sq.ft
+bool sqPcs(M p) => isSqUnit(p['unit']) && n0(p['af']) > 0 && truthy(p['alt']);
+
+/// sq.ft in one base unit (a product kept in sq.ft is 1)
+double sqPer(M p) => isSqUnit(p['unit']) ? 1 : n0(p['sqft']).toDouble();
+
 List<List<dynamic>> unitsOf(M p) => [
       [truthy(p['unit']) ? str(p['unit']) : 'Pcs', 1.0],
       if (truthy(p['alt']) && n0(p['af']) > 0) [str(p['alt']), n0(p['af'])],
@@ -315,14 +349,26 @@ double _factor(M p, dynamic uu) {
 }
 
 /// entered line {uq, uu, rm ('u'|'s'), rv} → stored {qty, rate, uq?, uu?, sqr?}
-M lineVals(M p, M l) {
-  final f = _factor(p, l['uu']), sq = n0(p['sqft']), qty = r4(n0(l['uq']) * f);
+/// [inc] (round 11): the rate was typed including the line's GST – the stored rate is the rate before GST, kept to
+/// 8 decimals so qty × rate × (1 + GST%) gives back the typed amount exactly
+M lineVals(M p, M l, {bool inc = false}) {
+  final f = _factor(p, l['uu']), sq = sqPer(p), qty = r4(n0(l['uq']) * f);
+  if (inc) {
+    final rv = n0(l['rv']) / (1 + n0(l['gst']) / 100);
+    final rate = l['rm'] == 's' && sq != 0 ? r8(rv * sq) : r8(rv / f);
+    return {'qty': qty, 'rate': rate, if (f != 1) 'uq': num0(l['uq']), if (f != 1) 'uu': l['uu'], if (l['rm'] == 's' && sq != 0) 'sqr': r8(rv)};
+  }
   final rate = l['rm'] == 's' && sq != 0 ? r4(n0(l['rv']) * sq) : r4(n0(l['rv']) / f);
   return {'qty': qty, 'rate': rate, if (f != 1) 'uq': num0(l['uq']), if (f != 1) 'uu': l['uu'], if (l['rm'] == 's' && sq != 0) 'sqr': num0(l['rv'])};
 }
 
-M lineEntry(M p, M i) {
+/// [inc] (round 11): show the rate with the line's GST again, as it was typed on an inclusive challan
+M lineEntry(M p, M i, {bool inc = false}) {
   final f = _factor(p, i['uu']);
+  if (inc) {
+    final m = 1 + n0(i['gst']) / 100;
+    return {'uu': i['uu'] ?? p['unit'], 'uq': numRaw(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numRaw(r4((truthy(i['sqr']) ? n0(i['sqr']) : n0(i['rate']) * f) * m))};
+  }
   return {'uu': i['uu'] ?? p['unit'], 'uq': numRaw(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numRaw(i['sqr'] ?? r4(n0(i['rate']) * f))};
 }
 
@@ -540,6 +586,7 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
     'party': c['party'],
     'bill': billOf(c),
     'inter': c['inter'],
+    if (truthy(c['inc'])) 'inc': true,
     'ret': c['id'],
     'status': 'Approved',
     'paid': 0,
@@ -551,7 +598,7 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
       final i = items[n];
       // a challan with STP: the goods come back at the tax-challan rate (the STP part stays in the Cash account)
       final kk = calc(c).k;
-      return {'pid': i['pid'], 'gd': i['gd'], 'gst': i['gst'], 'rate': kk < 1 ? r4(n0(i['rate']) * kk) : i['rate'], 'cost': i['cost'], 'qty': -q, 'line': n};
+      return {'pid': i['pid'], 'gd': i['gd'], 'gst': i['gst'], 'rate': kk < 1 ? (truthy(c['inc']) ? r8(n0(i['rate']) * kk) : r4(n0(i['rate']) * kk)) : i['rate'], 'cost': i['cost'], 'qty': -q, 'line': n};
     }).toList(),
   };
   (d['challans'] as List).add(r);
@@ -957,7 +1004,8 @@ String nextCategoryCode(List<M> cats, [dynamic parentId]) {
   return prefix + (nums.fold<int>(0, math.max) + 1).toString().padLeft(3, '0');
 }
 
-String sno(int i, [int page = 1, int pageSize = 10]) => ((page - 1) * pageSize + i + 1).toString().padLeft(2, '0');
+/// round 10: lists keep every loaded page under each other (scroll paging), so the row index is already the S No
+String sno(int i, [int page = 1, int pageSize = 10]) => (i + 1).toString().padLeft(2, '0');
 
 // ───────────────────────── date ranges, scoping, expenses, P&L ─────────────────────────
 String addDays(String d, int n) {

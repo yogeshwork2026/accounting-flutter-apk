@@ -22,11 +22,18 @@ void runDevAction(String a) {
       openModal((ctx) => PartyForm(kind: 'Debtor', save: (_) {}), title: 'New Debtor', page: true, wide: true);
     case 'newproduct':
       openModal((ctx) => ProductForm(done: () {}), title: 'New product', page: true, wide: true);
+    case 'sqcat': // round 10: Products & Stocks filtered on the first category that has Sq.Ft products
+      final p = productsOf(db).where((p) => isSqUnit(p['unit'])).firstOrNull;
+      if (p != null) ctl.go('Products & Stocks', {'cat': str(p['cid']), 'back': 'Categories'});
+    case 'users':
+      ctl.go('Users');
     case 'newchallan':
       openDoc('challan');
     case 'print':
       final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull ?? challansOf(db).where((c) => c['bill'] == 'GST').lastOrNull ?? challansOf(db).last;
       openPrint(c, 'challan');
+    case 'printsq':
+      openPrint(challansOf(db).where((c) => maps(c['items']).any((i) => truthy(i['sqr']) && truthy(i['uu']))).last, 'challan');
     case 'printcash':
       openPrint(challansOf(db).where((c) => c['bill'] != 'GST' && c['status'] == 'Approved').last, 'challan');
     case 'cmdk':

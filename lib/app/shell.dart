@@ -29,7 +29,7 @@ List<List<String>> createList(M? u) {
   if (u == null) return [];
   if (u['role'] == 'admin') return CREATE;
   if (isGodown(u)) {
-    final r = godownRights(store.db, str(u['role']))['create']!;
+    final r = userGodownRights(store.db, u)['create']!;
     return GD_CREATE.where((x) => r.contains(x[0])).map((x) => [GD_KEY[x[0]]!, x[1]]).toList();
   }
   // round 3: a manager can create what their pages allow (the server checks the same rules on every save)
@@ -199,7 +199,8 @@ class _ShellState extends State<Shell> {
         },
         child: Stack(children: [
         Positioned.fill(child: body),
-        if (cl.isNotEmpty && !menuOpen)
+        // round 10: the round + (Create) button is on the dashboard only
+        if (cl.isNotEmpty && !menuOpen && atHome)
           Positioned(
             right: 16,
             bottom: 64 + 16 + MediaQuery.paddingOf(context).bottom,
@@ -890,23 +891,36 @@ class _ShellState extends State<Shell> {
         if (tabs.contains(t.$1)) t,
     ].take(4).toList();
     final idx = items.indexWhere((x) => x.$1 == cur);
+    final canPur = tabs.contains('Purchases');
+    final offBar = idx < 0 && canPur && cur != 'Purchases'; // a page not on the bar: nothing lit
     return NavigationBar(
       height: 64,
       backgroundColor: C.card,
-      indicatorColor: C.acSoft,
+      indicatorColor: offBar ? Colors.transparent : C.acSoft,
+      labelTextStyle: offBar ? WidgetStatePropertyAll(ts(size: 12, w: FontWeight.w500, color: C.tx2)) : null,
       surfaceTintColor: Colors.transparent,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      // round 10: the last button opens Purchases instead of the menu (the menu stays on the ☰ of the home page);
+      // a user without the Purchases page keeps the Menu button
       selectedIndex: idx < 0 ? items.length : idx,
+      // a page that is not on the bar shows no highlight (the Purchase button lights up only on Purchases)
+
       onDestinationSelected: (i) {
         if (i == items.length) {
-          setState(() => menuOpen = true);
+          if (canPur) {
+            ctl.go('Purchases');
+          } else {
+            setState(() => menuOpen = true);
+          }
         } else {
           ctl.go(items[i].$1);
         }
       },
       destinations: [
         for (final x in items) NavigationDestination(icon: Icon(x.$2, color: C.tx2), selectedIcon: Icon(x.$3, color: C.acTx), label: x.$4),
-        NavigationDestination(icon: Icon(Icons.apps, color: C.tx2), selectedIcon: Icon(Icons.apps, color: C.acTx), label: 'Menu'),
+        canPur
+            ? NavigationDestination(icon: Icon(Icons.shopping_cart_outlined, color: C.tx2), selectedIcon: offBar ? Icon(Icons.shopping_cart_outlined, color: C.tx2) : Icon(Icons.shopping_cart, color: C.acTx), label: 'Purchase')
+            : NavigationDestination(icon: Icon(Icons.apps, color: C.tx2), selectedIcon: Icon(Icons.apps, color: C.acTx), label: 'Menu'),
       ],
     );
   }

@@ -324,46 +324,57 @@ class _UsersPageState extends State<UsersPage> with Refetch {
         }), title: 'Add user');
   }
 
-  void godownRoles() {
-    final gr = <String, Map<String, List<String>>>{
-      for (final r in ['godown_manager', 'godown_worker']) r: {for (final e in godownRights(db, r).entries) e.key: [...e.value]}
-    };
+  /// round 10: each Godown Manager / Godown Worker gets their own permissions from the Users list (the role-wide
+  /// "Godown roles" button is gone). A person who was never set keeps the role's permissions until saved here.
+  void godownPerms(M u) {
+    final role = str(u['role']);
+    final cur = userGodownRights(db, u);
+    final create = [...cur['create']!], view = [...cur['view']!];
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text('What every Godown Manager and Godown Worker may add and see. Godown users can never edit or delete an existing entry, and everything they add that needs approval (challans, purchases) waits for the admin.',
+              Text('What ${u['name']} (${ROLES[role] ?? role}) may add and see. Godown users can never edit or delete an existing entry, and everything they add that needs approval (challans, purchases) waits for the admin.',
                   style: ts(size: Z.fsXs, color: C.mu)),
-              for (final role in ['godown_manager', 'godown_worker']) ...[
-                const SizedBox(height: 14),
-                Row(children: [
-                  Text(ROLES[role]!, style: ts(w: FontWeight.w700, size: 15)),
-                  const SizedBox(width: 10),
-                  LinkBtn('Reset to default',
-                      onTap: () => ss(() {
-                            final d = asMap(GD_DEFAULTS[role]);
-                            gr[role] = {'create': asList(d['create']).map(str).toList(), 'view': asList(d['view']).map(str).toList()};
-                          })),
-                ]),
-                const Sec('Can create'),
-                _checks(GD_CREATE, gr[role]!['create'] ?? [], (k, v) => ss(() => v ? gr[role]!['create'] = [...?gr[role]!['create']?.where((x) => x != k), k] : gr[role]!['create']!.remove(k))),
-                const Sec('Can view'),
-                _checks(GD_VIEW, gr[role]!['view'] ?? [], (k, v) => ss(() => v ? gr[role]!['view'] = [...?gr[role]!['view']?.where((x) => x != k), k] : gr[role]!['view']!.remove(k))),
-              ],
+              if (!hasOwnGodownRights(u)) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Now using the ${ROLES[role] ?? role} defaults. Saving makes these this person\'s own permissions.', style: ts(size: Z.fsXs, color: C.warn))),
+              const SizedBox(height: 10),
+              Row(children: [
+                const Expanded(child: Sec('Can create')),
+                LinkBtn('Reset to default', onTap: () => ss(() {
+                      final d = asMap(GD_DEFAULTS[role]);
+                      create..clear()..addAll(asList(d['create']).map(str));
+                      view..clear()..addAll(asList(d['view']).map(str));
+                    })),
+              ]),
+              _checks(GD_CREATE, create, (k, v) => ss(() {
+                    create.remove(k);
+                    if (v) create.add(k);
+                  })),
+              const Sec('Can view'),
+              _checks(GD_VIEW, view, (k, v) => ss(() {
+                    view.remove(k);
+                    if (v) view.add(k);
+                  })),
               const SizedBox(height: 16),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
                 const SizedBox(width: 8),
-                Btn.primary('Save role permissions', icon: 'Save', onTap: () async {
+                Btn.primary('Save permissions', icon: 'Save', onTap: () async {
+                  final extra = [GD_OWN, ...create.map((k) => 'c:$k'), ...view.map((k) => 'v:$k')];
                   try {
-                    await Api.settingsUpdate({'rolePerms': gr});
-                    await store.up();
-                    notify('Saved Godown role permissions', 'ok');
+                    await Api.users.update(str(u['id']), {'extra': extra});
+                    setState(() => u['extra'] = extra);
+                    store.up((d) {
+                      final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
+                      if (x != null) x['extra'] = extra;
+                    });
+                    notify('Saved permissions for ${u['name']}', 'ok');
                     if (ctx.mounted) Navigator.of(ctx).pop();
+                    setState(() => reload++);
                   } catch (e) {
-                    notify(_err(e, 'Could not save role permissions'));
+                    notify(_err(e, 'Could not save permissions'));
                   }
                 }),
               ]),
-            ])), title: 'Godown roles · permissions', wide: true);
+            ])), title: 'Permissions · ${u['name']}', wide: true);
   }
 
   void perms(M u) {
@@ -481,7 +492,6 @@ class _UsersPageState extends State<UsersPage> with Refetch {
       title: 'Users & roles (${users.length})',
       ic: 'Users',
       action: Wrap(spacing: 8, runSpacing: 6, children: [
-        Btn('Godown roles', icon: 'Sliders', onTap: godownRoles),
         Btn.primary('Add user', icon: 'UserPlus', onTap: addUser),
       ]),
       child: Tbl(
@@ -496,6 +506,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               Select(ns: true, width: 190, v: str(u['defaultGodown']), c: (v) => setGd(u, v), o: _gdOpts),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 if (u['role'] == 'manager') Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => perms(u)),
+                if (isGodown(u)) Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => godownPerms(u)),
                 Btn('Reset password', icon: 'KeyRound', sm: true, onTap: () => resetPw(u)),
                 Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(u)),
               ]),

@@ -12,6 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
+import 'print.dart' show shareTablePdf;
 
 const _BILL_FILTER = [
   ['ALL', 'All'],
@@ -38,7 +39,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
   M? get nav => widget.a.nav;
   late String a = str(nav?['acct']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
   String bf = 'ALL', _fk = '';
-  dynamic page = phoneLayout ? 1 : 'last';
+  dynamic page = 1;
   int? lastN; // the page number 'last' turned out to be
   bool busy = true /* skeleton until the first load */;
   M d = {'opening': 0, 'rows': [], 'closing': 0, 'debit': 0, 'credit': 0, 'total': 0, 'page': 1, 'pages': 1};
@@ -55,6 +56,42 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         rows.map((x) => [x['date'], x['type'], x['bill'], x['details'], x['debit'], x['credit'], x['balance']]).toList());
   }
 
+  /// round 10: share the ledger (whole period, every page) as a PDF, like an invoice
+  Future<void> sharePdf() async {
+    var rows = maps(d['rows']);
+    var top = d;
+    try {
+      final res = await Api.report('ledger', {..._q, 'pageSize': 'all'});
+      if (res is Map && res['rows'] is List) {
+        rows = maps(res['rows']);
+        top = Map<String, dynamic>.from(res);
+      }
+    } catch (_) {}
+    final isAll = a == 'ALL';
+    final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+    final name = isAll ? 'All accounts' : acc(db, a);
+    final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'Cash account'].join(' · ');
+    final op = n0(top['opening']), cl = n0(top['closing']);
+    await shareTablePdf('ledger-$name', [
+      co,
+      'Ledger: $name',
+      if (period.isNotEmpty) period,
+      isAll ? 'Debit ${money(top['debit'])} · Credit ${money(top['credit'])}' : 'Opening ${crdr(op)} · Debit ${money(top['debit'])} · Credit ${money(top['credit'])} · Closing ${crdr(cl)}',
+    ], const ['Date', 'Type', 'Bill', 'Details', 'Debit', 'Credit', 'Balance'], [
+      if (!isAll && (op != 0 || from.isNotEmpty)) [from.isNotEmpty ? fmtD(from) : '', 'Opening', '', 'Opening balance', op > 0 ? money(op) : '', op < 0 ? money(-op) : '', crdr(op)],
+      for (final x in rows)
+        [
+          truthy(x['cont']) ? '' : str(x['date']),
+          truthy(x['cont']) ? '' : str(x['type']),
+          {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
+          str(x['details']),
+          n0(x['debit']) != 0 ? money(x['debit']) : '',
+          n0(x['credit']) != 0 ? money(x['credit']) : '',
+          isAll || x['balance'] == null ? '' : crdr(n0(x['balance'])),
+        ]
+    ], foot: isAll ? null : ['', '', '', 'Closing balance', money(top['debit']), money(top['credit']), crdr(cl)], right: const {4, 5, 6});
+  }
+
   @override
   Widget build(BuildContext context) {
     final A = [
@@ -65,7 +102,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final fk = jsonOf([a, from, to, bf]);
     if (fk != _fk) {
       _fk = fk;
-      page = phoneLayout ? 1 : 'last';
+      page = 1;
       lastN = null;
     }
     final isAll = a == 'ALL', badRange = from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0;
@@ -97,7 +134,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     return AppCard(
       title: 'Account ledger',
       ic: 'BookMarked',
-      action: Btn('Export Excel', icon: 'Download', onTap: exportCsv),
+      action: Wrap(spacing: 8, children: [Btn('Share', icon: 'Share2', tip: 'Share this ledger as a PDF', onTap: sharePdf), Btn('Export Excel', icon: 'Download', onTap: exportCsv)]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
           SizedBox(width: phone ? double.infinity : 280, child: Fld(l: 'Account', ns: true, v: a, c: (v) => setState(() => a = v), o: A)),
@@ -134,7 +171,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                           ]
                 ]
               : [
-                  if ((opening != 0 || from.isNotEmpty) && n0(d['page'] ?? 1) == 1)
+                  if ((opening != 0 || from.isNotEmpty) && true)
                     [
                       '',
                       from,
@@ -234,7 +271,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     Widget band(String l, double v, {bool strong = false}) => ledgerBand(l, v, strong: strong);
 
     final list = <Widget>[];
-    if (!isAll && (opening != 0 || from.isNotEmpty) && n0(d['page'] ?? 1) == 1) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
+    if (!isAll && (opening != 0 || from.isNotEmpty) && true) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
     for (var i = 0; i < rows.length; i++) {
       list.add(truthy(rows[i]['cont']) ? cont(rows[i]) : entry(rows[i], i));
     }
@@ -244,7 +281,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       phoneSearchRow(
         search: Combo(v: a, c: (v) => setState(() => a = v), o: A, ph: 'Select account'),
-        buttons: [sqBtn('Filter', 'Filters', filters, badge: nf), sqBtn('Download', 'Export Excel', exportCsv)],
+        buttons: [sqBtn('Filter', 'Filters', filters, badge: nf), sqBtn('Share2', 'Share as PDF', sharePdf), sqBtn('Download', 'Export Excel', exportCsv)],
       ),
       if (badRange) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('The From date is after the To date. Change one of them to see entries.', style: ts(color: C.bad, size: 13))),
       Container(

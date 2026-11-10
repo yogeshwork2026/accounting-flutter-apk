@@ -46,7 +46,7 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
 /// A refetch of page N (after a save) replaces only that part. Desktop keeps one page at a time.
 M more(M old, M neu, [int? pageSize]) {
   final p = n0(neu['page']).toInt();
-  if (!phoneLayout || p <= 1) return neu;
+  if (!(scrollPaging || phoneLayout) || p <= 1) return neu; // round 10: desktop scrolls too
   final sp = n0(neu['pageSize']).toInt(); // the size the server really used comes first
   final ps = sp > 0 ? sp : (pageSize ?? n0(old['pageSize']).toInt());
   final keep = ps > 0 ? maps(old['rows']).take((p - 1) * ps).toList() : maps(old['rows']);

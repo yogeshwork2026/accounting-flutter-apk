@@ -77,7 +77,8 @@ List<List<String>> obSides(String type) => type == 'Supplier'
       ];
 String obHint(M db, dynamic amt, String side, String via) {
   final a = r2(num0(amt).toDouble());
-  if (via.isEmpty || via == 'Capital') return 'Brought forward; Cash and banks do not change';
+  if (via.isEmpty) return a > 0 ? 'Required: pick where the money moved' : 'Pick where the money moved';
+  if (via == 'Capital') return 'Brought forward; Cash and banks do not change';
   return '${a > 0 ? money(a) + (side == 'Cr' ? ' will be added to ' : ' will be paid out of ') : (side == 'Cr' ? 'Adds to ' : 'Paid out of ')}${acc(db, via)} · available ${money(availToPay(db, via))}';
 }
 
@@ -131,7 +132,12 @@ class _PartyFormState extends State<PartyForm> {
   late M f;
   bool sh = false;
 
-  String viaOf(M o, dynamic saved) => truthy(o['bank']) && o['bank'] != 'Capital' ? str(o['bank']) : (truthy(saved) && saved != 'Capital' ? str(saved) : 'Capital');
+  // round 10: no "Capital – no bank / cash change" choice any more; the bank / Cash must be picked. A party saved earlier
+  // with a Capital opening balance keeps it (shown as its current choice) so its balances do not move.
+  String viaOf(M o, dynamic saved) => truthy(o['bank']) && o['bank'] != 'Capital'
+      ? str(o['bank'])
+      : (truthy(saved) && saved != 'Capital' ? str(saved) : (truthy(init?['id']) && n0(o['amt']) != 0 ? 'Capital' : ''));
+  late final bool oldCapG = f['obGBank'] == 'Capital', oldCapC = f['obCBank'] == 'Capital';
 
   @override
   void initState() {
@@ -172,15 +178,16 @@ class _PartyFormState extends State<PartyForm> {
       ['obG', 'obGSide', 'obGBank', 'GST'],
       ['obC', 'obCSide', 'obCBank', 'Cash']
     ]) {
-      final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]).ifEmpty('Capital'), book = r[3];
+      final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]), book = r[3];
+      final capOk = book == 'GST' ? oldCapG : oldCapC;
       if (!(a > 0)) continue;
       if (side != 'Dr' && side != 'Cr') {
         if (show) o[r[1]] = 'Select Dr or Cr';
         continue;
       }
-      final okVia = via == 'Capital' || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
+      final okVia = (via == 'Capital' && capOk) || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
       if (!okVia) {
-        if (show) o[r[2]] = 'Select Capital or ${book == 'GST' ? 'a bank account' : 'Cash in hand'}';
+        if (show) o[r[2]] = 'Select ${book == 'GST' ? 'a bank account' : 'Cash in hand'}';
         continue;
       }
       if (via == 'Capital' || side == 'Cr') continue;
@@ -248,20 +255,21 @@ class _PartyFormState extends State<PartyForm> {
         FormSec(
           ic: 'Scale',
           t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
-          d: 'Choose Capital for a balance brought forward (no Cash / bank change, as in Tally), or the bank / Cash the money moved through',
+          d: 'Pick the bank / Cash the money moved through (required when there is an opening balance)',
           cols: 3,
           children: [
             Fld(l: 'GST account (₹)', t: 'number', e: er('obG'), v: f['obG'], c: (v) => s('obG', v), ph: '0.00'),
             Fld(l: 'GST balance type', ns: true, v: f['obGSide'], c: (v) => s('obGSide', v), o: obSides(type), e: er('obGSide')),
             Fld(
                 l: f['obGSide'] == 'Cr' ? 'Received in (bank)' : 'Paid from (bank)',
+                req: true,
                 ns: true,
                 v: f['obGBank'],
                 c: (v) => s('obGBank', v),
                 dis: !canVia,
                 e: er('obGBank'),
                 o: [
-                  ['Capital', 'Capital – no bank change'],
+                  if (oldCapG) ['Capital', 'Capital – no bank change (saved earlier)'],
                   ...(f['obGSide'] == 'Cr' ? bankList : banksThatCanPay(db, f['obG'], f['obGBank'])).map((b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}'])
                 ],
                 hint: canVia ? obHint(db, f['obG'], str(f['obGSide']), str(f['obGBank'])) : 'Only the admin can move bank money here'),
@@ -269,13 +277,14 @@ class _PartyFormState extends State<PartyForm> {
             Fld(l: 'Cash balance type', ns: true, v: f['obCSide'], c: (v) => s('obCSide', v), o: obSides(type), e: er('obCSide')),
             Fld(
                 l: f['obCSide'] == 'Cr' ? 'Received in' : 'Paid from',
+                req: true,
                 ns: true,
                 v: f['obCBank'],
                 c: (v) => s('obCBank', v),
                 dis: !canVia,
                 e: er('obCBank'),
                 o: [
-                  ['Capital', 'Capital – no cash change'],
+                  if (oldCapC) ['Capital', 'Capital – no cash change (saved earlier)'],
                   ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}']
                 ],
                 hint: canVia ? obHint(db, f['obC'], str(f['obCSide']), str(f['obCBank'])) : 'Only the admin can move cash here'),
@@ -551,7 +560,7 @@ class PartyLedger extends StatefulWidget {
 
 class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String f = 'ALL';
-  dynamic page = phoneLayout ? 1 : 'last'; // phone: oldest first, more rows load while scrolling
+  dynamic page = 1; // round 10: oldest first, more rows load while scrolling (phone and desktop)
   dynamic pageSize = 20;
   bool loading = true;
   M? data;
@@ -594,7 +603,11 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       Row(children: [acct('GST', 'GST account', gstB), const SizedBox(width: 10), acct('CASH', 'Cash account', cashB)]),
       Padding(
         padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
-        child: Text(f == 'ALL' ? 'All entries · tap an account to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu)),
+        child: Row(children: [
+          Expanded(child: Text(f == 'ALL' ? 'All entries · tap an account to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu))),
+          // round 10: share the party's ledger as a PDF (WhatsApp, mail…), like an invoice
+          Btn('Share', icon: 'Share2', sm: true, onTap: () => _pdf(rows, gstB, cashB, r2(gstB + cashB), crdr, share: true)),
+        ]),
       ),
       // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
       ledgerBox([
@@ -611,6 +624,36 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       ], loading: loading && data == null, empty: 'No ledger entries'),
       Pager(page: n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p)),
     ]);
+  }
+
+  /// the whole ledger (all pages) as a PDF to print or save; round 10: [share] sends it straight to the share sheet
+  Future<void> _pdf(List<M> rows, double gstB, double cashB, double totB, String Function(double) crdr, {bool share = false}) async {
+    final db = store.db!;
+    final a = 'P:${widget.id}';
+        // the whole ledger (all pages) as a PDF to print, share or save
+        var all = rows;
+        try {
+          final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'pageSize': 'all', 'order': 'asc'});
+          if (r is Map && r['rows'] is List) all = maps(r['rows']);
+        } catch (_) {}
+        final p = partyById(db, widget.id) ?? {};
+        final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+        await (share ? shareTablePdf : openTablePdf)('ledger-${str(p['name']).ifEmpty('party')}', [
+          co,
+          'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
+          '${f == 'ALL' ? 'All accounts' : f == 'GST' ? 'GST account' : 'Cash account'} · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
+        ], const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], [
+          for (final x in all)
+            [
+              str(x['date']),
+              str(x['type']),
+              {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
+              str(x['details']),
+              n0(x['debit']) != 0 ? money(x['debit']) : '',
+              n0(x['credit']) != 0 ? money(x['credit']) : '',
+              crdr(n0(x['balance'])),
+            ]
+        ], foot: ['', '', '', 'Closing balance', '', '', crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: {4, 5, 6});
   }
 
   Widget _build() {
@@ -652,7 +695,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
               v: f,
               c: (v) => setState(() {
                     f = v;
-                    page = 'last';
+                    page = 1;
+                    data = null;
                   }),
               o: const [
                 ['ALL', 'All'],
@@ -660,38 +704,14 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 ['CASH', 'Cash account']
               ]),
           const Spacer(),
-          Btn('Print / PDF', icon: 'Printer', sm: true, onTap: () async {
-            // the whole ledger (all pages) as a PDF to print, share or save
-            var all = rows;
-            try {
-              final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'pageSize': 'all', 'order': 'asc'});
-              if (r is Map && r['rows'] is List) all = maps(r['rows']);
-            } catch (_) {}
-            final p = partyById(db, widget.id) ?? {};
-            final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
-            openTablePdf('ledger-${str(p['name']).ifEmpty('party')}', [
-              co,
-              'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
-              '${f == 'ALL' ? 'All accounts' : f == 'GST' ? 'GST account' : 'Cash account'} · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
-            ], const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], [
-              for (final x in all)
-                [
-                  str(x['date']),
-                  str(x['type']),
-                  {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
-                  str(x['details']),
-                  n0(x['debit']) != 0 ? money(x['debit']) : '',
-                  n0(x['credit']) != 0 ? money(x['credit']) : '',
-                  crdr(n0(x['balance'])),
-                ]
-            ], foot: ['', '', '', 'Closing balance', '', '', crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: {4, 5, 6});
-          }),
+          Btn('Share', icon: 'Share2', sm: true, tip: 'Share this ledger as a PDF', onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
+          const SizedBox(width: 6),
+          Btn('Print / PDF', icon: 'Printer', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr)),
         ]),
       ),
       Tbl(
         loading: loading && data == null,
         empty: 'No ledger entries',
-        maxHeight: MediaQuery.sizeOf(context).height * .52,
         h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
         numCols: const {4, 5, 6},
         rows: [
@@ -724,7 +744,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 v: str(pageSize),
                 c: (v) => setState(() {
                       pageSize = v == 'all' ? 'all' : int.parse(v);
-                      page = 'last';
+                      page = 1;
+                      data = null;
                     }),
                 o: const [
                   ['10', '10'],

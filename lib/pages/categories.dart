@@ -7,6 +7,7 @@ import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
+import 'stock.dart' show shareStockPdf;
 
 String catErr(String n, M db, dynamic id, dynamic parent) {
   n = n.trim();
@@ -156,12 +157,26 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             (pf.isEmpty || eqId(c['id'], pf) || eqId(c['parent'], pf)) &&
             (tf.isEmpty || (tf == 'sub' ? truthy(c['parent']) : !truthy(c['parent']))))
         .toList();
-    double qty(M c) => sum(ps(c), (p) => n0(asMap(stk[str(p['id'])])['qty']));
+    // round 10: products kept in sq.ft count in sq.ft, every other product in pieces (as before)
+    double qtyOf(M p) => n0(asMap(stk[str(p['id'])])['qty']).toDouble();
+    double pcsQty(M c) => r2(sum(ps(c).where((p) => !isSqUnit(p['unit'])), qtyOf));
+    double sqQty(M c) => r2(sum(ps(c).where((p) => isSqUnit(p['unit'])), qtyOf));
+    bool hasSq(M c) => ps(c).any((p) => isSqUnit(p['unit']));
+    bool hasPcs(M c) => ps(c).any((p) => !isSqUnit(p['unit']));
+    String stockTxt(M c) => [
+          if (hasPcs(c) || !hasSq(c)) '${numStr(pcsQty(c))} piece',
+          if (hasSq(c)) '${numStr(sqQty(c))} sq.ft',
+        ].join(' · ');
     double val(M c) => sum(ps(c), (p) => n0(asMap(stk[str(p['id'])])['value']));
     String codeOf(M c, int i) => str(c['code']).ifEmpty((isSub(c['id']) ? 'SUBCAT-' : 'CAT-') + (i + 1).toString().padLeft(3, '0'));
 
-    void exportX() => csv('categories', ['S No', 'Code', 'Name', 'Type', 'Products', 'Stock qty', 'Stock value'],
-        [for (var i = 0; i < list.length; i++) [sno(i), codeOf(list[i], i), catName(adb, list[i]['id']), lvl(list[i]['id']), ps(list[i]).length, qty(list[i]), r2(val(list[i]))]]);
+    // round 9: a category opens Products & Stocks with only its products (sub-categories included)
+    // round 10: share a category's (or sub-category's) stock as a PDF
+    void shareCat(M c) => shareStockPdf(adb, catName(adb, c['id']), ps(c), qtyOf);
+    void openProducts(M c) => ctl.go('Products & Stocks', {'cat': str(c['id']), 'back': 'Categories'});
+
+    void exportX() => csv('categories', ['S No', 'Code', 'Name', 'Type', 'Products', 'Stock qty (piece)', 'Stock qty (sq.ft)', 'Stock value'],
+        [for (var i = 0; i < list.length; i++) [sno(i), codeOf(list[i], i), catName(adb, list[i]['id']), lvl(list[i]['id']), ps(list[i]).length, pcsQty(list[i]), sqQty(list[i]), r2(val(list[i]))]]);
 
     // round 5 phone layout: search, export and add on one line; the add form opens as a bottom sheet; compact cards
     if (isPhone(context)) {
@@ -194,9 +209,12 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                 amount: money(val(c)),
                 amountLbl: 'Stock value',
                 amountColor: C.acTx,
-                facts: [('Products', '${ps(c).length}'), ('Stock', numStr(qty(c))), if (!s && kids(c).isNotEmpty) ('Sub', '${kids(c).length}')],
+                facts: [('Products', '${ps(c).length}'), ('Stock', stockTxt(c)), if (!s && kids(c).isNotEmpty) ('Sub', '${kids(c).length}')],
                 menuTitle: str(c['name']),
+                onTap: () => openProducts(c),
                 actions: [
+                  Btn('View products', icon: 'Package', onTap: () => openProducts(c)),
+                  Btn('Share stock', icon: 'Share2', onTap: () => shareCat(c)),
                   if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, i)})),
                   if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
                 ],
@@ -266,6 +284,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             empty: 'No categories found',
             h: const ['S No', 'Code', 'Name', 'Type', 'Sub-categories', 'Products', 'Stock qty', 'Stock value', ''],
             numCols: const {4, 5, 6},
+            onRow: (i) => openProducts(list[i]),
             rows: [
               for (var i = 0; i < list.length; i++)
                 () {
@@ -283,15 +302,19 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                     s ? Tag(lvl(c['id'])) : Tag(lvl(c['id']), fg: C.info, bg: C.infoBg, border: C.infoBd),
                     s ? '–' : (kids(c).isEmpty ? '–' : '${kids(c).length}'),
                     '${ps(c).length}',
-                    numStr(qty(c)),
+                    stockTxt(c),
                     money(val(c)),
-                    can
-                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                            Btn('Products', icon: 'Package', sm: true, tip: 'Open Products & Stocks with this category', onTap: () => openProducts(c)),
+                            const SizedBox(width: 6),
+                            Btn('', icon: 'Share2', sm: true, tip: 'Share this category\'s stock as a PDF', onTap: () => shareCat(c)),
+                            if (can) ...[
+                            const SizedBox(width: 6),
                             Btn('Edit', icon: 'Pencil', sm: true, onTap: () => edit({...c, 'code': codeOf(c, i)})),
                             const SizedBox(width: 6),
                             Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(c)),
-                          ])
-                        : '',
+                            ],
+                          ]),
                   ];
                 }(),
             ],

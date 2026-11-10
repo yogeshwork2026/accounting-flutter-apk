@@ -46,7 +46,7 @@ M relLine(M db, M l, String k, String v) {
   return {
     ...n,
     'uq': str(l['uq']).isEmpty ? '' : numRaw(r4(n0(cur['qty']) / f)),
-    'rv': str(l['rv']).isEmpty ? '' : numRaw(r4(n['rm'] == 's' && n0(p['sqft']) != 0 ? n0(cur['rate']) / n0(p['sqft']) : n0(cur['rate']) * f)),
+    'rv': str(l['rv']).isEmpty ? '' : numRaw(r4(n['rm'] == 's' && sqPer(p) != 0 ? n0(cur['rate']) / sqPer(p) : n0(cur['rate']) * f)),
   };
 }
 
@@ -98,11 +98,13 @@ class BillChoice extends StatelessWidget {
       );
 }
 
-Widget docTotals(Calc k, String bill, bool inter) => Align(
+Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 340),
         child: Totals([
+          // round 11: say how the rates were typed
+          if (bill == 'GST') ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
           [bill == 'GST' ? 'Taxable value' : 'Sub total', money(k.taxable)],
           if (bill == 'GST' && !inter) ...[
             ['CGST', money(k.cgst)],
@@ -114,29 +116,74 @@ Widget docTotals(Calc k, String bill, bool inter) => Align(
       ),
     );
 
+/// round 11: Inclusive / Exclusive GST choice of a Tax challan (default Inclusive). The GST % of each line comes from
+/// the product (Products & Stock), so there is no GST % field on the line any more.
+/// round 10: [lockInc] – a new challan is always Inclusive; the Exclusive choice is shown greyed out
+Widget gstIncChoice(bool inc, void Function(bool) c, {bool lockInc = false}) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('GST on rates', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+        Seg(v: inc ? 'inc' : 'exc', c: (v) => c(v == 'inc'), off: lockInc ? const {'exc'} : const {}, offTip: 'Challans are entered with GST-inclusive rates', o: const [
+          ['inc', 'Inclusive GST', 'CheckCircle'],
+          ['exc', 'Exclusive GST', 'Plus'],
+        ]),
+        Text(inc ? 'The rate you type already has GST in it. The total is qty × rate.' : 'GST is added on top of the rate you type.', style: ts(size: Z.fsXs, color: C.mu)),
+      ]),
+    );
+
+/// round 11: the line's GST % shown read-only (it is taken from the product)
+Widget gstInfo(M l, {bool inc = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('GST', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2), maxLines: 1, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 5),
+        Container(
+          height: Z.hIn,
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bd)),
+          child: FittedBox(child: Text('${numStr(n0(l['gst']))}% ${inc ? 'incl.' : 'extra'}', style: ts(w: FontWeight.w600, color: C.tx2))),
+        ),
+      ]),
+    );
+
 /// unit / qty / rate / GST fields of one line
 /// round 5: a "Rate per" choice (per unit or per sq.ft) shows when the product has sq.ft per unit; [row] lays Qty, Rate and GST % out on one line (phone sheet)
-List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint, bool row = false, Widget? tail}) {
-  final p = prod(db, l['pid']), us = unitsOf(p), sq = n0(p['sqft']), v = truthy(l['pid']) ? lineVals(p, l) : {'qty': 0}, f = _fac(p, l['uu']);
-  final qh = [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
+List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint, bool row = false, Widget? tail, bool inc = false}) {
+  final p = prod(db, l['pid']), us = unitsOf(p), sq = sqPer(p), v = truthy(l['pid']) ? lineVals(p, l) : {'qty': 0}, f = _fac(p, l['uu']);
+  // round 8: sq.ft product with a piece size – quantity in pieces, rate per sq.ft, amount = pieces × sq.ft per piece × rate
+  final pcs = truthy(l['pid']) && sqPcs(p), af = n0(p['af']).toDouble(), pcN = str(p['alt']);
+  final qh = pcs
+      ? [if (str(l['uq']).isNotEmpty) '= ${numStr(v['qty'])} sq.ft' else '1 $pcN = ${numStr(af)} sq.ft', if (room != null) 'available ${numStr(r2(room / af))} $pcN'].join(' · ')
+      : [if (f != 1) '${numStr(v['qty'])} ${p['unit']}', if (sq != 0 && !isSqUnit(p['unit']) && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft', if (room != null) 'available ${numStr(room)} ${p['unit']}'].join(' · ');
   final uName = str(l['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
   final perSq = l['rm'] == 's' && sq != 0;
   final rv = n0(l['rv']);
-  final rh = sq == 0 || isSqUnit(p['unit']) || str(l['rv']).isEmpty ? null : perSq ? '= ${money(r2(rv * sq * f))} per $uName' : '= ${money(r2(rv / f / sq))} per sq.ft';
-  final unit = us.length > 1
+  // round 7: a product kept in sq.ft has no "Per Sq.Ft / Per sq.ft" choice – its rate is already per sq.ft
+  final sqUnit = pcs || isSqUnit(p['unit']) && isSqUnit(str(l['uu']).ifEmpty(str(p['unit'])));
+  // round 10: under the rate it says what the rate is for – "per sq.ft" for a sq.ft product, "per piece" for a piece product
+  final hasRv = str(l['rv']).isNotEmpty;
+  final unitWord = RegExp(r'^(pcs?|pieces?|sheets?|nos?)$', caseSensitive: false).hasMatch(uName.trim()) ? 'piece' : uName;
+  final rh = !truthy(l['pid'])
+      ? null
+      : sqUnit || perSq
+          ? ['per sq.ft', if (pcs && hasRv) '1 $pcN = ${money(r2(rv * af))}', if (!pcs && perSq && hasRv) '= ${money(r2(rv * sq * f))} per $uName'].join(' · ')
+          : ['per $unitWord', if (sq != 0 && !isSqUnit(p['unit']) && hasRv) '= ${money(r2(rv / f / sq))} per sq.ft'].join(' · ');
+  final unit = us.length > 1 && !pcs
       ? Fld(l: 'Unit', ns: true, v: l['uu'], c: (x) => set('uu', x), o: us.map((u) => [u[0], n0(u[1]) == 1 ? u[0] : '${u[0]} (${numStr(u[1])} ${p['unit']})']).toList())
       : null;
-  // round 7: a product kept in sq.ft has no "Per Sq.Ft / Per sq.ft" choice – its rate is already per sq.ft
-  final sqUnit = isSqUnit(p['unit']) && isSqUnit(str(l['uu']).ifEmpty(str(p['unit'])));
+  // round 10: the "Rate per" choice is fixed at per piece (read-only); a new line always starts per piece
   final per = sq != 0 && !isSqUnit(p['unit'])
-      ? Fld(l: 'Rate per', ns: true, v: perSq ? 's' : 'u', c: (x) => set('rm', x), o: [
+      ? Fld(l: 'Rate per', ns: true, dis: true, v: perSq ? 's' : 'u', c: (x) => set('rm', x), o: [
           ['u', 'Per $uName'],
           ['s', 'Per sq.ft']
         ])
       : null;
-  final qty = Fld(l: 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh);
-  final rate = Fld(l: row ? (perSq || sqUnit ? 'Rate/sq.ft' : 'Rate') : gst ? 'Rate (excl. GST)${perSq || sqUnit ? ' /sq.ft' : ''}' : 'Rate${perSq || sqUnit ? ' /sq.ft' : ''}', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x), hint: rh);
-  final g = gst ? Fld(l: 'GST %', t: 'number', req: true, v: l['gst'], c: (x) => set('gst', x), dl: GST_RATES.map((x) => '$x').toList(), hint: row ? null : 'e.g. 9 for half') : null;
+  final qty = Fld(l: pcs ? (row ? 'Qty ($pcN)' : 'Qty ($pcN · ${numStr(af)} sq.ft)') : 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh);
+  final incTx = inc ? 'incl. GST' : 'excl. GST';
+  final rate = Fld(l: row ? '${perSq || sqUnit ? 'Rate/sq.ft' : 'Rate'}${gst ? ' (${inc ? 'incl.' : 'excl.'})' : ''}' : gst ? 'Rate ($incTx)${perSq || sqUnit ? ' /sq.ft' : ''}' : 'Rate${perSq || sqUnit ? ' /sq.ft' : ''}', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x), hint: rh);
+  // round 11: no GST % input – the product's GST % is used and shown read-only
+  final g = gst ? gstInfo(l, inc: inc) : null;
   if (row) {
     return [
       if (unit != null || per != null)
@@ -164,14 +211,15 @@ List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required
 }
 
 /// clickable rates under the rate field: selling price, last rate given to this customer, last purchase rate, average cost
-Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use) {
+/// round 11: [mul] = 1 + GST% when the rates are typed including GST (the hints are rates before GST)
+Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, {double mul = 1}) {
   final p = prod(db, pid);
   final H = <List<dynamic>>[
     ['Selling', n0(p['sell']) > 0 ? n0(p['sell']) : null],
     ['Last to this party', truthy(party) ? lastSale(db, party, pid) : null],
     ['Last purchase', lastBuy(db, pid)],
     ['Avg cost', avg(db, pid) != 0 ? avg(db, pid) : null],
-  ].where((h) => h[1] != null).toList();
+  ].where((h) => h[1] != null).map((h) => [h[0], mul == 1 ? h[1] : r2(n0(h[1]) * mul)]).toList();
   if (H.isEmpty) return const SizedBox();
   return Wrap(spacing: 12, runSpacing: 2, children: [
     for (final h in H)
@@ -227,15 +275,29 @@ class _DocFormState extends State<DocForm> {
   late String party = str(init?['party']);
   bool? ov;
   late List<M> items;
+  // round 11: rates typed including GST (default for a new document); an older GST challan opens as Exclusive
+  late bool inc = init != null && billOf(init!) == 'GST' ? truthy(init!['inc']) : true;
+  bool get incOn => bill == 'GST' && inc;
+  // round 10: Exclusive GST is disabled on a new challan (an older Exclusive challan opened for editing keeps both choices)
+  bool get lockInc => kind == 'challan' && (init == null || truthy(init!['inc']));
 
   @override
   void initState() {
     super.initState();
     ov = init != null ? truthy(init!['inter']) : null;
     final d = db;
+    final incInit = init != null && billOf(init!) == 'GST' && truthy(init!['inc']);
     items = init != null
-        ? maps(init!['items']).map((i) => <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i)}).toList()
+        ? maps(init!['items']).map((i) {
+            // an inclusive challan stores the rate before GST: the rate is shown with GST again, as it was typed
+            return <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i, inc: incInit)};
+          }).toList()
         : [blankLine(d)];
+    // round 8: older lines of a sq.ft product with a piece size are shown in pieces with the rate per sq.ft (same amount)
+    items = [
+      for (final l in items)
+        truthy(l['pid']) && sqPcs(prod(d, l['pid'])) && (l['uu'] != prod(d, l['pid'])['alt'] || l['rm'] != 's') ? relLine(d, relLine(d, l, 'uu', str(prod(d, l['pid'])['alt'])), 'rm', 's') : l
+    ];
   }
 
   double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
@@ -270,25 +332,47 @@ class _DocFormState extends State<DocForm> {
   }
 
   /// picking a product fills its selling price as the rate (average cost when no selling price) and the godown that has stock
+  /// round 11: the product's GST % (18 when the product has none)
+  String gstOfP(M p) => str(p['gst']).isEmpty ? '18' : str(p['gst']);
+
+  /// round 11: inclusive rates – a rate worked out before GST (selling price, last rate, cost) is shown with GST
+  double incMul(dynamic gst) => incOn ? 1 + n0(gst) / 100 : 1;
+
   void pick(int i, String pid) {
     final d = db, p = prod(d, pid), G = godownsMineFirst(d);
     final gd = kc ? str((G.where((g) => stockQty(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
-    final r = rateOf(d, pid);
+    final r0 = rateOf(d, pid), r = r0 == null ? null : r4(r0 * incMul(gstOfP(p)));
     setState(() => items = [
           for (var j = 0; j < items.length; j++)
-            j == i ? {...items[j], 'pid': pid, 'gd': gd, 'uu': p['unit'], 'rm': 'u', 'gst': str(p['gst'] ?? 18), 'rv': r != null ? numRaw(r) : items[j]['rv']} : items[j]
+            j == i
+                ? {
+                    ...items[j],
+                    'pid': pid,
+                    'gd': gd,
+                    // round 8: a sq.ft product with a piece size is sold in pieces, its price per sq.ft
+                    'uu': sqPcs(p) ? p['alt'] : p['unit'],
+                    'rm': sqPcs(p) ? 's' : 'u',
+                    'gst': gstOfP(p),
+                    'rv': r != null ? numRaw(r) : items[j]['rv']
+                  }
+                : items[j]
         ]);
   }
 
   void useRate(int i, double r) => setState(() => items = [
-        for (var j = 0; j < items.length; j++) j != i ? items[j] : {...items[j], 'rm': 'u', 'rv': numRaw(r4(r * _fac(prod(db, items[j]['pid']), items[j]['uu'])))}
+        for (var j = 0; j < items.length; j++)
+          j != i
+              ? items[j]
+              : sqPcs(prod(db, items[j]['pid']))
+                  ? {...items[j], 'rm': 's', 'rv': numRaw(r4(r))}
+                  : {...items[j], 'rm': 'u', 'rv': numRaw(r4(r * _fac(prod(db, items[j]['pid']), items[j]['uu'])))}
       ]);
 
   void addLine() => setState(() => items = [...items, blankLine(db)]);
 
   List<M> okLines(M d) => items
       .where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && str(l['rv']).isNotEmpty && n0(l['rv']) >= 0)
-      .map((l) => <String, dynamic>{'pid': l['pid'], if (kc) 'gd': l['gd'], 'gst': n0(l['gst']), ...lineVals(prod(d, l['pid']), l)})
+      .map((l) => <String, dynamic>{'pid': l['pid'], if (kc) 'gd': l['gd'], 'gst': n0(l['gst']), ...lineVals(prod(d, l['pid']), l, inc: incOn)})
       .toList();
 
   bool interOf(M d) {
@@ -309,7 +393,7 @@ class _DocFormState extends State<DocForm> {
       if (!truthy(it['pid'])) return notify('Select product in line ${idx + 1}');
       if (!(n0(it['uq']) > 0)) return notify('Enter quantity for line ${idx + 1}');
       if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter rate for line ${idx + 1}');
-      if (gst && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Enter GST % for line ${idx + 1}');
+      if (gst && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Line ${idx + 1}: the product has no GST %. Set it in Products & Stock');
     }
     if (gst && !truthy(c0['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
     final ok = okLines(d), inter = interOf(d);
@@ -317,7 +401,7 @@ class _DocFormState extends State<DocForm> {
       final s = shortage(d, ok);
       if (s != null) return notify(shortMsg(d, s));
     }
-    final k = calc({'bill': bill, 'inter': inter, 'items': ok});
+    final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok});
     final ci = kc ? creditIssue(d, party, k.total) : '';
     if (ci.isNotEmpty) {
       if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
@@ -327,13 +411,15 @@ class _DocFormState extends State<DocForm> {
     final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase()};
     final saved = await store.save((d) {
       if (kind == 'quote') {
-        (d['quotes'] as List).add({'id': uid('Q'), 'no': nextNo(quotesOf(d), 'QT-'), 'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok, 'status': 'Open'});
+        (d['quotes'] as List).add({'id': uid('Q'), 'no': nextNo(quotesOf(d), 'QT-'), 'date': date, 'party': party, 'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, 'status': 'Open'});
         no = str((d['quotes'] as List).last['no']);
       } else if (init != null) {
         final c = challansOf(d).firstWhere((h) => eqId(h['id'], init!['id']));
         final wasOk = c['status'] == 'Approved', oldNo = c['no'], oldParty = c['party'];
         if (billOf(c) != bill || fy(str(c['date'])) != fy(date)) no = nextNo(challansOf(d), billPrefix(bill, date));
         c.addAll({'no': no, 'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok, ...tr, 'editedBy': str(me?['name'])});
+        c.remove('inc');
+        if (gst && inc) c['inc'] = true;
         if (wasOk) {
           d['vouchers'] = vouchersOf(d).where((v) => !(v['type'] == 'Sale' && v['ref'] == oldNo && v['dr'] == 'P:$oldParty')).toList();
           for (final i in maps(c['items'])) {
@@ -352,6 +438,7 @@ class _DocFormState extends State<DocForm> {
           'party': party,
           'bill': bill,
           'inter': inter,
+          if (gst && inc) 'inc': true,
           'items': ok,
           'paid': 0,
           'status': 'Pending',
@@ -384,7 +471,7 @@ class _DocFormState extends State<DocForm> {
   @override
   Widget build(BuildContext context) {
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
-    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, 'items': ok});
+    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok});
     final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
     final profit = profitOf(d, {'items': ok});
     return CallbackShortcuts(
@@ -436,6 +523,7 @@ class _DocFormState extends State<DocForm> {
             cols: 1,
             action: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: phoneLayout ? () => editLine(null) : addLine),
             children: [
+              if (gst) gstIncChoice(inc, (v) => setState(() => inc = v), lockInc: lockInc),
               if (phoneLayout) ...[
                 for (var i = 0; i < items.length; i++)
                   if (truthy(items[i]['pid'])) _phoneLine(d, i, gst),
@@ -446,7 +534,7 @@ class _DocFormState extends State<DocForm> {
               ] else
                 for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
               const SizedBox(height: 6),
-              docTotals(k, bill, inter),
+              docTotals(k, bill, inter, incOn),
               if (me?['role'] == 'admin' && ok.isNotEmpty)
                 Align(
                     alignment: Alignment.centerRight,
@@ -475,7 +563,7 @@ class _DocFormState extends State<DocForm> {
   Widget _hint(String s) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(s, style: ts(size: Z.fsXs, color: C.mu)));
 
   double lineAmt(M d, M it, bool gst) {
-    final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it) : {'qty': 0, 'rate': 0};
+    final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it, inc: gst && inc) : {'qty': 0, 'rate': 0};
     return n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
   }
 
@@ -495,10 +583,10 @@ class _DocFormState extends State<DocForm> {
 
   /// round 5 (phone): an added line – product, its category, qty × rate and amount, with a trash icon
   Widget _phoneLine(M d, int i, bool gst) {
-    final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = n0(p['sqft']), perSq = it['rm'] == 's' && sq != 0;
+    final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = sqPer(p), perSq = it['rm'] == 's' && sq != 0;
     final uName = str(it['uu']).ifEmpty(str(p['unit']));
     final rateTxt = perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
-    final sqTxt = sq != 0 && !isSqUnit(p['unit']) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
+    final sqTxt = sq != 0 && (!isSqUnit(p['unit']) || sqPcs(p)) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
     return InkWell(
       key: ValueKey('pl$i'),
       onTap: () => editLine(i),
@@ -512,7 +600,7 @@ class _DocFormState extends State<DocForm> {
               const SizedBox(height: 1),
               Text(catName(d, p['cid']).ifEmpty('—'), style: ts(size: Z.fsXs, color: C.mu)),
               const SizedBox(height: 4),
-              Text('${numStr(n0(it['uq']))} $uName × $rateTxt${gst ? ' + ${numStr(n0(it['gst']))}% GST' : ''}$sqTxt', style: ts(size: Z.fsXs, color: C.tx2)),
+              Text('${numStr(n0(it['uq']))} $uName × $rateTxt${gst ? (inc ? ' incl. ${numStr(n0(it['gst']))}% GST' : ' + ${numStr(n0(it['gst']))}% GST') : ''}$sqTxt', style: ts(size: Z.fsXs, color: C.tx2)),
             ]),
           ),
           const SizedBox(width: 8),
@@ -532,27 +620,47 @@ class _DocFormState extends State<DocForm> {
 
   Widget _line(M d, int i, List<M> G, bool gst) {
     final it = items[i];
-    final v = truthy(it['pid']) ? lineVals(prod(d, it['pid']), it) : {'qty': 0, 'rate': 0};
-    final amt = n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
+    final amt = lineAmt(d, it, gst);
     return Container(
       key: ValueKey('line$i'),
       padding: const EdgeInsets.only(bottom: 10),
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd, style: BorderStyle.solid))),
       child: LayoutBuilder(builder: (ctx, cons) {
-        final pw = cons.maxWidth < 600 ? cons.maxWidth : (cons.maxWidth * .32).clamp(240.0, 420.0);
+        final pw = cons.maxWidth < 600 ? cons.maxWidth : (cons.maxWidth * .42).clamp(360.0, 560.0);
         return Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.start, children: [
           SizedBox(
               width: pw,
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Pick(l: 'Product', req: true, remote: 'products', v: str(it['pid']), c: (v) => pick(i, v), o: prodOpts(d, kc)),
-                if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r)),
+                // round 10 (desktop, as on the phone): a Category dropdown narrows the Product list
+                () {
+                  final cat = it['cat'] != null ? str(it['cat']) : (truthy(it['pid']) ? _LineSheetState._top(d, prod(d, it['pid'])['cid']) : '');
+                  final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
+                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(
+                        width: (pw * .4).clamp(110.0, 170.0),
+                        child: Fld(l: 'Category', ns: true, v: cat, c: (v) => setState(() => items = [for (var j = 0; j < items.length; j++) j == i ? {...items[j], 'cat': v} : items[j]]), o: [
+                          ['', 'All categories'],
+                          ...tops.map((c) => [c['id'], str(c['name'])])
+                        ])),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Pick(
+                            l: 'Product',
+                            req: true,
+                            remote: cat.isEmpty ? 'products' : null,
+                            v: str(it['pid']),
+                            c: (v) => pick(i, v),
+                            o: cat.isEmpty ? prodOpts(d, kc) : prodOpts(d, kc).where((o) => _LineSheetState._top(d, prod(d, o[0])['cid']) == cat).toList())),
+                  ]);
+                }(),
+                if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
               ])),
           if (kc && G.length > 1 && truthy(it['pid']))
             SizedBox(
                 width: 190,
                 child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList())),
-          ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null),
+          ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null, inc: incOn),
           SizedBox(
               width: 110,
               child: Padding(
@@ -603,7 +711,7 @@ class _LineSheetState extends State<_LineSheet> {
     if (!truthy(it['pid'])) return notify('Select the product');
     if (!(n0(it['uq']) > 0)) return notify('Enter the quantity');
     if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter the rate');
-    if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Enter GST %');
+    if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('This product has no GST %. Set it in Products & Stock');
     Navigator.of(context).pop(true);
   }
 
@@ -639,15 +747,15 @@ class _LineSheetState extends State<_LineSheet> {
             ...tops.map((c) => [c['id'], str(c['name'])])
           ]),
       Pick(l: 'Product', req: true, remote: cat.isEmpty ? 'products' : null, v: str(it['pid']), c: (v) => _do(() => h.pick(i, v)), o: opts),
-      if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r))),
+      if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r)), mul: h.incMul(it['gst'])),
       if (has && h.kc && G.length > 1)
         Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQty(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
-      if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : amtBox),
+      if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : amtBox, inc: h.incOn),
       if (has && gst)
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Row(children: [
-            Expanded(child: Text('Amount incl. ${numStr(n0(it['gst']))}% GST', style: ts(size: Z.fsSm, color: C.tx2))),
+            Expanded(child: Text('Amount incl. ${numStr(n0(it['gst']))}% GST${h.incOn ? ' (GST included in the rate)' : ' (GST added on the rate)'}', style: ts(size: Z.fsSm, color: C.tx2))),
             Text(money(amt), style: ts(size: 16, w: FontWeight.w700)),
           ]),
         ),
@@ -683,7 +791,8 @@ class _ConvertFormState extends State<ConvertForm> {
 
   Future<void> go() async {
     final me = ctl.me, co = firstSettings(db) ?? {};
-    final k = calc({'bill': bill, 'inter': inter, 'items': q['items']});
+    final inc = bill == 'GST' && truthy(q['inc']);
+    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items']});
     if (bill.isEmpty) return notify('Select the bill type');
     if (bill == 'GST' && !truthy(co['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
     // each line is taken from the first godown that has enough stock
@@ -713,6 +822,7 @@ class _ConvertFormState extends State<ConvertForm> {
         'party': q['party'],
         'bill': bill,
         'inter': it,
+        if (inc) 'inc': true,
         'items': items,
         'paid': 0,
         'status': 'Pending',
@@ -729,7 +839,8 @@ class _ConvertFormState extends State<ConvertForm> {
 
   @override
   Widget build(BuildContext context) {
-    final k = calc({'bill': bill, 'inter': inter, 'items': q['items']});
+    final inc = bill == 'GST' && truthy(q['inc']);
+    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items']});
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       BillChoice(v: bill, c: (v) => setState(() => bill = v)),
       Fld(l: 'Challan date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v)),
@@ -743,7 +854,7 @@ class _ConvertFormState extends State<ConvertForm> {
               ['I', 'Inter-state (IGST)']
             ]),
       const SizedBox(height: 8),
-      docTotals(k, bill, inter),
+      docTotals(k, bill, inter, inc),
       Align(alignment: Alignment.centerLeft, child: Btn.primary('Create challan', icon: 'Receipt', onTap: go)),
     ]);
   }

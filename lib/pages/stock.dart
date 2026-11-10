@@ -12,6 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'registry.dart' show createForm;
+import 'print.dart' show shareTablePdf;
 
 String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
 
@@ -55,9 +56,9 @@ M prodErr(M f, M db, bool sh) {
     e['obQty'] = 'Opening qty must be 0 or more';
   }
   if (t('obRate').isEmpty) {
-    if (sh) e['obRate'] = 'Rate per unit is required';
+    if (sh) e['obRate'] = '${isSqUnit(f['unit']) ? 'Rate per square feet' : 'Rate per unit'} is required';
   } else if (bad('obRate')) {
-    e['obRate'] = 'Rate per unit must be 0 or more';
+    e['obRate'] = '${isSqUnit(f['unit']) ? 'Rate per square feet' : 'Rate per unit'} must be 0 or more';
   }
   if (t('sell').isNotEmpty && bad('sell')) e['sell'] = 'Selling price must be 0 or more';
   return e;
@@ -225,7 +226,7 @@ class _ProductFormState extends State<ProductForm> {
             Grid(cols: 2, children: [
               Fld(l: 'Primary unit (stock kept in this)', req: true, ns: true, e: er('unit'), v: f['unit'], c: (v) => s('unit', v), o: UNITS),
               if (isSqUnit(f['unit']))
-                Fld(l: 'Sq.ft per piece', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in pieces; sell in sq.ft or pieces')
+                Fld(l: 'Sq.ft per piece', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in sq.ft (with the pieces it makes)')
               else
                 Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
             ]),
@@ -238,7 +239,7 @@ class _ProductFormState extends State<ProductForm> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Grid(cols: 3, children: [
               Fld(l: 'Opening qty ($unit)', req: true, t: 'number', e: er('obQty'), v: f['obQty'], c: (v) => s('obQty', v), ph: '0'),
-              Fld(l: 'Rate per unit (₹)', req: true, t: 'number', e: er('obRate'), v: f['obRate'], c: (v) => s('obRate', v), ph: '0.00'),
+              Fld(l: isSqUnit(f['unit']) ? 'Rate per square feet (₹)' : 'Rate per unit (₹)', req: true, t: 'number', e: er('obRate'), v: f['obRate'], c: (v) => s('obRate', v), ph: '0.00'),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -257,7 +258,7 @@ class _ProductFormState extends State<ProductForm> {
               Fld(l: 'HSN code', req: true, e: er('hsn'), okm: truthy(f['hsn']) && e['hsn'] == null ? 'Valid HSN' : '', v: f['hsn'], c: (v) => s('hsn', v), ml: 8, ph: '4, 6 or 8 digits'),
               Fld(l: 'GST %', req: true, t: 'number', e: er('gst'), v: f['gst'], c: (v) => s('gst', v), dl: GST_RATES.map((x) => '$x').toList(), hint: 'Default rate used on bills'),
               Fld(
-                l: 'Selling price per $unit (₹, excl. GST)',
+                l: 'Selling price per $unit (₹, incl. GST)', // round 10: text only
                 t: 'number',
                 e: er('sell') ?? (below ? 'Selling price (${money(num0(f['sell']))}) is below avg cost (${money(avgCost)})' : null),
                 inputStyle: below ? ts(color: C.bad, w: FontWeight.w600) : null,
@@ -290,7 +291,9 @@ class StockPage extends StatefulWidget {
 }
 
 class _StockPageState extends State<StockPage> with Refetch {
-  String q = '', cf = '', gf = '';
+  String q = '', gf = '';
+  // round 9: opened from a category (Categories & Sub-Category) → only that category's products
+  late String cf = str(widget.a.nav?['cat']);
   int page = 1, reload = 0;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   M stk = {};
@@ -347,7 +350,7 @@ class _StockPageState extends State<StockPage> with Refetch {
     double costAvg(M p) => p['avgCost'] != null ? n0(p['avgCost']) : av(p['id']);
     double itemVal(M p) => p['value'] != null && gf.isEmpty ? n0(p['value']) : qty(p) * costAvg(p);
     String extra(M p, double n) => isSqUnit(p['unit'])
-        ? '' // round 7: sq.ft products show their stock in pieces only
+        ? (n0(p['af']) > 0 ? '= ${numStr(r2(n / n0(p['af'])))} ${str(p['alt']).ifEmpty('Pcs')}' : '') // round 10: sq.ft first, pieces under it
         : [
             if (truthy(p['alt']) && n0(p['af']) > 0) '${numStr(r2(n / n0(p['af'])))} ${p['alt']}',
             if (n0(p['sqft']) > 0) '${numStr(r2(n * n0(p['sqft'])))} sq.ft',
@@ -454,9 +457,9 @@ class _StockPageState extends State<StockPage> with Refetch {
       }
       return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(numStr(pieceQty(p, n).$1), style: ts(size: 13.5, w: FontWeight.w700, color: n <= 0 ? const Color(0xFFEF4444) : C.tx)),
+          Text(numStr(stockShow(p, n).$1), style: ts(size: 13.5, w: FontWeight.w700, color: n <= 0 ? const Color(0xFFEF4444) : C.tx)),
           const SizedBox(width: 6),
-          Text(pieceQty(p, n).$2, style: ts(size: 12, color: C.mu, w: FontWeight.w500)),
+          Text(stockShow(p, n).$2, style: ts(size: 12, color: C.mu, w: FontWeight.w500)),
           if (n <= 5) ...[
             const SizedBox(width: 6),
             Container(
@@ -475,6 +478,14 @@ class _StockPageState extends State<StockPage> with Refetch {
     }
 
     final purchaseForm = createForm('purchase');
+    // round 10: share stock as a PDF: one product, or every product of the filter (category / search / godown)
+    final gdTxt = gf.isNotEmpty ? 'Godown: ${gdName(db, gf)}' : null;
+    void shareOne(M p) => shareStockPdf(db, str(p['name']), [productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p], (x) => sq(x['id'], gf), sub: gdTxt);
+    void shareList() {
+      final all = productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).toList();
+      shareStockPdf(db, cf.isNotEmpty ? catName(db, cf) : (q.isNotEmpty ? '“$q”' : 'All products'), all, (x) => sq(x['id'], gf), sub: gdTxt);
+    }
+
     void exportX() => csv('products', ['Category', 'Product', 'HSN', 'GST %', 'Unit', 'Selling price', ...G.map((g) => g['name']), 'Total qty', 'Sq.ft', 'Avg cost', 'Value'], [
           for (final p in list)
             [
@@ -502,6 +513,18 @@ class _StockPageState extends State<StockPage> with Refetch {
           if (tax && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
           if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
         ]),
+        if (cf.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(children: [
+              Ic('Tag', size: 15, color: C.acTx),
+              const SizedBox(width: 6),
+              Expanded(child: Text('Category: ${catName(db, cf)}', style: ts(w: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis)),
+              Btn('Share', icon: 'Share2', sm: true, tip: 'Share this category\'s stock as a PDF', onTap: shareList),
+              const SizedBox(width: 6),
+              Btn('Show all', icon: 'X', sm: true, onTap: () => setState(() => cf = '')),
+            ]),
+          ),
         if (G.length > 1)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -525,7 +548,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                 amountLbl: 'Value',
                 amountColor: C.acTx,
                 facts: [
-                  ('Stock', '${numStr(pieceQty(p, n).$1)} ${pieceQty(p, n).$2}'),
+                  ('Stock', '${numStr(stockShow(p, n).$1)} ${stockShow(p, n).$2}${extra(p, n).isNotEmpty && isSqUnit(p['unit']) ? ' (${extra(p, n).substring(2)})' : ''}'),
                   if (n0(p['sell']) > 0) ('Price', money(p['sell'])),
                   if (tax) ('GST', '${numStr(n0(p['gst'] ?? 18))}%'),
                 ],
@@ -548,6 +571,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                                   return adj == null;
                                 }),
                             title: 'Adjust ${p['name']}')),
+                  Btn('Share stock', icon: 'Share2', onTap: () => shareOne(p)),
                   if (tax && G.length > 1) Btn('Transfer', icon: 'ArrowRight', onTap: () => transfer(p)),
                   if (tax) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
                 ],
@@ -569,6 +593,7 @@ class _StockPageState extends State<StockPage> with Refetch {
             Btn('New purchase entry',
                 icon: 'ShoppingCart',
                 onTap: purchaseForm),
+          Btn('Share stock', icon: 'Share2', tip: 'Share the stock of the listed products as a PDF', onTap: shareList),
           Btn('Export Excel',
               icon: 'Download',
               onTap: () => csv('products', [
@@ -665,6 +690,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                               if (G.length > 1) ...[const SizedBox(width: 4), Btn('Transfer', icon: 'ArrowRight', sm: true, onTap: () => transfer(p))],
                               const SizedBox(width: 4),
                               Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p)),
+                              const SizedBox(width: 4),
+                              Btn('', icon: 'Share2', sm: true, tip: 'Share stock as PDF', onTap: () => shareOne(p)),
                             ]),
                   ];
                 }(),
@@ -806,4 +833,40 @@ class _PhoneAdjustState extends State<_PhoneAdjust> {
                 if (ok) Navigator.of(context).pop();
               }),
       ]);
+}
+
+
+/// round 10: share the stock of a product, a category or the listed products as a PDF (like an invoice).
+/// Sq.ft products show sq.ft (and the pieces it makes), every other product its own unit; no cost or value is printed.
+Future<void> shareStockPdf(M db, String title, List<M> products, double Function(M p) qtyOf, {String? sub}) async {
+  final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+  String stockTxt(M p) {
+    final n = qtyOf(p);
+    final (q, u) = stockShow(p, n);
+    final pcs = isSqUnit(p['unit']) && n0(p['af']) > 0 ? ' (${numStr(r2(n / n0(p['af'])))} ${str(p['alt']).ifEmpty('Pcs')})' : '';
+    return '${numStr(q)} $u$pcs';
+  }
+
+  final pcsTot = r2(sum(products.where((p) => !isSqUnit(p['unit'])), qtyOf));
+  final sqTot = r2(sum(products.where((p) => isSqUnit(p['unit'])), qtyOf));
+  await shareTablePdf('stock-$title', [
+    co,
+    'Stock: $title',
+    [if (sub != null && sub.isNotEmpty) sub, 'As on ${fmtD(today())}', '${products.length} product${products.length == 1 ? '' : 's'}'].join(' · '),
+  ], const ['S No', 'Product', 'Category', 'Stock', 'Selling price'], [
+    for (var i = 0; i < products.length; i++)
+      [
+        '${i + 1}',
+        str(products[i]['name']),
+        catName(db, products[i]['cid'] ?? products[i]['categoryId']),
+        stockTxt(products[i]),
+        n0(products[i]['sell']) > 0 ? money(products[i]['sell']) : '',
+      ]
+  ], foot: [
+    '',
+    'Total',
+    '',
+    [if (products.any((p) => !isSqUnit(p['unit'])) || products.isEmpty) '${numStr(pcsTot)} pcs', if (products.any((p) => isSqUnit(p['unit']))) '${numStr(sqTot)} sq.ft'].join(' · '),
+    ''
+  ], right: const {3, 4});
 }
