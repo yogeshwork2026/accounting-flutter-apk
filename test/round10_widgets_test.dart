@@ -41,7 +41,7 @@ void main() {
     expect(find.text('Rate per'), findsOneWidget);
   });
 
-  testWidgets('new challan: Exclusive GST cannot be picked', (t) async {
+  testWidgets('locked choice (sale without challan): Exclusive GST cannot be picked', (t) async {
     var inc = true;
     await pump(t, [gstIncChoice(inc, (v) => inc = v, lockInc: true)]);
     await t.tap(find.text('Exclusive GST'));

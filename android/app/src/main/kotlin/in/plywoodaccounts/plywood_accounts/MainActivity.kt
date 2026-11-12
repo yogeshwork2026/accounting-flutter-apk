@@ -24,7 +24,10 @@ class MainActivity : FlutterActivity() {
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, call.argument<String>("lang") ?: "en-IN")
                 intent.putExtra(RecognizerIntent.EXTRA_PROMPT, call.argument<String>("prompt") ?: "Speak now")
-                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                // round 14: up to 5 guesses come back; the app picks the one that fits the field (a number for an amount)
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, call.argument<String>("lang") ?: "en-IN")
+                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 try {
                     pending = result
                     startActivityForResult(intent, voiceRequest)
@@ -43,7 +46,8 @@ class MainActivity : FlutterActivity() {
         if (requestCode == voiceRequest) {
             val r = pending
             pending = null
-            val text = if (resultCode == Activity.RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
+            val all = if (resultCode == Activity.RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) else null
+            val text = all?.filter { it.isNotBlank() }?.joinToString("\n")?.ifBlank { null }
             r?.success(text)
         }
     }

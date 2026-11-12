@@ -234,7 +234,7 @@ class _ShellState extends State<Shell> {
   Widget _side(String cur, bool mob) {
     final col = ctl.collapsed && !mob;
     final co = str(asMap(firstSettings(store.db))['name']);
-    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
+    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Sales': n0(ctl.alertSummary['pendingSales']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
     void go(String t) {
       setState(() => menuOpen = false);
       ctl.go(t);
@@ -741,7 +741,7 @@ class _ShellState extends State<Shell> {
   Widget _phoneDrawer(String cur) {
     final me = ctl.me!;
     final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Plywood Accounts');
-    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
+    final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Sales': n0(ctl.alertSummary['pendingSales']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
     final groups = _groups();
     void close() => setState(() => menuOpen = false);
     void go(String t) {

@@ -45,6 +45,7 @@ dependencies:
   printing: ^5.15.1
   file_picker: ^13.3.2
   archive: ^4.0.0
+  ffi: ^2.1.0
 
 dev_dependencies:
   flutter_test:
@@ -80,9 +81,9 @@ flutter:
     - family: Outfit
       fonts:
         - asset: assets/fonts/Outfit-Variable.ttf
-
+  # round 15: the Timber & Plywood logo (app icon; the Linux window icon is read from here)
   assets:
-    - assets/logo/
+    - assets/icon/app_icon.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

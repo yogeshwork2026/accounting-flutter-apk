@@ -1,6 +1,7 @@
 // Port of ChallanList / ApproveForm (pages.jsx): tabbed challan list (Pending approval › Approved › All) from the server,
 // with approve (optionally collecting money), delete and cancel. Print, receipts, edit, return and payment edit come with
 // the Challans stage (see PORT_CHECKLIST.md).
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
@@ -8,8 +9,10 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
+import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'details.dart';
 import 'common.dart';
 import 'doc.dart' show openDoc;
 import 'print.dart';
@@ -32,7 +35,9 @@ class ChallanList extends StatefulWidget {
   final int pageSize;
   final String? from, to, party;
   final bool newBtn; // the dashboard shows New challan in its filter row instead
-  const ChallanList({super.key, this.nav, this.defaultTab, this.pageSize = 10, this.from, this.to, this.party, this.newBtn = true});
+  /// round 14: the Sales page – Sale without challan entries (direct sales) instead of challans
+  final bool sales;
+  const ChallanList({super.key, this.nav, this.defaultTab, this.pageSize = 10, this.from, this.to, this.party, this.newBtn = true, this.sales = false});
   @override
   State<ChallanList> createState() => _ChallanListState();
 }
@@ -74,6 +79,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'from': from,
           'to': to,
           'bill': nav?['bill'],
+          'direct': widget.sales ? 'true' : 'false',
         });
         if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
@@ -89,8 +95,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final showPaid = tab == 'approved' || tab == 'all';
 
     final phone = isPhone(context);
+    final kind = widget.sales ? 'sale' : 'challan', word = widget.sales ? 'sale' : 'challan';
     Future<void> newChallan() async {
-      await openDoc('challan');
+      await openDoc(kind);
       _refetch();
     }
 
@@ -99,7 +106,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       if (phone)
         phoneSearchRow(
             search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search number / party / vehicle', maxWidth: 1000),
-            buttons: [if (widget.newBtn) sqBtn('Plus', 'New challan', newChallan, primary: true)]),
+            buttons: [if (widget.newBtn) sqBtn('Plus', 'New $word', newChallan, primary: true)]),
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -116,19 +123,16 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         alignment: Alignment.centerRight,
         child: Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Btn.primary('New challan', icon: 'Plus', onTap: () async {
-            await openDoc('challan');
-            _refetch();
-          }),
+          child: Btn.primary('New $word', icon: 'Plus', onTap: newChallan),
         ),
       ),
       if (tab == 'pending' && !ok)
         Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text('These challans are waiting for the admin. Stock and party balance change only after approval.', style: ts(size: Z.fsXs, color: C.mu))),
+            child: Text('These ${word}s are waiting for the admin. Stock and party balance change only after approval.', style: ts(size: Z.fsXs, color: C.mu))),
       Tbl(
         loading: busy,
-        empty: 'No challans found',
+        empty: 'No ${word}s found',
         h: ['S No', 'No', 'Date & time', 'Party', 'Bill', 'Made by', 'Total', if (showPaid) ...['Received', 'Due'], if (admin) 'Profit', 'Status', ''],
         rows: [
           for (var i = 0; i < list.length; i++) _row(db, list[i], i, admin, ok, showPaid),
@@ -147,7 +151,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         Text.rich(TextSpan(children: [
           TextSpan(text: str(c['no']), style: ts(w: FontWeight.w600)),
           if (truthy(c['ret'])) TextSpan(text: ' · return of ${retOf?['no'] ?? c['ret']}', style: ts(size: Z.fsXs, color: C.mu)),
-          if (truthy(c['direct'])) TextSpan(text: ' · without challan${truthy(c['paperNo']) ? ' ${c['paperNo']}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
+          if (truthy(c['direct']) && truthy(c['paperNo'])) TextSpan(text: ' · paper no ${c['paperNo']}', style: ts(size: Z.fsXs, color: C.mu)),
         ])),
         if (truthy(c['vehicle'])) Text('${c['vehicle']}${truthy(c['driver']) ? ' · ${c['driver']}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
       ]),
@@ -165,9 +169,13 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       truthy(c['by']) ? Who(str(c['by'])) : Text('–', style: ts(color: C.mu)),
       money(c['total'] ?? total(c)),
       if (showPaid) ...[truthy(c['ret']) ? '–' : money(n0(c['paid'])), truthy(c['ret']) ? '–' : money(c['due'] ?? due(c))],
-      if (admin) NumCell(Text(money(profit), style: ts(color: profit < 0 ? C.bad : C.ok, w: FontWeight.w600))),
+      if (admin)
+        maps(c['items']).any((i) => !(n0(i['rate']) > 0))
+            ? Text('Rate pending', style: ts(size: Z.fsXs, color: C.warn, w: FontWeight.w600)) // round 14
+            : NumCell(Text(money(profit), style: ts(color: profit < 0 ? C.bad : C.ok, w: FontWeight.w600))),
       truthy(c['ret']) ? Tag('Return', icon: 'RotateCcw', fg: C.bad, bg: C.badBg, border: C.badBd) : statusTag(str(c['status'])),
       Wrap(spacing: 6, runSpacing: 4, children: [
+        detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c), // round 14
         Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan')),
         if (ok && c['status'] == 'Pending') ...[
           Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
@@ -199,7 +207,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
     if (h == null) return notify('Reload the page and try again');
     if (approved && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id']))) return notify('This challan has a sale return. Delete the return first, then edit the challan.');
-    await openDoc('challan', init: h);
+    await openDoc(widget.sales || truthy(h['direct']) ? 'sale' : 'challan', init: h);
     _refetch();
   }
 
@@ -216,12 +224,12 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     if (ci.isNotEmpty && !await askConfirm('${pname(db, c['party'])}: $ci\n\nApprove anyway?', title: 'Credit Limit Warning', danger: false)) return;
     final h = challansOf(store.db!).where((x) => x['id'] == c['id']).firstOrNull;
     if (h == null) return notify('This challan is not loaded yet — please refresh the page');
-    final done = await openModal<bool>((ctx) => ApproveForm(c: h), title: 'Approve challan ${c['no']}', maxWidth: 560);
+    final done = await openModal<bool>((ctx) => ApproveForm(c: h), title: 'Approve ${truthy(h['direct']) ? 'sale' : 'challan'} ${c['no']}', maxWidth: 560);
     if (done == true) _refetch();
   }
 
   Future<void> _del(M db, M c) async {
-    if (!await askConfirm('Delete ${truthy(c['ret']) ? 'sale return ' : 'pending challan '}${c['no']} of ${pname(db, c['party'])}?')) return;
+    if (!await askConfirm('Delete ${truthy(c['ret']) ? 'sale return ' : truthy(c['direct']) ? 'pending sale ' : 'pending challan '}${c['no']} of ${pname(db, c['party'])}?')) return;
     try {
       if (truthy(c['id'])) await Api.challans.remove(str(c['id']));
       store.up((d) {
@@ -266,39 +274,92 @@ class _ApproveFormState extends State<ApproveForm> {
   late final M db = store.db!;
   late final M c = widget.c;
   late final String b = billOf(c), acct = b == 'GST' ? 'GST' : 'Cash';
-  late final double tot0, left0, used0, advBefore, cashAdv;
+  late double tot0, left0, used0;
+  late final double advBefore, cashAdv;
   String how = 'keep';
   late M f;
-  /// round 8: STP typed by the admin (GST challans only): that part goes to the party's Cash account
-  String stpTxt = '';
+  bool _amtTouched = false;
+
+  /// round 14: lines saved without a rate – the admin types them here before approving
+  late final List<int> noRate = [for (var i = 0; i < maps(c['items']).length; i++) if (!(n0(maps(c['items'])[i]['rate']) > 0)) i];
+  final Map<int, String> rateTxt = {};
+
+  /// round 14: the admin types the GST bill amount; the rest of the challan goes to the party's Cash account
+  /// (this is the old "STP" split, entered the other way round – stored the same way, so older bills do not change)
+  String gstTxt = '';
   bool get canStp => b == 'GST' && ctl.me?['role'] == 'admin';
-  double get stp => canStp ? r2(num0(stpTxt).toDouble().clamp(0, double.infinity)) : 0;
+  double get gstAmt => r2(num0(gstTxt).toDouble());
+  double get stp => canStp && gstTxt.trim().isNotEmpty && gstAmt > 0 && gstAmt < tot0 - 0.005 ? r2(tot0 - gstAmt) : 0;
   double get tot => r2(tot0 - stp);
   double get used => math.min(used0, tot);
   double get left => r2(tot - used);
 
-  @override
-  void initState() {
-    super.initState();
+  /// the stored rate (per base unit, before GST) for what the admin typed on line [i]
+  double _rateOf(M it, double typed) {
+    final g = truthy(c['inc']) && b == 'GST' ? 1 + n0(it['gst']) / 100 : 1;
+    final perAlt = n0(it['uq']) > 0 && n0(it['qty']) > 0 ? n0(it['uq']) / n0(it['qty']) : 1;
+    return r8(typed / g * perAlt);
+  }
+
+  /// the challan as it will be approved: typed rates filled in
+  M get filled {
+    final items = maps(c['items']);
+    return {
+      ...c,
+      'items': [
+        for (var i = 0; i < items.length; i++)
+          noRate.contains(i) ? (Map<String, dynamic>.from(items[i])..['rate'] = _rateOf(items[i], num0(rateTxt[i]).toDouble())..remove('sqr')) : items[i]
+      ]
+    };
+  }
+
+  void _work() {
     final t = deepCopy(db) as M;
+    final list = t['challans'] as List;
+    final k = list.indexWhere((h) => eqId(h['id'], c['id']));
+    if (k >= 0) list[k] = deepCopy(filled);
     approveChallan(t, c['id'], '');
     settle(t);
     final after = challansOf(t).where((h) => h['id'] == c['id']).firstOrNull ?? <String, dynamic>{};
     tot0 = after.isEmpty ? 0 : total(after);
     left0 = after.isEmpty ? 0 : due(after);
     used0 = r2(tot0 - left0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
     advBefore = advance(db, c['party'], b);
     cashAdv = advance(db, c['party'], 'CASH');
+    _work();
     f = {'amt': left > 0 ? numStr(left) : '', 'mode': 'Cash', 'chq': '', 'note': ''};
   }
+
+  void _rerun() {
+    _work();
+    if (!_amtTouched || how == 'collect') f['amt'] = left > 0 ? numStr(left) : '';
+  }
+
+  Timer? _deb;
+  @override
+  void dispose() {
+    _deb?.cancel();
+    super.dispose();
+  }
+
+  bool get ratesMissing => noRate.any((i) => !(num0(rateTxt[i]) > 0));
 
   @override
   Widget build(BuildContext context) {
     final modes = [...moneyAccts(db).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheque (in hand)']];
     final amt = r2(num0(f['amt']).toDouble());
     final amtE = how == 'collect' ? (!(amt > 0) ? 'Enter the amount received' : amt > left + 0.005 ? 'Cannot be more than the remaining ${money(left)}' : '') : '';
-    final stpE = stpTxt.trim().isEmpty ? '' : !(num0(stpTxt) >= 0) ? 'Enter a valid amount' : stp >= tot0 - 0.005 ? 'STP must be less than the challan total ${money(tot0)}' : '';
+    final stpE = gstTxt.trim().isEmpty ? '' : !(gstAmt > 0) ? 'Enter a valid amount' : gstAmt > tot0 + 0.005 ? 'Cannot be more than the challan total ${money(tot0)}' : '';
+    final fc = filled, items = maps(fc['items']);
+    // what the GST bill and the cash part come to (the same split the challan stores as STP)
+    final split = calc({...fc, if (stp > 0) 'stp': stp});
     void go() {
+      if (ratesMissing) return notify('Enter the rate for ${noRate.where((i) => !(num0(rateTxt[i]) > 0)).length == 1 ? 'the product' : 'every product'} without a rate before approving this challan');
       if (stpE.isNotEmpty) return notify(stpE);
       if (how == 'collect') {
         if (amtE.isNotEmpty) return notify(amtE);
@@ -306,6 +367,10 @@ class _ApproveFormState extends State<ApproveForm> {
       }
       var rno = '';
       store.up((d) {
+        if (noRate.isNotEmpty) {
+          final h = challansOf(d).firstWhere((x) => eqId(x['id'], c['id']));
+          h['items'] = deepCopy(fc['items']);
+        }
         approveChallan(d, c['id'], str(ctl.me?['name']), stp: stp);
         if (how == 'collect' && amt > 0) {
           rno = nextNo(maps(d['vouchers']).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
@@ -316,33 +381,77 @@ class _ApproveFormState extends State<ApproveForm> {
           });
         }
       });
-      notify('Challan ${c['no']} approved successfully${stp > 0 ? ' · STP ${money(stp)} to Cash account, GST bill ${money(tot)}' : ''}${used > 0.005 ? ' · ${money(used)} adjusted from $acct advance' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}', 'ok');
+      notify('${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${used > 0.005 ? ' · ${money(used)} adjusted from $acct advance' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}', 'ok');
       Navigator.of(context).pop(true);
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (noRate.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          decoration: BoxDecoration(color: C.warnBg, border: Border.all(color: C.warnBd), borderRadius: BorderRadius.circular(10)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Ic('AlertTriangle', size: 15, color: C.warn),
+              const SizedBox(width: 6),
+              Expanded(child: Text('Rate missing for ${noRate.length == 1 ? '1 product' : '${noRate.length} products'}. Enter the rate before approving this challan.', style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.warn))),
+            ]),
+            const SizedBox(height: 6),
+            for (final i in noRate)
+              () {
+                final it = items[i], p = prod(db, it['pid']);
+                final unit = str(it['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
+                final q = truthy(it['uq']) ? n0(it['uq']) : n0(it['qty']);
+                final r = num0(rateTxt[i]).toDouble();
+                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 26),
+                      child: Text('${p['name'] ?? 'Product'} · ${numStr(q)} $unit${r > 0 ? ' = ${money(r2(q * r * (truthy(c['inc']) || b != 'GST' ? 1 : 1 + n0(it['gst']) / 100)))}' : ''}', style: ts(size: Z.fsSm), maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 200,
+                    child: Fld(
+                        l: 'Rate per $unit${b == 'GST' ? (truthy(c['inc']) ? ' (incl. GST)' : ' (excl. GST)') : ''}',
+                        t: 'number',
+                        req: true,
+                        v: rateTxt[i] ?? '',
+                        c: (v) {
+                          rateTxt[i] = v;
+                          // the totals are worked out on a copy of the whole book: once typing pauses, not on every key
+                          _deb?.cancel();
+                          _deb = Timer(const Duration(milliseconds: 300), () => setState(_rerun));
+                        }),
+                  ),
+                ]);
+              }(),
+          ]),
+        ),
       if (canStp)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Fld(
-                l: 'STP amount (₹) – goes to the Cash account',
+                l: 'GST bill amount (₹)',
                 t: 'number',
-                v: stpTxt,
+                v: gstTxt,
                 e: stpE,
                 c: (v) => setState(() {
-                      stpTxt = v;
+                      gstTxt = v;
                       if (how == 'collect' && left > 0) f['amt'] = numStr(left);
                     }),
-                ph: '0.00',
-                hint: 'Leave empty for a normal GST challan'),
+                ph: numStr(tot0),
+                hint: 'Leave empty to bill the whole ${money(tot0)} with GST. A smaller amount: the rest goes to the Cash account.'),
             if (stp > 0 && stpE.isEmpty)
               Container(
                 margin: const EdgeInsets.only(top: 4),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(color: C.infoBg, border: Border.all(color: C.infoBd), borderRadius: BorderRadius.circular(8)),
                 child: Text(
-                    'Challan ${money(tot0)} → GST bill ${money(tot)} (GST worked out on this amount) + Cash account ${money(stp)}.${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the cash part is covered by the Cash advance.' : ''}',
+                    'GST bill ${money(split.total)} = taxable ${money(split.taxable)} + GST ${money(split.tax)}. Cash account ${money(stp)} (challan ${money(tot0)} − GST bill).${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the cash part is covered by the Cash advance.' : ''}',
                     style: ts(size: Z.fsXs, color: C.info, w: FontWeight.w600)),
               ),
           ]),
@@ -351,8 +460,9 @@ class _ApproveFormState extends State<ApproveForm> {
         ['${pname(db, c['party'])} · $acct account', billTag(b)],
         ['Challan total', money(tot0)],
         if (stp > 0 && stpE.isEmpty) ...[
-          ['STP to Cash account', money(stp)],
-          ['GST bill (after STP)', money(tot)],
+          ['GST bill amount', money(tot)],
+          ['  of which GST', money(split.tax)],
+          ['Cash account (rest)', money(stp)],
         ],
         ['$acct advance / credit available', Text(money(advBefore), style: ts(w: FontWeight.w600, color: C.ok))],
         ['Adjusted from advance', money(used)],
@@ -370,7 +480,10 @@ class _ApproveFormState extends State<ApproveForm> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Wrap(spacing: 12, runSpacing: 4, children: [
-              Fld(l: 'Amount received (₹)', t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => setState(() => f['amt'] = v), width: 170),
+              Fld(l: 'Amount received (₹)', t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => setState(() {
+                    f['amt'] = v;
+                    _amtTouched = true;
+                  }), width: 170),
               Fld(l: 'Received in', req: true, ns: true, v: f['mode'], c: (v) => setState(() => f['mode'] = v), o: modes, hint: 'Goes to the $acct account of the party', width: 220),
               if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => setState(() => f['chq'] = v), width: 150),
               Fld(l: 'Note', v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UPI ref / remarks (optional)', width: 220),
@@ -392,7 +505,7 @@ class _ApproveFormState extends State<ApproveForm> {
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
         Btn('Cancel', onTap: () => Navigator.of(context).pop(false)),
         const SizedBox(width: 8),
-        Btn.primary('Approve${how == 'collect' && amt > 0 ? ' & receive ${money(amt)}' : ''}', icon: 'Check', onTap: go),
+        Btn.primary('Approve${how == 'collect' && amt > 0 ? ' & receive ${money(amt)}' : ''}', icon: 'Check', onTap: ratesMissing ? null : go),
       ]),
     ]);
   }
@@ -418,7 +531,7 @@ class _ReturnFormState extends State<ReturnForm> {
   @override
   Widget build(BuildContext context) {
     final its = maps(c['items']);
-    final amt = calc({...c, 'items': lines.map((l) => {...its[l[0].toInt()], 'qty': l[1]}).toList()}).total;
+    final amt = calc({...c, 'dlv': 0, 'items': lines.map((l) => {...its[l[0].toInt()], 'qty': l[1]}).toList()}).total;
     void save() {
       if (lines.isEmpty) return notify('Enter the quantity coming back');
       if (date.isEmpty) return notify('Select the date');

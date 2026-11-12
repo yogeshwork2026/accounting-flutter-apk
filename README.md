@@ -44,3 +44,14 @@ Outputs:
 - Wider screens get the desktop layout from the React app (sidebar, top bar, tables). Create forms open inside
   the main area so the header and sidebar stay visible.
 - For screenshots on Linux you can force a window size: `PLY_SIZE=400x860 ./plywood_accounts`.
+
+## Voice typing on desktop (round 13)
+
+Every input has a mic button on Windows and Linux too, the same as on the phone.
+
+- **Windows:** uses the speech recogniser built into Windows (works offline). If Windows says it is not installed, add
+  English speech in Settings › Time & language › Speech. Allow the microphone in Settings › Privacy › Microphone.
+- **Linux (64-bit):** the first tap downloads the offline Vosk engine and an Indian-English model (about 45 MB) into
+  `~/.local/share/plywood_accounts/voice`. Sound is recorded with `arecord` (alsa-utils), `parecord` or `pw-record`.
+  For PCs without internet, copy `libvosk.so` into the bundle's `lib/` folder and an unzipped Vosk model into
+  `data/vosk-model/`; those are used first.

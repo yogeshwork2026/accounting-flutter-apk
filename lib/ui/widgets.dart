@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../core/api.dart';
+import '../core/search.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/voice.dart';
 import 'icons.dart';
 import 'theme.dart';
+import 'voice_dialog.dart';
 
 final navKey = GlobalKey<NavigatorState>();
 
@@ -1264,7 +1266,7 @@ class _FldState extends State<Fld> {
           dis: widget.dis,
           suffix: t == 'password'
               ? GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu)))
-              : micBtn(_spoken, prompt: widget.l, dis: widget.dis)),
+              : micBtn(_spoken, prompt: widget.l, dis: widget.dis, fit: (x) => voiceText(x, label: widget.l, type: widget.t))),
     );
     final box = multi ? field : SizedBox(height: Z.hIn, child: field);
     if (widget.dl != null && widget.dl!.isNotEmpty) {
@@ -1293,8 +1295,9 @@ class _FldState extends State<Fld> {
   }
 }
 
-/// round 9: the mic button inside an input (Android only). Tap → speak → [onText] gets what was heard.
-Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = false, double size = 16}) {
+/// round 9: the mic button inside an input. Tap → speak → [onText] gets what was heard.
+/// round 13: on Windows / Linux too, through the app's own "Speak now" box.
+Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = false, double size = 16, String Function(String said)? fit}) {
   if (!Voice.available || dis) return null;
   return Tooltip(
     message: 'Speak to type',
@@ -1302,7 +1305,10 @@ Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = fa
       borderRadius: BorderRadius.circular(16),
       onTap: () async {
         try {
-          final said = await Voice.listen(prompt: prompt);
+          Voice.lastAlternatives = const [];
+          var said = Voice.isDesktop ? await listenDesktop(prompt: prompt) : await Voice.listen(prompt: prompt);
+          // round 14: of the phone's guesses, use the first that suits this field
+          if (said != null && fit != null && Voice.lastAlternatives.length > 1) said = Voice.best(Voice.lastAlternatives, fit);
           if (said != null) onText(said);
         } on VoiceError catch (e) {
           notify(e.message);
@@ -1438,9 +1444,9 @@ class _ComboState extends State<Combo> {
       final pinned = all.where((x) => x[0].startsWith('__') || (x[0] == '' && q.text.isEmpty)).toList();
       return [...pinned, ...remRows];
     }
-    final words = q.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return all;
-    return all.where((x) => x[0] != '' && words.every((w) => '${x[1]} ${x[2]}'.toLowerCase().contains(w))).toList();
+    // round 14: smarter search – extra spaces ignored, related options when nothing matches exactly
+    if (searchWords(q.text).isEmpty) return all;
+    return smartFilter(all.where((x) => x[0] != ''), q.text, (Opt x) => '${x[1]} ${x[2]}');
   }
 
   @override
@@ -1826,9 +1832,8 @@ class _PickSheetState extends State<_PickSheet> {
       final pinned = widget.all.where((x) => x[0].startsWith('__') || (x[0] == '' && q.text.isEmpty)).toList();
       return [...pinned, ...rem];
     }
-    final words = q.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return widget.all;
-    return widget.all.where((x) => x[0] != '' && words.every((w) => '${x[1]} ${x[2]}'.toLowerCase().contains(w))).toList();
+    if (searchWords(q.text).isEmpty) return widget.all;
+    return smartFilter(widget.all.where((x) => x[0] != ''), q.text, (Opt x) => '${x[1]} ${x[2]}');
   }
 
   @override

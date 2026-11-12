@@ -34,6 +34,8 @@ final Map<String, PageBuilder> _views = {
   'Activity Log': (a) => ActivityPage(a),
   'Quotations': (a) => QuotationsPage(a),
   'Challans': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav) : AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav))),
+  // round 14: Sale without challan entries, kept apart from challans; the admin approves them here
+  'Sales': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav, sales: true) : AppCard(title: 'Sales (without challan)', ic: 'IndianRupee', child: ChallanList(nav: a.nav, sales: true))),
   'Day Book': (a) => DayBookPage(a),
   'Purchases': (a) => PurchasesPage(a),
   'Customer Payments': (a) => CustomerPaymentsPage(a),

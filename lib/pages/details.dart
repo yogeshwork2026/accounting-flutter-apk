@@ -1,0 +1,410 @@
+// Round 14: a Details page for Challans, Sales, Quotations, Debtors, Creditors, Products, Receipts and Payments.
+// Opens as a full page (phone and desktop) from the "Details" button of each list: everything about the record on one
+// screen, with its lines, totals, money received / paid and recent history, and buttons to print or open the ledger.
+import 'package:flutter/material.dart';
+import '../app/ctl.dart';
+import '../core/api.dart';
+import '../core/js.dart';
+import '../core/logic.dart';
+import '../ui/icons.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+import 'common.dart';
+import 'doc.dart' show docTotals;
+import 'parties.dart' show openPartyLedger;
+import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst;
+import 'print.dart' show openPrint;
+
+/// kind: challan | sale | quote | debtor | creditor | product | receipt | payment
+Future<void> openDetail(String kind, M row) {
+  final t = switch (kind) {
+    'challan' => 'Challan ${row['no']}',
+    'sale' => 'Sale ${row['no']}',
+    'quote' => 'Quotation ${row['no']}',
+    'debtor' => 'Debtor · ${row['name']}',
+    'creditor' => 'Creditor · ${row['name']}',
+    'product' => 'Product · ${row['name']}',
+    'receipt' => 'Receipt ${row['no'] ?? row['ref'] ?? ''}',
+    _ => 'Payment ${row['vno'] ?? row['ref'] ?? ''}',
+  };
+  return openModal((ctx) => DetailPage(kind: kind, row: row), title: t, page: true, wide: true);
+}
+
+/// the "Details" button used in every list
+Widget detailBtn(String kind, M row) => Btn('Details', icon: 'Eye', sm: true, tip: 'Open the details page', onTap: () => openDetail(kind, row));
+
+class DetailPage extends StatefulWidget {
+  final String kind;
+  final M row;
+  const DetailPage({super.key, required this.kind, required this.row});
+  @override
+  State<DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<DetailPage> with Refetch {
+  M get db => store.db!;
+  String get kind => widget.kind;
+  List<M> hist = [], hist2 = [];
+  bool busy = true;
+
+  M get doc {
+    final id = widget.row['id'];
+    if (kind == 'quote') return quotesOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? widget.row;
+    if (kind == 'challan' || kind == 'sale') return challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? widget.row;
+    if (kind == 'debtor' || kind == 'creditor') return partiesOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? widget.row;
+    if (kind == 'product') return {...widget.row, ...productsOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? const {}};
+    final v = widget.row['v'] is Map ? asMap(widget.row['v']) : widget.row;
+    return vouchersOf(db).where((x) => eqId(x['id'], v['id'])).firstOrNull ?? v;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = doc;
+    // recent history from the server (works even when the phone keeps only part of the book)
+    want('hist', '$kind|${d['id']}', () async {
+      try {
+        if (kind == 'debtor' || kind == 'creditor') {
+          final a = await Api.vouchers.list({'account': 'P:${d['id']}', 'page': 1, 'pageSize': 8});
+          final b = kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'page': 1, 'pageSize': 8}) : null;
+          setS(() {
+            hist = maps(asMap(a)['rows'] ?? a);
+            hist2 = b == null ? [] : maps(asMap(b)['rows'] ?? b);
+          });
+        }
+      } catch (_) {/* the page still shows what the app has */} finally {
+        setS(() => busy = false);
+      }
+    });
+    final body = switch (kind) {
+      'challan' || 'sale' || 'quote' => _doc(d),
+      'debtor' || 'creditor' => _party(d),
+      'product' => _product(d),
+      _ => _voucher(d),
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      body,
+      const SizedBox(height: 14),
+      Align(alignment: Alignment.centerRight, child: Btn('Close', icon: 'X', onTap: () => Navigator.of(context).pop())),
+    ]);
+  }
+
+  // ───────── building blocks ─────────
+  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText'}) => AppCard(
+        child: Wrap(spacing: 14, runSpacing: 10, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 42, height: 42, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(12)), alignment: Alignment.center, child: Ic(ic, size: 20, color: C.acTx)),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, style: ts(size: 18, w: FontWeight.w700)),
+                if (sub.isNotEmpty) Text(sub, style: ts(size: Z.fsSm, color: C.mu)),
+                if (tags.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 6, runSpacing: 4, children: tags)),
+              ]),
+            ),
+          ]),
+          if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 6, children: actions),
+        ]),
+      );
+
+  Widget _kv(String title, List<List<dynamic>> rows, {String ic = 'Info'}) {
+    final shown = rows.where((r) => r[1] != null && !(r[1] is String && (r[1] as String).trim().isEmpty)).toList();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: AppCard(
+        title: title,
+        ic: ic,
+        child: LayoutBuilder(builder: (_, cs) {
+          final cols = cs.maxWidth > 900 ? 4 : cs.maxWidth > 560 ? 3 : 2;
+          final w = (cs.maxWidth - (cols - 1) * 14) / cols;
+          return Wrap(spacing: 14, runSpacing: 12, children: [
+            for (final r in shown)
+              SizedBox(
+                width: w,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(str(r[0]).toUpperCase(), style: ts(size: 10.5, w: FontWeight.w600, color: C.mu, ls: .4)),
+                  const SizedBox(height: 3),
+                  r[1] is Widget ? r[1] as Widget : Text(str(r[1]), style: ts(w: FontWeight.w600)),
+                ]),
+              ),
+          ]);
+        }),
+      ),
+    );
+  }
+
+  Widget _sec(String title, Widget child, {String ic = 'List', Widget? action}) =>
+      Padding(padding: const EdgeInsets.only(top: 14), child: AppCard(title: title, ic: ic, action: action, child: child));
+
+  Widget _stats(List<Widget> s) => Padding(padding: const EdgeInsets.only(top: 14), child: CardGrid(cols: 4, children: s));
+
+  String _who(dynamic party) {
+    final p = partyById(db, party);
+    return p == null ? str(party) : [p['name'], if (truthy(p['company']) && p['company'] != p['name']) p['company']].join(' · ');
+  }
+
+  // ───────── challan / sale / quotation ─────────
+  Widget _doc(M c) {
+    final q = kind == 'quote', b = billOf(c), gst = b == 'GST', inc = gst && truthy(c['inc']);
+    final k = calc(c), items = maps(c['items']), p = partyById(db, c['party']) ?? {};
+    final ok = !q && c['status'] == 'Approved', pay = ok && !truthy(c['ret']) ? challanPayments(db, c) : null;
+    final noRate = items.where((i) => !(n0(i['rate']) > 0)).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _head(
+          str(c['no']),
+          '${fmtD(c['date'])} · ${_who(c['party'])}',
+          [billTag(b), statusTag(str(c['status'])), if (truthy(c['direct'])) toneTag('Without challan', 'info'), if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle')],
+          [
+            Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
+            if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+          ],
+          ic: q ? 'FileText' : truthy(c['direct']) ? 'IndianRupee' : 'Receipt'),
+      _kv('Details', [
+        [q ? 'Quotation no' : truthy(c['direct']) ? 'Sale no' : 'Challan no', str(c['no'])],
+        ['Date', fmtD(c['date'])],
+        ['Customer', str(p['name']).ifEmpty(pname(db, c['party']))],
+        ['Mobile', str(p['mobile'])],
+        ['GSTIN', str(p['gst'])],
+        ['Bill', gst ? 'Tax (GST)' : 'Cash'],
+        if (gst) ['Supply', truthy(c['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'],
+        if (gst) ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
+        ['Status', str(c['status'])],
+        ['Made by', str(c['by'])],
+        if (truthy(c['okBy'])) ['Approved by', '${c['okBy']}${truthy(c['okOn']) ? ' · ${fmtD(c['okOn'])}' : ''}'],
+        ['Vehicle', str(c['vehicle'])],
+        ['Driver', str(c['driver'])],
+        ['Paper no', str(c['paperNo'])],
+        if (dlvOf(c) > 0) ['Delivery charge', '${money(dlvOf(c))}${dlvGstOf(c) > 0 ? ' + ${numStr(dlvGstOf(c))}% GST' : ''}'],
+        if (truthy(c['nar'])) ['Narration', str(c['nar'])],
+        if (stpOf(c) > 0) ['GST bill / Cash part', '${money(k.total)} / ${money(stpOf(c))}'],
+      ]),
+      _sec(
+          'Products (${items.length})',
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Tbl(h: [
+              'S No',
+              'Product',
+              'Qty',
+              'Rate${gst ? (inc ? ' (incl.)' : ' (excl.)') : ''}',
+              if (gst) 'GST',
+              'Amount'
+            ], rows: [
+              for (var i = 0; i < items.length; i++)
+                () {
+                  final it = items[i], pr = prod(db, it['pid']), r = n0(it['rate']);
+                  final rate = inc ? r * (1 + n0(it['gst']) / 100) : r;
+                  final amt = n0(it['qty']) * r * (gst ? 1 + n0(it['gst']) / 100 : 1);
+                  return [
+                    '${i + 1}',
+                    Text(str(pr['name']).ifEmpty('Product'), style: ts(w: FontWeight.w600)),
+                    qtyText(pr, it),
+                    r > 0 ? '${money(rate)}/${str(pr['unit']).ifEmpty('unit')}' : Text('Rate pending', style: ts(color: C.warn, w: FontWeight.w600)),
+                    if (gst) '${numStr(n0(it['gst']))}%',
+                    money(amt),
+                  ];
+                }(),
+            ]),
+            const SizedBox(height: 8),
+            docTotals(k, b, truthy(c['inter']), inc),
+          ]),
+          ic: 'Package'),
+      if (pay != null)
+        _sec(
+            'Money received',
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (maps(pay['rows']).isEmpty) Text('Nothing received yet.', style: ts(color: C.mu)),
+              for (final r in maps(pay['rows']))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(children: [Expanded(child: Text(str(r['label']))), Text(money(r['amt']), style: ts(w: FontWeight.w600, color: C.ok))]),
+                ),
+              const Divider(),
+              Row(children: [Expanded(child: Text('Balance due', style: ts(w: FontWeight.w700))), Text(money(pay['due']), style: ts(w: FontWeight.w700, color: n0(pay['due']) > 0.005 ? C.bad : C.ok))]),
+            ]),
+            ic: 'IndianRupee'),
+    ]);
+  }
+
+  // ───────── debtor / creditor ─────────
+  Widget _party(M p) {
+    final cust = kind == 'debtor', id = p['id'];
+    double o(String b) => outstanding(db, id, b);
+    final adv = advance(db, id), ci = cust ? creditIssue(db, id) : '';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _head(str(p['name']), [str(p['company']), str(p['code'])].where((x) => x.isNotEmpty).join(' · '), [
+        toneTag(cust ? 'Debtor (customer)' : 'Creditor (supplier)', cust ? 'ok' : 'warn'),
+      ], [
+        Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
+      ], ic: cust ? 'Users' : 'Truck'),
+      if (ci.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(color: C.badBg, border: Border.all(color: C.badBd), borderRadius: BorderRadius.circular(10)),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.only(top: 1), child: Ic('AlertTriangle', size: 14, color: C.bad)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(ci, style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.bad))),
+          ]),
+        ),
+      _stats([
+        Stat(ic: 'Clock', k: cust ? 'GST receivable' : 'GST payable', v: money(o('GST')), tone: o('GST') > 0.005 ? 'bad' : null),
+        Stat(ic: 'Banknote', k: cust ? 'Cash receivable' : 'Cash payable', v: money(o('CASH')), tone: o('CASH') > 0.005 ? 'bad' : null),
+        Stat(ic: 'Wallet', k: 'Advance', v: money(adv), tone: adv > 0.005 ? 'ok' : null),
+        if (cust) Stat(ic: 'Scale', k: 'Credit limit', v: n0(p['creditLimit']) > 0 ? money(p['creditLimit']) : 'No limit', sub: n0(p['creditDays']) > 0 ? '${numStr(n0(p['creditDays']))} days' : null),
+      ]),
+      _kv('Details', [
+        ['Code', str(p['code'])],
+        ['Name', str(p['name'])],
+        ['Company', str(p['company'])],
+        ['Mobile', str(p['mobile'])],
+        ['GSTIN', str(p['gst'])],
+        ['PAN', str(p['pan'])],
+        ['Email', str(p['email'])],
+        ['Area / group', str(p['group'] ?? p['area'])],
+        ['Address', str(p['address'])],
+        ['State', str(p['state'])],
+        ['Pincode', str(p['pincode'])],
+        ['City / Outer', str(p['loc'])],
+      ]),
+      if (cust)
+        _sec(
+            'Recent challans',
+            busy
+                ? const Loader()
+                : hist2.isEmpty
+                    ? Text('No challans yet.', style: ts(color: C.mu))
+                    : Tbl(h: const ['No', 'Date', 'Bill', 'Total', 'Status', ''], rows: [
+                        for (final c in hist2)
+                          [
+                            Text(str(c['no']), style: ts(w: FontWeight.w600)),
+                            fmtD(c['date']),
+                            billTag(billOf(c)),
+                            money(c['total'] ?? total(c)),
+                            statusTag(str(c['status'])),
+                            detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
+                          ]
+                      ]),
+            ic: 'Receipt'),
+      _sec(
+          cust ? 'Recent receipts & entries' : 'Recent payments & entries',
+          busy
+              ? const Loader()
+              : hist.isEmpty
+                  ? Text('No entries yet.', style: ts(color: C.mu))
+                  : Tbl(h: const ['Date', 'Type', 'Ref', 'Narration', 'Amount'], rows: [
+                      for (final v in hist)
+                        [
+                          fmtD(v['date']),
+                          str(v['type']),
+                          str(v['vno'] ?? v['ref']).ifEmpty('–'),
+                          cut(str(v['nar'] ?? v['narration']).ifEmpty('–'), 260),
+                          money(v['amt'] ?? v['amount']),
+                        ]
+                    ]),
+          ic: 'BookOpen'),
+    ]);
+  }
+
+  // ───────── product ─────────
+  Widget _product(M p) {
+    final id = p['id'], G = godowns(db), unit = str(p['unit']).ifEmpty('unit');
+    final st = p['stock'] != null ? n0(p['stock']) : stockQtyFast(db, id), a = p['avgCost'] != null ? n0(p['avgCost']) : avg(db, id);
+    final sales = <(M, M)>[];
+    for (final c in challansOf(db).reversed) {
+      if (c['status'] != 'Approved' || truthy(c['ret'])) continue;
+      for (final i in maps(c['items'])) {
+        if (eqId(i['pid'], id)) sales.add((c, i));
+      }
+      if (sales.length >= 8) break;
+    }
+    final buys = purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList().reversed.take(8).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _head(str(p['name']), [str(p['code']), catName(db, p['cid'])].where((x) => x.isNotEmpty).join(' · '), [
+        if (st <= 0) toneTag('Out of stock', 'bad') else if (st <= 5) toneTag('Low stock', 'warn'),
+      ], [], ic: 'Package'),
+      _stats([
+        Stat(ic: 'Package', k: 'In stock', v: '${numStr(st)} $unit', tone: st <= 0 ? 'bad' : null),
+        Stat(ic: 'IndianRupee', k: 'Selling price', v: n0(p['sell']) > 0 ? money(p['sell']) : '–'),
+        Stat(ic: 'Scale', k: 'Average cost', v: a > 0 ? money(a) : '–'),
+        Stat(ic: 'Wallet', k: 'Stock value', v: money(r2(st * a))),
+      ]),
+      _kv('Details', [
+        ['Code', str(p['code'])],
+        ['Name', str(p['name'])],
+        ['Category', catName(db, p['cid'])],
+        ['Unit', unit],
+        ['HSN', str(p['hsn'])],
+        ['GST', '${numStr(n0(p['gst'] ?? 18))}%'],
+        if (n0(p['sqft']) > 0) ['Sq.ft per $unit', numStr(n0(p['sqft']))],
+        if (truthy(p['alt'])) ['Other unit', '1 ${p['alt']} = ${numStr(n0(p['af']))} $unit'],
+        if (n0(p['obQty']) > 0) ['Opening stock', '${numStr(n0(p['obQty']))} $unit @ ${money(p['obRate'])}'],
+      ]),
+      if (G.length > 1)
+        _sec(
+            'Stock by godown',
+            Tbl(h: const ['Godown', 'Stock'], rows: [
+              for (final g in G) [str(g['name']), '${numStr(stockQtyFast(db, id, str(g['id'])))} $unit']
+            ]),
+            ic: 'Layers'),
+      _sec(
+          'Recent sales',
+          sales.isEmpty
+              ? Text('No approved sales of this product yet.', style: ts(color: C.mu))
+              : Tbl(h: const ['Date', 'No', 'Customer', 'Qty', 'Rate'], rows: [
+                  for (final (c, i) in sales) [fmtD(c['date']), str(c['no']), pname(db, c['party']), '${numStr(n0(i['qty']))} $unit', money(i['rate'])]
+                ]),
+          ic: 'TrendingUp'),
+      _sec(
+          'Recent purchases',
+          buys.isEmpty
+              ? Text('No purchases of this product yet.', style: ts(color: C.mu))
+              : Tbl(h: const ['Date', 'Invoice', 'Supplier', 'Qty', 'Rate'], rows: [
+                  for (final x in buys) [fmtD(x['date']), str(x['invNo'] ?? x['inv']).ifEmpty('–'), pname(db, x['sup']), '${numStr(n0(x['qty']))} $unit', money(x['rate'])]
+                ]),
+          ic: 'ShoppingCart'),
+    ]);
+  }
+
+  // ───────── receipt / payment ─────────
+  Widget _voucher(M v) {
+    final rc = kind == 'receipt';
+    final partyAcc = rc ? str(v['cr']) : str(v['dr']), party = partyAcc.startsWith('P:') ? partyAcc.substring(2) : '';
+    final p = partyById(db, party) ?? {};
+    final no = str(rc ? (widget.row['no'] ?? v['ref'] ?? v['vno']) : (v['vno'] ?? v['ref']));
+    final al = maps(widget.row['al']);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _head(no.ifEmpty(rc ? 'Receipt' : 'Payment'), '${fmtD(v['date'])} · ${_who(party)}', [
+        billTag(str(v['bill'])),
+        toneTag(money(v['amt']), rc ? 'ok' : 'warn'),
+      ], [
+        Btn(rc ? 'Receipt voucher' : 'Payment voucher', icon: 'Printer', onTap: () => rc ? openRcptView(widget.row) : openPayView(v)),
+        if (party.isNotEmpty) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(party)),
+      ], ic: rc ? 'ArrowDownLeft' : 'ArrowUpRight'),
+      _kv('Details', [
+        [rc ? 'Receipt no' : 'Voucher no', no],
+        ['Date', fmtD(v['date'])],
+        [rc ? 'Received from' : 'Paid to', str(p['name']).ifEmpty(pname(db, party))],
+        ['Amount', Text(money(v['amt']), style: ts(w: FontWeight.w700, color: rc ? C.ok : C.bad))],
+        ['Account', str(BILLS[v['bill']] ?? v['bill'])],
+        [rc ? 'Received in' : 'Paid from', rc ? modeText(db, v) : acc(db, v['cr'])],
+        ['Cheque no', str(v['chq'])],
+        if (truthy(v['dep'])) ['Deposited', '${acc(db, v['depBank'])}${truthy(v['depOn']) ? ' · ${fmtD(v['depOn'])}' : ''}'],
+        if (!rc) ['Against', supAgainst(v)],
+        ['Narration', str(v['nar'])],
+        ['Entered by', str(v['by'])],
+      ]),
+      if (al.isNotEmpty)
+        _sec(
+            'Bills cleared by this receipt',
+            Tbl(h: const ['Bill', 'Date', 'Amount'], rows: [
+              for (final a in al)
+                [
+                  truthy(a['ge']) ? 'General entry' : truthy(a['ob']) ? 'Opening balance' : str(asMap(a['c'])['no']),
+                  truthy(a['ob']) || truthy(a['ge']) ? '–' : fmtD(asMap(a['c'])['date']),
+                  money(a['amt']),
+                ]
+            ]),
+            ic: 'CheckCircle'),
+    ]);
+  }
+}

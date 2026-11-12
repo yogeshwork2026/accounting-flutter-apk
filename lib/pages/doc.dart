@@ -12,6 +12,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'challans.dart' show shortMsg;
+import 'details.dart';
 import 'common.dart';
 import 'parties.dart' show PartyForm, saveParty;
 import 'print.dart';
@@ -159,6 +160,11 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
         child: Totals([
           // round 11: say how the rates were typed
           if (bill == 'GST') ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
+          // round 16: the delivery charge is part of the taxable value (GST is worked out on it too)
+          if (k.dlv > 0) ...[
+            ['Products', money(r2(k.taxable - k.dlv))],
+            ['Delivery charge', money(k.dlv)],
+          ],
           [bill == 'GST' ? 'Taxable value' : 'Sub total', money(k.taxable)],
           if (bill == 'GST' && !inter) ...[
             ['CGST', money(k.cgst)],
@@ -203,7 +209,7 @@ Widget gstInfo(M l, {bool inc = false}) => Padding(
 
 /// unit / qty / rate / GST fields of one line
 /// round 5: a "Rate per" choice (per unit or per sq.ft) shows when the product has sq.ft per unit; [row] lays Qty, Rate and GST % out on one line (phone sheet)
-List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint, bool row = false, Widget? tail, bool inc = false}) {
+List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required bool gst, double? room, Widget? rateHint, bool row = false, Widget? tail, bool inc = false, bool rateOptional = false}) {
   final p = prod(db, l['pid']), us = unitsOf(p), sq = sqPer(p), v = truthy(l['pid']) ? lineVals(p, l) : {'qty': 0}, f = _fac(p, l['uu']);
   // round 8: sq.ft product with a piece size – quantity in pieces, rate per sq.ft, amount = pieces × sq.ft per piece × rate
   final pcs = truthy(l['pid']) && sqPcs(p), af = n0(p['af']).toDouble(), pcN = str(p['alt']);
@@ -236,7 +242,9 @@ List<Widget> qtyRate(M db, M l, void Function(String k, String v) set, {required
       : null;
   final qty = Fld(l: pcs ? (row ? 'Qty ($pcN)' : 'Qty ($pcN · ${numStr(af)} sq.ft)') : 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}', t: 'number', req: true, v: l['uq'], c: (x) => set('uq', x), hint: qh.isEmpty ? null : qh);
   final incTx = inc ? 'incl. GST' : 'excl. GST';
-  final rate = Fld(l: row ? '${perSq || sqUnit ? 'Rate/sq.ft' : 'Rate'}${gst ? ' (${inc ? 'incl.' : 'excl.'})' : ''}' : gst ? 'Rate ($incTx)${perSq || sqUnit ? ' /sq.ft' : ''}' : 'Rate${perSq || sqUnit ? ' /sq.ft' : ''}', t: 'number', req: true, v: l['rv'], c: (x) => set('rv', x), hint: rh);
+  final rate = Fld(l: row ? '${perSq || sqUnit ? 'Rate/sq.ft' : 'Rate'}${gst ? ' (${inc ? 'incl.' : 'excl.'})' : ''}' : gst ? 'Rate ($incTx)${perSq || sqUnit ? ' /sq.ft' : ''}' : 'Rate${perSq || sqUnit ? ' /sq.ft' : ''}', t: 'number', req: !rateOptional, v: l['rv'], c: (x) => set('rv', x), ph: rateOptional ? 'Optional' : null,
+      // round 14: a challan can be saved without a rate; the admin adds it when approving
+      hint: rh ?? (rateOptional && str(l['rv']).isEmpty ? 'Optional · admin adds it on approval' : null));
   // round 11: no GST % input – the product's GST % is used and shown read-only
   final g = gst ? gstInfo(l, inc: inc) : null;
   if (row) {
@@ -293,13 +301,80 @@ Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, 
 
 M madeBy(M? me) => {'by': str(me?['name']), 'byId': me?['id'] ?? ''};
 
+_DocFormState? _devForm;
+final _devTick = ValueNotifier(0);
+
+/// development only (screenshots): fill the open form's Add products sheet with [n] products, the last without a rate
+void devFillSheet({int n = 3, bool exclusive = false}) {
+  final h = _devForm;
+  if (h == null || !h.mounted) return;
+  final d = h.db, cu = partiesOf(d).where((p) => p['type'] != 'Supplier').first;
+  final ps = productsOf(d).where((p) => stockQtyFast(d, p['id']) > 20).take(n).toList();
+  h.devSet('GST', str(cu['id']), exclusive ? false : null);
+  if (exclusive) return;
+  h.editLine(null);
+  Future.delayed(const Duration(milliseconds: 600), () {
+    for (var k = 0; k < ps.length; k++) {
+      if (k > 0) h.addRow();
+      final i = h.items.length - 1;
+      h.pick(i, str(ps[k]['id']));
+      h.setL(i, 'uq', '${(k + 1) * 2}');
+      if (k == ps.length - 1) h.setL(i, 'rv', '');
+    }
+    _devTick.value++;
+  });
+}
+
+/// development only (round 15): add 3 products, save the sheet, then reopen it from the 2nd added line
+void devReopenSheet() {
+  devFillSheet();
+  Future.delayed(const Duration(milliseconds: 2500), () {
+    _devSheet?.done();
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      final h = _devForm;
+      if (h != null && h.mounted) h.editLine(1);
+    });
+  });
+}
+
+_LineSheetState? _devSheet;
+
+/// development only (round 16): a Tax challan with two products and a delivery charge of 500 (desktop form)
+void devDelivery({bool save = false}) {
+  final h = _devForm;
+  if (h == null || !h.mounted) return;
+  final d = h.db, cu = partiesOf(d).where((p) => p['type'] != 'Supplier').first;
+  final ps = productsOf(d).where((p) => stockQtyFast(d, p['id']) > 20 && n0(p['gst']) > 0).take(2).toList();
+  h.devSet('GST', str(cu['id']), null);
+  for (var k = 0; k < ps.length; k++) {
+    if (k > 0) h.addLine();
+    h.pick(k, str(ps[k]['id']));
+    h.setL(k, 'uq', '2');
+  }
+  h.devDlv('500');
+  if (save) Future.delayed(const Duration(milliseconds: 600), h.save);
+}
+
+/// development only: a Sale without challan with one product, saved through the real form
+void devSaveSale() {
+  final h = _devForm;
+  if (h == null || !h.mounted) return;
+  final d = h.db, cu = partiesOf(d).where((p) => p['type'] != 'Supplier').toList()[3];
+  final p = productsOf(d).where((p) => stockQtyFast(d, p['id']) > 20).toList()[2];
+  h.devSet('GST', str(cu['id']), null);
+  final i = h.items.length - 1;
+  h.pick(i, str(p['id']));
+  h.setL(i, 'uq', '3');
+  Future.delayed(const Duration(milliseconds: 500), h.save);
+}
+
 /// open the quotation / challan / sale form as a full page. Returns when it closes.
 Future<void> openDoc(String kind, {M? init}) {
   final okEdit = init != null && init['status'] == 'Approved' && kind != 'quote';
   final title = kind == 'quote'
       ? 'New Quotation'
       : kind == 'sale'
-          ? 'Sale without challan'
+          ? (init != null ? 'Edit sale ${init['no']}${okEdit ? ' (approved)' : ''}' : 'Sale without challan')
           : init != null
               ? 'Edit challan ${init['no']}${okEdit ? ' (approved)' : ''}'
               : 'New Challan';
@@ -338,24 +413,35 @@ class _DocFormState extends State<DocForm> {
   late String date = str(init?['date']).ifEmpty(today());
   late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), paper = str(init?['paperNo']), bill = str(init?['bill']);
   late String party = str(init?['party']);
+  // round 16: optional delivery charge (challan / sale; GST is added on it on a Tax challan) and a narration (sale)
+  late String dlv = n0(init?['dlv']) > 0 ? numStr(n0(init!['dlv'])) : '', nar = str(init?['nar']);
+  /// what the delivery charge adds to the saved challan: its amount and the GST % on it (the highest GST % of the products)
+  M dlvFields(List<M> ok) => kc && n0(dlv) > 0 ? {'dlv': r2(n0(dlv)), 'dlvGst': bill == 'GST' ? dlvRateFor(ok) : 0} : {};
   bool? ov;
   late List<M> items;
   // round 11: rates typed including GST (default for a new document); an older GST challan opens as Exclusive
   late bool inc = init != null && billOf(init!) == 'GST' ? truthy(init!['inc']) : true;
   bool get incOn => bill == 'GST' && inc;
   // round 10: Exclusive GST is disabled on a new challan (an older Exclusive challan opened for editing keeps both choices)
-  bool get lockInc => (kind == 'challan' || kind == 'sale') && (init == null || truthy(init!['inc'])); // round 11: Sale without challan too
+  // round 14: Exclusive GST can be picked again on a challan (phone and desktop)
+  // round 15: … and on a Sale without challan too
+  bool get lockInc => false;
+  /// round 14: a challan may be saved without rates – the admin is asked for them at approval
+  bool get rateOptional => kind == 'challan' && init?['status'] != 'Approved';
 
   @override
   void initState() {
     super.initState();
+    _devForm = this;
     ov = init != null ? truthy(init!['inter']) : null;
     final d = db;
     final incInit = init != null && billOf(init!) == 'GST' && truthy(init!['inc']);
     items = init != null
         ? maps(init!['items']).map((i) {
             // an inclusive challan stores the rate before GST: the rate is shown with GST again, as it was typed
-            return <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i, inc: incInit)};
+            final e = <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i, inc: incInit)};
+            if (kind == 'challan' && !(n0(i['rate']) > 0)) e['rv'] = ''; // round 14: a line saved without a rate stays empty
+            return e;
           }).toList()
         : [blankLine(d)];
     // round 8: older lines of a sq.ft product with a piece size are shown in pieces with the rate per sq.ft (same amount)
@@ -436,7 +522,7 @@ class _DocFormState extends State<DocForm> {
   void addLine() => setState(() => items = [...items, blankLine(db)]);
 
   List<M> okLines(M d) => items
-      .where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && str(l['rv']).isNotEmpty && n0(l['rv']) >= 0)
+      .where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (rateOptional || str(l['rv']).isNotEmpty) && n0(l['rv']) >= 0)
       .map((l) => <String, dynamic>{'pid': l['pid'], if (kc) 'gd': l['gd'], 'gst': n0(l['gst']), ...lineVals(prod(d, l['pid']), l, inc: incOn)})
       .toList();
 
@@ -457,7 +543,7 @@ class _DocFormState extends State<DocForm> {
       final it = items[idx];
       if (!truthy(it['pid'])) return notify('Select product in line ${idx + 1}');
       if (!(n0(it['uq']) > 0)) return notify('Enter quantity for line ${idx + 1}');
-      if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter rate for line ${idx + 1}');
+      if ((str(it['rv']).isEmpty && !rateOptional) || !(n0(it['rv']) >= 0)) return notify('Enter rate for line ${idx + 1}');
       if (gst && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Line ${idx + 1}: the product has no GST %. Set it in Products & Stock');
     }
     if (gst && !truthy(c0['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
@@ -466,7 +552,8 @@ class _DocFormState extends State<DocForm> {
       final s = shortage(d, ok);
       if (s != null) return notify(shortMsg(d, s));
     }
-    final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok});
+    if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid delivery amount, or leave it empty');
+    final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok)});
     final ci = kc ? creditIssue(d, party, k.total) : '';
     if (ci.isNotEmpty) {
       if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
@@ -481,10 +568,14 @@ class _DocFormState extends State<DocForm> {
       } else if (init != null) {
         final c = challansOf(d).firstWhere((h) => eqId(h['id'], init!['id']));
         final wasOk = c['status'] == 'Approved', oldNo = c['no'], oldParty = c['party'];
-        if (billOf(c) != bill || fy(str(c['date'])) != fy(date)) no = nextNo(challansOf(d), billPrefix(bill, date));
+        if (billOf(c) != bill || fy(str(c['date'])) != fy(date)) no = nextNo(challansOf(d), truthy(c['direct']) ? salePrefix(bill, date) : billPrefix(bill, date));
         c.addAll({'no': no, 'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok, ...tr, 'editedBy': str(me?['name'])});
         c.remove('inc');
         if (gst && inc) c['inc'] = true;
+        c.remove('dlv');
+        c.remove('dlvGst');
+        c.addAll(dlvFields(ok));
+        if (truthy(c['direct'])) c['nar'] = nar.trim();
         if (wasOk) {
           d['vouchers'] = vouchersOf(d).where((v) => !(v['type'] == 'Sale' && v['ref'] == oldNo && v['dr'] == 'P:$oldParty')).toList();
           for (final i in maps(c['items'])) {
@@ -497,7 +588,7 @@ class _DocFormState extends State<DocForm> {
       } else {
         final c = {
           'id': uid('H'),
-          'no': nextNo(challansOf(d), billPrefix(bill, date)),
+          'no': nextNo(challansOf(d), kind == 'sale' ? salePrefix(bill, date) : billPrefix(bill, date)),
           'date': date,
           'at': now(),
           'party': party,
@@ -509,14 +600,16 @@ class _DocFormState extends State<DocForm> {
           'status': 'Pending',
           ...tr,
           ...madeBy(me),
-          if (kind == 'sale') ...{'direct': true, 'paperNo': paper.trim()},
+          if (kind == 'sale') ...{'direct': true, 'paperNo': paper.trim(), if (nar.trim().isNotEmpty) 'nar': nar.trim()},
+          ...dlvFields(ok),
         };
         no = str(c['no']);
         (d['challans'] as List).add(c);
       }
     });
     if (!saved) return; // refused by the server: its message is shown and the form stays open
-    notify('Saved ${kind == 'quote' ? 'quotation ' : gst ? 'Tax challan ' : 'cash challan '}$no${okEdit ? ' – stock, sale and party balance updated' : init != null ? '' : ' – waiting for admin approval'}');
+    final noRate = kind == 'challan' ? ok.where((l) => !(n0(l['rate']) > 0)).length : 0;
+    notify('Saved ${kind == 'quote' ? 'quotation ' : kind == 'sale' ? 'sale ' : gst ? 'Tax challan ' : 'cash challan '}$no${okEdit ? ' – stock, sale and party balance updated' : init != null ? '' : ' – waiting for admin approval'}${noRate > 0 ? ' · rate to be added by the admin for $noRate product${noRate == 1 ? '' : 's'}' : ''}');
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -536,7 +629,7 @@ class _DocFormState extends State<DocForm> {
   @override
   Widget build(BuildContext context) {
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
-    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok});
+    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok)});
     final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
     final profit = profitOf(d, {'items': ok});
     return CallbackShortcuts(
@@ -548,8 +641,8 @@ class _DocFormState extends State<DocForm> {
         autofocus: true,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (okEdit) _hint('This challan is approved. Saving updates its stock, sale entries and the party balance. To change the money received on it, use Payments in the list.'),
-          if (kind == 'sale') _hint('For a challan written by hand: enter it here with its products. It is saved as approved, so stock, profit and the party balance update at once.'),
-          FormSec(ic: 'FileText', t: '${kind == 'quote' ? 'Quotation' : 'Challan'} details', d: 'Bill type, date and customer', cols: 1, children: [
+          if (kind == 'sale') _hint('A direct sale entry – no challan is made. It waits for the admin to approve it; then stock, profit and the party balance update. It is listed under Sales.'),
+          FormSec(ic: 'FileText', t: '${kind == 'quote' ? 'Quotation' : kind == 'sale' ? 'Sale' : 'Challan'} details', d: 'Bill type, date and customer', cols: 1, children: [
             BillChoice(v: bill, c: (v) => setState(() => bill = v)),
             Grid(cols: 4, children: [
               Fld(l: 'Date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v), hint: kind == 'quote' ? null : 'The number follows the financial year of this date'),
@@ -580,6 +673,8 @@ class _DocFormState extends State<DocForm> {
                     ],
                     hint: pObj != null && !truthy(pObj['gst']) ? 'Party has no GSTIN – treated as local sale' : null),
             ]),
+            // round 16: a narration on a Sale without challan
+            if (kind == 'sale') Fld(l: 'Narration', v: nar, c: (v) => setState(() => nar = v), ph: 'e.g. Sold at the counter, delivered by own tempo', noCheck: true),
           ]),
           FormSec(
             ic: 'Package',
@@ -595,10 +690,11 @@ class _DocFormState extends State<DocForm> {
                 if (!items.any((l) => truthy(l['pid'])))
                   Padding(
                       padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text('No products yet. Tap "Add product" to pick a category and product.', textAlign: TextAlign.center, style: ts(size: Z.fsSm, color: C.mu))),
+                      child: Text('No products yet. Tap "Add product" to pick products.', textAlign: TextAlign.center, style: ts(size: Z.fsSm, color: C.mu))),
               ] else
                 for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
               const SizedBox(height: 6),
+              if (kc) _delivery(ok, gst),
               docTotals(k, bill, inter, incOn),
               if (me?['role'] == 'admin' && ok.isNotEmpty)
                 Align(
@@ -625,6 +721,28 @@ class _DocFormState extends State<DocForm> {
     );
   }
 
+  /// round 16: the optional Delivery amount, with the GST that is added on it on a Tax challan
+  Widget _delivery(List<M> ok, bool gst) {
+    final a = n0(dlv), g = dlvRateFor(ok);
+    final hint = a > 0
+        ? gst
+            ? '${money(a)} + ${numStr(g)}% GST ${money(r2(a * g / 100))} = ${money(r2(a * (1 + g / 100)))} · GST at the highest rate of the products'
+            : 'Added to the challan total'
+        : gst
+            ? 'Optional · GST is added on it (at the highest GST % of the products)'
+            : 'Optional · added to the challan total';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Align(
+        alignment: phoneLayout ? Alignment.centerLeft : Alignment.centerRight,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 340),
+          child: Fld(l: 'Delivery amount (₹)', t: 'number', v: dlv, c: (v) => setState(() => dlv = v), ph: '0.00', hint: hint, noCheck: true),
+        ),
+      ),
+    );
+  }
+
   Widget _hint(String s) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(s, style: ts(size: Z.fsXs, color: C.mu)));
 
   double lineAmt(M d, M it, bool gst) {
@@ -632,25 +750,38 @@ class _DocFormState extends State<DocForm> {
     return n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
   }
 
-  /// round 5 (phone): add / edit one product line in a bottom sheet
+  /// round 5 (phone): add / edit a product line in a bottom sheet
+  /// round 14: the (+) next to the product adds more rows, each with its own Qty and Rate.
+  /// round 15: the sheet always shows every product already added, so they can be changed there (not added again);
+  /// with none yet it opens with one empty row. [at] = the added line that was tapped (highlighted). Cancel undoes
+  /// every change made in the sheet.
   Future<void> editLine(int? at) async {
-    var i = at;
-    final backup = at != null ? {...items[at]} : null;
-    if (i == null) {
-      setState(() => items = [...items.where((l) => truthy(l['pid'])), blankLine(db)]);
-      i = items.length - 1;
-    }
-    final idx = i;
-    final ok = await openModal<bool>((ctx) => _LineSheet(host: this, i: idx, isNew: at == null), title: at == null ? 'Add product' : 'Edit product');
-    if (!mounted || ok == true || idx >= items.length) return;
-    setState(() => backup == null ? items.removeAt(idx) : items[idx] = backup);
+    final backup = [for (final l in items) {...l}];
+    final tapped = at != null && at < items.length ? items[at] : null;
+    final filled = items.where((l) => truthy(l['pid'])).toList();
+    setState(() => items = filled.isEmpty ? [blankLine(db)] : filled);
+    final focus = tapped == null ? null : items.indexOf(tapped);
+    final ok = await openModal<bool>((ctx) => _LineSheet(host: this, focus: focus == null || focus < 0 ? null : focus), title: filled.isEmpty ? 'Add products' : 'Products (${filled.length})');
+    if (!mounted) return;
+    setState(() => items = ok == true ? items.where((l) => truthy(l['pid'])).toList() : backup);
   }
+
+  void devDlv(String v) => setState(() => dlv = v);
+  void devSet(String b, String p, bool? incl) => setState(() {
+        bill = b;
+        party = p;
+        if (incl != null) inc = incl;
+      });
+
+  /// round 14: one more empty product row (the (+) in the Add products sheet)
+  void addRow() => setState(() => items = [...items, blankLine(db)]);
+  void removeRow(int i) => setState(() => items = [...items]..removeAt(i));
 
   /// round 5 (phone): an added line – product, its category, qty × rate and amount, with a trash icon
   Widget _phoneLine(M d, int i, bool gst) {
     final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = sqPer(p), perSq = it['rm'] == 's' && sq != 0;
     final uName = str(it['uu']).ifEmpty(str(p['unit']));
-    final rateTxt = perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
+    final rateTxt = str(it['rv']).isEmpty ? 'rate to be added' : perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
     final sqTxt = sq != 0 && (sqPcs(p) || (!isSqUnit(p['unit']) && perSq)) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
     return InkWell(
       key: ValueKey('pl$i'),
@@ -725,7 +856,7 @@ class _DocFormState extends State<DocForm> {
             SizedBox(
                 width: 190,
                 child: Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList())),
-          ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null, inc: incOn),
+          ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null, inc: incOn, rateOptional: rateOptional),
           SizedBox(
               width: 110,
               child: Padding(
@@ -746,24 +877,38 @@ class _DocFormState extends State<DocForm> {
   }
 }
 
-/// round 5 (phone): the "Add product" bottom sheet – category, product, Qty | Rate | GST on one line, rate per unit or sq.ft, amount
+/// round 5 (phone): the "Add product" bottom sheet – product, Qty | Rate | GST on one line, rate per unit or sq.ft, amount
+/// round 14: no Category dropdown; a (+) next to the product adds another product row, each with its own Qty and Rate
+/// (Rate optional on a challan).
+/// round 15: cleaner cards (number, product, amount, remove), a small (+) beside the last product, and every product
+/// already added is shown so it can be changed; picking a product that is already in the list points to that row.
 class _LineSheet extends StatefulWidget {
   final _DocFormState host;
-  final int i;
-  final bool isNew;
-  const _LineSheet({required this.host, required this.i, required this.isNew});
+  final int? focus;
+  const _LineSheet({required this.host, this.focus});
   @override
   State<_LineSheet> createState() => _LineSheetState();
 }
 
 class _LineSheetState extends State<_LineSheet> {
   _DocFormState get h => widget.host;
-  int get i => widget.i;
-  late String cat = truthy(h.items[i]['pid']) ? _top(h.db, prod(h.db, h.items[i]['pid'])['cid']) : '';
+  List<int> get rows => [for (var k = 0; k < h.items.length; k++) k];
+  final keys = <int, GlobalKey>{};
+  int? hi; // the highlighted row (tapped line, or the row a duplicate pick points to)
 
-  static String _top(M d, dynamic cid) {
-    final c = catsOf(d).where((c) => eqId(c['id'], cid)).firstOrNull;
-    return c == null ? '' : str(truthy(c['parent']) ? c['parent'] : c['id']);
+  void _tick() => setState(() {});
+  @override
+  void initState() {
+    super.initState();
+    _devTick.addListener(_tick);
+    _devSheet = this;
+    if (widget.focus != null) _show(widget.focus!);
+  }
+
+  @override
+  void dispose() {
+    _devTick.removeListener(_tick);
+    super.dispose();
   }
 
   void _do(void Function() f) {
@@ -771,65 +916,168 @@ class _LineSheetState extends State<_LineSheet> {
     setState(() {});
   }
 
+  /// highlight a row and scroll it into view
+  void _show(int i) {
+    setState(() => hi = i);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = keys[i]?.currentContext;
+      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250), alignment: .1);
+    });
+  }
+
+  void _add() {
+    final last = h.items.isEmpty ? null : h.items.last;
+    if (last != null && !truthy(last['pid'])) {
+      _show(h.items.length - 1);
+      return notify('Select the product in row ${h.items.length} first');
+    }
+    h.addRow();
+    _show(h.items.length - 1);
+  }
+
+  void _pick(int i, String v) {
+    final dup = h.items.indexWhere((l) => !identical(l, h.items[i]) && v.isNotEmpty && str(l['pid']) == v);
+    if (dup >= 0) {
+      notify('${str(prod(h.db, v)['name'])} is already in the list (product ${dup + 1}) – change its Qty or Rate there');
+      return _show(dup);
+    }
+    _do(() => h.pick(i, v));
+  }
+
   void done() {
-    final it = h.items[i];
-    if (!truthy(it['pid'])) return notify('Select the product');
-    if (!(n0(it['uq']) > 0)) return notify('Enter the quantity');
-    if (str(it['rv']).isEmpty || !(n0(it['rv']) >= 0)) return notify('Enter the rate');
-    if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('This product has no GST %. Set it in Products & Stock');
+    final rs = rows;
+    // an extra row left completely empty is simply not added
+    final filled = rs.where((k) => truthy(h.items[k]['pid']) || str(h.items[k]['uq']).isNotEmpty || str(h.items[k]['rv']).isNotEmpty).toList();
+    if (filled.isEmpty) return notify('Select the product');
+    for (final k in filled) {
+      final it = h.items[k], at = rs.length > 1 ? ' (product ${k + 1})' : '';
+      void bad(String m) {
+        notify('$m$at');
+        _show(k);
+      }
+
+      if (!truthy(it['pid'])) return bad('Select the product');
+      if (!(n0(it['uq']) > 0)) return bad('Enter the quantity');
+      if ((str(it['rv']).isEmpty && !h.rateOptional) || !(n0(it['rv']) >= 0)) return bad('Enter the rate');
+      if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return bad('This product has no GST %. Set it in Products & Stock');
+    }
     Navigator.of(context).pop(true);
+  }
+
+  Widget _amtBox(double amt) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Amount', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+          const SizedBox(height: 5),
+          Container(
+            height: Z.hIn,
+            alignment: Alignment.centerRight,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bd)),
+            child: FittedBox(child: Text(money(amt), style: ts(w: FontWeight.w700))),
+          ),
+        ]),
+      );
+
+  /// the small round (+) beside the product
+  Widget _plus() => Tooltip(
+        message: 'Add another product',
+        child: Material(
+          color: C.acSoft,
+          shape: CircleBorder(side: BorderSide(color: C.ac.withValues(alpha: .45))),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _add,
+            child: SizedBox(width: 30, height: 30, child: Center(child: Ic('Plus', size: 16, color: C.acIc))),
+          ),
+        ),
+      );
+
+  Widget _row(M d, int i, bool last, bool many) {
+    final it = h.items[i], gst = h.bill == 'GST', G = godowns(d), has = truthy(it['pid']);
+    final amt = h.lineAmt(d, it, gst), on = hi == i;
+    return AnimatedContainer(
+      key: keys.putIfAbsent(i, () => GlobalKey()),
+      duration: const Duration(milliseconds: 200),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        color: on ? C.acSoft : C.card,
+        border: Border.all(color: on ? C.ac : C.bd, width: on ? 1.5 : 1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        // header: number · amount · remove
+        Row(children: [
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: has ? C.ac : C.mutedBg, shape: BoxShape.circle),
+            child: Text('${i + 1}', style: ts(size: 11, w: FontWeight.w700, color: has ? Colors.white : C.mu)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(has ? 'Product ${i + 1}' : 'New product', style: ts(size: Z.fsXs, w: FontWeight.w700, color: C.mu))),
+          if (has) Text(money(amt), style: ts(w: FontWeight.w700)),
+          if (many) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _do(() {
+                h.removeRow(i);
+                keys.clear();
+                hi = null;
+              }),
+              child: Padding(padding: const EdgeInsets.all(5), child: Tooltip(message: 'Remove this product', child: Ic('Trash', size: 15, color: C.bad))),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 4),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(child: Pick(l: 'Product', req: true, remote: prodRemote(''), v: str(it['pid']), c: (v) => _pick(i, v), o: prodOptsIn(d, h.kc, ''))),
+          if (last) ...[
+            const SizedBox(width: 6),
+            Padding(padding: EdgeInsets.only(bottom: ((Z.hIn - 30) / 2).clamp(0, 20) + 4), child: _plus()),
+          ],
+        ]),
+        if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r)), mul: h.incMul(it['gst'])),
+        if (has && h.kc && G.length > 1)
+          Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
+        if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : _amtBox(amt), inc: h.incOn, rateOptional: h.rateOptional),
+        if (has && gst)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('incl. ${numStr(n0(it['gst']))}% GST${h.incOn ? ' (included in the rate)' : ' (added on the rate)'}', style: ts(size: Z.fsXs, color: C.mu)),
+          ),
+      ]),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (i >= h.items.length) return const SizedBox.shrink();
-    final d = h.db, it = h.items[i], gst = h.bill == 'GST', G = godowns(d), has = truthy(it['pid']);
-    final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
-    final opts = prodOptsIn(d, h.kc, cat);
-    final amt = h.lineAmt(d, it, gst);
-    final amtBox = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Amount', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
-        const SizedBox(height: 5),
-        Container(
-          height: Z.hIn,
-          alignment: Alignment.centerRight,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bd)),
-          child: FittedBox(child: Text(money(amt), style: ts(w: FontWeight.w700))),
-        ),
-      ]),
-    );
+    if (h.items.isEmpty) return const SizedBox.shrink();
+    final d = h.db, rs = rows, many = rs.length > 1, gst = h.bill == 'GST';
+    final n = rs.where((k) => truthy(h.items[k]['pid'])).length;
+    final tot = rs.fold<double>(0, (a, k) => a + (truthy(h.items[k]['pid']) ? h.lineAmt(d, h.items[k], gst) : 0));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Fld(
-          l: 'Category',
-          ns: true,
-          remote: 'categories', // round 12: 5 categories per request, more as you scroll
-          v: cat,
-          c: (v) => setState(() => cat = v),
-          o: [
-            ['', 'All categories'],
-            ...tops.map((c) => [c['id'], str(c['name'])])
-          ]),
-      Pick(l: 'Product', req: true, remote: prodRemote(cat), v: str(it['pid']), c: (v) => _do(() => h.pick(i, v)), o: opts),
-      if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r)), mul: h.incMul(it['gst'])),
-      if (has && h.kc && G.length > 1)
-        Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
-      if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : amtBox, inc: h.incOn),
-      if (has && gst)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(children: [
-            Expanded(child: Text('Amount incl. ${numStr(n0(it['gst']))}% GST${h.incOn ? ' (GST included in the rate)' : ' (GST added on the rate)'}', style: ts(size: Z.fsSm, color: C.tx2))),
-            Text(money(amt), style: ts(size: 16, w: FontWeight.w700)),
-          ]),
-        ),
-      const SizedBox(height: 14),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text('Tap + beside the product to add another.${h.rateOptional ? ' Rate is optional – the admin adds it when approving.' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
+      ),
+      for (var k = 0; k < rs.length; k++) _row(d, rs[k], k == rs.length - 1, many),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10)),
+        child: Row(children: [
+          Expanded(child: Text('$n product${n == 1 ? '' : 's'}', style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600))),
+          Text(money(tot), style: ts(size: 16, w: FontWeight.w700)),
+        ]),
+      ),
+      const SizedBox(height: 12),
       Row(children: [
         Expanded(child: Btn('Cancel', onTap: () => Navigator.of(context).pop(false))),
         const SizedBox(width: 10),
-        Expanded(child: Btn.primary(widget.isNew ? 'Add' : 'Save', icon: 'Check', onTap: done)),
+        Expanded(child: Btn.primary(n > 1 ? 'Save $n products' : 'Save', icon: 'Check', onTap: done)),
       ]),
     ]);
   }
@@ -1003,6 +1251,8 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                   money(q['total'] ?? total(q)),
                   statusTag(str(q['status'])),
                   Row(mainAxisSize: MainAxisSize.min, children: [
+                    detailBtn('quote', inMem(q)), // round 14
+                    const SizedBox(width: 6),
                     Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(inMem(q), 'quote')),
                     if (!isGodown(me) && q['status'] == 'Open')
                       Padding(padding: const EdgeInsets.only(left: 6), child: Btn.primary('Make challan', icon: 'ArrowRight', sm: true, onTap: () async {

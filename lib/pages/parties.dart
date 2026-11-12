@@ -7,8 +7,10 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
+import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'details.dart';
 import 'common.dart';
 import 'print.dart';
 import 'kanakku.dart';
@@ -481,6 +483,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                           ? cell(lim, 90)
                           : '–',
                 Row(mainAxisSize: MainAxisSize.min, children: [
+                  detailBtn(p['type'] == 'Supplier' ? 'creditor' : 'debtor', p), // round 14
+                  const SizedBox(width: 4),
                   Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
                   if (full) ...[
                     const SizedBox(width: 4),
@@ -563,7 +567,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String f = 'ALL';
   dynamic page = 1; // round 10: oldest first, more rows load while scrolling (phone and desktop)
   dynamic pageSize = 20;
-  bool loading = true;
+  bool loading = true, sized = false;
   M? data;
 
   @override
@@ -573,26 +577,36 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
 
   /// phone: only the GST / Cash account balances (tap one to see that account) and the entries table,
   /// which keeps loading as you scroll
-  Widget _phone(List<M> rows, double gstB, double cashB, String Function(double) crdr) {
-    Widget acct(String k, String label, double b) {
+  /// round 15: the only cards on a ledger – GST, Cash and Total balance (tap one to see only that account; Total = all)
+  Widget _balCards(double gstB, double cashB, double totB, String Function(double) crdr) {
+    final phone = isPhone(context);
+    Widget card(String k, String label, String ic, double b) {
       final on = f == k;
       return Expanded(
         child: Material(
           color: on ? C.acSoft : C.card,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(phone ? 14 : 12), side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1)),
           child: InkWell(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(phone ? 14 : 12),
             onTap: () => setState(() {
-              f = on ? 'ALL' : k;
+              f = k;
               page = 1;
               data = null;
             }),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, style: ts(size: 12, w: FontWeight.w600, color: on ? C.acTx : C.mu)),
-                const SizedBox(height: 3),
-                FittedBox(fit: BoxFit.scaleDown, child: Text(crdr(b), style: ts(size: 16, w: FontWeight.w700, color: b > 0.005 ? kDr : b < -0.005 ? kCr : C.tx))),
+              padding: phone ? const EdgeInsets.fromLTRB(10, 10, 10, 10) : const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(children: [
+                if (!phone) ...[
+                  Container(width: 38, height: 38, decoration: BoxDecoration(color: on ? C.card : C.acSoft, borderRadius: BorderRadius.circular(9)), alignment: Alignment.center, child: Ic(ic, size: 18, color: C.acIc)),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 11.5 : 12.5, w: FontWeight.w600, color: on ? C.acTx : C.mu)),
+                    const SizedBox(height: 3),
+                    FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(crdr(b), style: ts(size: phone ? 15 : 18, w: FontWeight.w700, color: b > 0.005 ? kDr : b < -0.005 ? kCr : C.tx))),
+                  ]),
+                ),
               ]),
             ),
           ),
@@ -600,14 +614,26 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       );
     }
 
+    final gap = SizedBox(width: phone ? 8 : 12);
+    return Row(children: [
+      card('GST', 'GST balance', 'FileText', gstB),
+      gap,
+      card('CASH', 'Cash balance', 'Banknote', cashB),
+      gap,
+      card('ALL', 'Total balance', 'Scale', totB),
+    ]);
+  }
+
+  /// phone: the GST / Cash / Total balance cards and the entries, which keep loading as you scroll
+  Widget _phone(List<M> rows, double gstB, double cashB, double totB, String Function(double) crdr) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Row(children: [acct('GST', 'GST account', gstB), const SizedBox(width: 10), acct('CASH', 'Cash account', cashB)]),
+      _balCards(gstB, cashB, totB, crdr),
       Padding(
         padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
         child: Row(children: [
-          Expanded(child: Text(f == 'ALL' ? 'All entries · tap an account to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu))),
+          Expanded(child: Text(f == 'ALL' ? 'All transactions · tap GST or Cash to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu))),
           // round 10: share the party's ledger as a PDF (WhatsApp, mail…), like an invoice
-          Btn('Share', icon: 'Share2', sm: true, onTap: () => _pdf(rows, gstB, cashB, r2(gstB + cashB), crdr, share: true)),
+          Btn('Share', icon: 'Share2', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
         ]),
       ),
       // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
@@ -660,6 +686,11 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   Widget _build() {
     final db = store.db!;
     final a = 'P:${widget.id}';
+    // round 15: the desktop ledger shows every transaction at once (the phone keeps loading as you scroll)
+    if (!sized) {
+      sized = true;
+      if (!isPhone(context)) pageSize = 'all';
+    }
     final p0 = keepPage(page);
     if (p0 != page) {
       page = p0;
@@ -686,29 +717,16 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);
     final rows = maps(data?['rows']);
-    if (isPhone(context)) return _phone(rows, gstB, cashB, crdr);
+    if (isPhone(context)) return _phone(rows, gstB, cashB, totB, crdr);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      PartyOverview(db: db, id: widget.id),
-      Totals([
-        ['GST account', crdr(gstB)],
-        ['Cash account', crdr(cashB)],
-        ['Total balance', crdr(totB), true],
-      ]),
+      // round 15: no party profile / KPI cards / recent list – only the three balances, then every transaction
+      _balCards(gstB, cashB, totB, crdr),
       Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.only(top: 12, bottom: 10),
         child: Row(children: [
-          Seg(
-              v: f,
-              c: (v) => setState(() {
-                    f = v;
-                    page = 1;
-                    data = null;
-                  }),
-              o: const [
-                ['ALL', 'All'],
-                ['GST', 'GST account'],
-                ['CASH', 'Cash account']
-              ]),
+          Text(f == 'ALL' ? 'All transactions' : '${f == 'GST' ? 'GST' : 'Cash'} account transactions', style: ts(size: 14, w: FontWeight.w700)),
+          const SizedBox(width: 8),
+          if (data != null) Text('${n0(data?['total']).toInt()}', style: ts(size: 12, color: C.mu)),
           const Spacer(),
           Btn('Share', icon: 'Share2', sm: true, tip: 'Share this ledger as a PDF', onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
           const SizedBox(width: 6),

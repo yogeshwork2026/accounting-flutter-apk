@@ -25,6 +25,18 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
   int? lastN;
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
+  /// round 13: full account details (holder, account no, IFSC, UPI id) by bank id, from /api/banks
+  Map<String, M> details = {};
+  final _txnKey = GlobalKey();
+
+  /// round 13: picking a bank scrolls down to its transactions (phone and desktop)
+  void pick(String id) {
+    setState(() => bank = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _txnKey.currentContext;
+      if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic, alignment: 0.0);
+    });
+  }
 
   M get _q => {'bankId': bank == 'ALL' ? '' : bank, 'from': str(fl['from']), 'to': str(fl['to']), 'search': search, 'type': type == 'ALL' ? '' : type};
   String fmtBankVal(num v) => money(v.abs()) + (v < -0.005 ? ' Cr (OD used)' : '');
@@ -64,6 +76,13 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
         if (mounted) setS(() => busy = false);
       }
     });
+    want('bdAcc', '', () async {
+      try {
+        final l = await Api.banks.list();
+        if (l is List) setS(() => details = {for (final b in maps(l)) str(b['id']).toLowerCase(): b});
+      } catch (_) {/* the cards still show name and balance */}
+    });
+    M det(dynamic id) => details[str(id).toLowerCase()] ?? banks(db).where((x) => eqId(x['id'], id)).firstOrNull ?? const {};
     final sm = asMap(data['summary']);
     final sBanks = maps(sm['banks']).isNotEmpty
         ? maps(sm['banks'])
@@ -75,10 +94,16 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
 
     Widget bankCard(M b) {
       final on = bank == b['id'], bb = n0(b['balance']), kind = str(b['kind']).ifEmpty('Bank');
-      final lim = n0(b['odLimit'] ?? banks(db).where((x) => x['id'] == b['id']).firstOrNull?['odLimit']);
+      final d = det(b['id']);
+      final lim = n0(b['odLimit'] ?? d['odLimit']);
+      final holder = str(d['holder']).trim(), accNo = str(d['accountNo']).trim(), upi = str(d['upiId']).trim(), ifsc = str(d['ifsc']).trim();
+      Widget line(String k, String v) => Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text.rich(TextSpan(children: [TextSpan(text: '$k  ', style: ts(size: 11.5, color: C.mu)), TextSpan(text: v, style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2))]),
+              maxLines: k == 'Holder' ? 2 : 1, overflow: TextOverflow.ellipsis));
       return InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => setState(() => bank = on ? 'ALL' : str(b['id'])),
+        onTap: () => on ? setState(() => bank = 'ALL') : pick(str(b['id'])),
         child: Container(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           decoration: BoxDecoration(color: on ? C.acSoft : C.card, border: Border.all(color: on ? C.ac : C.bd, width: on ? 2 : 1), borderRadius: BorderRadius.circular(12)),
@@ -87,14 +112,19 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
               Expanded(child: Text(fmtBankName(b['name'], kind), style: ts(w: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis)),
               toneTag(kind, kind == 'OD' ? 'bad' : kind == 'UPI' ? 'info' : 'ok'),
             ]),
-            const SizedBox(height: 6),
+            // round 13: account holder and account number on every bank card
+            line('Holder', holder.ifEmpty('–')),
+            if (kind != 'UPI' || accNo.isNotEmpty) line('A/c No', accNo.ifEmpty('–')),
+            if (upi.isNotEmpty) line('UPI', upi),
+            if (ifsc.isNotEmpty && !isPhone(context)) line('IFSC', ifsc),
+            const SizedBox(height: 8),
             Text(fmtBankVal(bb), style: ts(size: 18, w: FontWeight.w700, color: bb < -0.005 ? C.bad : C.tx)),
             if (kind == 'OD' && lim > 0)
               Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text('OD limit ${money(lim)} · available ${money((bb + lim).clamp(0, double.infinity))}${bb < -0.005 ? ' · used ${money(-bb)}' : ''}', style: ts(size: 11.5, color: C.mu))),
             const SizedBox(height: 4),
-            Text(on ? '✓ Showing transactions' : 'Tap to filter', style: ts(size: 11, color: C.mu)),
+            Text(on ? '✓ Showing transactions below' : 'Tap to see its transactions', style: ts(size: 11, color: C.mu)),
           ]),
         ),
       );
@@ -106,7 +136,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
       Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
         SizedBox(
             width: isPhone(context) ? double.infinity : 280,
-            child: Fld(l: 'Bank account', ns: true, v: bank, c: (v) => setState(() => bank = v), o: [
+            child: Fld(l: 'Bank account', ns: true, v: bank, c: (v) => v == 'ALL' ? setState(() => bank = v) : pick(v), o: [
               ['ALL', 'All bank accounts (${sBanks.length})'],
               ...sBanks.map((b) => [str(b['id']), fmtBankName(b['name'], str(b['kind']).ifEmpty('Bank'))])
             ])),
@@ -119,7 +149,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
             v: fmtBankVal(totalBal),
             tone: totalBal < -0.005 ? 'bad' : 'ok',
             sub: sBanks.isEmpty ? 'No bank account added' : (sBanks.length == 1 ? '1 bank account active' : '${sBanks.length} bank accounts active'),
-            on: () => setState(() => bank = 'ALL')),
+            on: () => pick('ALL')),
         ...sBanks.map(bankCard),
       ]),
       if (sBanks.isEmpty)
@@ -137,7 +167,8 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
         ),
       const SizedBox(height: 14),
       AppCard(
-        title: 'Bank Transactions & Ledger',
+        key: _txnKey,
+        title: one ? 'Transactions · ${fmtBankName(sBanks.where((b) => eqId(b['id'], bank)).firstOrNull?['name'] ?? bank, str(sBanks.where((b) => eqId(b['id'], bank)).firstOrNull?['kind']).ifEmpty('Bank'))}' : 'Bank Transactions & Ledger',
         ic: 'Landmark',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 12, runSpacing: 8, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [

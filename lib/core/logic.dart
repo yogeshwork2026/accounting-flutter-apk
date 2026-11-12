@@ -17,7 +17,7 @@ const GD_DEFAULTS = {
 const GD_PAGES = {'debtors': ['Customers', 'Debtors & Creditors'], 'creditors': ['Suppliers', 'Debtors & Creditors'], 'stock': ['Products & Stocks'], 'bank': ['Bank Details'], 'quote': ['Quotations']};
 const GD_CREATE_PAGES = {
   'challan': ['Challans'],
-  'sale': ['Challans'],
+  'sale': ['Sales'],
   'quote': ['Quotations'],
   'receipt': ['Customer Payments'],
   'payment': ['Supplier Payments'],
@@ -45,8 +45,8 @@ Map<String, List<String>> userGodownRights(M? db, M? u) {
 
 bool canCreate(M? u, M? db, String k) => !isGodown(u) || userGodownRights(db, u)['create']!.contains(k);
 const TABS = {
-  'admin': ['Dashboard', 'Day Book', 'AI Assistant', 'Quotations', 'Challans', 'Categories', 'Products & Stocks', 'Customers', 'Suppliers', 'Debtors & Creditors', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', 'General Entry', 'Vouchers', 'Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Ledger', 'Receivables', 'Bank Details', 'Users', 'Activity Log', 'Settings'],
-  'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Quotations', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
+  'admin': ['Dashboard', 'Day Book', 'AI Assistant', 'Quotations', 'Challans', 'Sales', 'Categories', 'Products & Stocks', 'Customers', 'Suppliers', 'Debtors & Creditors', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', 'General Entry', 'Vouchers', 'Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Ledger', 'Receivables', 'Bank Details', 'Users', 'Activity Log', 'Settings'],
+  'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Sales', 'Quotations', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
 };
 const PERMS = [['approve', 'Approve, edit and delete pending challans'], ['stock', 'Add / edit products, adjust and transfer godown stock'], ['parties', 'Edit and delete customers / suppliers']];
 List<String> pagesOf(M u, [M? db]) {
@@ -245,8 +245,19 @@ class Calc {
   final double taxable, cgst, sgst, igst, tax, total;
   /// round 8 (STP): the part of the challan moved to the party's Cash account, and the factor the tax challan was scaled by
   final double stp, k;
-  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1]);
+  /// round 16: the delivery charge inside [taxable] (before GST; scaled like the rest when there is an STP part)
+  final double dlv;
+  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1, this.dlv = 0]);
 }
+
+/// round 16: the optional delivery charge of a challan / sale, before GST. On a Tax challan GST is added on it at
+/// [dlvGstOf] % (the highest GST % of its products, saved with the challan).
+double dlvOf(M c) => truthy(c['ret']) ? 0 : math.max(0, n0(c['dlv'])).toDouble();
+double dlvGstOf(M c) => billOf(c) == 'GST' ? n0(c['dlvGst']).toDouble() : 0;
+/// the GST % for delivery: the highest GST % of the products (delivery goes with the goods)
+double dlvRateFor(Iterable<M> items) => items.fold<double>(0, (a, i) => math.max(a, n0(i['gst']).toDouble()));
+/// the lines the totals are worked out on: the products plus the delivery charge as one more line
+List<M> calcItems(M c) => [...maps(c['items']), if (dlvOf(c) > 0) {'qty': 1, 'rate': dlvOf(c), 'gst': dlvGstOf(c), 'dlv': true}];
 
 /// STP (round 8): set by the admin when approving a GST challan; that part is a Cash sale, the rest stays the tax challan
 double stpOf(M c) => billOf(c) == 'GST' && !truthy(c['ret']) ? n0(c['stp']) : 0;
@@ -255,9 +266,9 @@ double stpOf(M c) => billOf(c) == 'GST' && !truthy(c['ret']) ? n0(c['stp']) : 0;
 double billAmt(M c, String bill) => billOf(c) == bill ? total(c) : (bill == 'CASH' ? calc(c).stp : 0);
 
 Calc calc(M c) {
-  final items = maps(c['items']);
+  final items = calcItems(c), dl = dlvOf(c);
   final taxable = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate'])));
-  if (billOf(c) != 'GST') return Calc(taxable, 0, 0, 0, 0, taxable);
+  if (billOf(c) != 'GST') return Calc(taxable, 0, 0, 0, 0, taxable, 0, 1, dl);
   double cgst = 0, sgst = 0, igst = 0;
   if (truthy(c['inc'])) {
     // round 11: rates typed including GST – the total is the inclusive amount, GST is what is left after the taxable value
@@ -284,11 +295,11 @@ Calc calc(M c) {
   }
   final tax = r2(cgst + sgst + igst);
   final full = r2(taxable + tax), st = math.min(stpOf(c), full);
-  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full);
+  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl);
   // the tax challan is for (total − STP), with GST worked out on that amount
   final k = (full - st) / full, tot = r2(full - st);
   final c2 = r2(cgst * k), s2 = r2(sgst * k), i2 = r2(igst * k), t2 = r2(c2 + s2 + i2);
-  return Calc(r2(tot - t2), c2, s2, i2, t2, tot, r2(st), k);
+  return Calc(r2(tot - t2), c2, s2, i2, t2, tot, r2(st), k, r2(dl * k));
 }
 
 double total(M c) => calc(c).total;
@@ -828,6 +839,7 @@ List<M> purchaseInvoices(M db) {
               'okBy': str(p['okBy']),
               'src': str(p['src']),
               'by': str(p['by']),
+              'nar': str(p['nar']), // round 16
               'lines': <M>[],
             });
     (m[key]!['lines'] as List<M>).add(p);
@@ -994,6 +1006,8 @@ String fy(String d) {
 }
 
 String billPrefix(String b, [String? d]) => '${b == 'GST' ? 'GST-' : 'CASH-'}${fy(d ?? today())}-';
+/// round 14: a Sale without challan has its own numbers (SALE-GST-… / SALE-CASH-…), so no challan number is used
+String salePrefix(String b, [String? d]) => 'SALE-${billPrefix(b, d)}';
 const CH_TABS = [['pending', 'Pending approval'], ['approved', 'Approved']];
 bool inTab(M c, String t) => t == 'pending' ? c['status'] == 'Pending' : live(c);
 

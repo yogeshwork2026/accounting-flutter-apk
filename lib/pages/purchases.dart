@@ -122,6 +122,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'date': v['date'],
         'sup': str(v['sup']),
         'billNo': str(v['billNo']),
+        'nar': str(v['nar']),
         'bill': str(v['bill']),
         'round': n0(v['round']) != 0 ? numStr(v['round']) : '',
         'gd': gdOf(db, maps(v['lines']).first),
@@ -133,7 +134,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         return <String, dynamic>{'pid': l['pid'], 'gst': str(l['gst'] ?? 0), ...base, 'totRate': l['amt'] != null ? numStr(l['amt']) : ''};
       }).toList();
     } else {
-      h = {'date': today(), 'sup': '', 'billNo': '', 'bill': 'GST', 'round': '', 'gd': myGd(db), 'pays': <M>[{'m': '', 'amt': ''}]};
+      h = {'date': today(), 'sup': '', 'billNo': '', 'nar': '', 'bill': 'GST', 'round': '', 'gd': myGd(db), 'pays': <M>[{'m': '', 'amt': ''}]};
       lines = [blankLine(db)];
     }
   }
@@ -308,6 +309,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
             'inv': inv,
             'invNo': no,
             'billNo': bn,
+            if (str(h['nar']).trim().isNotEmpty) 'nar': str(h['nar']).trim(), // round 16
             'mode': 'Multi',
             'pays': ps,
             'bill': bill,
@@ -365,6 +367,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
               Fld(l: 'Supplier bill no.', req: true, v: h['billNo'], c: (v) => set('billNo', v), ph: "Number on the supplier's bill"),
               if (G.length > 1) Fld(l: 'Goods received in', ns: true, v: h['gd'], c: (v) => set('gd', v), o: G.map((g) => [g['id'], g['name']]).toList()),
             ]),
+            // round 16
+            Fld(l: 'Narration', v: h['nar'], c: (v) => set('nar', v), ph: 'e.g. Goods for the Sharma site, transport paid by supplier', noCheck: true),
             Wrap(spacing: 18, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
               Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text.rich(TextSpan(children: [TextSpan(text: 'Bill type', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)), TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad))])),
@@ -575,6 +579,7 @@ Future<void> openPurchaseView(M v) {
       ['Date', fmtD(v['date'])],
       if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
       ['Bill', gst ? 'GST' : 'Cash'],
+      if (truthy(full['nar'])) ['Narration', str(full['nar'])],
     ],
     partyLbl: 'Supplier',
     partyLines: sup != null ? [str(sup['name']), str(sup['company']), str(sup['address']), if (truthy(sup['mobile'])) 'Phone: ${sup['mobile']}', if (truthy(sup['gst'])) 'GSTIN: ${sup['gst']}'] : ['Cash purchase (no supplier)'],
@@ -702,7 +707,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
             icon: 'Download',
             onTap: () => csv(
                 'purchases',
-                ['Invoice', 'Date', 'Supplier', 'Supplier bill no', 'Bill', 'Product', 'Qty', 'Value', 'GST %', 'GST', 'Status'],
+                ['Invoice', 'Date', 'Supplier', 'Supplier bill no', 'Bill', 'Product', 'Qty', 'Value', 'GST %', 'GST', 'Status', 'Narration'],
                 list
                     .expand((v) => maps(v['items'] ?? v['lines']).map((l) => [
                           v['no'],
@@ -715,7 +720,8 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                           l['amt'],
                           l['gst'] ?? 0,
                           l['tax'] ?? 0,
-                          truthy(v['rej']) ? 'Rejected' : truthy(v['pend']) ? 'Pending' : 'Accepted'
+                          truthy(v['rej']) ? 'Rejected' : truthy(v['pend']) ? 'Pending' : 'Accepted',
+                          str(v['nar']),
                         ]))
                     .toList())),
         Btn.primary('New purchase invoice', icon: 'Plus', onTap: () async {

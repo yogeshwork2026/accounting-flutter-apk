@@ -16,20 +16,20 @@ const NO_ACCESS = 'You do not have permission to access this feature.';
 const ICONS = {
   'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
-  'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt',
+  'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
   'Payments': 'Wallet', 'Expenses': 'TrendingDown', 'Incomes': 'TrendingUp', 'Transfer': 'ArrowLeftRight', 'General Entry': 'Repeat', 'Vouchers': 'BookOpen', 'Reports': 'BarChart3',
   'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
 };
 const TINTS = {
   'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
-  'Quotations': 'teal', 'Challans': 'blue', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
+  'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
 };
 const DESC = {
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': '', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
-  'Challans': 'Made by managers, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
+  'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
   'Stock': 'Live stock, average cost and value', 'Customers': 'Debtors accounts, dues and ledgers', 'Suppliers': 'Creditors accounts and payables',
   'Debtors & Creditors': 'Who you receive from and who you pay', 'Purchases': 'Supplier purchase invoices',
   'Customer Payments': 'Money received from customers – clears opening balance, then challans', 'Supplier Payments': 'Money paid to suppliers', 'Opening Balance': 'Balances brought forward',
@@ -46,7 +46,7 @@ const GROUPS = [
   ['Overview', ['Dashboard', 'Day Book']],
   ['Product Inventory', ['Categories', 'Products & Stocks']],
   ['Parties', ['Customers', 'Suppliers']],
-  ['Sales & Purchase', ['Quotations', 'Challans', 'Purchases']],
+  ['Sales & Purchase', ['Quotations', 'Challans', 'Sales', 'Purchases']],
   ['Payments', ['Customer Payments', 'Supplier Payments', 'Opening Balance']],
   ['Accounts', ['Expenses', 'Incomes', 'Transfer', 'General Entry', 'Ledger', 'Receivables', 'Bank Details']],
   ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
@@ -241,7 +241,7 @@ class AppCtl extends ChangeNotifier {
       final sm = d is Map && d['summary'] is Map ? Map<String, dynamic>.from(d['summary']) : <String, dynamic>{};
       final tot = sm['totalAlerts'] ??
           (d is Map ? d['total'] : null) ??
-          (sm.isNotEmpty ? n0(sm['pendingChallans']) + n0(sm['pendingPurchases']) + n0(sm['lowStock']) + n0(sm['unpaidCount']) : rows.length);
+          (sm.isNotEmpty ? n0(sm['pendingChallans']) + n0(sm['pendingSales']) + n0(sm['pendingPurchases']) + n0(sm['lowStock']) + n0(sm['unpaidCount']) : rows.length);
       alerts = append ? [...alerts, ...rows] : rows;
       alertSummary = {...sm, 'totalAlerts': tot};
       alertPage = d is Map ? n0(d['page'] ?? 1).toInt() : 1;

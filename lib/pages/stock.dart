@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
+import '../core/search.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'details.dart';
 import 'common.dart';
 import 'registry.dart' show createForm;
 import 'print.dart' show shareTablePdf;
@@ -354,10 +356,9 @@ class _StockPageState extends State<StockPage> with Refetch {
     double av(dynamic pid) => n0(asMap(stk[str(pid)])['avg']);
     final rows = maps(data['rows']);
     final inCat = cf.isNotEmpty ? catAll(db, cf).map(str).toSet() : null;
-    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     final list = rows.isNotEmpty || !failed
         ? rows
-        : productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).take(100).toList();
+        : smartFilter(productsOf(db).where((p) => inCat == null || inCat.contains(str(p['cid']))), q, (M p) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}').take(100).toList();
     final skel = (!got && !failed) || (busy && rows.isEmpty);
     double qty(M p) => p['stock'] != null && gf.isEmpty ? n0(p['stock']) : sq(p['id'], gf);
     double costAvg(M p) => p['avgCost'] != null ? n0(p['avgCost']) : av(p['id']);
@@ -495,7 +496,7 @@ class _StockPageState extends State<StockPage> with Refetch {
     final gdTxt = gf.isNotEmpty ? 'Godown: ${gdName(db, gf)}' : null;
     void shareOne(M p) => shareStockPdf(db, str(p['name']), [productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p], (x) => sq(x['id'], gf), sub: gdTxt);
     void shareList() {
-      final all = productsOf(db).where((p) => (inCat == null || inCat.contains(str(p['cid']))) && words.every((w) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}'.toLowerCase().contains(w))).toList();
+      final all = smartFilter(productsOf(db).where((p) => inCat == null || inCat.contains(str(p['cid']))), q, (M p) => '${p['name']} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}');
       shareStockPdf(db, cf.isNotEmpty ? catName(db, cf) : (q.isNotEmpty ? '“$q”' : 'All products'), all, (x) => sq(x['id'], gf), sub: gdTxt);
     }
 
@@ -516,8 +517,8 @@ class _StockPageState extends State<StockPage> with Refetch {
             ]
         ]);
 
-    // round 5 phone layout: no card title (the app bar shows it), search + export + add on one line, no category
-    // dropdown (search finds categories too), compact cards with ⋮ actions
+    // round 5 phone layout: no card title (the app bar shows it), search + export + add on one line, compact cards with ⋮
+    // actions; round 16: with a Category dropdown under the search
     if (isPhone(context)) {
       M full(M p) => productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -526,18 +527,26 @@ class _StockPageState extends State<StockPage> with Refetch {
           if (tax && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
           if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
         ]),
-        if (cf.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(children: [
-              Ic('Tag', size: 15, color: C.acTx),
-              const SizedBox(width: 6),
-              Expanded(child: Text('Category: ${catName(db, cf)}', style: ts(w: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis)),
-              Btn('Share', icon: 'Share2', sm: true, tip: 'Share this category\'s stock as a PDF', onTap: shareList),
-              const SizedBox(width: 6),
-              Btn('Show all', icon: 'X', sm: true, onTap: () => setState(() => cf = '')),
-            ]),
-          ),
+        // round 16: a Category dropdown on the phone too – the list shows only that category's products and stock
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, cons) => Select(
+                    v: cf,
+                    c: (v) => setState(() => cf = v),
+                    o: catTree(db).map((c) => [c['id'], catName(db, c['id'])]).toList(),
+                    blank: 'All categories',
+                    width: cons.maxWidth),
+              ),
+            ),
+            if (cf.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              sqBtn('Share2', 'Share this category\'s stock as a PDF', shareList),
+            ],
+          ]),
+        ),
         if (G.length > 1)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
@@ -569,6 +578,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                 below: n <= 5 ? Text(n <= 0 ? 'Out of stock' : 'Low stock', style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn)) : null,
                 menuTitle: str(p['name']),
                 actions: [
+                  Btn('Details', icon: 'Eye', onTap: () => openDetail('product', full(p))), // round 14
                   if (tax) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(full(p))),
                   if (tax)
                     Btn('Adjust stock / price',
@@ -694,6 +704,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                               Btn('Cancel', icon: 'X', sm: true, onTap: adjBusy ? null : () => setState(() => adj = null)),
                             ])
                           : Row(mainAxisSize: MainAxisSize.min, children: [
+                              detailBtn('product', {...p, 'stock': n}), // round 14
+                              const SizedBox(width: 4),
                               Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
                                 setState(() => adj = null);
                                 editProduct(productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p);

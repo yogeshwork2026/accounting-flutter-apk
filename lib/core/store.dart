@@ -244,7 +244,7 @@ class DataLayer {
         'ob': normKey(v['ob']),
       };
   static M _challanBody(M c) => {
-        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'items']) k: c[k],
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'dlv', 'dlvGst', 'nar', 'items']) k: c[k],
       };
   static M _quoteBody(M q) => {
         for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'inc', 'items']) k: q[k],
@@ -280,6 +280,7 @@ class DataLayer {
                 'pending': truthy(p['pend']) || truthy(p['rej']),
                 'rejected': truthy(p['rej']),
                 'okBy': truthy(p['okBy']) ? p['okBy'] : null,
+                'nar': str(p['nar']), // round 16
                 'source': truthy(p['src']) ? p['src'] : null,
                 'madeBy': truthy(p['by']) ? p['by'] : null,
                 'items': <M>[],

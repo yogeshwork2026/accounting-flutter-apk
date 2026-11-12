@@ -1,6 +1,8 @@
 // Round 9: voice input. Every text / number input on the phone has a mic button: tap it, speak, and the words are
 // typed into that field. It uses the phone's own speech recognition (Google voice typing) through the
-// "plywood/voice" channel in MainActivity.kt, so no extra package is needed. On desktop the mic is not shown.
+// "plywood/voice" channel in MainActivity.kt, so no extra package is needed.
+// Round 13: Windows and Linux have the mic too (see voice_desktop.dart and ui/voice_dialog.dart).
+import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -8,15 +10,29 @@ import 'package:flutter/services.dart';
 class Voice {
   static const _ch = MethodChannel('plywood/voice');
 
-  /// the mic is shown on Android only (Windows / Linux have no speech service for the app)
-  static bool get available => !kIsWeb && Platform.isAndroid;
+  /// round 13: the mic is shown on Android, Windows and Linux (64-bit Intel/AMD; the Linux engine has no ARM build here)
+  static bool get available => !kIsWeb && (Platform.isAndroid || Platform.isWindows || (Platform.isLinux && Abi.current() == Abi.linuxX64));
+  static bool get isDesktop => !kIsWeb && !Platform.isAndroid;
+
+  /// every guess of the last [listen], best first (the phone gives up to 5)
+  static List<String> lastAlternatives = const [];
+
+  /// round 14: the first guess that gives something for this field (e.g. the first one with a number in an amount field)
+  static String best(List<String> alts, String Function(String) convert) {
+    for (final a in alts) {
+      if (convert(a).isNotEmpty) return a;
+    }
+    return alts.isEmpty ? '' : alts.first;
+  }
 
   /// opens the phone's "Speak now" screen and returns what was said (null when cancelled)
   static Future<String?> listen({String? prompt}) async {
     try {
       final r = await _ch.invokeMethod<String>('listen', {'prompt': prompt ?? 'Speak now', 'lang': 'en-IN'});
-      final t = r?.trim();
-      return t == null || t.isEmpty ? null : t;
+      // round 14: the phone sends up to 5 guesses, one per line, best first
+      final alts = (r ?? '').split('\n').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+      lastAlternatives = alts;
+      return alts.isEmpty ? null : alts.first;
     } on PlatformException catch (e) {
       throw VoiceError(e.message ?? 'Voice typing is not available on this phone');
     } on MissingPluginException {
@@ -37,6 +53,14 @@ const _ones = {
   'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19,
   'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90,
 };
+// round 14: Hindi / Hinglish number words as heard by the recogniser ("do hazaar paanch sau" → 2500) – number fields only
+const _hiOnes = {
+  'ek': 1, 'do': 2, 'teen': 3, 'tin': 3, 'char': 4, 'chaar': 4, 'paanch': 5, 'panch': 5, 'pach': 5, 'chhe': 6, 'chhah': 6, 'che': 6, 'saat': 7, 'sat': 7,
+  'aath': 8, 'aat': 8, 'nau': 9, 'das': 10, 'gyarah': 11, 'barah': 12, 'baarah': 12, 'pandrah': 15, 'bees': 20, 'bis': 20, 'pachchis': 25, 'pachis': 25,
+  'tees': 30, 'chalis': 40, 'chaalis': 40, 'pachas': 50, 'pachaas': 50, 'saath': 60, 'sattar': 70, 'assi': 80, 'nabbe': 90,
+};
+const _hiScales = {'sau': 100, 'hazaar': 1000, 'hazar': 1000, 'hajar': 1000, 'hajaar': 1000, 'hazaar.': 1000, 'karod': 10000000, 'karor': 10000000};
+const _halves = {'dedh': 1.5, 'derh': 1.5, 'dhai': 2.5, 'dhaai': 2.5, 'adhai': 2.5, 'half': 0.5, 'aadha': 0.5};
 const _scales = {'hundred': 100, 'thousand': 1000, 'lakh': 100000, 'lakhs': 100000, 'lac': 100000, 'crore': 10000000, 'crores': 10000000, 'million': 1000000};
 
 /// spoken words → a number for a number field: "5,200" → 5200, "₹ 1.5 lakh" → 150000, "twelve point five" → 12.5,
@@ -59,9 +83,9 @@ String voiceNumber(String said) {
       frac = true;
       continue;
     }
-    final n = double.tryParse(w);
+    final n = double.tryParse(w) ?? (_halves[w] ?? (_hiOnes[w]?.toDouble()));
     if (frac && (n != null || _ones.containsKey(w))) {
-      fracDigits += n != null ? w.replaceAll('.', '') : '${_ones[w]}';
+      fracDigits += double.tryParse(w) != null ? w.replaceAll('.', '') : '${_ones[w] ?? _hiOnes[w] ?? ''}';
       any = true;
       continue;
     }
@@ -71,8 +95,8 @@ String voiceNumber(String said) {
     } else if (_ones.containsKey(w)) {
       cur += _ones[w]!;
       any = true;
-    } else if (_scales.containsKey(w)) {
-      final sc = _scales[w]!;
+    } else if (_scales.containsKey(w) || _hiScales.containsKey(w)) {
+      final sc = _scales[w] ?? _hiScales[w]!;
       if (cur == 0) cur = 1;
       if (sc == 100) {
         cur *= 100;
@@ -101,11 +125,35 @@ String voiceText(String said, {required String label, String? type}) {
     return said.toLowerCase().replaceAll(RegExp(r'\s+at\s+|\s+at the rate( of)?\s+'), '@').replaceAll(RegExp(r'\s+dot\s+'), '.').replaceAll(RegExp(r'\s+'), '');
   }
   if (RegExp(r'phone|mobile|pincode|pin code|account\s*no|cheque|upi', caseSensitive: false).hasMatch(l) && !l.contains('upi id')) {
-    final d = said.replaceAll(RegExp(r'[^0-9]'), '');
+    var d = said.replaceAll(RegExp(r'[^0-9]'), '');
+    if (d.isEmpty) d = voiceDigits(said); // round 13: the desktop engine hears "nine eight seven…" as words
     if (d.isNotEmpty) return d;
   }
   if (RegExp(r'^(gstin|gst\s*(no|number)|pan(\s*no)?|ifsc(\s*code)?|vehicle\s*no|hsn|code)\b', caseSensitive: false).hasMatch(label.trim())) {
     return said.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
   }
   return said;
+}
+
+/// round 13: "nine eight seven double six" → "98766" (phone, account and cheque numbers said digit by digit);
+/// anything else falls back to [voiceNumber] ("twenty five" → "25")
+String voiceDigits(String said) {
+  final words = said.toLowerCase().split(RegExp(r'[\s,\-]+')).where((w) => w.isNotEmpty).toList();
+  var out = '', rep = 1;
+  for (final w in words) {
+    if (w == 'double') {
+      rep = 2;
+    } else if (w == 'triple') {
+      rep = 3;
+    } else if (_ones.containsKey(w) && _ones[w]! < 10) {
+      out += '${_ones[w]}' * rep;
+      rep = 1;
+    } else if (RegExp(r'^[0-9]+$').hasMatch(w)) {
+      out += w * rep;
+      rep = 1;
+    } else {
+      return voiceNumber(said).replaceAll(RegExp(r'[^0-9]'), '');
+    }
+  }
+  return out;
 }

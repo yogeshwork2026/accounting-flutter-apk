@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
+import '../core/search.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/theme.dart';
@@ -147,8 +148,10 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     void edit(M c0) => openModal((ctx) => _EditCat(c0: c0, adb: adb, lvl: lvl(c0['id']), count: ps(c0).length, done: () => setS(() => reload++)), title: 'Edit ${lvl(c0['id']).toLowerCase()}', maxWidth: 520);
 
     // search: a matching sub-category is shown with its category; a matching category shows all its sub-categories
-    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    bool hit(M c) => words.every((w) => '${catName(adb, c['id'])} ${c['code']}'.toLowerCase().contains(w));
+    // round 14: extra spaces ignored; with no exact match, related categories (typing mistakes, word starts)
+    final words = searchWords(q);
+    final hits = smartFilter(active, q, (M c) => '${catName(adb, c['id'])} ${c['code']}').map((c) => c['id']).toSet();
+    bool hit(M c) => hits.contains(c['id']);
     final show = <String>{};
     if (words.isNotEmpty) {
       for (final c in active.where(hit)) {

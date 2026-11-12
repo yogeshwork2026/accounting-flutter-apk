@@ -131,7 +131,7 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
   }
   final pb = kind != 'quote' && !ret && doc['status'] != 'Pending' ? challanPayments(db, doc) : {'rows': [], 'paid': 0};
   final showCo = kind == 'quote' ? '' : gst ? 'full' : truthy(co['cashShowCo']) || truthy(co['_ownCash']) ? 'basic' : '';
-  final title = kind == 'quote' ? 'QUOTATION${gst ? ' (GST)' : ''}' : ret ? 'SALE RETURN / CREDIT NOTE' : _KIND[b]!;
+  final title = kind == 'quote' ? 'QUOTATION${gst ? ' (GST)' : ''}' : ret ? 'SALE RETURN / CREDIT NOTE' : truthy(doc['direct']) ? (b == 'GST' ? 'TAX INVOICE' : 'CASH SALE') : _KIND[b]!; // round 14: a direct sale is not a challan
   final showPay = kind != 'quote' && !ret;
   const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), head = PdfColor.fromInt(0xFFF1F5F9);
   pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) => pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
@@ -163,6 +163,26 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
       if (gst) ...[money(base), '${numStr(n0(i['gst']))}%'],
       money(base + tx),
     ]);
+  }
+  // round 16: the delivery charge prints as one more line, with GST on it on a Tax challan
+  final dl = dlvOf(doc);
+  if (dl > 0 && !ret) {
+    final g = dlvGstOf(doc), base = dl * kk, tx = gst ? base * g / 100 : 0.0;
+    rows.add([
+      '${items.length + 1}',
+      'Delivery charges',
+      if (gst) '',
+      '',
+      '1',
+      money(inc ? base * (1 + g / 100) : base),
+      if (gst) ...[money(base), '${numStr(g)}%'],
+      money(base + tx),
+    ]);
+    if (gst) {
+      final e = hsn.putIfAbsent('Delivery', () => [0, 0]);
+      e[0] += base;
+      e[1] += tx;
+    }
   }
   final totRows = <List<String>>[
     if (gst) ['GST on rates', inc ? 'Inclusive' : 'Exclusive'],
@@ -231,6 +251,7 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
             if (truthy(doc['from'])) ['Against', str(doc['from'])],
             if (truthy(doc['by'])) ['Made by', str(doc['by'])],
             if (truthy(doc['paperNo'])) ['Paper challan', str(doc['paperNo'])],
+            if (truthy(doc['nar'])) ['Narration', str(doc['nar'])],
           ])
             pw.TableRow(children: [
               pw.Padding(padding: const pw.EdgeInsets.all(2), child: pw.Text(r[0], style: s(8.5, false, grey))),

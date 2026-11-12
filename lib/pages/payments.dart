@@ -9,6 +9,7 @@ import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'details.dart';
 import 'common.dart';
 import 'doc.dart' show partyOpts;
 import 'print.dart';
@@ -418,7 +419,8 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                     modeText(db, asMap(r['v'])),
                     money(r['amt']),
                     Wrap(spacing: 6, runSpacing: 4, children: [
-                      Btn('View', icon: 'Eye', sm: true, onTap: () => openRcptView(r)),
+                      detailBtn('receipt', r), // round 14
+                      Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openRcptView(r)),
                       Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
                         await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
                         _refetch();
@@ -971,7 +973,8 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                     acc(db, v['cr']) + (truthy(v['chq']) ? ' · chq ${v['chq']}' : ''),
                     money(v['amt']),
                     Wrap(spacing: 6, runSpacing: 4, children: [
-                      Btn('View', icon: 'Eye', sm: true, onTap: () => openPayView(v)),
+                      detailBtn('payment', v), // round 14
+                      Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openPayView(v)),
                       Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
                         await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
                         _refetch();
