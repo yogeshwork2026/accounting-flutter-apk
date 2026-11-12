@@ -16,6 +16,7 @@ import 'details.dart';
 import 'common.dart';
 import 'parties.dart' show PartyForm, saveParty;
 import 'print.dart';
+import 'product_picker.dart';
 
 String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
 
@@ -302,9 +303,8 @@ Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, 
 M madeBy(M? me) => {'by': str(me?['name']), 'byId': me?['id'] ?? ''};
 
 _DocFormState? _devForm;
-final _devTick = ValueNotifier(0);
 
-/// development only (screenshots): fill the open form's Add products sheet with [n] products, the last without a rate
+/// development only (screenshots): fill the open form with [n] products, the last without a rate
 void devFillSheet({int n = 3, bool exclusive = false}) {
   final h = _devForm;
   if (h == null || !h.mounted) return;
@@ -312,32 +312,21 @@ void devFillSheet({int n = 3, bool exclusive = false}) {
   final ps = productsOf(d).where((p) => stockQtyFast(d, p['id']) > 20).take(n).toList();
   h.devSet('GST', str(cu['id']), exclusive ? false : null);
   if (exclusive) return;
-  h.editLine(null);
-  Future.delayed(const Duration(milliseconds: 600), () {
-    for (var k = 0; k < ps.length; k++) {
-      if (k > 0) h.addRow();
-      final i = h.items.length - 1;
-      h.pick(i, str(ps[k]['id']));
-      h.setL(i, 'uq', '${(k + 1) * 2}');
-      if (k == ps.length - 1) h.setL(i, 'rv', '');
-    }
-    _devTick.value++;
-  });
+  for (var k = 0; k < ps.length; k++) {
+    final i = h.items.indexWhere((l) => !truthy(l['pid']));
+    if (i < 0) h.addLine();
+    final at = i < 0 ? h.items.length - 1 : i;
+    h.pick(at, str(ps[k]['id']));
+    h.setL(at, 'uq', '${(k + 1) * 2}');
+    if (k == ps.length - 1) h.setL(at, 'rv', '');
+  }
 }
 
-/// development only (round 15): add 3 products, save the sheet, then reopen it from the 2nd added line
+/// development only (round 17): products added, then the product selection page opened again with the (+)
 void devReopenSheet() {
-  devFillSheet();
-  Future.delayed(const Duration(milliseconds: 2500), () {
-    _devSheet?.done();
-    Future.delayed(const Duration(milliseconds: 1200), () {
-      final h = _devForm;
-      if (h != null && h.mounted) h.editLine(1);
-    });
-  });
+  devFillSheet(n: 2);
+  Future.delayed(const Duration(milliseconds: 1200), () => _devForm?.addProduct());
 }
-
-_LineSheetState? _devSheet;
 
 /// development only (round 16): a Tax challan with two products and a delivery charge of 500 (desktop form)
 void devDelivery({bool save = false}) {
@@ -552,6 +541,7 @@ class _DocFormState extends State<DocForm> {
       final s = shortage(d, ok);
       if (s != null) return notify(shortMsg(d, s));
     }
+    if (!hasProducts) dlv = '';
     if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid delivery amount, or leave it empty');
     final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok)});
     final ci = kc ? creditIssue(d, party, k.total) : '';
@@ -635,7 +625,7 @@ class _DocFormState extends State<DocForm> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
-        const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addLine,
+        const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addProduct,
       },
       child: Focus(
         autofocus: true,
@@ -681,20 +671,31 @@ class _DocFormState extends State<DocForm> {
             t: 'Products',
             d: '${ok.length} line${ok.length == 1 ? '' : 's'}${phoneLayout ? '' : ' · Alt + N adds a line'}',
             cols: 1,
-            action: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: phoneLayout ? () => editLine(null) : addLine),
+            // round 18: with no products yet, the only (+) is here next to "Products"; after that it moves under the list
+            action: hasProducts ? null : Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addProduct), // round 18: icon + text, as before
             children: [
-              if (gst) gstIncChoice(inc, (v) => setState(() => inc = v), lockInc: lockInc),
+              // round 17: the added products first, then the (+), the Delivery amount, the Inclusive / Exclusive GST
+              // choice and the totals
               if (phoneLayout) ...[
-                for (var i = 0; i < items.length; i++)
-                  if (truthy(items[i]['pid'])) _phoneLine(d, i, gst),
+                for (var i = 0, n = 0; i < items.length; i++)
+                  if (truthy(items[i]['pid'])) _phoneLine(d, i, gst, ++n),
                 if (!items.any((l) => truthy(l['pid'])))
                   Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text('No products yet. Tap "Add product" to pick products.', textAlign: TextAlign.center, style: ts(size: Z.fsSm, color: C.mu))),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text('No products yet. Tap "Add product" to select a product.', textAlign: TextAlign.center, style: ts(size: Z.fsSm, color: C.mu))),
               ] else
                 for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
-              const SizedBox(height: 6),
-              if (kc) _delivery(ok, gst),
+              if (hasProducts) _addBtn(),
+              if (kc || gst)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                  decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: C.bd)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (kc) _delivery(ok, gst),
+                    if (gst) gstIncChoice(inc, (v) => setState(() => inc = v), lockInc: lockInc),
+                  ]),
+                ),
               docTotals(k, bill, inter, incOn),
               if (me?['role'] == 'admin' && ok.isNotEmpty)
                 Align(
@@ -734,10 +735,11 @@ class _DocFormState extends State<DocForm> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Align(
-        alignment: phoneLayout ? Alignment.centerLeft : Alignment.centerRight,
+        alignment: Alignment.centerLeft,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 340),
-          child: Fld(l: 'Delivery amount (₹)', t: 'number', v: dlv, c: (v) => setState(() => dlv = v), ph: '0.00', hint: hint, noCheck: true),
+          constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
+          // round 18: only after at least one product is added
+          child: Fld(l: 'Delivery amount (₹)', t: 'number', v: hasProducts ? dlv : '', dis: !hasProducts, c: (v) => setState(() => dlv = v), ph: hasProducts ? '0.00' : 'Add a product first', hint: hasProducts ? hint : 'Add at least one product before entering the delivery amount', noCheck: true),
         ),
       ),
     );
@@ -750,21 +752,48 @@ class _DocFormState extends State<DocForm> {
     return n0(v['qty']) * n0(v['rate']) * (1 + (gst ? n0(it['gst']) / 100 : 0));
   }
 
-  /// round 5 (phone): add / edit a product line in a bottom sheet
-  /// round 14: the (+) next to the product adds more rows, each with its own Qty and Rate.
-  /// round 15: the sheet always shows every product already added, so they can be changed there (not added again);
-  /// with none yet it opens with one empty row. [at] = the added line that was tapped (highlighted). Cancel undoes
-  /// every change made in the sheet.
-  Future<void> editLine(int? at) async {
-    final backup = [for (final l in items) {...l}];
-    final tapped = at != null && at < items.length ? items[at] : null;
-    final filled = items.where((l) => truthy(l['pid'])).toList();
-    setState(() => items = filled.isEmpty ? [blankLine(db)] : filled);
-    final focus = tapped == null ? null : items.indexOf(tapped);
-    final ok = await openModal<bool>((ctx) => _LineSheet(host: this, focus: focus == null || focus < 0 ? null : focus), title: filled.isEmpty ? 'Add products' : 'Products (${filled.length})');
-    if (!mounted) return;
-    setState(() => items = ok == true ? items.where((l) => truthy(l['pid'])).toList() : backup);
+  /// round 17: the product selection page (search, 10 products at a time, more while scrolling). Tapping a product adds
+  /// it as a new line and closes the page; the (+) opens it again. [at] = a line whose product is changed instead.
+  /// A product that is already on the document is not added twice: its line is shown instead.
+  Future<void> addProduct([int? at]) async {
+    final added = {for (final l in items) if (truthy(l['pid'])) str(l['pid'])};
+    final change = at != null && at < items.length && truthy(items[at]['pid']);
+    final pid = await pickProductPage(stock: kc, added: added, title: change ? 'Change product' : 'Select product');
+    if (pid == null || !mounted) return;
+    final dup = items.indexWhere((l) => str(l['pid']) == pid);
+    if (dup >= 0 && dup != at) {
+      notify('${str(prod(db, pid)['name']).ifEmpty('This product')} is already added – change its Qty or Rate there');
+      return _flash(dup);
+    }
+    var i = at != null && at < items.length ? at : items.indexWhere((l) => !truthy(l['pid']));
+    if (i < 0) {
+      setState(() => items = [...items, blankLine(db)]);
+      i = items.length - 1;
+    }
+    pick(i, pid);
+    _flash(i);
   }
+
+  /// highlight a line for a moment and scroll it into view
+  int? hi;
+  final lineKeys = <int, GlobalKey>{};
+  void _flash(int i) {
+    setState(() => hi = i);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = lineKeys[i]?.currentContext;
+      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250), alignment: .2);
+    });
+    Future.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted && hi == i) setState(() => hi = null);
+    });
+  }
+
+  void removeLine(int i) => setState(() {
+        items = [...items]..removeAt(i);
+        if (!hasProducts) dlv = ''; // round 18: no products → no delivery amount
+        lineKeys.clear();
+        hi = null;
+      });
 
   void devDlv(String v) => setState(() => dlv = v);
   void devSet(String b, String p, bool? incl) => setState(() {
@@ -773,83 +802,134 @@ class _DocFormState extends State<DocForm> {
         if (incl != null) inc = incl;
       });
 
-  /// round 14: one more empty product row (the (+) in the Add products sheet)
-  void addRow() => setState(() => items = [...items, blankLine(db)]);
-  void removeRow(int i) => setState(() => items = [...items]..removeAt(i));
 
-  /// round 5 (phone): an added line – product, its category, qty × rate and amount, with a trash icon
-  Widget _phoneLine(M d, int i, bool gst) {
-    final it = items[i], p = prod(d, it['pid']), v = lineVals(p, it), sq = sqPer(p), perSq = it['rm'] == 's' && sq != 0;
-    final uName = str(it['uu']).ifEmpty(str(p['unit']));
-    final rateTxt = str(it['rv']).isEmpty ? 'rate to be added' : perSq ? '${money(n0(it['rv']))}/sq.ft' : '${money(n0(it['rv']))}/$uName';
-    final sqTxt = sq != 0 && (sqPcs(p) || (!isSqUnit(p['unit']) && perSq)) ? ' · ${numStr(r2(n0(v['qty']) * sq))} sq.ft' : '';
-    return InkWell(
-      key: ValueKey('pl$i'),
-      onTap: () => editLine(i),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  /// round 17 (phone): an added product as a card – number, product, amount and remove on top, then its Qty / Rate
+  /// (and godown) right in the form
+  Widget _phoneLine(M d, int i, bool gst, int n) {
+    final it = items[i], G = godowns(d), p = prod(d, it['pid']);
+    final amt = lineAmt(d, it, gst), on = hi == i;
+    return AnimatedContainer(
+      key: lineKeys.putIfAbsent(i, () => GlobalKey()),
+      duration: const Duration(milliseconds: 220),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(color: on ? C.acSoft : C.card, border: Border.all(color: on ? C.ac : C.bd, width: on ? 1.5 : 1), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 22,
+            height: 22,
+            margin: const EdgeInsets.only(top: 1),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: C.ac, shape: BoxShape.circle),
+            child: Text('$n', style: ts(size: 11, w: FontWeight.w700, color: Colors.white)),
+          ),
+          const SizedBox(width: 9),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(str(p['name']), style: ts(w: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 1),
-              Text(catName(d, p['cid']).ifEmpty('—'), style: ts(size: Z.fsXs, color: C.mu)),
-              const SizedBox(height: 4),
-              Text('${numStr(n0(it['uq']))} $uName × $rateTxt${gst ? (inc ? ' incl. ${numStr(n0(it['gst']))}% GST' : ' + ${numStr(n0(it['gst']))}% GST') : ''}$sqTxt', style: ts(size: Z.fsXs, color: C.tx2)),
+              Text(str(p['name']), style: ts(size: 14.5, w: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text([str(p['code']), catName(d, p['cid'])].where((x) => x.isNotEmpty).join(' · ').ifEmpty('—'), style: ts(size: Z.fsXs, color: C.mu)),
             ]),
           ),
-          const SizedBox(width: 8),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(money(lineAmt(d, it, gst)), style: ts(w: FontWeight.w700)),
-            const SizedBox(height: 2),
-            IconButton(
-                tooltip: 'Remove line',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() => items = [...items]..removeAt(i)),
-                icon: Ic('Trash', size: 17, color: C.bad)),
-          ]),
+          const SizedBox(width: 6),
+          Text(money(amt), style: ts(w: FontWeight.w700)),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => removeLine(i),
+            child: Padding(padding: const EdgeInsets.fromLTRB(8, 2, 2, 4), child: Tooltip(message: 'Remove this product', child: Ic('Trash', size: 16, color: C.bad))),
+          ),
         ]),
-      ),
+        rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
+        if (kc && G.length > 1)
+          Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => setL(i, 'gd', v), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(p, stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
+        ...qtyRate(d, it, (k, v) => setL(i, k, v), gst: gst, room: kc ? room(d, i) : null, row: true, inc: incOn, rateOptional: rateOptional),
+        if (gst)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('incl. ${numStr(n0(it['gst']))}% GST${incOn ? ' (included in the rate)' : ' (added on the rate)'}', style: ts(size: Z.fsXs, color: C.mu)),
+          ),
+      ]),
     );
   }
+
+  /// round 17: the product of a line – opens the product selection page (no dropdown)
+  Widget _prodBtn(M d, int i) {
+    final it = items[i], has = truthy(it['pid']), p = has ? prod(d, it['pid']) : const <String, dynamic>{};
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(children: [TextSpan(text: 'Product', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)), TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad))])),
+        const SizedBox(height: 5),
+        Material(
+          color: has ? C.card : C.acSoft,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: has ? C.bd : C.ac.withValues(alpha: .5))),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => addProduct(i),
+            child: Container(
+              constraints: BoxConstraints(minHeight: Z.hIn),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(children: [
+                Ic(has ? 'Package' : 'Search', size: 15, color: has ? C.mu : C.acIc),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: has
+                      ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                          Text(str(p['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
+                          Text([str(p['code']), catName(d, p['cid'])].where((x) => x.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11, color: C.mu)),
+                        ])
+                      : Text('Select product', style: ts(color: C.acTx, w: FontWeight.w600)),
+                ),
+                Text(has ? 'Change' : '', style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  bool get hasProducts => items.any((l) => truthy(l['pid']));
+
+  /// round 17: the small round (+) that opens the product selection page
+  Widget _plus() => Tooltip(
+        message: 'Add product (Alt + N)',
+        child: Material(
+          color: C.acSoft,
+          shape: CircleBorder(side: BorderSide(color: C.ac.withValues(alpha: .45))),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: addProduct,
+            child: SizedBox(width: 34, height: 34, child: Center(child: Ic('Plus', size: 18, color: C.acIc))),
+          ),
+        ),
+      );
+
+  /// round 18: the (+) under the added products, in the middle
+  Widget _addBtn() => Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 12),
+        child: Center(child: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addProduct)),
+      );
 
   Widget _line(M d, int i, List<M> G, bool gst) {
     final it = items[i];
     final amt = lineAmt(d, it, gst);
-    return Container(
-      key: ValueKey('line$i'),
-      padding: const EdgeInsets.only(bottom: 10),
+    return AnimatedContainer(
+      key: lineKeys.putIfAbsent(i, () => GlobalKey()),
+      duration: const Duration(milliseconds: 220),
+      padding: EdgeInsets.fromLTRB(hi == i ? 8 : 0, hi == i ? 8 : 0, hi == i ? 8 : 0, 10),
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd, style: BorderStyle.solid))),
+      decoration: BoxDecoration(
+          color: hi == i ? C.acSoft : null,
+          borderRadius: hi == i ? BorderRadius.circular(10) : null,
+          border: hi == i ? Border.all(color: C.ac) : Border(bottom: BorderSide(color: C.bd, style: BorderStyle.solid))),
       child: LayoutBuilder(builder: (ctx, cons) {
         final pw = cons.maxWidth < 600 ? cons.maxWidth : (cons.maxWidth * .42).clamp(360.0, 560.0);
         return Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.start, children: [
           SizedBox(
               width: pw,
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                // round 10 (desktop, as on the phone): a Category dropdown narrows the Product list
-                () {
-                  final cat = it['cat'] != null ? str(it['cat']) : (truthy(it['pid']) ? prodTop(d, it['pid']) : '');
-                  final tops = catsOf(d).where((c) => !truthy(c['parent'])).toList();
-                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    SizedBox(
-                        width: (pw * .4).clamp(110.0, 170.0),
-                        child: Fld(l: 'Category', ns: true, remote: 'categories', v: cat, c: (v) => setState(() => items = [for (var j = 0; j < items.length; j++) j == i ? {...items[j], 'cat': v} : items[j]]), o: [
-                          ['', 'All categories'],
-                          ...tops.map((c) => [c['id'], str(c['name'])])
-                        ])),
-                    const SizedBox(width: 8),
-                    Expanded(
-                        child: Pick(
-                            l: 'Product',
-                            req: true,
-                            remote: prodRemote(cat),
-                            v: str(it['pid']),
-                            c: (v) => pick(i, v),
-                            o: prodOptsIn(d, kc, cat))),
-                  ]);
-                }(),
+                _prodBtn(d, i), // round 17: the product selection page instead of a dropdown
                 if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
               ])),
           if (kc && G.length > 1 && truthy(it['pid']))
@@ -870,216 +950,10 @@ class _DocFormState extends State<DocForm> {
           if (items.length > 1)
             Padding(
                 padding: const EdgeInsets.only(top: 26),
-                child: Btn.bad('', icon: 'Trash', tip: 'Remove line', onTap: () => setState(() => items = [...items]..removeAt(i)))),
+                child: Btn.bad('', icon: 'Trash', tip: 'Remove line', onTap: () => removeLine(i))),
         ]);
       }),
     );
-  }
-}
-
-/// round 5 (phone): the "Add product" bottom sheet – product, Qty | Rate | GST on one line, rate per unit or sq.ft, amount
-/// round 14: no Category dropdown; a (+) next to the product adds another product row, each with its own Qty and Rate
-/// (Rate optional on a challan).
-/// round 15: cleaner cards (number, product, amount, remove), a small (+) beside the last product, and every product
-/// already added is shown so it can be changed; picking a product that is already in the list points to that row.
-class _LineSheet extends StatefulWidget {
-  final _DocFormState host;
-  final int? focus;
-  const _LineSheet({required this.host, this.focus});
-  @override
-  State<_LineSheet> createState() => _LineSheetState();
-}
-
-class _LineSheetState extends State<_LineSheet> {
-  _DocFormState get h => widget.host;
-  List<int> get rows => [for (var k = 0; k < h.items.length; k++) k];
-  final keys = <int, GlobalKey>{};
-  int? hi; // the highlighted row (tapped line, or the row a duplicate pick points to)
-
-  void _tick() => setState(() {});
-  @override
-  void initState() {
-    super.initState();
-    _devTick.addListener(_tick);
-    _devSheet = this;
-    if (widget.focus != null) _show(widget.focus!);
-  }
-
-  @override
-  void dispose() {
-    _devTick.removeListener(_tick);
-    super.dispose();
-  }
-
-  void _do(void Function() f) {
-    f();
-    setState(() {});
-  }
-
-  /// highlight a row and scroll it into view
-  void _show(int i) {
-    setState(() => hi = i);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final c = keys[i]?.currentContext;
-      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250), alignment: .1);
-    });
-  }
-
-  void _add() {
-    final last = h.items.isEmpty ? null : h.items.last;
-    if (last != null && !truthy(last['pid'])) {
-      _show(h.items.length - 1);
-      return notify('Select the product in row ${h.items.length} first');
-    }
-    h.addRow();
-    _show(h.items.length - 1);
-  }
-
-  void _pick(int i, String v) {
-    final dup = h.items.indexWhere((l) => !identical(l, h.items[i]) && v.isNotEmpty && str(l['pid']) == v);
-    if (dup >= 0) {
-      notify('${str(prod(h.db, v)['name'])} is already in the list (product ${dup + 1}) – change its Qty or Rate there');
-      return _show(dup);
-    }
-    _do(() => h.pick(i, v));
-  }
-
-  void done() {
-    final rs = rows;
-    // an extra row left completely empty is simply not added
-    final filled = rs.where((k) => truthy(h.items[k]['pid']) || str(h.items[k]['uq']).isNotEmpty || str(h.items[k]['rv']).isNotEmpty).toList();
-    if (filled.isEmpty) return notify('Select the product');
-    for (final k in filled) {
-      final it = h.items[k], at = rs.length > 1 ? ' (product ${k + 1})' : '';
-      void bad(String m) {
-        notify('$m$at');
-        _show(k);
-      }
-
-      if (!truthy(it['pid'])) return bad('Select the product');
-      if (!(n0(it['uq']) > 0)) return bad('Enter the quantity');
-      if ((str(it['rv']).isEmpty && !h.rateOptional) || !(n0(it['rv']) >= 0)) return bad('Enter the rate');
-      if (h.bill == 'GST' && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return bad('This product has no GST %. Set it in Products & Stock');
-    }
-    Navigator.of(context).pop(true);
-  }
-
-  Widget _amtBox(double amt) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Amount', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
-          const SizedBox(height: 5),
-          Container(
-            height: Z.hIn,
-            alignment: Alignment.centerRight,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bd)),
-            child: FittedBox(child: Text(money(amt), style: ts(w: FontWeight.w700))),
-          ),
-        ]),
-      );
-
-  /// the small round (+) beside the product
-  Widget _plus() => Tooltip(
-        message: 'Add another product',
-        child: Material(
-          color: C.acSoft,
-          shape: CircleBorder(side: BorderSide(color: C.ac.withValues(alpha: .45))),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: _add,
-            child: SizedBox(width: 30, height: 30, child: Center(child: Ic('Plus', size: 16, color: C.acIc))),
-          ),
-        ),
-      );
-
-  Widget _row(M d, int i, bool last, bool many) {
-    final it = h.items[i], gst = h.bill == 'GST', G = godowns(d), has = truthy(it['pid']);
-    final amt = h.lineAmt(d, it, gst), on = hi == i;
-    return AnimatedContainer(
-      key: keys.putIfAbsent(i, () => GlobalKey()),
-      duration: const Duration(milliseconds: 200),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-      decoration: BoxDecoration(
-        color: on ? C.acSoft : C.card,
-        border: Border.all(color: on ? C.ac : C.bd, width: on ? 1.5 : 1),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        // header: number · amount · remove
-        Row(children: [
-          Container(
-            width: 22,
-            height: 22,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: has ? C.ac : C.mutedBg, shape: BoxShape.circle),
-            child: Text('${i + 1}', style: ts(size: 11, w: FontWeight.w700, color: has ? Colors.white : C.mu)),
-          ),
-          const SizedBox(width: 8),
-          Expanded(child: Text(has ? 'Product ${i + 1}' : 'New product', style: ts(size: Z.fsXs, w: FontWeight.w700, color: C.mu))),
-          if (has) Text(money(amt), style: ts(w: FontWeight.w700)),
-          if (many) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => _do(() {
-                h.removeRow(i);
-                keys.clear();
-                hi = null;
-              }),
-              child: Padding(padding: const EdgeInsets.all(5), child: Tooltip(message: 'Remove this product', child: Ic('Trash', size: 15, color: C.bad))),
-            ),
-          ],
-        ]),
-        const SizedBox(height: 4),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(child: Pick(l: 'Product', req: true, remote: prodRemote(''), v: str(it['pid']), c: (v) => _pick(i, v), o: prodOptsIn(d, h.kc, ''))),
-          if (last) ...[
-            const SizedBox(width: 6),
-            Padding(padding: EdgeInsets.only(bottom: ((Z.hIn - 30) / 2).clamp(0, 20) + 4), child: _plus()),
-          ],
-        ]),
-        if (has) rateHints(d, it['pid'], h.party, (r) => _do(() => h.useRate(i, r)), mul: h.incMul(it['gst'])),
-        if (has && h.kc && G.length > 1)
-          Fld(l: 'Godown', ns: true, v: it['gd'], c: (v) => _do(() => h.setL(i, 'gd', v)), o: G.map((g) => [g['id'], '${g['name']} · ${() { final (q, u) = pieceQty(prod(d, it['pid']), stockQtyFast(d, it['pid'], str(g['id']))); return '${numStr(q)} $u'; }()}']).toList()),
-        if (has) ...qtyRate(d, it, (k, v) => _do(() => h.setL(i, k, v)), gst: gst, room: h.kc ? h.room(d, i) : null, row: true, tail: gst ? null : _amtBox(amt), inc: h.incOn, rateOptional: h.rateOptional),
-        if (has && gst)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text('incl. ${numStr(n0(it['gst']))}% GST${h.incOn ? ' (included in the rate)' : ' (added on the rate)'}', style: ts(size: Z.fsXs, color: C.mu)),
-          ),
-      ]),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (h.items.isEmpty) return const SizedBox.shrink();
-    final d = h.db, rs = rows, many = rs.length > 1, gst = h.bill == 'GST';
-    final n = rs.where((k) => truthy(h.items[k]['pid'])).length;
-    final tot = rs.fold<double>(0, (a, k) => a + (truthy(h.items[k]['pid']) ? h.lineAmt(d, h.items[k], gst) : 0));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text('Tap + beside the product to add another.${h.rateOptional ? ' Rate is optional – the admin adds it when approving.' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
-      ),
-      for (var k = 0; k < rs.length; k++) _row(d, rs[k], k == rs.length - 1, many),
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10)),
-        child: Row(children: [
-          Expanded(child: Text('$n product${n == 1 ? '' : 's'}', style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600))),
-          Text(money(tot), style: ts(size: 16, w: FontWeight.w700)),
-        ]),
-      ),
-      const SizedBox(height: 12),
-      Row(children: [
-        Expanded(child: Btn('Cancel', onTap: () => Navigator.of(context).pop(false))),
-        const SizedBox(width: 10),
-        Expanded(child: Btn.primary(n > 1 ? 'Save $n products' : 'Save', icon: 'Check', onTap: done)),
-      ]),
-    ]);
   }
 }
 
@@ -1237,6 +1111,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
           loading: busy,
           empty: 'No quotations',
           h: const ['S No', 'No', 'Date', 'Party', 'Bill', 'Items', 'Total', 'Status', ''],
+          onRow: (i) => openDetail('quote', inMem(rows[i])), // round 18
           rows: [
             for (var i = 0; i < rows.length; i++)
               () {

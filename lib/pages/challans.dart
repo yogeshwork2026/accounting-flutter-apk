@@ -134,6 +134,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         loading: busy,
         empty: 'No ${word}s found',
         h: ['S No', 'No', 'Date & time', 'Party', 'Bill', 'Made by', 'Total', if (showPaid) ...['Received', 'Due'], if (admin) 'Profit', 'Status', ''],
+        // round 18: tapping anywhere on a challan / sale opens its Details page
+        onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
         rows: [
           for (var i = 0; i < list.length; i++) _row(db, list[i], i, admin, ok, showPaid),
         ],

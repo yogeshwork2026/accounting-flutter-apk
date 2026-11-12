@@ -455,6 +455,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         loading: busy,
         empty: 'No parties',
         cardKeys: const ['Mobile', 'Balance', 'GST due', 'Cash due', 'Area / category', 'GST'],
+        onRow: (i) => openDetail(list[i]['type'] == 'Supplier' ? 'creditor' : 'debtor', list[i]), // round 18
         h: ['S No', 'Code', 'Name', 'Type', 'City / Outer', 'Area / category', 'Address', 'Mobile', 'GST', 'GST due', 'Cash due', 'Balance', if (!isCred) 'Credit', ''],
         numCols: const {9, 10, 11},
         rows: [
@@ -499,21 +500,41 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       );
     }
 
-    // round 5 phone: no List / Area-wise switch and no area dropdown (search finds the area too); search + New on one line
+    // round 5 phone: no List / Area-wise switch; search + New on one line; round 17: Area / category and City / Outer filters
     if (isPhone(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PartyKpis(db: db, kind: kind),
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / mobile / area', maxWidth: 1000), buttons: [
           if (full || !isCred) sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
         ]),
+        // round 17: filter by Area / category (dropdown) and City / Outer on the phone too
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: LayoutBuilder(
+            builder: (_, cons) => Select(v: gf, c: (v) => setState(() => gf = v), o: groups.map((g) => [g, g]).toList(), blank: 'All areas / categories', width: cons.maxWidth),
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
-            ['', 'All'],
-            ['City', 'City'],
-            ['Outer', 'Outer']
+          child: Row(children: [
+            Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
+              ['', 'All'],
+              ['City', 'City'],
+              ['Outer', 'Outer']
+            ]),
+            const Spacer(),
+            if (gf.isNotEmpty || lf.isNotEmpty)
+              Btn('Clear', icon: 'X', sm: true, onTap: () => setState(() {
+                    gf = '';
+                    lf = '';
+                  })),
           ]),
         ),
+        if (!busy && (gf.isNotEmpty || lf.isNotEmpty))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('${n0(data['total']).toInt()} ${isCred ? 'creditor' : 'debtor'}${n0(data['total']) == 1 ? '' : 's'}${gf.isNotEmpty ? ' in $gf' : ''}${lf.isNotEmpty ? ' · $lf' : ''}', style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600)),
+          ),
         table,
         if (n0(data['pages']) > 1) Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
       ]);

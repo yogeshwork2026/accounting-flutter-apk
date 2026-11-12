@@ -586,7 +586,7 @@ class Tbl extends StatelessWidget {
           TableRow(decoration: BoxDecoration(border: Border(bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard))), children: [
             for (var j = 0; j < h.length; j++)
               onRow != null
-                  ? GestureDetector(onTap: () => onRow!(i), child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]))
+                  ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: () => onRow!(i), child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j])))
                   : _cell(j < rows[i].length ? rows[i][j] : '', nc[j])
           ]),
       if (foot != null && rows.isNotEmpty)
@@ -699,6 +699,65 @@ class TabsBar extends StatelessWidget {
       );
 }
 
+final _swipeTabs = <_PhoneTabsState>[];
+
+/// round 19 (phone): wraps the whole app. A quick swipe left / right anywhere on a page with tabs opens the next /
+/// previous tab. Lists and tables that scroll sideways keep their own swipe (they win the gesture).
+class SwipeTabs extends StatefulWidget {
+  final Widget child;
+  const SwipeTabs({super.key, required this.child});
+  @override
+  State<SwipeTabs> createState() => _SwipeTabsState();
+}
+
+class _SwipeTabsState extends State<SwipeTabs> {
+  double dx = 0, dy = 0;
+
+  _PhoneTabsState? get _front {
+    for (final t in _swipeTabs.reversed) {
+      if (t.mounted && _onTop(t.context)) return t;
+    }
+    return null;
+  }
+
+  /// the tabs are on the page in front: their route, and every route around it (nested navigators), is the top one
+  /// (not under a pop-up, a sheet or another page)
+  static bool _onTop(BuildContext c) {
+    BuildContext? x = c;
+    for (var n = 0; x != null && n < 6; n++) {
+      final r = ModalRoute.of(x);
+      if (r != null && !r.isCurrent) return false;
+      final nav = Navigator.maybeOf(x);
+      if (nav == null) return true;
+      x = nav.context;
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isPhone(context)) return widget.child;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => dx = dy = 0,
+      onHorizontalDragUpdate: (d) {
+        dx += d.delta.dx;
+        dy += d.delta.dy;
+      },
+      onHorizontalDragEnd: (d) {
+        final v = d.primaryVelocity ?? 0;
+        // a clear sideways swipe: far enough or fast enough, and more sideways than up / down
+        if (dx.abs() < dy.abs() * 1.5) return;
+        if (dx.abs() < 70 && v.abs() < 400) return;
+        final t = _front;
+        if (t == null) return;
+        if (t.step(dx < 0 ? 1 : -1)) HapticFeedback.selectionClick();
+      },
+      child: widget.child,
+    );
+  }
+}
+
 /// phone tabs: scrollable pills with the full label, no overlap; the open tab is scrolled into view
 class _PhoneTabs extends StatefulWidget {
   final String v;
@@ -721,7 +780,22 @@ class _PhoneTabsState extends State<_PhoneTabs> {
   @override
   void initState() {
     super.initState();
+    _swipeTabs.add(this);
     _show();
+  }
+
+  @override
+  void dispose() {
+    _swipeTabs.remove(this);
+    super.dispose();
+  }
+
+  /// round 19: the next (+1) or previous (-1) tab
+  bool step(int d) {
+    final i = widget.o.indexWhere((x) => x[0] == widget.v), j = i + d;
+    if (i < 0 || j < 0 || j >= widget.o.length) return false;
+    widget.c(widget.o[j][0]);
+    return true;
   }
 
   @override
@@ -1265,7 +1339,7 @@ class _FldState extends State<Fld> {
           good: good,
           dis: widget.dis,
           suffix: t == 'password'
-              ? GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu)))
+              ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu))))
               : micBtn(_spoken, prompt: widget.l, dis: widget.dis, fit: (x) => voiceText(x, label: widget.l, type: widget.t))),
     );
     final box = multi ? field : SizedBox(height: Z.hIn, child: field);
@@ -1394,7 +1468,9 @@ class Combo extends StatefulWidget {
   final double? minWidth, width;
   final String? remote;
   final void Function()? onNew;
-  const Combo({super.key, required this.v, required this.c, required this.o, this.ns = false, this.dis = false, this.err = false, this.ph = 'Select', this.blank = 'Select', this.minWidth, this.width, this.remote, this.onNew, this.openOnFocus = false, this.autoFocus = false});
+  /// round 18: a taller box (e.g. 40, to match the square buttons of a phone search row)
+  final double? height;
+  const Combo({super.key, required this.v, required this.c, required this.o, this.ns = false, this.dis = false, this.err = false, this.ph = 'Select', this.blank = 'Select', this.minWidth, this.width, this.remote, this.onNew, this.openOnFocus = false, this.autoFocus = false, this.height});
   @override
   State<Combo> createState() => _ComboState();
 }
@@ -1652,7 +1728,7 @@ class _ComboState extends State<Combo> {
         overlayChildBuilder: (_) => _overlay(),
         child: SizedBox(
           width: widget.width,
-          height: Z.hIn,
+          height: widget.height ?? Z.hIn,
           child: Focus(
             onKeyEvent: _key,
             child: GestureDetector(
@@ -1663,8 +1739,12 @@ class _ComboState extends State<Combo> {
                 enabled: !widget.dis,
                 autofocus: widget.autoFocus,
                 readOnly: !open,
+                mouseCursor: open ? SystemMouseCursors.text : (widget.dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click), // round 19
                 showCursor: open,
                 textAlignVertical: TextAlignVertical.center,
+                // round 18: a taller box fills its height (the border is drawn around the whole box)
+                expands: widget.height != null,
+                maxLines: widget.height != null ? null : 1,
                 onTap: () => open ? null : _show(),
                 onChanged: (_) {
                   hi = 0;
@@ -1682,7 +1762,7 @@ class _ComboState extends State<Combo> {
                   err: widget.err,
                   dis: widget.dis,
                   suffix: AnimatedRotation(turns: open ? .5 : 0, duration: const Duration(milliseconds: 150), child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu)),
-                ).copyWith(contentPadding: const EdgeInsets.fromLTRB(11, 0, 4, 0), constraints: BoxConstraints.tightFor(height: Z.hIn)),
+                ).copyWith(contentPadding: const EdgeInsets.fromLTRB(11, 0, 4, 0), constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn)),
               ),
             ),
           ),
@@ -1951,9 +2031,10 @@ class Select extends StatelessWidget {
   final bool ns;
   final double width;
   final String? remote;
-  const Select({super.key, required this.v, required this.c, required this.o, this.ph, this.blank, this.ns = false, this.width = 180, this.remote});
+  final double? height;
+  const Select({super.key, required this.v, required this.c, required this.o, this.ph, this.blank, this.ns = false, this.width = 180, this.remote, this.height});
   @override
-  Widget build(BuildContext context) => Combo(v: v, c: c, o: o, ph: ph ?? blank ?? 'Select', blank: blank ?? 'Select', ns: ns, width: width, remote: remote);
+  Widget build(BuildContext context) => Combo(v: v, c: c, o: o, ph: ph ?? blank ?? 'Select', blank: blank ?? 'Select', ns: ns, width: width, remote: remote, height: height);
 }
 
 /// searchable dropdown with label (products, parties)
@@ -3007,9 +3088,10 @@ class _RowCardState extends State<_RowCard> {
             if (main.isNotEmpty) ...[Container(height: 1, color: C.bdCard, margin: const EdgeInsets.only(top: 8, bottom: 7)), grid(main)],
             if (open && rest.isNotEmpty) ...[const SizedBox(height: 6), grid(rest)],
             if (rest.isNotEmpty)
-              GestureDetector(
+              MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => setState(() => open = !open),
+                // round 19: pointer cursor on everything clickable (desktop)
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Row(children: [
@@ -3017,7 +3099,7 @@ class _RowCardState extends State<_RowCard> {
                     Icon(open ? Icons.expand_less : Icons.expand_more, size: 16, color: C.acTx),
                   ]),
                 ),
-              ),
+              )),
             if (inline.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: inline),
@@ -3027,7 +3109,7 @@ class _RowCardState extends State<_RowCard> {
       ]),
     );
     if (widget.onTap == null) return body;
-    return GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: body);
+    return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: body));
   }
 }
 
@@ -3105,7 +3187,7 @@ class PhoneCard extends StatelessWidget {
         moreBtn(menuTitle, actions),
       ]),
     );
-    return onTap == null ? body : GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body);
+    return onTap == null ? body : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body));
   }
 }
 

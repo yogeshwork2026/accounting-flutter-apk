@@ -96,7 +96,7 @@ class PlywoodApp extends StatelessWidget {
           locale: const Locale('en', 'IN'),
           supportedLocales: const [Locale('en', 'IN'), Locale('en', 'US')],
           localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
-          builder: (ctx, child) => Stack(children: [if (child != null) Positioned.fill(child: child), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
+          builder: (ctx, child) => Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
           home: const _Root(),
         ),
       );

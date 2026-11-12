@@ -405,6 +405,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
             loading: busy,
             empty: 'No receipts found',
             h: const ['S No', 'Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', ''],
+            onRow: (i) => openDetail('receipt', list[i]), // round 18
             rows: [
               for (var i = 0; i < list.length; i++)
                 () {
@@ -958,6 +959,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
             loading: busy,
             empty: 'No payments found',
             h: const ['S No', 'Date', 'Voucher', 'Supplier', 'Against invoice', 'Particulars', 'Mode', 'Amount', ''],
+            onRow: (i) => openDetail('payment', list[i]), // round 18
             rows: [
               for (var i = 0; i < list.length; i++)
                 () {

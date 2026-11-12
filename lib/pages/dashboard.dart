@@ -88,7 +88,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final profitVal = n0(dd['profit']);
       final gstOut = n0(dd['gstOutput'] ?? asMap(dd['gst'])['output']), gstIn = n0(dd['gstInput'] ?? asMap(dd['gst'])['input']);
       final gstNet = dd['gstNet'] != null ? n0(dd['gstNet']) : (asMap(dd['gst'])['net'] != null ? n0(asMap(dd['gst'])['net']) : r2(gstOut - gstIn));
-      final pendCount = n0(dd['pendChallans'] ?? challansOf(db).where((c) => c['status'] == 'Pending' && (party.isEmpty || eqId(c['party'], party))).length).toInt();
+      final pendCount = n0(dd['pendChallans'] ?? challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['direct']) && (party.isEmpty || eqId(c['party'], party))).length).toInt();
       final compCount = n0(dd['completedChallans']).toInt();
       final bBal = sum(bks, (b) => n0(b['bal']));
       String fmtBank(double v) => money(v.abs()) + (v < -0.005 ? ' (OD)' : '');
@@ -97,7 +97,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final sale = n0(dd['sale']);
       children.addAll([
         CardGrid(cols: 4, equal: true, children: [
-          tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} challans · incl. GST', page: 'Sales Register'),
+          tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', page: 'Sales Register'),
           tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', page: 'Purchases', extra: {'tab': 'ok'}),
           tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()}),
           tile('Challans', '${compCount + pendCount}', ic: 'Receipt', tone: pendCount > 0 ? 'bad' : 'ok', sub: '$pendCount pending · $compCount completed', page: 'Challans', extra: {'tab': pendCount > 0 ? 'pending' : 'all'}),

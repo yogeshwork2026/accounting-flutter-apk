@@ -538,7 +538,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                     c: (v) => setState(() => cf = v),
                     o: catTree(db).map((c) => [c['id'], catName(db, c['id'])]).toList(),
                     blank: 'All categories',
-                    width: cons.maxWidth),
+                    width: cons.maxWidth,
+                    height: 40), // round 18: same height as the buttons above
               ),
             ),
             if (cf.isNotEmpty) ...[
@@ -577,6 +578,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                 // round 7: no category name or sq.ft line on the card; only the stock warning
                 below: n <= 5 ? Text(n <= 0 ? 'Out of stock' : 'Low stock', style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn)) : null,
                 menuTitle: str(p['name']),
+                onTap: () => openDetail('product', full(p)), // round 18: tap the card for its Details page
                 actions: [
                   Btn('Details', icon: 'Eye', onTap: () => openDetail('product', full(p))), // round 14
                   if (tax) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(full(p))),

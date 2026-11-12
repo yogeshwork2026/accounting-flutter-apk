@@ -46,6 +46,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   String get kind => widget.kind;
   List<M> hist = [], hist2 = [];
   bool busy = true;
+  String from = '', to = ''; // round 17: date filter of a party's challans / purchases
+  int n2 = 0;
 
   M get doc {
     final id = widget.row['id'];
@@ -61,14 +63,16 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   Widget build(BuildContext context) {
     final d = doc;
     // recent history from the server (works even when the phone keeps only part of the book)
-    want('hist', '$kind|${d['id']}', () async {
+    want('hist', '$kind|${d['id']}|$from|$to', () async {
+      setS(() => busy = true);
       try {
         if (kind == 'debtor' || kind == 'creditor') {
-          final a = await Api.vouchers.list({'account': 'P:${d['id']}', 'page': 1, 'pageSize': 8});
-          final b = kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'page': 1, 'pageSize': 8}) : null;
+          // round 17: no recent entries; the party's challans (debtor) / purchases (creditor), filtered by date
+          final f = {if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to, 'page': 1, 'pageSize': 100};
+          final b = kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'direct': 'false', ...f}) : await Api.purchases.list({'supplier': d['id'], ...f});
           setS(() {
-            hist = maps(asMap(a)['rows'] ?? a);
-            hist2 = b == null ? [] : maps(asMap(b)['rows'] ?? b);
+            hist2 = maps(asMap(b)['rows'] ?? asMap(b)['data'] ?? b);
+            n2 = n0(asMap(b)['total']).toInt();
           });
         }
       } catch (_) {/* the page still shows what the app has */} finally {
@@ -106,13 +110,15 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ]),
       );
 
+  /// round 17: every section is a card that stays closed until it is tapped
   Widget _kv(String title, List<List<dynamic>> rows, {String ic = 'Info'}) {
     final shown = rows.where((r) => r[1] != null && !(r[1] is String && (r[1] as String).trim().isEmpty)).toList();
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: AppCard(
+      padding: const EdgeInsets.only(top: 12),
+      child: FoldCard(
         title: title,
         ic: ic,
+        sub: '${shown.length} item${shown.length == 1 ? '' : 's'}',
         child: LayoutBuilder(builder: (_, cs) {
           final cols = cs.maxWidth > 900 ? 4 : cs.maxWidth > 560 ? 3 : 2;
           final w = (cs.maxWidth - (cols - 1) * 14) / cols;
@@ -132,8 +138,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     );
   }
 
-  Widget _sec(String title, Widget child, {String ic = 'List', Widget? action}) =>
-      Padding(padding: const EdgeInsets.only(top: 14), child: AppCard(title: title, ic: ic, action: action, child: child));
+  Widget _sec(String title, Widget child, {String ic = 'List', Widget? action, String? sub}) =>
+      Padding(padding: const EdgeInsets.only(top: 12), child: FoldCard(title: title, ic: ic, action: action, sub: sub, child: child));
 
   Widget _stats(List<Widget> s) => Padding(padding: const EdgeInsets.only(top: 14), child: CardGrid(cols: 4, children: s));
 
@@ -266,43 +272,67 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['Pincode', str(p['pincode'])],
         ['City / Outer', str(p['loc'])],
       ]),
-      if (cust)
-        _sec(
-            'Recent challans',
-            busy
-                ? const Loader()
-                : hist2.isEmpty
-                    ? Text('No challans yet.', style: ts(color: C.mu))
-                    : Tbl(h: const ['No', 'Date', 'Bill', 'Total', 'Status', ''], rows: [
-                        for (final c in hist2)
-                          [
-                            Text(str(c['no']), style: ts(w: FontWeight.w600)),
-                            fmtD(c['date']),
-                            billTag(billOf(c)),
-                            money(c['total'] ?? total(c)),
-                            statusTag(str(c['status'])),
-                            detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
-                          ]
-                      ]),
-            ic: 'Receipt'),
-      _sec(
-          cust ? 'Recent receipts & entries' : 'Recent payments & entries',
-          busy
-              ? const Loader()
-              : hist.isEmpty
-                  ? Text('No entries yet.', style: ts(color: C.mu))
-                  : Tbl(h: const ['Date', 'Type', 'Ref', 'Narration', 'Amount'], rows: [
-                      for (final v in hist)
-                        [
-                          fmtD(v['date']),
-                          str(v['type']),
-                          str(v['vno'] ?? v['ref']).ifEmpty('–'),
-                          cut(str(v['nar'] ?? v['narration']).ifEmpty('–'), 260),
-                          money(v['amt'] ?? v['amount']),
-                        ]
-                    ]),
-          ic: 'BookOpen'),
+      _partyDocs(cust),
     ]);
+  }
+
+  /// round 17: the party's challans (debtor) or purchases (creditor) with a From / To date filter
+  Widget _partyDocs(bool cust) {
+    final shown = hist2;
+    Widget dateF(String l, String v, void Function(String) c) => SizedBox(width: 170, child: Fld(l: l, t: 'date', v: v, c: (x) => setState(() => c(x)), noCheck: true));
+    final filter = Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.end, children: [
+      dateF('From', from, (x) => from = x),
+      dateF('To', to, (x) => to = x),
+      if (from.isNotEmpty || to.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Btn('Clear', icon: 'X', sm: true, onTap: () => setState(() => from = to = '')),
+        ),
+    ]);
+    final range = from.isEmpty && to.isEmpty ? 'All dates' : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
+    final list = busy
+        ? const Loader()
+        : shown.isEmpty
+            ? Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(cust ? 'No challans in these dates.' : 'No purchases in these dates.', style: ts(color: C.mu)))
+            : cust
+                ? Tbl(h: const ['No', 'Date', 'Bill', 'Total', 'Status', ''], rows: [
+                    for (final c in shown)
+                      [
+                        Text(str(c['no']), style: ts(w: FontWeight.w600)),
+                        fmtD(c['date']),
+                        billTag(billOf(c)),
+                        money(c['total'] ?? total(c)),
+                        statusTag(str(c['status'])),
+                        detailBtn('challan', c),
+                      ]
+                  ])
+                : Tbl(h: const ['Invoice', 'Date', 'Supplier bill', 'Bill', 'Total', 'Status'], rows: [
+                    for (final v in shown)
+                      [
+                        Text(str(v['no']), style: ts(w: FontWeight.w600)),
+                        fmtD(v['date']),
+                        str(v['billNo']).ifEmpty('–'),
+                        billTag(billOf(v)),
+                        money(v['total']),
+                        statusTag(truthy(v['rej']) ? 'Rejected' : truthy(v['pend']) ? 'Pending' : 'Approved'),
+                      ]
+                  ]);
+    final tot = sum(shown, (c) => n0(c['total'] ?? (cust ? total(c) : 0)));
+    return _sec(
+      cust ? 'Challans' : 'Purchases',
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        filter,
+        const SizedBox(height: 10),
+        if (!busy && shown.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('${n2 > shown.length ? '${shown.length} of $n2' : '${shown.length}'} ${cust ? 'challan' : 'purchase'}${shown.length == 1 ? '' : 's'} · ${money(tot)}', style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600)),
+          ),
+        list,
+      ]),
+      ic: cust ? 'Receipt' : 'ShoppingCart',
+      sub: busy ? range : '$range · ${n2 > 0 ? n2 : shown.length} ${cust ? 'challan' : 'purchase'}${(n2 > 0 ? n2 : shown.length) == 1 ? '' : 's'}',
+    );
   }
 
   // ───────── product ─────────
@@ -406,5 +436,59 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             ]),
             ic: 'CheckCircle'),
     ]);
+  }
+}
+
+/// round 17: a card that shows only its title (and a short summary) until it is tapped; tap again to close
+class FoldCard extends StatefulWidget {
+  final String title, ic;
+  final String? sub;
+  final Widget? action;
+  final Widget child;
+  final bool open;
+  const FoldCard({super.key, required this.title, required this.ic, this.sub, this.action, required this.child, this.open = true}); // round 19: open by default
+  @override
+  State<FoldCard> createState() => _FoldCardState();
+}
+
+class _FoldCardState extends State<FoldCard> {
+  late bool open = widget.open;
+  @override
+  Widget build(BuildContext context) {
+    final p = isPhone(context) ? 12.0 : Z.pad;
+    return Container(
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: open ? C.ac.withValues(alpha: .45) : C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => setState(() => open = !open),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: EdgeInsets.fromLTRB(p, 10, p - 2, 10),
+              decoration: BoxDecoration(border: open ? Border(bottom: BorderSide(color: C.bdCard)) : null),
+              child: Row(children: [
+                Container(width: 30, height: 30, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(widget.ic, size: 15, color: C.acIc)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(widget.title, style: ts(size: Z.fs + 1.5, w: FontWeight.w600)),
+                    if (!open) Text(widget.sub == null || widget.sub!.isEmpty ? 'Tap to see' : '${widget.sub} · tap to see', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: Z.fsXs, color: C.mu)),
+                  ]),
+                ),
+                if (open && widget.action != null) ...[widget.action!, const SizedBox(width: 6)],
+                AnimatedRotation(turns: open ? .5 : 0, duration: const Duration(milliseconds: 180), child: Ic('ChevronDown', size: 18, color: C.mu)),
+              ]),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          child: open ? Padding(padding: EdgeInsets.fromLTRB(p, 12, p, p), child: widget.child) : const SizedBox(width: double.infinity),
+        ),
+      ]),
+    );
   }
 }

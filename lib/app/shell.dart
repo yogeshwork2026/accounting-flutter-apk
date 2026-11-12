@@ -1212,6 +1212,7 @@ class _CmdkState extends State<_Cmdk> {
                 for (var n = 0; n < l.length; n++)
                   MouseRegion(
                     onEnter: (_) => setState(() => i = n),
+                    cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _open(l[n]),
                       child: Container(
