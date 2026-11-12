@@ -409,7 +409,21 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         if (still('parties', key)) setS(() => busy = false);
       }
     });
-    final groups = {for (final p in partiesOf(db)) str(p['group']).ifEmpty(str(p['area'])).trim()}.where((g) => g.isNotEmpty).toList()..sort();
+    // round 20: the Area / category tabs at the top – the same categories the dropdown had (all parties), with the
+    // number of this page's parties (debtors or creditors) in each
+    String grp(M p) => str(p['group']).ifEmpty(str(p['area'])).trim();
+    final mine = partiesOf(db).where((p) => isCred ? p['type'] == 'Supplier' : p['type'] != 'Supplier').toList();
+    final gCount = <String, int>{};
+    for (final p in mine) {
+      final g = grp(p);
+      if (g.isNotEmpty) gCount[g] = (gCount[g] ?? 0) + 1;
+    }
+    final groups = {for (final p in partiesOf(db)) grp(p)}.where((g) => g.isNotEmpty).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (gf.isNotEmpty && !groups.contains(gf)) groups.insert(0, gf);
+    final catTabs = TabsBar(v: gf, c: (v) => setState(() => gf = v), o: [
+      ['', 'All · ${mine.length}'],
+      for (final g in groups) [g, '$g · ${gCount[g] ?? 0}'],
+    ]);
     final list = maps(data['rows']);
     final title = kind == 'Debtor' || kind == 'Customer' ? 'Debtors' : isCred ? 'Creditors' : 'Parties';
 
@@ -503,17 +517,13 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     // round 5 phone: no List / Area-wise switch; search + New on one line; round 17: Area / category and City / Outer filters
     if (isPhone(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        PartyKpis(db: db, kind: kind),
+        PartyKpis(db: db, kind: kind, group: gf),
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / mobile / area', maxWidth: 1000), buttons: [
           if (full || !isCred) sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
         ]),
-        // round 17: filter by Area / category (dropdown) and City / Outer on the phone too
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: LayoutBuilder(
-            builder: (_, cons) => Select(v: gf, c: (v) => setState(() => gf = v), o: groups.map((g) => [g, g]).toList(), blank: 'All areas / categories', width: cons.maxWidth),
-          ),
-        ),
+        // round 20: the Area / category dropdown became tabs, right under the search (swipe left / right to change)
+        if (groups.isNotEmpty) catTabs,
+        // round 17: City / Outer filter on the phone too
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Row(children: [
@@ -541,7 +551,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PartyKpis(db: db, kind: kind),
+      PartyKpis(db: db, kind: kind, group: gf),
       AppCard(
         title: title,
         action: (full || !isCred) ? Btn.primary('New ${isCred ? 'supplier' : 'customer'}', icon: 'UserPlus', tip: 'Alt + N', onTap: () => _edit(null)) : null,
@@ -551,7 +561,6 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
               Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / contact / area / address', maxWidth: 300),
-                Select(v: gf, c: (v) => setState(() => gf = v), o: groups.map((g) => [g, g]).toList(), blank: 'All areas / categories', width: 220),
                 Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
                   ['', 'All'],
                   ['City', 'City'],
@@ -564,6 +573,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
               ]),
             ]),
           ),
+          if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs under the search
           table,
           if (vw == 'list' && n0(data['pages']) > 1)
             Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),

@@ -164,7 +164,7 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
           // round 16: the delivery charge is part of the taxable value (GST is worked out on it too)
           if (k.dlv > 0) ...[
             ['Products', money(r2(k.taxable - k.dlv))],
-            ['Delivery charge', money(k.dlv)],
+            ['Freight amount', money(k.dlv)],
           ],
           [bill == 'GST' ? 'Taxable value' : 'Sub total', money(k.taxable)],
           if (bill == 'GST' && !inter) ...[
@@ -542,7 +542,7 @@ class _DocFormState extends State<DocForm> {
       if (s != null) return notify(shortMsg(d, s));
     }
     if (!hasProducts) dlv = '';
-    if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid delivery amount, or leave it empty');
+    if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
     final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok)});
     final ci = kc ? creditIssue(d, party, k.total) : '';
     if (ci.isNotEmpty) {
@@ -722,7 +722,7 @@ class _DocFormState extends State<DocForm> {
     );
   }
 
-  /// round 16: the optional Delivery amount, with the GST that is added on it on a Tax challan
+  /// round 16: the optional Freight amount (called Delivery amount before round 20), with the GST that is added on it on a Tax challan
   Widget _delivery(List<M> ok, bool gst) {
     final a = n0(dlv), g = dlvRateFor(ok);
     final hint = a > 0
@@ -739,7 +739,7 @@ class _DocFormState extends State<DocForm> {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
           // round 18: only after at least one product is added
-          child: Fld(l: 'Delivery amount (₹)', t: 'number', v: hasProducts ? dlv : '', dis: !hasProducts, c: (v) => setState(() => dlv = v), ph: hasProducts ? '0.00' : 'Add a product first', hint: hasProducts ? hint : 'Add at least one product before entering the delivery amount', noCheck: true),
+          child: Fld(l: 'Freight amount (₹)', t: 'number', v: hasProducts ? dlv : '', dis: !hasProducts, c: (v) => setState(() => dlv = v), ph: hasProducts ? '0.00' : 'Add a product first', hint: hasProducts ? hint : 'Add at least one product before entering the freight amount', noCheck: true),
         ),
       ),
     );

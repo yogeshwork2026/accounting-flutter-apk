@@ -164,13 +164,13 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
       money(base + tx),
     ]);
   }
-  // round 16: the delivery charge prints as one more line, with GST on it on a Tax challan
+  // round 16 (round 20: called Freight amount): the delivery charge prints as one more line, with GST on it on a Tax challan
   final dl = dlvOf(doc);
   if (dl > 0 && !ret) {
     final g = dlvGstOf(doc), base = dl * kk, tx = gst ? base * g / 100 : 0.0;
     rows.add([
       '${items.length + 1}',
-      'Delivery charges',
+      'Freight amount',
       if (gst) '',
       '',
       '1',
@@ -179,7 +179,7 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
       money(base + tx),
     ]);
     if (gst) {
-      final e = hsn.putIfAbsent('Delivery', () => [0, 0]);
+      final e = hsn.putIfAbsent('Freight', () => [0, 0]);
       e[0] += base;
       e[1] += tx;
     }

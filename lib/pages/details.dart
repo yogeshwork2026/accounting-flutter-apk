@@ -179,7 +179,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['Vehicle', str(c['vehicle'])],
         ['Driver', str(c['driver'])],
         ['Paper no', str(c['paperNo'])],
-        if (dlvOf(c) > 0) ['Delivery charge', '${money(dlvOf(c))}${dlvGstOf(c) > 0 ? ' + ${numStr(dlvGstOf(c))}% GST' : ''}'],
+        if (dlvOf(c) > 0) ['Freight amount', '${money(dlvOf(c))}${dlvGstOf(c) > 0 ? ' + ${numStr(dlvGstOf(c))}% GST' : ''}'],
         if (truthy(c['nar'])) ['Narration', str(c['nar'])],
         if (stpOf(c) > 0) ['GST bill / Cash part', '${money(k.total)} / ${money(stpOf(c))}'],
       ]),

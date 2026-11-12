@@ -62,11 +62,16 @@ class KTile extends StatelessWidget with TwoUp {
 class PartyKpis extends StatelessWidget {
   final M db;
   final String kind;
-  const PartyKpis({super.key, required this.db, required this.kind});
+  /// round 20: the Area / category tab that is open ('' = all)
+  final String group;
+  const PartyKpis({super.key, required this.db, required this.kind, this.group = ''});
   @override
   Widget build(BuildContext context) {
     final sup = kind == 'Creditor' || kind == 'Supplier';
-    final ps = partiesOf(db).where((p) => sup ? p['type'] == 'Supplier' : p['type'] != 'Supplier').map((p) => (p, r2((sup ? -1 : 1) * bal(db, 'P:${p['id']}')))).toList();
+    final ps = partiesOf(db)
+        .where((p) => sup ? p['type'] == 'Supplier' : p['type'] != 'Supplier')
+        .where((p) => group.isEmpty || str(p['group']).ifEmpty(str(p['area'])).trim() == group)
+        .map((p) => (p, r2((sup ? -1 : 1) * bal(db, 'P:${p['id']}')))).toList();
     final due = ps.where((x) => x.$2 > 0.005).toList(), adv = ps.where((x) => x.$2 < -0.005).toList();
     final out = r2(sum(due, (x) => x.$2));
     final city = ps.where((x) => x.$1['loc'] == 'Outer').length;
