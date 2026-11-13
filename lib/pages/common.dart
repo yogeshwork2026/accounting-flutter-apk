@@ -10,7 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter/widgets.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show r2;
+import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -209,3 +209,12 @@ Uint8List xlsxBytes(String name, List<dynamic> head, List<List<dynamic>> rows) {
   });
   return Uint8List.fromList(ZipEncoder().encode(arc));
 }
+
+/// round 21: a customer's name – in red, with a note, when a payment is due for more than 30 days (not Personal)
+Widget partyWho(M db, dynamic id, String name, {String? s}) {
+  final red = id != null && dueRed(db, id);
+  return Who(name, s: s, red: red, tip: red ? dueNote(db, id) : null);
+}
+
+/// round 21: the colour of a customer's name as plain text (red when overdue), or [def]
+Color? dueColor(M db, dynamic id, [Color? def]) => id != null && dueRed(db, id) ? C.bad : def;

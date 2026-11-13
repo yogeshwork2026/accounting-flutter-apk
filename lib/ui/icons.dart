@@ -9,7 +9,7 @@ class Ic extends StatelessWidget {
   final double size;
   final Color? color;
   final double stroke;
-  const Ic(this.name, {super.key, this.size = 18, this.color, this.stroke = 2});
+  const Ic(this.name, {super.key, this.size = 18, this.color, this.stroke = 1.75}); // round 22: thinner outline, as in the reference screens
 
   @override
   Widget build(BuildContext context) {

@@ -9,6 +9,7 @@ import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
+import 'details.dart' show openChallanNo, openTxn;
 
 const _MON = [
   'Jan',
@@ -436,6 +437,15 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               Tbl(
                 loading: busy,
                 empty: 'No Entry',
+                // round 21: tap an entry to open its challan / receipt / voucher / purchase
+                onRow: (i) {
+                  final r = rows[i];
+                  if (r['kind'] == 'sales') {
+                    openChallanNo(r['no'], id: r['id']);
+                  } else {
+                    openTxn({'type': r['type'], 'id': r['id'], 'ref': r['no']});
+                  }
+                },
                 h: const [
                   'S No',
                   'Date',

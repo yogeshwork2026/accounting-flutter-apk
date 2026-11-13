@@ -156,12 +156,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           if (truthy(c['direct']) && truthy(c['paperNo'])) TextSpan(text: ' · paper no ${c['paperNo']}', style: ts(size: Z.fsXs, color: C.mu)),
         ])),
         if (truthy(c['vehicle'])) Text('${c['vehicle']}${truthy(c['driver']) ? ' · ${c['driver']}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
+        // round 21: the narration of the challan
+        if (truthy(c['nar'])) ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(str(c['nar']), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: Z.fsXs, color: C.tx2).copyWith(fontStyle: FontStyle.italic))),
       ]),
       Text.rich(TextSpan(children: [
         TextSpan(text: str(c['date'])),
         if (truthy(c['at'])) TextSpan(text: ' ${timeOf(c)}', style: ts(size: Z.fsXs, color: C.mu)),
       ])),
-      Who(str(c['partyName']).ifEmpty(pname(db, c['party']))),
+      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))), // round 21: red when due 30+ days
       stpOf(c) > 0
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               billTag(billOf(c)),

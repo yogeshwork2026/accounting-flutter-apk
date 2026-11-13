@@ -2,9 +2,11 @@
 // FilterBar, toasts, confirm / prompt, status and bill tags, avatars, empty state, loaders, form sections.
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+
 import '../core/api.dart';
 import '../core/search.dart';
 import '../core/js.dart';
@@ -35,11 +37,11 @@ class _HoverState extends State<Hover> {
   bool h = false;
   @override
   Widget build(BuildContext context) => MouseRegion(
-        cursor: widget.cursor ?? (widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer),
-        onEnter: (_) => setState(() => h = true),
-        onExit: (_) => setState(() => h = false),
-        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: widget.builder(h)),
-      );
+    cursor: widget.cursor ?? (widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer),
+    onEnter: (_) => setState(() => h = true),
+    onExit: (_) => setState(() => h = false),
+    child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: widget.builder(h)),
+  );
 }
 
 // ───────── text helpers ─────────
@@ -54,8 +56,14 @@ class T extends StatelessWidget {
   final bool ellipsis;
   const T(this.text, {super.key, this.size, this.w = FontWeight.w400, this.color, this.lines, this.align, this.ls, this.height, this.ellipsis = false});
   @override
-  Widget build(BuildContext context) => Text(text,
-      style: ts(size: size, w: w, color: color, ls: ls, height: height), maxLines: lines ?? (ellipsis ? 1 : null), overflow: ellipsis ? TextOverflow.ellipsis : null, textAlign: align, softWrap: lines != 1);
+  Widget build(BuildContext context) => Text(
+    text,
+    style: ts(size: size, w: w, color: color, ls: ls, height: height),
+    maxLines: lines ?? (ellipsis ? 1 : null),
+    overflow: ellipsis ? TextOverflow.ellipsis : null,
+    textAlign: align,
+    softWrap: lines != 1,
+  );
 }
 
 Widget muted(String s, {double? size}) => T(s, size: size ?? Z.fsSm, color: C.mu);
@@ -63,8 +71,15 @@ Widget bold(String s, {double? size, Color? color}) => T(s, size: size, w: FontW
 Widget gap([double w = 8]) => SizedBox(width: w, height: w);
 
 /// "₹1,234.00" money text, coloured: tone 'bad' | 'ok' | null
-Widget moneyT(dynamic v, {String? tone, FontWeight w = FontWeight.w400, String suffix = ''}) =>
-    T(money(v) + suffix, w: w, color: tone == 'bad' ? C.bad : tone == 'ok' ? C.ok : null);
+Widget moneyT(dynamic v, {String? tone, FontWeight w = FontWeight.w400, String suffix = ''}) => T(
+  money(v) + suffix,
+  w: w,
+  color: tone == 'bad'
+      ? C.bad
+      : tone == 'ok'
+      ? C.ok
+      : null,
+);
 
 // ───────── tiles, tags, avatars ─────────
 class Tile extends StatelessWidget {
@@ -75,7 +90,13 @@ class Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final col = C.tc(c);
-    return Container(width: box, height: box, decoration: BoxDecoration(color: col.withValues(alpha: .11), borderRadius: BorderRadius.circular(radius)), alignment: Alignment.center, child: Ic(ic, size: icon, color: col));
+    return Container(
+      width: box,
+      height: box,
+      decoration: BoxDecoration(color: col.withValues(alpha: .11), borderRadius: BorderRadius.circular(radius)),
+      alignment: Alignment.center,
+      child: Ic(ic, size: icon, color: col),
+    );
   }
 }
 
@@ -86,13 +107,23 @@ class Tag extends StatelessWidget {
   const Tag(this.text, {super.key, this.icon, this.fg, this.bg, this.border});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
-        decoration: BoxDecoration(color: bg ?? C.mutedBg, border: Border.all(color: border ?? C.bdIn), borderRadius: BorderRadius.circular(999)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) ...[Ic(icon!, size: 11, color: fg ?? C.tx2), const SizedBox(width: 4)],
-          Text(text, style: ts(size: Z.fsXs, w: FontWeight.w600, color: fg ?? C.tx2, height: 1.7)),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
+    decoration: BoxDecoration(
+      color: bg ?? C.mutedBg,
+      border: Border.all(color: border ?? C.bdIn),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Ic(icon!, size: 11, color: fg ?? C.tx2), const SizedBox(width: 4)],
+        Text(
+          text,
+          style: ts(size: Z.fsXs, w: FontWeight.w600, color: fg ?? C.tx2, height: 1.7),
+        ),
+      ],
+    ),
+  );
 }
 
 const _stIc = {'Pending': 'Clock', 'Approved': 'CheckCircle', 'Open': 'FileText', 'Converted': 'ArrowRight', 'Cancelled': 'Ban'};
@@ -153,13 +184,23 @@ class Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = hashN(name) % 6;
-    final g = brand || (k && n == 0) ? [C.logo, C.ac] : k ? _kGrad[n - 1] : _avGrad[n];
+    final g = brand || (k && n == 0)
+        ? [C.logo, C.ac]
+        : k
+        ? _kGrad[n - 1]
+        : _avGrad[n];
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(math.min(radius, size / 2)), gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight)),
-      child: Text(initials(name), style: ts(size: font, w: FontWeight.w700, color: Colors.white, ls: .2, height: 1)),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(math.min(radius, size / 2)),
+        gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: Text(
+        initials(name),
+        style: ts(size: font, w: FontWeight.w700, color: Colors.white, ls: .2, height: 1),
+      ),
     );
   }
 }
@@ -168,17 +209,43 @@ class Avatar extends StatelessWidget {
 class Who extends StatelessWidget {
   final String n;
   final String? s;
-  const Who(this.n, {super.key, this.s});
+
+  /// round 21: the name in red (payment due for more than 30 days), with [tip] on hover / long press
+  final bool red;
+  final String? tip;
+  const Who(this.n, {super.key, this.s, this.red = false, this.tip});
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+  Widget build(BuildContext context) {
+    final w = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
         Avatar(n),
         const SizedBox(width: 8),
         Flexible(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text(n, style: ts(w: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (s != null && s!.isNotEmpty) Text(s!, style: ts(size: Z.fsXs, color: C.mu, height: 1.1), maxLines: 1, overflow: TextOverflow.ellipsis),
-        ])),
-      ]);
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                n,
+                style: ts(w: FontWeight.w600, color: red ? C.bad : null),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (s != null && s!.isNotEmpty)
+                Text(
+                  s!,
+                  style: ts(size: Z.fsXs, color: red ? C.bad.withValues(alpha: .8) : C.mu, height: 1.1),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+    return tip == null || tip!.isEmpty ? w : Tooltip(message: tip!, child: w);
+  }
 }
 
 // ───────── buttons ─────────
@@ -207,12 +274,26 @@ class Btn extends StatelessWidget {
         final prim = kind == BtnKind.primary;
         final bg = prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (kind == BtnKind.bad ? c.badBg : c.mutedBg) : c.card);
         final bd = prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (kind == BtnKind.bad ? c.badBd : c.bdInH) : c.bdIn);
-        final fg = prim ? Colors.white : kind == BtnKind.bad ? c.bad : c.tx;
-        final icCol = prim ? Colors.white : kind == BtnKind.bad ? c.bad : c.mu;
+        final fg = prim
+            ? Colors.white
+            : kind == BtnKind.bad
+            ? c.bad
+            : c.tx;
+        final icCol = prim
+            ? Colors.white
+            : kind == BtnKind.bad
+            ? c.bad
+            : c.mu;
         return Opacity(
           opacity: dis ? .5 : 1,
           child: Container(
-            height: height ?? (full ? 40 : sm ? 26 : Z.hBtn),
+            height:
+                height ??
+                (full
+                    ? 40
+                    : sm
+                    ? 26
+                    : Z.hBtn),
             padding: EdgeInsets.symmetric(horizontal: sm ? 9 : (label == null || label!.isEmpty ? 8 : 14)),
             decoration: BoxDecoration(
               color: bg,
@@ -220,11 +301,19 @@ class Btn extends StatelessWidget {
               borderRadius: BorderRadius.circular(sm ? 7 : 8),
               boxShadow: prim ? [BoxShadow(color: c.ac.withValues(alpha: .32), offset: const Offset(0, 2), blurRadius: 6)] : null,
             ),
-            child: Row(mainAxisSize: full ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-              if (icon != null) Ic(icon!, size: sm ? 12 : 14, color: icCol),
-              if (icon != null && label != null && label!.isNotEmpty) SizedBox(width: sm ? 4 : 7),
-              if (label != null && label!.isNotEmpty) Text(label!, style: ts(size: full ? 13 : (sm ? Z.fsSm : Z.fs), w: FontWeight.w600, color: fg, ls: 0, height: 1.2)),
-            ]),
+            child: Row(
+              mainAxisSize: full ? MainAxisSize.max : MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (icon != null) Ic(icon!, size: sm ? 12 : 14, color: icCol),
+                if (icon != null && label != null && label!.isNotEmpty) SizedBox(width: sm ? 4 : 7),
+                if (label != null && label!.isNotEmpty)
+                  Text(
+                    label!,
+                    style: ts(size: full ? 13 : (sm ? Z.fsSm : Z.fs), w: FontWeight.w600, color: fg, ls: 0, height: 1.2),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -245,13 +334,25 @@ class IconBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final w = Hover(
-        onTap: onTap,
-        builder: (h) => Container(
-              width: box,
-              height: box,
-              decoration: BoxDecoration(color: h ? C.mutedBg : Colors.transparent, borderRadius: BorderRadius.circular(8), border: Border.all(color: border ? C.bd : Colors.transparent)),
-              child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [Ic(icon, size: size, color: h ? C.tx : C.mu), if (badge != null) Positioned(top: -2, right: -4, child: badge!)]),
-            ));
+      onTap: onTap,
+      builder: (h) => Container(
+        width: box,
+        height: box,
+        decoration: BoxDecoration(
+          color: h ? C.mutedBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: border ? C.bd : Colors.transparent),
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Ic(icon, size: size, color: h ? C.tx : C.mu),
+            if (badge != null) Positioned(top: -2, right: -4, child: badge!),
+          ],
+        ),
+      ),
+    );
     return tip != null ? Tooltip(message: tip!, child: w) : w;
   }
 }
@@ -261,7 +362,13 @@ class LinkBtn extends StatelessWidget {
   final VoidCallback? onTap;
   const LinkBtn(this.text, {super.key, this.onTap});
   @override
-  Widget build(BuildContext context) => Hover(onTap: onTap, builder: (h) => Text(text, style: ts(color: C.acTx, w: FontWeight.w600, deco: h ? TextDecoration.underline : null)));
+  Widget build(BuildContext context) => Hover(
+    onTap: onTap,
+    builder: (h) => Text(
+      text,
+      style: ts(color: C.acTx, w: FontWeight.w600, deco: h ? TextDecoration.underline : null),
+    ),
+  );
 }
 
 // ───────── cards ─────────
@@ -275,26 +382,54 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = ic ?? (title != null ? iconFor(title!)[0] : 'FileText');
-    final p = isPhone(context) ? 12.0 : Z.pad; // phone: less padding, so nested cards do not waste width
+    final p = isPhone(context) ? 10.0 : Z.pad; // phone: less padding, so nested cards do not waste width (round 22: 10)
     return Container(
-      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (title != null)
-          Container(
-            constraints: const BoxConstraints(minHeight: 46),
-            padding: EdgeInsets.fromLTRB(p, 9, p, 10),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))),
-            child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 6, spacing: 8, children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                Container(width: 28, height: 28, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(icon, size: 14, color: C.acIc)),
-                const SizedBox(width: 8),
-                Text(title!, style: ts(size: Z.fs + 1.5, w: FontWeight.w600)),
-              ]),
-              if (action != null) action!,
-            ]),
-          ),
-        Padding(padding: pad ?? EdgeInsets.fromLTRB(p, title != null ? 12 : p, p, p), child: child),
-      ]),
+      decoration: BoxDecoration(
+        color: C.card,
+        border: Border.all(color: C.bdCard),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: C.sh,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null)
+            Container(
+              constraints: const BoxConstraints(minHeight: 46),
+              padding: EdgeInsets.fromLTRB(p, 9, p, 10),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: C.bdCard)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 6,
+                spacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                        alignment: Alignment.center,
+                        child: Ic(icon, size: 14, color: C.acIc),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        title!,
+                        style: ts(size: Z.fs + 1.5, w: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                  if (action != null) action!,
+                ],
+              ),
+            ),
+          Padding(padding: pad ?? EdgeInsets.fromLTRB(p, title != null ? 12 : p, p, p), child: child),
+        ],
+      ),
     );
   }
 }
@@ -310,14 +445,49 @@ class Stat extends StatelessWidget with TwoUp {
   final VoidCallback? on;
   final bool loading;
   const Stat({super.key, required this.k, required this.v, this.sub, this.ic, this.c, this.tone, this.on, this.loading = false});
-  static const _tint = {'IndianRupee': 'blue', 'FileText': 'teal', 'Banknote': 'green', 'Percent': 'amber', 'Clock': 'amber', 'Landmark': 'purple', 'Package': 'blue', 'TrendingDown': 'rose', 'TrendingUp': 'green', 'Users': 'teal', 'ShoppingCart': 'amber', 'Receipt': 'blue', 'Wallet': 'purple', 'Scale': 'purple', 'Calendar': 'teal', 'Truck': 'amber', 'ArrowDownLeft': 'green', 'ArrowUpRight': 'blue'};
+  static const _tint = {
+    'IndianRupee': 'blue',
+    'FileText': 'teal',
+    'Banknote': 'green',
+    'Percent': 'amber',
+    'Clock': 'amber',
+    'Landmark': 'purple',
+    'Package': 'blue',
+    'TrendingDown': 'rose',
+    'TrendingUp': 'green',
+    'Users': 'teal',
+    'ShoppingCart': 'amber',
+    'Receipt': 'blue',
+    'Wallet': 'purple',
+    'Scale': 'purple',
+    'Calendar': 'teal',
+    'Truck': 'amber',
+    'ArrowDownLeft': 'green',
+    'ArrowUpRight': 'blue',
+  };
   @override
   Widget build(BuildContext context) {
     final auto = iconFor(k);
     final icon = ic ?? auto[0];
-    final col = c ?? (tone == 'bad' ? 'rose' : tone == 'ok' ? 'green' : _tint[icon] ?? auto[1]);
+    final col =
+        c ??
+        (tone == 'bad'
+            ? 'rose'
+            : tone == 'ok'
+            ? 'green'
+            : _tint[icon] ?? auto[1]);
     final phone = isPhone(context);
-    final size = phone ? (v.length > 13 ? 14.0 : v.length > 10 ? 15.5 : 18.0) : (v.length > 15 ? 13.5 : v.length > 12 ? 15.0 : Z.fsBig);
+    final size = phone
+        ? (v.length > 13
+              ? 14.0
+              : v.length > 10
+              ? 15.5
+              : 18.0)
+        : (v.length > 15
+              ? 13.5
+              : v.length > 12
+              ? 15.0
+              : Z.fsBig);
     if (phone) {
       // phone: a compact two-up card, icon on top, value can shrink to fit
       return Material(
@@ -328,21 +498,54 @@ class Stat extends StatelessWidget with TwoUp {
           onTap: on,
           child: Container(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-            decoration: BoxDecoration(border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(14)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
-                if (!loading) Tile(icon, c: col, box: 30, icon: 15, radius: 9),
-                const Spacer(),
-                if (on != null) Ic('ChevronRight', size: 15, color: C.ph),
-              ]),
-              const SizedBox(height: 8),
-              loading ? const Skel(70) : Text(k, style: ts(size: 12, w: FontWeight.w500, color: C.mu), maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              loading
-                  ? const Skel(60, h: 16)
-                  : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(v, style: ts(size: size, w: FontWeight.w700, color: C.tx, ls: -.3, height: 1.25), maxLines: 1)),
-              if (sub != null && sub!.isNotEmpty && !loading) Padding(padding: const EdgeInsets.only(top: 3), child: Text(sub!, style: ts(size: 11, color: C.mu, height: 1.3), maxLines: 2, overflow: TextOverflow.ellipsis)),
-            ]),
+            decoration: BoxDecoration(
+              border: Border.all(color: C.bdCard),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    if (!loading) Tile(icon, c: col, box: 30, icon: 15, radius: 9),
+                    const Spacer(),
+                    if (on != null) Ic('ChevronRight', size: 15, color: C.ph),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                loading
+                    ? const Skel(70)
+                    : Text(
+                        k,
+                        style: ts(size: 12, w: FontWeight.w500, color: C.mu),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                const SizedBox(height: 2),
+                loading
+                    ? const Skel(60, h: 16)
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          v,
+                          style: ts(size: size, w: FontWeight.w700, color: C.tx, ls: -.3, height: 1.25),
+                          maxLines: 1,
+                        ),
+                      ),
+                if (sub != null && sub!.isNotEmpty && !loading)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      sub!,
+                      style: ts(size: 11, color: C.mu, height: 1.3),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -360,30 +563,89 @@ class Stat extends StatelessWidget with TwoUp {
           borderRadius: BorderRadius.circular(12),
           boxShadow: h ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)] : C.sh,
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              loading ? const Skel(90) : Text(k, style: ts(size: Z.fsSm, w: FontWeight.w500, color: C.mu, ls: -.05), maxLines: 1, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              loading ? const Skel(70, h: 18) : Text(v, style: ts(size: size, w: FontWeight.w700, color: C.tx, ls: -.4, height: 1.25), maxLines: 1, overflow: TextOverflow.visible, softWrap: false),
-            ])),
-            const SizedBox(width: 12),
-            if (!loading) AnimatedScale(scale: h ? 1.06 : 1, duration: const Duration(milliseconds: 200), child: Tile(icon, c: col)),
-          ]),
-          if (sub != null && sub!.isNotEmpty && !loading) Padding(padding: const EdgeInsets.only(top: 4), child: Text(sub!, style: ts(size: Z.fsXs, color: C.mu, height: 1.35))),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      loading
+                          ? const Skel(90)
+                          : Text(
+                              k,
+                              style: ts(size: Z.fsSm, w: FontWeight.w500, color: C.mu, ls: -.05),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      const SizedBox(height: 2),
+                      loading
+                          ? const Skel(70, h: 18)
+                          : Text(
+                              v,
+                              style: ts(size: size, w: FontWeight.w700, color: C.tx, ls: -.4, height: 1.25),
+                              maxLines: 1,
+                              overflow: TextOverflow.visible,
+                              softWrap: false,
+                            ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (!loading)
+                  AnimatedScale(
+                    scale: h ? 1.06 : 1,
+                    duration: const Duration(milliseconds: 200),
+                    child: Tile(icon, c: col),
+                  ),
+              ],
+            ),
+            if (sub != null && sub!.isNotEmpty && !loading)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  sub!,
+                  style: ts(size: Z.fsXs, color: C.mu, height: 1.35),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
 /// shimmer-ish placeholder bar
-class Skel extends StatelessWidget {
+class Skel extends StatefulWidget {
   final double w, h;
   const Skel(this.w, {super.key, this.h = 10});
   @override
-  Widget build(BuildContext context) => Container(width: w, height: h, margin: const EdgeInsets.symmetric(vertical: 3), decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(5)));
+  State<Skel> createState() => _SkelState();
+}
+
+/// round 22: the grey bars gently pulse while data loads (a real skeleton loader, not a still box)
+class _SkelState extends State<Skel> with SingleTickerProviderStateMixin {
+  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+  @override
+  void dispose() {
+    a.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween(begin: .45, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeInOut)),
+    child: Container(
+      width: widget.w,
+      height: widget.h,
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(5)),
+    ),
+  );
 }
 
 /// uppercase section label with a rule after it (.sec)
@@ -392,9 +654,18 @@ class Sec extends StatelessWidget {
   const Sec(this.t, {super.key});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 6, 2, 10),
-        child: Row(children: [Text(t.toUpperCase(), style: ts(size: Z.fsXs, w: FontWeight.w700, ls: .74)), const SizedBox(width: 7), Expanded(child: Container(height: 1, color: C.bd))]),
-      );
+    padding: const EdgeInsets.fromLTRB(2, 6, 2, 10),
+    child: Row(
+      children: [
+        Text(
+          t.toUpperCase(),
+          style: ts(size: Z.fsXs, w: FontWeight.w700, ls: .74),
+        ),
+        const SizedBox(width: 7),
+        Expanded(child: Container(height: 1, color: C.bd)),
+      ],
+    ),
+  );
 }
 
 // ───────── empty state, loaders ─────────
@@ -405,7 +676,8 @@ class EmptyArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cur = _hex(C.mu), card = _hex(C.card), acIc = _hex(C.acIc), hd = _hex(C.hd), c1 = _hex(C.tc('blue')), c2 = _hex(C.tc('green'));
-    final svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84" fill="none">
+    final svg =
+        '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84" fill="none">
 <ellipse cx="60" cy="76" rx="44" ry="5" fill="$cur" opacity=".08"/>
 <rect x="38" y="8" width="44" height="54" rx="5" fill="$card" stroke="$cur" stroke-opacity=".25"/>
 <rect x="45" y="17" width="22" height="4" rx="2" fill="$acIc" opacity=".55"/><rect x="45" y="26" width="30" height="3" rx="1.5" fill="$cur" opacity=".15"/>
@@ -421,22 +693,33 @@ class Empty extends StatelessWidget {
   const Empty({super.key, this.t = 'No records', this.s = 'Nothing to show for the current filter.'});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 22, 10, 20),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const EmptyArt(),
-          const SizedBox(height: 8),
-          Text(t, style: ts(w: FontWeight.w600)),
-          const SizedBox(height: 4),
-          Text(s, style: ts(size: Z.fsXs, color: C.mu), textAlign: TextAlign.center),
-        ]),
-      );
+    padding: const EdgeInsets.fromLTRB(10, 22, 10, 20),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const EmptyArt(),
+        const SizedBox(height: 8),
+        Text(t, style: ts(w: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Text(
+          s,
+          style: ts(size: Z.fsXs, color: C.mu),
+          textAlign: TextAlign.center,
+        ),
+      ],
+    ),
+  );
 }
 
 class Spinner extends StatelessWidget {
   final double s;
   const Spinner({super.key, this.s = 22});
   @override
-  Widget build(BuildContext context) => SizedBox(width: s, height: s, child: CircularProgressIndicator(strokeWidth: 3, color: C.ac, backgroundColor: C.acSoft2));
+  Widget build(BuildContext context) => SizedBox(
+    width: s,
+    height: s,
+    child: CircularProgressIndicator(strokeWidth: 3, color: C.ac, backgroundColor: C.acSoft2),
+  );
 }
 
 class Loader extends StatelessWidget {
@@ -444,14 +727,22 @@ class Loader extends StatelessWidget {
   const Loader({super.key, this.label = 'Loading…'});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.all(30),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [const Spinner(s: 30), const SizedBox(height: 10), Text(label, style: ts(color: C.mu))]),
-      );
+    padding: const EdgeInsets.all(30),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Spinner(s: 30),
+        const SizedBox(height: 10),
+        Text(label, style: ts(color: C.mu)),
+      ],
+    ),
+  );
 }
 
 // ───────── table ─────────
 final _numRe = RegExp(r'^[-−]?₹');
 final _longDec = RegExp(r'^-?\d+\.\d{3,}$');
+
 /// a table value as text: numbers (and long decimal strings from the server) show at most 2 digits after the dot
 String _cellText(dynamic c) => c is double ? numStr(c) : (c is String && _longDec.hasMatch(c.trim()) ? numStr(c) : str(c));
 bool _isNumCell(dynamic c) {
@@ -481,28 +772,52 @@ class Tbl extends StatelessWidget {
   final double? maxHeight;
   final Set<int>? numCols;
   final void Function(int i)? onRow;
+
   /// keep the grid on phones too (small fixed tables); otherwise phones show one card per row
   final bool phoneTable;
+
   /// phone cards: the columns shown up front (the rest open with "More details"); default the first four
   final List<String>? cardKeys;
-  const Tbl({super.key, required this.h, required this.rows, this.foot, this.empty, this.loading = false, this.minWidth, this.maxHeight, this.numCols, this.onRow, this.phoneTable = false, this.cardKeys});
+  const Tbl({
+    super.key,
+    required this.h,
+    required this.rows,
+    this.foot,
+    this.empty,
+    this.loading = false,
+    this.minWidth,
+    this.maxHeight,
+    this.numCols,
+    this.onRow,
+    this.phoneTable = false,
+    this.cardKeys,
+  });
 
   static bool _blank(dynamic v) {
     if (v is Text) return _blank(v.data ?? 'x');
     return v == null || (v is String && (v.trim().isEmpty || v.trim() == '–' || v.trim() == '—'));
   }
+
   static String _hs(dynamic x) => x is String ? x : (x is Text ? (x.data ?? '') : '');
 
   Widget _val(dynamic c, {bool strong = false, double size = 13.5, Color? color}) {
     if (c is Text) return c;
     if (c is Widget) return FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: c);
-    return Text(_cellText(c), style: ts(size: size, w: strong ? FontWeight.w700 : FontWeight.w500, color: color ?? C.tx), maxLines: 2, overflow: TextOverflow.ellipsis);
+    return Text(
+      _cellText(c),
+      style: ts(size: size, w: strong ? FontWeight.w700 : FontWeight.w500, color: color ?? C.tx),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
   }
 
   /// phone: every row as a card — title, the main amount on the right, the other columns as label / value pairs, actions at the bottom
   Widget _cards(List<bool> nc, bool skeleton) {
     final heads = [for (final x in h) _hs(x)];
-    final skip = {for (var j = 0; j < heads.length; j++) if (RegExp(r'^(s\.? ?no|#|sr\.? ?no)$', caseSensitive: false).hasMatch(heads[j].trim())) j};
+    final skip = {
+      for (var j = 0; j < heads.length; j++)
+        if (RegExp(r'^(s\.? ?no|#|sr\.? ?no)$', caseSensitive: false).hasMatch(heads[j].trim())) j,
+    };
     // the amount shown top-right: the last number column that has a header
     int amt = -1;
     final pref = RegExp(r'^(grand )?total|^amount|^net|^balance', caseSensitive: false);
@@ -517,30 +832,49 @@ class Tbl extends StatelessWidget {
     }
     Widget card(List<dynamic> r, int i) => _RowCard(heads: heads, skip: skip, amt: amt, r: r, val: _val, keys: cardKeys, onTap: onRow == null ? null : () => onRow!(i));
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      if (skeleton)
-        for (var i = 0; i < 4; i++)
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (skeleton)
+          for (var i = 0; i < 4; i++)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: C.card,
+                border: Border.all(color: C.bdCard),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
+            )
+        else
+          for (var i = 0; i < rows.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)),
+        // round 7: while the next page loads, skeleton cards follow the rows already shown
+        if (loading && rows.isNotEmpty)
+          for (var i = 0; i < 2; i++)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: C.card,
+                border: Border.all(color: C.bdCard),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
+            ),
+        if (!loading && rows.isEmpty)
           Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
-          )
-      else
-        for (var i = 0; i < rows.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)),
-      // round 7: while the next page loads, skeleton cards follow the rows already shown
-      if (loading && rows.isNotEmpty)
-        for (var i = 0; i < 2; i++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
+            decoration: BoxDecoration(
+              color: C.card,
+              border: Border.all(color: C.bdCard),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Empty(t: empty ?? 'No records'),
           ),
-      if (!loading && rows.isEmpty)
-        Container(decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)), child: Empty(t: empty ?? 'No records')),
-      // phones show no total card at the foot of a list
-    ]);
+        // phones show no total card at the foot of a list
+      ],
+    );
   }
 
   Widget _cell(dynamic c, bool num, {bool head = false, bool footCell = false}) {
@@ -550,13 +884,18 @@ class Tbl extends StatelessWidget {
       w = c is Text ? c : FittedBox(fit: BoxFit.scaleDown, alignment: num ? Alignment.centerRight : Alignment.centerLeft, child: c);
     } else {
       final s = _cellText(c);
-      w = Text(s,
-          softWrap: false,
-          style: head
-              ? ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44)
-              : ts(w: footCell ? FontWeight.w600 : FontWeight.w400, color: C.tx));
+      w = Text(
+        s,
+        softWrap: false,
+        style: head ? ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44) : ts(w: footCell ? FontWeight.w600 : FontWeight.w400, color: C.tx),
+      );
     }
-    if (head && c is String) w = Text(c.toUpperCase(), softWrap: false, style: ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44));
+    if (head && c is String)
+      w = Text(
+        c.toUpperCase(),
+        softWrap: false,
+        style: ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44),
+      );
     return Container(
       padding: EdgeInsets.symmetric(vertical: head ? 9 : Z.tdV, horizontal: Z.tdH),
       alignment: num ? Alignment.centerRight : Alignment.centerLeft,
@@ -575,42 +914,85 @@ class Tbl extends StatelessWidget {
     final skeleton = loading && rows.isEmpty;
     if (isPhone(context) && !phoneTable) return _cards(nc, skeleton);
     final trows = <TableRow>[
-      TableRow(decoration: BoxDecoration(color: C.hd, border: Border(bottom: BorderSide(color: C.bd))), children: [for (var j = 0; j < h.length; j++) _cell(h[j], nc[j], head: true)]),
+      TableRow(
+        decoration: BoxDecoration(
+          color: C.hd,
+          border: Border(bottom: BorderSide(color: C.bd)),
+        ),
+        children: [for (var j = 0; j < h.length; j++) _cell(h[j], nc[j], head: true)],
+      ),
       if (skeleton)
         for (var i = 0; i < 6; i++)
-          TableRow(decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))), children: [
-            for (var j = 0; j < h.length; j++) Padding(padding: EdgeInsets.symmetric(vertical: Z.tdV + 4, horizontal: Z.tdH), child: Align(alignment: Alignment.centerLeft, child: Skel(30.0 + ((i * 17 + j * 29) % 42))))
-          ])
+          TableRow(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: C.bdCard)),
+            ),
+            children: [
+              for (var j = 0; j < h.length; j++)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: Z.tdV + 4, horizontal: Z.tdH),
+                  child: Align(alignment: Alignment.centerLeft, child: Skel(30.0 + ((i * 17 + j * 29) % 42))),
+                ),
+            ],
+          )
       else
         for (var i = 0; i < rows.length; i++)
-          TableRow(decoration: BoxDecoration(border: Border(bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard))), children: [
-            for (var j = 0; j < h.length; j++)
-              onRow != null
-                  ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: () => onRow!(i), child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j])))
-                  : _cell(j < rows[i].length ? rows[i][j] : '', nc[j])
-          ]),
+          TableRow(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard)),
+            ),
+            children: [
+              for (var j = 0; j < h.length; j++)
+                onRow != null
+                    ? MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(onTap: () => onRow!(i), child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j])),
+                      )
+                    : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+            ],
+          ),
       if (foot != null && rows.isNotEmpty)
-        TableRow(decoration: BoxDecoration(color: C.hd, border: Border(top: BorderSide(color: C.bdIn))), children: [
-          for (var j = 0; j < h.length; j++) _cell(j < foot!.length ? foot![j] : '', nc[j] || (j < foot!.length && _isNumCell(foot![j])), footCell: true)
-        ]),
+        TableRow(
+          decoration: BoxDecoration(
+            color: C.hd,
+            border: Border(top: BorderSide(color: C.bdIn)),
+          ),
+          children: [for (var j = 0; j < h.length; j++) _cell(j < foot!.length ? foot![j] : '', nc[j] || (j < foot!.length && _isNumCell(foot![j])), footCell: true)],
+        ),
     ];
-    return LayoutBuilder(builder: (ctx, cons) {
-      final avail = cons.maxWidth.isFinite ? cons.maxWidth : 800.0;
-      Widget table = Table(defaultColumnWidth: const IntrinsicColumnWidth(flex: 1), defaultVerticalAlignment: TableCellVerticalAlignment.middle, children: trows);
-      table = SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(constraints: BoxConstraints(minWidth: math.max(avail - 2, minWidth ?? 0)), child: IntrinsicWidth(child: table)),
-      );
-      if (maxHeight != null) table = ConstrainedBox(constraints: BoxConstraints(maxHeight: maxHeight!), child: SingleChildScrollView(child: table));
-      return Container(
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(8)),
-        clipBehavior: Clip.antiAlias,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          table,
-          if (!loading && rows.isEmpty) Empty(t: empty ?? 'No records'),
-        ]),
-      );
-    });
+    return LayoutBuilder(
+      builder: (ctx, cons) {
+        final avail = cons.maxWidth.isFinite ? cons.maxWidth : 800.0;
+        Widget table = Table(defaultColumnWidth: const IntrinsicColumnWidth(flex: 1), defaultVerticalAlignment: TableCellVerticalAlignment.middle, children: trows);
+        table = SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: math.max(avail - 2, minWidth ?? 0)),
+            child: IntrinsicWidth(child: table),
+          ),
+        );
+        if (maxHeight != null)
+          table = ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight!),
+            child: SingleChildScrollView(child: table),
+          );
+        return Container(
+          decoration: BoxDecoration(
+            color: C.card,
+            border: Border.all(color: C.bdCard),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              table,
+              if (!loading && rows.isEmpty) Empty(t: empty ?? 'No records'),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -628,15 +1010,17 @@ class Seg extends StatelessWidget {
   Widget build(BuildContext context) => isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg();
 
   Widget _seg() => Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(color: C.tabList, borderRadius: BorderRadius.circular(9)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final x in o)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: Tooltip(
-                message: off.contains(x[0]) ? (offTip ?? '') : '',
-                child: Hover(
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(color: C.tabList, borderRadius: BorderRadius.circular(9)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final x in o)
+          Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: Tooltip(
+              message: off.contains(x[0]) ? (offTip ?? '') : '',
+              child: Hover(
                 onTap: off.contains(x[0]) ? null : () => c(x[0]),
                 builder: (h0) {
                   final on = v == x[0], dis = off.contains(x[0]), h = h0 && !dis;
@@ -645,21 +1029,29 @@ class Seg extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                        color: on ? C.card : (h ? C.card.withValues(alpha: .5) : Colors.transparent),
-                        border: Border.all(color: on ? C.bd : Colors.transparent),
-                        borderRadius: BorderRadius.circular(7),
-                        boxShadow: on ? C.sh : null),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (x.length > 2) ...[Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)), const SizedBox(width: 5)],
-                      Text(x[1], style: ts(w: on ? FontWeight.w600 : FontWeight.w500, ls: 0, height: 1.2, color: dis ? C.ph : null)),
-                    ]),
+                      color: on ? C.card : (h ? C.card.withValues(alpha: .5) : Colors.transparent),
+                      border: Border.all(color: on ? C.bd : Colors.transparent),
+                      borderRadius: BorderRadius.circular(7),
+                      boxShadow: on ? C.sh : null,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (x.length > 2) ...[Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)), const SizedBox(width: 5)],
+                        Text(
+                          x[1],
+                          style: ts(w: on ? FontWeight.w600 : FontWeight.w500, ls: 0, height: 1.2, color: dis ? C.ph : null),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
-              ),
             ),
-        ]),
-      );
+          ),
+      ],
+    ),
+  );
 }
 
 class TabsBar extends StatelessWidget {
@@ -668,35 +1060,49 @@ class TabsBar extends StatelessWidget {
   final List<List<String>> o;
   const TabsBar({super.key, required this.v, required this.c, required this.o});
   @override
-  Widget build(BuildContext context) => isPhone(context) ? _PhoneTabs(v: v, c: c, o: o) : Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: [
-            for (var i = 0; i < o.length; i++)
-              Tooltip(
-                message: 'Alt + ${i + 1}',
-                waitDuration: const Duration(milliseconds: 600),
-                child: Hover(
-                  onTap: () => c(o[i][0]),
-                  builder: (h) {
-                    final on = v == o[i][0];
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                          color: h && !on ? C.ac.withValues(alpha: .06) : Colors.transparent, border: Border(bottom: BorderSide(color: on ? C.ac : Colors.transparent, width: 2))),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        if (o[i].length > 2) ...[Ic(o[i][2], size: 15, color: on ? C.acTx : C.mu), const SizedBox(width: 6)],
-                        Text(o[i][1], style: ts(w: on ? FontWeight.w600 : FontWeight.w500, color: on ? C.acTx : C.tx2)),
-                      ]),
-                    );
-                  },
-                ),
-              ),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) => isPhone(context)
+      ? _PhoneTabs(v: v, c: c, o: o)
+      : Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: C.bd)),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < o.length; i++)
+                  Tooltip(
+                    message: 'Alt + ${i + 1}',
+                    waitDuration: const Duration(milliseconds: 600),
+                    child: Hover(
+                      onTap: () => c(o[i][0]),
+                      builder: (h) {
+                        final on = v == o[i][0];
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: h && !on ? C.ac.withValues(alpha: .06) : Colors.transparent,
+                            border: Border(bottom: BorderSide(color: on ? C.ac : Colors.transparent, width: 2)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (o[i].length > 2) ...[Ic(o[i][2], size: 15, color: on ? C.acTx : C.mu), const SizedBox(width: 6)],
+                              Text(
+                                o[i][1],
+                                style: ts(w: on ? FontWeight.w600 : FontWeight.w500, color: on ? C.acTx : C.tx2),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
 }
 
 final _swipeTabs = <_PhoneTabsState>[];
@@ -771,12 +1177,12 @@ class _PhoneTabs extends StatefulWidget {
 class _PhoneTabsState extends State<_PhoneTabs> {
   final on = GlobalKey();
   void _show() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = on.currentContext;
-        // only the tab strip scrolls, never the page around it
-        final ro = c != null && c.mounted ? c.findRenderObject() : null;
-        final sp = c != null && c.mounted ? Scrollable.maybeOf(c)?.position : null;
-        if (ro != null && sp != null) sp.ensureVisible(ro, alignment: .5, duration: const Duration(milliseconds: 200));
-      });
+    final c = on.currentContext;
+    // only the tab strip scrolls, never the page around it
+    final ro = c != null && c.mounted ? c.findRenderObject() : null;
+    final sp = c != null && c.mounted ? Scrollable.maybeOf(c)?.position : null;
+    if (ro != null && sp != null) sp.ensureVisible(ro, alignment: .5, duration: const Duration(milliseconds: 200));
+  });
   @override
   void initState() {
     super.initState();
@@ -804,43 +1210,72 @@ class _PhoneTabsState extends State<_PhoneTabs> {
     if (old.v != widget.v) _show();
   }
 
+  /// round 22 (phone): real tabs, not buttons – text on one line, the open tab in the accent colour with a bar under it,
+  /// all on a thin line. Up to three tabs share the width; more tabs scroll sideways.
+  Widget _tab(List<String> x, {bool fill = false}) {
+    final sel = widget.v == x[0];
+    return InkWell(
+      key: sel ? on : null,
+      onTap: () => widget.c(x[0]),
+      child: Container(
+        height: 42,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: sel ? C.ac : Colors.transparent, width: 2.5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (x.length > 2) ...[Ic(x[2], size: 15, color: sel ? C.acTx : C.mu), const SizedBox(width: 6)],
+            Flexible(
+              child: Text(
+                x[1],
+                maxLines: 1,
+                overflow: fill ? TextOverflow.ellipsis : TextOverflow.visible,
+                softWrap: false,
+                style: ts(size: 13.5, w: sel ? FontWeight.w600 : FontWeight.w500, color: sel ? C.acTx : C.tx2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: SizedBox(
-          height: 38,
-          // a Row in a scroll view (not a ListView): the tabs often sit inside a Wrap, which gives no width limit
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (var i = 0; i < widget.o.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                () {
-                  final x = widget.o[i], sel = widget.v == x[0];
-                  return Material(
-                    key: sel ? on : null,
-                    color: sel ? C.ac : C.card,
-                    shape: StadiumBorder(side: BorderSide(color: sel ? C.ac : C.bd)),
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      onTap: () => widget.c(x[0]),
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        alignment: Alignment.center,
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          if (x.length > 2) ...[Ic(x[2], size: 15, color: sel ? Colors.white : C.tx2), const SizedBox(width: 6)],
-                          Text(x[1], style: ts(size: 13.5, w: sel ? FontWeight.w700 : FontWeight.w500, color: sel ? Colors.white : C.tx2)),
-                        ]),
-                      ),
-                    ),
-                  );
-                }(),
-              ],
-            ]),
+    padding: const EdgeInsets.only(bottom: 10),
+    child: LayoutBuilder(
+      builder: (_, cs) {
+        // tabs share the width only when every label fits whole; otherwise they scroll sideways (no cut labels)
+        double need = 0;
+        for (final x in widget.o) {
+          final tp = TextPainter(text: TextSpan(text: x[1], style: ts(size: 13.5, w: FontWeight.w600)), textDirection: TextDirection.ltr, maxLines: 1)..layout();
+          need += tp.width + 24 + (x.length > 2 ? 21 : 0);
+        }
+        final fill = cs.maxWidth.isFinite && need <= cs.maxWidth;
+        return Container(
+          height: 43,
+          width: cs.maxWidth.isFinite ? cs.maxWidth : null,
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: C.bd)),
           ),
-        ),
-      );
+          alignment: Alignment.centerLeft,
+          child: fill
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [for (final x in widget.o) Expanded(child: _tab(x, fill: true))],
+                )
+              // a Row in a scroll view (not a ListView): the tabs often sit inside a Wrap, which gives no width limit
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final x in widget.o) _tab(x)]),
+                ),
+        );
+      },
+    ),
+  );
 }
 
 // ───────── toasts ─────────
@@ -869,12 +1304,21 @@ String friendly(dynamic m0) {
   return '${_cap1(r.group(1)!.trim())} is missing';
 }
 
-final _okRe = RegExp(r'^(Saved|Done|Received|Approved|Created|Added|Updated|Deleted|Imported|Recorded|Transferred|Copied|Moved|Restored|Accepted|Paid|Sent|Logged in)\b|approved|success', caseSensitive: false);
+final _okRe = RegExp(
+  r'^(Saved|Done|Received|Approved|Created|Added|Updated|Deleted|Imported|Recorded|Transferred|Copied|Moved|Restored|Accepted|Paid|Sent|Logged in)\b|approved|success',
+  caseSensitive: false,
+);
 final _infoRe = RegExp(r'^(please\s+)?(enter|select|choose|pick|fill|type|give|add at least)\b|is missing|is required|are missing', caseSensitive: false);
 
 /// every successful action shows a green message; the same text goes into the activity log
 void notify(String m, [String? t]) {
-  final k = t ?? (_okRe.hasMatch(m) ? 'ok' : _infoRe.hasMatch(m) ? 'info' : 'bad');
+  final k =
+      t ??
+      (_okRe.hasMatch(m)
+          ? 'ok'
+          : _infoRe.hasMatch(m)
+          ? 'info'
+          : 'bad');
   final msg = k == 'ok' ? m : friendly(m);
   Toasts.push(msg, k == 'bad' && _infoRe.hasMatch(msg) ? 'info' : k);
   if (k == 'ok') {
@@ -894,9 +1338,10 @@ class ToastHost extends StatelessWidget {
       builder: (_, l, __) => Positioned(
         right: phone ? 10 : 20,
         top: phone ? mq.padding.top + 72 : 64,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          for (final x in l) _ToastCard(x, key: ValueKey(x.id), maxW: phone ? (mq.size.width - 56).clamp(200, 340).toDouble() : 380),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [for (final x in l) _ToastCard(x, key: ValueKey(x.id), maxW: phone ? (mq.size.width - 56).clamp(200, 340).toDouble() : 380)],
+        ),
       ),
     );
   }
@@ -921,9 +1366,21 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
   @override
   Widget build(BuildContext context) {
     final x = widget.x;
-    final tone = x.t == 'ok' ? C.ok : x.t == 'info' ? C.warn : C.bad;
-    final soft = x.t == 'ok' ? C.okBg : x.t == 'info' ? C.warnBg : C.badBg;
-    final title = x.t == 'ok' ? 'Done' : x.t == 'info' ? 'Please check' : 'Something went wrong';
+    final tone = x.t == 'ok'
+        ? C.ok
+        : x.t == 'info'
+        ? C.warn
+        : C.bad;
+    final soft = x.t == 'ok'
+        ? C.okBg
+        : x.t == 'info'
+        ? C.warnBg
+        : C.badBg;
+    final title = x.t == 'ok'
+        ? 'Done'
+        : x.t == 'info'
+        ? 'Please check'
+        : 'Something went wrong';
     final curve = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
     return FadeTransition(
       opacity: curve,
@@ -946,32 +1403,56 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
                   boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .14), blurRadius: 24, offset: const Offset(0, 8))],
                 ),
                 child: IntrinsicHeight(
-                  child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Container(width: 4, color: tone),
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-                        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Container(
-                              width: 28,
-                              height: 28,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(color: soft, shape: BoxShape.circle),
-                              child: Ic(x.t == 'ok' ? 'Check' : x.t == 'info' ? 'Info' : 'AlertCircle', size: 15, color: tone)),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                              Text(title, style: ts(size: 12.5, w: FontWeight.w700, color: tone)),
-                              const SizedBox(height: 1),
-                              Text(x.m, style: ts(size: 13, w: FontWeight.w500)),
-                            ]),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(width: 4, color: tone),
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(color: soft, shape: BoxShape.circle),
+                                child: Ic(
+                                  x.t == 'ok'
+                                      ? 'Check'
+                                      : x.t == 'info'
+                                      ? 'Info'
+                                      : 'AlertCircle',
+                                  size: 15,
+                                  color: tone,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      title,
+                                      style: ts(size: 12.5, w: FontWeight.w700, color: tone),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(x.m, style: ts(size: 13, w: FontWeight.w500)),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Ic('X', size: 14, color: C.mu),
+                            ],
                           ),
-                          const SizedBox(width: 6),
-                          Ic('X', size: 14, color: C.mu),
-                        ]),
+                        ),
                       ),
-                    ),
-                  ]),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1020,9 +1501,9 @@ class _ApiProgressState extends State<ApiProgress> {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: 3,
-        child: on ? LinearProgressIndicator(minHeight: 3, color: C.ac, backgroundColor: C.acSoft) : null,
-      );
+    height: 3,
+    child: on ? LinearProgressIndicator(minHeight: 3, color: C.ac, backgroundColor: C.acSoft) : null,
+  );
 }
 
 /// app-wide "working…" feedback while a create / update / delete / submit is with the server (Api.busy).
@@ -1063,30 +1544,42 @@ class _BusyOverlayState extends State<BusyOverlay> {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        ignoring: !on,
-        child: AnimatedOpacity(
-          opacity: on ? 1 : 0,
-          duration: const Duration(milliseconds: 160),
-          child: Container(
-            color: Colors.black.withValues(alpha: .18),
-            alignment: Alignment.center,
-            child: on
-                ? Material(
-                    color: Colors.transparent,
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(18, 14, 22, 14),
-                      decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.bd), boxShadow: C.shPop),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: C.ac, backgroundColor: C.acSoft)),
-                        const SizedBox(width: 12),
-                        Text('Saving, please wait…', style: ts(w: FontWeight.w600)),
-                      ]),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ),
-      );
+    ignoring: !on,
+    child: AnimatedOpacity(
+      opacity: on ? 1 : 0,
+      duration: const Duration(milliseconds: 160),
+      child: Container(
+        color: Colors.black.withValues(alpha: .18),
+        alignment: Alignment.center,
+        child: on
+            ? Material(
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 22, 14),
+                  decoration: BoxDecoration(
+                    color: C.card,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: C.bd),
+                    boxShadow: C.shPop,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.6, color: C.ac, backgroundColor: C.acSoft),
+                      ),
+                      const SizedBox(width: 12),
+                      Text('Saving, please wait…', style: ts(w: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+    ),
+  );
 }
 
 // ───────── "tried" validation (errors show after the first save attempt) ─────────
@@ -1213,7 +1706,10 @@ class _FldState extends State<Fld> {
     super.didUpdateWidget(old);
     final nv = str(widget.v);
     if (ctl.text != nv && !(focus.hasFocus && _same(ctl.text, nv))) {
-      ctl.value = TextEditingValue(text: nv, selection: TextSelection.collapsed(offset: nv.length));
+      ctl.value = TextEditingValue(
+        text: nv,
+        selection: TextSelection.collapsed(offset: nv.length),
+      );
     }
   }
 
@@ -1231,13 +1727,18 @@ class _FldState extends State<Fld> {
     if (!_excluded) v = capitalizeWords(v);
     if (_upper) v = v.toUpperCase();
     if (widget.ml != null && v.length > widget.ml!) v = v.substring(0, widget.ml!);
-    ctl.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+    ctl.value = TextEditingValue(
+      text: v,
+      selection: TextSelection.collapsed(offset: v.length),
+    );
     widget.c(v);
   }
 
   bool get _excluded {
     final l = widget.l;
-    return widget.noCaps || const ['password', 'number', 'date', 'time', 'email'].contains(widget.t) || RegExp(r'email|gst|phone|mobile|code|hsn|ifsc|account\s*no|pan|url|upi|website', caseSensitive: false).hasMatch(l);
+    return widget.noCaps ||
+        const ['password', 'number', 'date', 'time', 'email'].contains(widget.t) ||
+        RegExp(r'email|gst|phone|mobile|code|hsn|ifsc|account\s*no|pan|url|upi|website', caseSensitive: false).hasMatch(l);
   }
 
   @override
@@ -1267,7 +1768,18 @@ class _FldState extends State<Fld> {
         final good = e.isEmpty && widget.okm != null && widget.okm!.isNotEmpty;
         Widget input;
         if (widget.o != null) {
-          input = Combo(v: str(widget.v), c: widget.c, o: widget.o!, ns: widget.ns, dis: widget.dis, err: e.isNotEmpty, ph: widget.ph ?? 'Select', autoFocus: widget.autoFocus, remote: widget.remote, onNew: widget.onNew);
+          input = Combo(
+            v: str(widget.v),
+            c: widget.c,
+            o: widget.o!,
+            ns: widget.ns,
+            dis: widget.dis,
+            err: e.isNotEmpty,
+            ph: widget.ph ?? 'Select',
+            autoFocus: widget.autoFocus,
+            remote: widget.remote,
+            onNew: widget.onNew,
+          );
         } else {
           input = _input(e.isNotEmpty, good);
         }
@@ -1275,22 +1787,63 @@ class _FldState extends State<Fld> {
           width: widget.width,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 5),
-                child: Text.rich(TextSpan(children: [
-                  TextSpan(text: widget.l, style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2, ls: .1)),
-                  if (widget.req) TextSpan(text: ' *', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.bad)),
-                ])),
-              ),
-              input,
-              if (e.isNotEmpty)
-                Padding(padding: const EdgeInsets.only(top: 3), child: Text(friendly(e), style: ts(size: Z.fsXs, w: FontWeight.w500, color: C.bad)))
-              else if (good)
-                Padding(padding: const EdgeInsets.only(top: 3), child: Row(children: [Ic('CheckCircle', size: 12, color: C.ok), const SizedBox(width: 4), Flexible(child: Text(widget.okm!, style: ts(size: Z.fsXs, color: C.ok)))]))
-              else if (widget.hint != null && widget.hint!.isNotEmpty)
-                Padding(padding: const EdgeInsets.only(top: 3), child: Text(widget.hint!, style: ts(size: Z.fsXs, color: C.mu))),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: widget.l,
+                          style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2, ls: .1),
+                        ),
+                        if (widget.req)
+                          TextSpan(
+                            text: ' *',
+                            style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.bad),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                input,
+                if (e.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      friendly(e),
+                      style: ts(size: Z.fsXs, w: FontWeight.w500, color: C.bad),
+                    ),
+                  )
+                else if (good)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Row(
+                      children: [
+                        Ic('CheckCircle', size: 12, color: C.ok),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            widget.okm!,
+                            style: ts(size: Z.fsXs, color: C.ok),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (widget.hint != null && widget.hint!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      widget.hint!,
+                      style: ts(size: Z.fsXs, color: C.mu),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -1312,7 +1865,11 @@ class _FldState extends State<Fld> {
       maxLines: multi ? 4 : 1,
       minLines: multi ? 3 : 1,
       maxLength: widget.ml,
-      keyboardType: t == 'number' ? const TextInputType.numberWithOptions(decimal: true) : multi ? TextInputType.multiline : TextInputType.text,
+      keyboardType: t == 'number'
+          ? const TextInputType.numberWithOptions(decimal: true)
+          : multi
+          ? TextInputType.multiline
+          : TextInputType.text,
       textCapitalization: _upper ? TextCapitalization.characters : TextCapitalization.none,
       inputFormatters: [
         if (t == 'number') FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-]')),
@@ -1334,13 +1891,28 @@ class _FldState extends State<Fld> {
         widget.c(v);
       },
       decoration: inputDeco(
-          ph: widget.ph,
-          err: err,
-          good: good,
-          dis: widget.dis,
-          suffix: t == 'password'
-              ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: () => setState(() => showPw = !showPw), child: Padding(padding: const EdgeInsets.all(8), child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu))))
-              : micBtn(_spoken, prompt: widget.l, dis: widget.dis, fit: (x) => voiceText(x, label: widget.l, type: widget.t))),
+        ph: widget.ph,
+        err: err,
+        good: good,
+        dis: widget.dis,
+        suffix: t == 'password'
+            ? MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => setState(() => showPw = !showPw),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Ic(showPw ? 'EyeOff' : 'Eye', size: 15, color: C.mu),
+                  ),
+                ),
+              )
+            : micBtn(
+                _spoken,
+                prompt: widget.l,
+                dis: widget.dis,
+                fit: (x) => voiceText(x, label: widget.l, type: widget.t),
+              ),
+      ),
     );
     final box = multi ? field : SizedBox(height: Z.hIn, child: field);
     if (widget.dl != null && widget.dl!.isNotEmpty) {
@@ -1356,10 +1928,27 @@ class _FldState extends State<Fld> {
             color: Colors.transparent,
             child: Container(
               constraints: const BoxConstraints(maxHeight: 220, maxWidth: 320),
-              decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10), boxShadow: C.shPop),
-              child: ListView(padding: const EdgeInsets.all(4), shrinkWrap: true, children: [
-                for (final x in list) Hover(onTap: () => onSel(x), builder: (h) => Container(color: h ? C.acSoft : null, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7), child: Text(x, style: ts()))),
-              ]),
+              decoration: BoxDecoration(
+                color: C.card,
+                border: Border.all(color: C.bd),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: C.shPop,
+              ),
+              child: ListView(
+                padding: const EdgeInsets.all(4),
+                shrinkWrap: true,
+                children: [
+                  for (final x in list)
+                    Hover(
+                      onTap: () => onSel(x),
+                      builder: (h) => Container(
+                        color: h ? C.acSoft : null,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        child: Text(x, style: ts()),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1388,13 +1977,19 @@ Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = fa
           notify(e.message);
         }
       },
-      child: Padding(padding: const EdgeInsets.all(7), child: Ic('Mic', size: size, color: C.acTx)),
+      child: Padding(
+        padding: const EdgeInsets.all(7),
+        child: Ic('Mic', size: size, color: C.acTx),
+      ),
     ),
   );
 }
 
 InputDecoration inputDeco({String? ph, bool err = false, bool good = false, bool dis = false, Widget? suffix, Widget? prefix}) {
-  OutlineInputBorder b(Color c, [double w = 1]) => OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: c, width: w));
+  OutlineInputBorder b(Color c, [double w = 1]) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(8),
+    borderSide: BorderSide(color: c, width: w),
+  );
   return InputDecoration(
     isDense: true,
     hintText: ph,
@@ -1403,7 +1998,13 @@ InputDecoration inputDeco({String? ph, bool err = false, bool good = false, bool
     filled: true,
     fillColor: dis ? C.mutedBg : C.card,
     contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-    enabledBorder: b(err ? C.bad : good ? C.okBd : C.bdIn),
+    enabledBorder: b(
+      err
+          ? C.bad
+          : good
+          ? C.okBd
+          : C.bdIn,
+    ),
     disabledBorder: b(C.bdIn),
     focusedBorder: b(err ? C.bad : C.ac, 1.5),
     border: b(C.bdIn),
@@ -1425,34 +2026,47 @@ class DateBox extends StatelessWidget {
   String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d) ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}' : 'dd/mm/yyyy';
   @override
   Widget build(BuildContext context) => Hover(
-        onTap: dis
-            ? null
-            : () async {
-                final first = DateTime.tryParse(min ?? '') ?? DateTime(2000), last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
-                var init = DateTime.tryParse(v) ?? DateTime.now();
-                if (init.isBefore(first)) init = first;
-                if (init.isAfter(last)) init = last;
-                final r = await showDatePicker(
-                  context: context,
-                  initialDate: init,
-                  firstDate: first.isAfter(last) ? last : first,
-                  lastDate: last,
-                  builder: (ctx, child) => Theme(data: buildTheme(), child: child!),
-                );
-                if (r != null) c(ymd(r));
-              },
-        builder: (h) => Container(
-          width: width,
-          height: Z.hIn,
-          padding: const EdgeInsets.only(left: 10, right: 8),
-          decoration: BoxDecoration(color: dis ? C.mutedBg : C.card, border: Border.all(color: err ? C.bad : (h ? C.bdInH : C.bdIn)), borderRadius: BorderRadius.circular(8)),
-          child: Row(mainAxisSize: width == null ? MainAxisSize.max : MainAxisSize.min, children: [
-            Expanded(child: Text(_show(v), style: ts(size: Z.fsSm, color: v.isEmpty ? C.ph : C.tx), maxLines: 1)),
-            const SizedBox(width: 6),
-            Ic('Calendar', size: 14, color: C.tx2),
-          ]),
-        ),
-      );
+    onTap: dis
+        ? null
+        : () async {
+            final first = DateTime.tryParse(min ?? '') ?? DateTime(2000), last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
+            var init = DateTime.tryParse(v) ?? DateTime.now();
+            if (init.isBefore(first)) init = first;
+            if (init.isAfter(last)) init = last;
+            final r = await showDatePicker(
+              context: context,
+              initialDate: init,
+              firstDate: first.isAfter(last) ? last : first,
+              lastDate: last,
+              builder: (ctx, child) => Theme(data: buildTheme(), child: child!),
+            );
+            if (r != null) c(ymd(r));
+          },
+    builder: (h) => Container(
+      width: width,
+      height: Z.hIn,
+      padding: const EdgeInsets.only(left: 10, right: 8),
+      decoration: BoxDecoration(
+        color: dis ? C.mutedBg : C.card,
+        border: Border.all(color: err ? C.bad : (h ? C.bdInH : C.bdIn)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: width == null ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          Expanded(
+            child: Text(
+              _show(v),
+              style: ts(size: Z.fsSm, color: v.isEmpty ? C.ph : C.tx),
+              maxLines: 1,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Ic('Calendar', size: 14, color: C.tx2),
+        ],
+      ),
+    ),
+  );
 }
 
 // ───────── Combo: one searchable dropdown used everywhere ─────────
@@ -1468,9 +2082,27 @@ class Combo extends StatefulWidget {
   final double? minWidth, width;
   final String? remote;
   final void Function()? onNew;
+
   /// round 18: a taller box (e.g. 40, to match the square buttons of a phone search row)
   final double? height;
-  const Combo({super.key, required this.v, required this.c, required this.o, this.ns = false, this.dis = false, this.err = false, this.ph = 'Select', this.blank = 'Select', this.minWidth, this.width, this.remote, this.onNew, this.openOnFocus = false, this.autoFocus = false, this.height});
+  const Combo({
+    super.key,
+    required this.v,
+    required this.c,
+    required this.o,
+    this.ns = false,
+    this.dis = false,
+    this.err = false,
+    this.ph = 'Select',
+    this.blank = 'Select',
+    this.minWidth,
+    this.width,
+    this.remote,
+    this.onNew,
+    this.openOnFocus = false,
+    this.autoFocus = false,
+    this.height,
+  });
   @override
   State<Combo> createState() => _ComboState();
 }
@@ -1502,7 +2134,10 @@ class _ComboState extends State<Combo> {
       _oSrc = widget.o;
       _oNs = widget.ns;
       _oBlank = widget.blank;
-      _all = [if (!widget.ns) ['', widget.blank, ''], ...opts(widget.o)];
+      _all = [
+        if (!widget.ns) ['', widget.blank, ''],
+        ...opts(widget.o),
+      ];
       _byId = {};
       for (final x in _all) {
         _byId.putIfAbsent(x[0], () => x);
@@ -1515,6 +2150,7 @@ class _ComboState extends State<Combo> {
     all;
     return _byId[widget.v];
   }
+
   List<Opt> get list {
     if (widget.remote != null) {
       final pinned = all.where((x) => x[0].startsWith('__') || (x[0] == '' && q.text.isEmpty)).toList();
@@ -1560,7 +2196,12 @@ class _ComboState extends State<Combo> {
   Opt _toOpt(M r) {
     all;
     final byId = _byId;
-    return byId[str(r['id'])] ?? [str(r['id']), str(r['name']), [r['code'], r['mobile'], r['unit']].where((x) => truthy(x)).map(str).join(' · ')];
+    return byId[str(r['id'])] ??
+        [
+          str(r['id']),
+          str(r['name']),
+          [r['code'], r['mobile'], r['unit']].where((x) => truthy(x)).map(str).join(' · '),
+        ];
   }
 
   void _fetch(int page) {
@@ -1568,24 +2209,30 @@ class _ComboState extends State<Combo> {
     if (src == null) return;
     final k = ++remKey;
     setState(() => remBusy = true);
-    src(q.text, page).then((d) {
-      if (k != remKey || !mounted) return;
-      final rows = (d is Map ? maps(d['rows']) : maps(d)).map(_toOpt).toList();
-      final tot = d is Map && d['total'] != null ? n0(d['total']).toInt() : rows.length;
-      setState(() {
-        remRows = page == 1 ? rows : [...remRows, ...rows];
-        remPage = page;
-        remTotal = tot;
-        remBusy = false;
-        remErr = false;
-      });
-      // small pages: when the rows do not fill the list yet, ask for the next page straight away
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ctl.isShowing && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _more();
-      });
-    }).catchError((_) {
-      if (k == remKey && mounted) setState(() { remBusy = false; remErr = true; });
-    });
+    src(q.text, page)
+        .then((d) {
+          if (k != remKey || !mounted) return;
+          final rows = (d is Map ? maps(d['rows']) : maps(d)).map(_toOpt).toList();
+          final tot = d is Map && d['total'] != null ? n0(d['total']).toInt() : rows.length;
+          setState(() {
+            remRows = page == 1 ? rows : [...remRows, ...rows];
+            remPage = page;
+            remTotal = tot;
+            remBusy = false;
+            remErr = false;
+          });
+          // small pages: when the rows do not fill the list yet, ask for the next page straight away
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && ctl.isShowing && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _more();
+          });
+        })
+        .catchError((_) {
+          if (k == remKey && mounted)
+            setState(() {
+              remBusy = false;
+              remErr = true;
+            });
+        });
   }
 
   void _more() {
@@ -1636,7 +2283,10 @@ class _ComboState extends State<Combo> {
       useRootNavigator: true,
       backgroundColor: C.card,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (c) => Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(c).bottom), child: _PickSheet(all: all, v: widget.v, remote: widget.remote, hasNew: widget.onNew != null)),
+      builder: (c) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(c).bottom),
+        child: _PickSheet(all: all, v: widget.v, remote: widget.remote, hasNew: widget.onNew != null),
+      ),
     );
     _sheetOpen = false;
     if (!mounted || x == null) return;
@@ -1757,12 +2407,20 @@ class _ComboState extends State<Combo> {
                   setState(() {});
                 },
                 style: ts(color: widget.dis ? C.mu : C.tx),
-                decoration: inputDeco(
-                  ph: open ? (label.isNotEmpty ? label : 'Type to search…') : (label.isNotEmpty ? '' : widget.ph),
-                  err: widget.err,
-                  dis: widget.dis,
-                  suffix: AnimatedRotation(turns: open ? .5 : 0, duration: const Duration(milliseconds: 150), child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu)),
-                ).copyWith(contentPadding: const EdgeInsets.fromLTRB(11, 0, 4, 0), constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn)),
+                decoration:
+                    inputDeco(
+                      ph: open ? (label.isNotEmpty ? label : 'Type to search…') : (label.isNotEmpty ? '' : widget.ph),
+                      err: widget.err,
+                      dis: widget.dis,
+                      suffix: AnimatedRotation(
+                        turns: open ? .5 : 0,
+                        duration: const Duration(milliseconds: 150),
+                        child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu),
+                      ),
+                    ).copyWith(
+                      contentPadding: const EdgeInsets.fromLTRB(11, 0, 4, 0),
+                      constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn),
+                    ),
               ),
             ),
           ),
@@ -1791,39 +2449,58 @@ class _ComboState extends State<Combo> {
             color: Colors.transparent,
             child: Container(
               constraints: BoxConstraints(maxHeight: maxH),
-              decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10), boxShadow: C.shPop),
-              child: ListView(controller: scroll, padding: const EdgeInsets.all(4), shrinkWrap: true, children: [
-                for (var n = 0; n < shown.length; n++)
-                  MouseRegion(
-                    onEnter: (_) => setState(() => hi = n),
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: () => _pick(shown[n]),
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(10, 7, 28, 7),
-                        decoration: BoxDecoration(color: n == hi ? C.acSoft : Colors.transparent, borderRadius: BorderRadius.circular(7)),
-                        child: Stack(children: [
-                          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(shown[n][1],
-                                style: ts(
-                                    color: shown[n][0] == '' ? C.mu : (shown[n][0] == widget.v ? C.acTx : C.tx),
-                                    w: shown[n][0] == widget.v && shown[n][0] != '' ? FontWeight.w600 : FontWeight.w400)),
-                            if (shown[n][2].isNotEmpty) Text(shown[n][2], style: ts(size: Z.fsXs, color: C.mu)),
-                          ]),
-                          if (shown[n][0] == widget.v && shown[n][0] != '') Positioned(right: -18, top: 2, child: Ic('Check', size: 13, color: C.acTx)),
-                        ]),
+              decoration: BoxDecoration(
+                color: C.card,
+                border: Border.all(color: C.bd),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: C.shPop,
+              ),
+              child: ListView(
+                controller: scroll,
+                padding: const EdgeInsets.all(4),
+                shrinkWrap: true,
+                children: [
+                  for (var n = 0; n < shown.length; n++)
+                    MouseRegion(
+                      onEnter: (_) => setState(() => hi = n),
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: () => _pick(shown[n]),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(10, 7, 28, 7),
+                          decoration: BoxDecoration(color: n == hi ? C.acSoft : Colors.transparent, borderRadius: BorderRadius.circular(7)),
+                          child: Stack(
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    shown[n][1],
+                                    style: ts(
+                                      color: shown[n][0] == '' ? C.mu : (shown[n][0] == widget.v ? C.acTx : C.tx),
+                                      w: shown[n][0] == widget.v && shown[n][0] != '' ? FontWeight.w600 : FontWeight.w400,
+                                    ),
+                                  ),
+                                  if (shown[n][2].isNotEmpty)
+                                    Text(
+                                      shown[n][2],
+                                      style: ts(size: Z.fsXs, color: C.mu),
+                                    ),
+                                ],
+                              ),
+                              if (shown[n][0] == widget.v && shown[n][0] != '') Positioned(right: -18, top: 2, child: Ic('Check', size: 13, color: C.acTx)),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                if (widget.remote != null && remBusy && remRows.isEmpty)
-                  _note('Searching…')
-                else if (l.isEmpty)
-                  _note(remErr ? 'Could not load – check the connection' : 'No match for “${q.text}”'),
-                if (widget.remote != null && remTotal > remRows.length)
-                  _note(remBusy ? 'Loading more…' : 'Showing ${remRows.length} of $remTotal · scroll for more')
-                else if (widget.remote == null && l.length > shown.length)
-                  _note('Showing ${shown.length} of ${l.length} · scroll or type to search'),
-              ]),
+                  if (widget.remote != null && remBusy && remRows.isEmpty) _note('Searching…') else if (l.isEmpty) _note(remErr ? 'Could not load – check the connection' : 'No match for “${q.text}”'),
+                  if (widget.remote != null && remTotal > remRows.length)
+                    _note(remBusy ? 'Loading more…' : 'Showing ${remRows.length} of $remTotal · scroll for more')
+                  else if (widget.remote == null && l.length > shown.length)
+                    _note('Showing ${shown.length} of ${l.length} · scroll or type to search'),
+                ],
+              ),
             ),
           ),
         ),
@@ -1831,7 +2508,14 @@ class _ComboState extends State<Combo> {
     );
   }
 
-  Widget _note(String s) => Padding(padding: const EdgeInsets.all(8), child: Text(s, style: ts(size: Z.fsXs, color: C.mu), textAlign: TextAlign.center));
+  Widget _note(String s) => Padding(
+    padding: const EdgeInsets.all(8),
+    child: Text(
+      s,
+      style: ts(size: Z.fsXs, color: C.mu),
+      textAlign: TextAlign.center,
+    ),
+  );
 }
 
 class _PickSheet extends StatefulWidget {
@@ -1880,31 +2564,41 @@ class _PickSheetState extends State<_PickSheet> {
     if (src == null) return;
     final k = ++key;
     setState(() => busy = true);
-    src(q.text, p).then((d) {
-      if (k != key || !mounted) return;
-      final byId = {for (final x in widget.all) x[0]: x};
-      final rows = (d is Map ? maps(d['rows']) : maps(d))
-          .map((r) => byId[str(r['id'])] ?? <String>[str(r['id']), str(r['name']), [r['code'], r['mobile'], r['unit']].where((x) => truthy(x)).map(str).join(' · ')])
-          .toList();
-      setState(() {
-        rem = p == 1 ? rows : [...rem, ...rows];
-        page = p;
-        total = d is Map && d['total'] != null ? n0(d['total']).toInt() : rows.length;
-        busy = false;
-        err = false;
-      });
-      // small pages: when the rows do not fill the sheet yet, ask for the next page straight away
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !busy && rem.length < total && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _fetch(page + 1);
-      });
-    }).catchError((_) {
-      if (k == key && mounted) {
-        setState(() {
-          busy = false;
-          err = true;
+    src(q.text, p)
+        .then((d) {
+          if (k != key || !mounted) return;
+          final byId = {for (final x in widget.all) x[0]: x};
+          final rows = (d is Map ? maps(d['rows']) : maps(d))
+              .map(
+                (r) =>
+                    byId[str(r['id'])] ??
+                    <String>[
+                      str(r['id']),
+                      str(r['name']),
+                      [r['code'], r['mobile'], r['unit']].where((x) => truthy(x)).map(str).join(' · '),
+                    ],
+              )
+              .toList();
+          setState(() {
+            rem = p == 1 ? rows : [...rem, ...rows];
+            page = p;
+            total = d is Map && d['total'] != null ? n0(d['total']).toInt() : rows.length;
+            busy = false;
+            err = false;
+          });
+          // small pages: when the rows do not fill the sheet yet, ask for the next page straight away
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !busy && rem.length < total && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _fetch(page + 1);
+          });
+        })
+        .catchError((_) {
+          if (k == key && mounted) {
+            setState(() {
+              busy = false;
+              err = true;
+            });
+          }
         });
-      }
-    });
   }
 
   List<Opt> get _list {
@@ -1925,8 +2619,18 @@ class _PickSheetState extends State<_PickSheet> {
       padding: EdgeInsets.only(bottom: mq.viewInsets.bottom), // stays above the keyboard
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: (mq.size.height - mq.viewInsets.bottom) * .86),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Center(child: Container(width: 36, height: 4, margin: const EdgeInsets.only(top: 10, bottom: 8), decoration: BoxDecoration(color: C.bd, borderRadius: BorderRadius.circular(2)))),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(color: C.bd, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
               child: TextField(
@@ -1946,77 +2650,117 @@ class _PickSheetState extends State<_PickSheet> {
                   isDense: true,
                   hintText: 'Search…',
                   hintStyle: ts(size: 15, color: C.ph),
-                  prefixIcon: Icon(Icons.search, color: C.mu),
+                  prefixIcon: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Ic('Search', size: 18, color: C.mu),
+                  ),
                   suffixIcon: q.text.isEmpty
-                      ? micBtn((said) {
-                          if (!mounted) return;
-                          q.text = said;
-                          lim = 40;
-                          if (widget.remote != null) _fetch(1);
-                          setState(() {});
-                        }, prompt: 'Say what to search', size: 20)
+                      ? micBtn(
+                          (said) {
+                            if (!mounted) return;
+                            q.text = said;
+                            lim = 40;
+                            if (widget.remote != null) _fetch(1);
+                            setState(() {});
+                          },
+                          prompt: 'Say what to search',
+                          size: 20,
+                        )
                       : IconButton(
-                          icon: Icon(Icons.close, color: C.mu, size: 20),
+                          icon: Ic('X', color: C.mu, size: 20),
                           onPressed: () {
                             q.clear();
                             if (widget.remote != null) _fetch(1);
                             setState(() {});
-                          }),
+                          },
+                        ),
                   filled: true,
                   fillColor: C.hd,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: C.bdIn)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: C.bdIn)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: C.ac, width: 1.5)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: C.bdIn),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: C.bdIn),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: C.ac, width: 1.5),
+                  ),
                 ),
               ),
             ),
-          Flexible(
-            child: ListView.builder(
-              controller: scroll,
-              shrinkWrap: true,
-              padding: EdgeInsets.fromLTRB(8, 0, 8, 12 + (mq.viewInsets.bottom > 0 ? 0 : mq.padding.bottom)),
-              itemCount: shown.length + 1,
-              itemBuilder: (_, n) {
-                if (n == shown.length) {
-                  final msg = widget.remote != null && busy && rem.isEmpty
-                      ? 'Searching…'
-                      : l.isEmpty
-                          ? (err ? 'Could not load, check the connection' : 'No match for “${q.text}”')
-                          : widget.remote != null && total > rem.length
-                              ? (busy ? 'Loading more…' : 'Showing ${rem.length} of $total · scroll for more')
-                              : '';
-                  return msg.isEmpty ? const SizedBox(height: 4) : Padding(padding: const EdgeInsets.all(14), child: Text(msg, textAlign: TextAlign.center, style: ts(size: 13, color: C.mu)));
-                }
-                final x = shown[n], sel = x[0] == widget.v && x[0] != '';
-                return Material(
-                  color: sel ? C.acSoft : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
+            Flexible(
+              child: ListView.builder(
+                controller: scroll,
+                shrinkWrap: true,
+                padding: EdgeInsets.fromLTRB(8, 0, 8, 12 + (mq.viewInsets.bottom > 0 ? 0 : mq.padding.bottom)),
+                itemCount: shown.length + 1,
+                itemBuilder: (_, n) {
+                  if (n == shown.length) {
+                    final msg = widget.remote != null && busy && rem.isEmpty
+                        ? 'Searching…'
+                        : l.isEmpty
+                        ? (err ? 'Could not load, check the connection' : 'No match for “${q.text}”')
+                        : widget.remote != null && total > rem.length
+                        ? (busy ? 'Loading more…' : 'Showing ${rem.length} of $total · scroll for more')
+                        : '';
+                    return msg.isEmpty
+                        ? const SizedBox(height: 4)
+                        : Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Text(
+                              msg,
+                              textAlign: TextAlign.center,
+                              style: ts(size: 13, color: C.mu),
+                            ),
+                          );
+                  }
+                  final x = shown[n], sel = x[0] == widget.v && x[0] != '';
+                  return Material(
+                    color: sel ? C.acSoft : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => Navigator.of(context).pop(x),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        child: Row(children: [
-                          if (x[0] == '__new') ...[Icon(Icons.add_circle_outline, size: 20, color: C.acTx), const SizedBox(width: 10)],
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                              Text(x[1], style: ts(size: 15, w: sel ? FontWeight.w700 : FontWeight.w500, color: x[0] == '' ? C.mu : (sel || x[0] == '__new' ? C.acTx : C.tx))),
-                              if (x[2].isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(x[2], style: ts(size: 12.5, color: C.mu))),
-                            ]),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => Navigator.of(context).pop(x),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          child: Row(
+                            children: [
+                              if (x[0] == '__new') ...[Ic('PlusCircle', size: 20, color: C.acTx), const SizedBox(width: 10)],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      x[1],
+                                      style: ts(size: 15, w: sel ? FontWeight.w700 : FontWeight.w500, color: x[0] == '' ? C.mu : (sel || x[0] == '__new' ? C.acTx : C.tx)),
+                                    ),
+                                    if (x[2].isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(x[2], style: ts(size: 12.5, color: C.mu)),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (sel) Ic('CheckCircle', size: 20, color: C.acTx),
+                            ],
                           ),
-                          if (sel) Icon(Icons.check_circle, size: 20, color: C.acTx),
-                        ]),
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-        ]),
+          ],
+        ),
       ),
     );
   }
@@ -2049,19 +2793,49 @@ class Pick extends StatelessWidget {
   const Pick({super.key, required this.l, required this.v, required this.c, required this.o, this.e, this.hint, this.req = false, this.autoFocus = false, this.remote, this.onNew});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 5),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: l,
+                  style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2),
+                ),
+                if (req)
+                  TextSpan(
+                    text: ' *',
+                    style: ts(size: Z.fsSm, color: C.bad),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Combo(v: v, c: c, o: o, ph: 'Type to search…', ns: true, openOnFocus: true, err: e != null && e!.isNotEmpty, autoFocus: autoFocus, remote: remote, onNew: onNew),
+        if (e != null && e!.isNotEmpty)
           Padding(
-              padding: const EdgeInsets.only(bottom: 5),
-              child: Text.rich(TextSpan(children: [
-                TextSpan(text: l, style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
-                if (req) TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad)),
-              ]))),
-          Combo(v: v, c: c, o: o, ph: 'Type to search…', ns: true, openOnFocus: true, err: e != null && e!.isNotEmpty, autoFocus: autoFocus, remote: remote, onNew: onNew),
-          if (e != null && e!.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e!, style: ts(size: Z.fsXs, color: C.bad, w: FontWeight.w500))),
-          if ((e == null || e!.isEmpty) && hint != null && hint!.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(hint!, style: ts(size: Z.fsXs, color: C.mu))),
-        ]),
-      );
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              e!,
+              style: ts(size: Z.fsXs, color: C.bad, w: FontWeight.w500),
+            ),
+          ),
+        if ((e == null || e!.isEmpty) && hint != null && hint!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              hint!,
+              style: ts(size: Z.fsXs, color: C.mu),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 /// search box with debounce (SearchIn)
@@ -2104,49 +2878,76 @@ class _SearchInState extends State<SearchIn> {
 
   @override
   Widget build(BuildContext context) => ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: isPhone(context) ? double.infinity : widget.maxWidth),
-        child: SizedBox(
-          height: Z.hIn,
-          child: TextField(
-            controller: ctl,
-            style: ts(),
-            onChanged: (v) {
-              t?.cancel();
-              t = Timer(Duration(milliseconds: widget.ms), () {
-                last = v;
-                widget.c(v);
-              });
-            },
-            onSubmitted: (v) {
-              t?.cancel();
-              last = v;
-              widget.c(v);
-            },
-            decoration: inputDeco(
-                ph: widget.ph,
-                prefix: Padding(padding: const EdgeInsets.only(left: 6), child: Ic('Search', size: 14, color: C.mu)),
-                suffix: micBtn((said) {
-                  if (!mounted) return;
-                  t?.cancel();
-                  ctl.value = TextEditingValue(text: said, selection: TextSelection.collapsed(offset: said.length));
-                  last = said;
-                  widget.c(said);
-                }, prompt: 'Say what to search')),
+    constraints: BoxConstraints(maxWidth: isPhone(context) ? double.infinity : widget.maxWidth),
+    child: SizedBox(
+      height: Z.hIn,
+      child: TextField(
+        controller: ctl,
+        style: ts(),
+        onChanged: (v) {
+          t?.cancel();
+          t = Timer(Duration(milliseconds: widget.ms), () {
+            last = v;
+            widget.c(v);
+          });
+        },
+        onSubmitted: (v) {
+          t?.cancel();
+          last = v;
+          widget.c(v);
+        },
+        decoration: inputDeco(
+          ph: widget.ph,
+          prefix: Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Ic('Search', size: 14, color: C.mu),
           ),
+          suffix: micBtn((said) {
+            if (!mounted) return;
+            t?.cancel();
+            ctl.value = TextEditingValue(
+              text: said,
+              selection: TextSelection.collapsed(offset: said.length),
+            );
+            last = said;
+            widget.c(said);
+          }, prompt: 'Say what to search'),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 // ───────── modal & full-page form ─────────
-Future<R?> openModal<R>(Widget Function(BuildContext ctx) build, {String? title, bool wide = false, bool page = false, double? maxWidth, bool barrier = true}) {
+/// round 22: [foot] = a bar fixed at the bottom (it stays in view while the content scrolls), e.g. Cancel / Add
+Future<R?> openModal<R>(
+  Widget Function(BuildContext ctx) build, {
+  String? title,
+  bool wide = false,
+  bool page = false,
+  double? maxWidth,
+  bool barrier = true,
+  Widget Function(BuildContext ctx)? foot,
+}) {
   if (page) {
-    final inShell = shellNavKey.currentState != null && MediaQuery.sizeOf(rootCtx).width > 900;
-    return (inShell ? shellNavKey.currentState! : Navigator.of(rootCtx)).push<R>(PageRouteBuilder(
-      opaque: true,
-      pageBuilder: (ctx, _, __) => ModalPage(title: title ?? '', wide: wide, maxWidth: maxWidth, child: Builder(builder: build)),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
-      transitionDuration: const Duration(milliseconds: 150),
-    ));
+    // round 21: when a pop-up (dialog / sheet) is already open on top, the new page opens above it, not inside the
+    // shell behind it (Ledger / PDF / Share from the Debtors and Creditors pop-ups)
+    final overPopup = navKey.currentState?.canPop() ?? false;
+    final inShell = !overPopup && shellNavKey.currentState != null && MediaQuery.sizeOf(rootCtx).width > 900;
+    return (inShell ? shellNavKey.currentState! : Navigator.of(rootCtx)).push<R>(
+      PageRouteBuilder(
+        opaque: true,
+        pageBuilder: (ctx, _, __) => ModalPage(
+          title: title ?? '',
+          wide: wide,
+          maxWidth: maxWidth,
+          foot: foot == null ? null : Builder(builder: foot),
+          child: Builder(builder: build),
+        ),
+        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+        transitionDuration: const Duration(milliseconds: 150),
+      ),
+    );
   }
   if (MediaQuery.sizeOf(rootCtx).width < 700) {
     // phone: pop-ups slide up from the bottom as a sheet
@@ -2162,14 +2963,27 @@ Future<R?> openModal<R>(Widget Function(BuildContext ctx) build, {String? title,
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(rootCtx).height * .92),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       // the sheet stays above the keyboard and above the phone's own navigation bar (back / home buttons)
-      builder: (ctx) => Padding(padding: EdgeInsets.only(bottom: math.max(MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.viewPaddingOf(ctx).bottom)), child: ModalSheet(title: title, child: Builder(builder: build))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: math.max(MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.viewPaddingOf(ctx).bottom)),
+        child: ModalSheet(
+          title: title,
+          foot: foot == null ? null : Builder(builder: foot),
+          child: Builder(builder: build),
+        ),
+      ),
     );
   }
   return showDialog<R>(
     context: rootCtx,
     barrierColor: C.overlay,
     barrierDismissible: barrier,
-    builder: (ctx) => ModalBox(title: title, wide: wide, maxWidth: maxWidth, child: Builder(builder: build)),
+    builder: (ctx) => ModalBox(
+      title: title,
+      wide: wide,
+      maxWidth: maxWidth,
+      foot: foot == null ? null : Builder(builder: foot),
+      child: Builder(builder: build),
+    ),
   );
 }
 
@@ -2177,22 +2991,43 @@ Future<R?> openModal<R>(Widget Function(BuildContext ctx) build, {String? title,
 class ModalSheet extends StatelessWidget {
   final String? title;
   final Widget child;
-  const ModalSheet({super.key, this.title, required this.child});
+  final Widget? foot;
+  const ModalSheet({super.key, this.title, required this.child, this.foot});
   @override
   Widget build(BuildContext context) => FormScope(
-        id: context,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (title != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 8, 6),
-              child: Row(children: [
-                Expanded(child: Text(title!, style: ts(size: 17, w: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis)),
-                IconButton(tooltip: 'Close', onPressed: () => Navigator.of(context).pop(), icon: Icon(Icons.close, color: C.mu)),
-              ]),
+    id: context,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 8, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title!,
+                    style: ts(size: 17, w: FontWeight.w700),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Ic('X', size: 22, color: C.mu),
+                ),
+              ],
             ),
-          Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 20), child: child)),
-        ]),
-      );
+          ),
+        Flexible(
+          child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 20), child: child),
+        ),
+        if (foot != null) _FootBar(safe: false, child: foot!),
+      ],
+    ),
+  );
 }
 
 void closeModal<R>(BuildContext ctx, [R? result]) => Navigator.of(ctx).pop(result);
@@ -2202,33 +3037,55 @@ class ModalBox extends StatelessWidget {
   final bool wide;
   final double? maxWidth;
   final Widget child;
-  const ModalBox({super.key, this.title, this.wide = false, this.maxWidth, required this.child});
+  final Widget? foot;
+  const ModalBox({super.key, this.title, this.wide = false, this.maxWidth, required this.child, this.foot});
   @override
   Widget build(BuildContext context) {
     final ic = iconFor(title ?? '')[0];
     return Dialog(
       backgroundColor: C.card,
       insetPadding: const EdgeInsets.all(20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: C.bd)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: C.bd),
+      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 880 : 520)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
           child: FormScope(
             id: context,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (title != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(children: [
-                    Container(width: 28, height: 28, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(ic, size: 14, color: C.acIc)),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(title!, style: ts(size: Z.fs + 2, w: FontWeight.w600))),
-                    Btn(null, icon: 'X', onTap: () => Navigator.of(context).pop(), tip: 'Close'),
-                  ]),
-                ),
-              Flexible(child: SingleChildScrollView(child: child)),
-            ]),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                          alignment: Alignment.center,
+                          child: Ic(ic, size: 14, color: C.acIc),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            title!,
+                            style: ts(size: Z.fs + 2, w: FontWeight.w600),
+                          ),
+                        ),
+                        Btn(null, icon: 'X', onTap: () => Navigator.of(context).pop(), tip: 'Close'),
+                      ],
+                    ),
+                  ),
+                Flexible(child: SingleChildScrollView(child: child)),
+                if (foot != null) Padding(padding: const EdgeInsets.only(top: 12), child: foot!),
+              ],
+            ),
           ),
         ),
       ),
@@ -2241,7 +3098,8 @@ class ModalPage extends StatelessWidget {
   final bool wide;
   final double? maxWidth;
   final Widget child;
-  const ModalPage({super.key, required this.title, this.wide = false, this.maxWidth, required this.child});
+  final Widget? foot;
+  const ModalPage({super.key, required this.title, this.wide = false, this.maxWidth, required this.child, this.foot});
   @override
   Widget build(BuildContext context) {
     final ic = iconFor(title)[0];
@@ -2255,42 +3113,106 @@ class ModalPage extends StatelessWidget {
           elevation: 0,
           scrolledUnderElevation: 0,
           shape: Border(bottom: BorderSide(color: C.bd)),
-          leading: IconButton(tooltip: 'Back', icon: Icon(Icons.arrow_back, color: C.tx), onPressed: () => Navigator.of(context).maybePop()),
+          leading: IconButton(
+            tooltip: 'Back',
+            icon: Ic('ArrowLeft', size: 22, color: C.tx),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
           titleSpacing: 0,
-          title: Text(title, style: ts(size: 18, w: FontWeight.w700), overflow: TextOverflow.ellipsis),
+          title: Text(
+            title,
+            style: ts(size: 18, w: FontWeight.w700),
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-        body: FormScope(id: context, child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(12, 12, 12, 40 + MediaQuery.viewPaddingOf(context).bottom), child: child)),
+        body: FormScope(
+          id: context,
+          child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(8, 10, 8, foot != null ? 16 : 40 + MediaQuery.viewPaddingOf(context).bottom), child: child),
+        ),
+        bottomNavigationBar: foot == null ? null : _FootBar(child: foot!),
       );
     }
     return Scaffold(
       backgroundColor: C.bg,
       body: FormScope(
         id: context,
-        child: Stack(children: [
-          Column(children: [
-            Container(
-              height: 56,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              decoration: BoxDecoration(color: C.card, border: Border(bottom: BorderSide(color: C.bd))),
-              child: Row(children: [
-                BackPill(onTap: () => Navigator.of(context).pop()),
-                const SizedBox(width: 12),
-                Container(width: 28, height: 28, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(ic, size: 14, color: C.acIc)),
-                const SizedBox(width: 8),
-                Expanded(child: Text(title, style: ts(size: Z.fs + 2.5, w: FontWeight.w600), overflow: TextOverflow.ellipsis)),
-              ]),
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                Container(
+                  height: 56,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  decoration: BoxDecoration(
+                    color: C.card,
+                    border: Border(bottom: BorderSide(color: C.bd)),
+                  ),
+                  child: Row(
+                    children: [
+                      BackPill(onTap: () => Navigator.of(context).pop()),
+                      const SizedBox(width: 12),
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                        alignment: Alignment.center,
+                        child: Ic(ic, size: 14, color: C.acIc),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: ts(size: Z.fs + 2.5, w: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 40),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)),
+                        child: child,
+                      ),
+                    ),
+                  ),
+                ),
+                if (foot != null)
+                  _FootBar(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)),
+                        child: foot!,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 40),
-                child: Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)), child: child)),
-              ),
-            ),
-          ]),
-        ]),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// round 22: the bar fixed under a page / sheet (Cancel · Add): white, a line on top, above the phone's own buttons
+class _FootBar extends StatelessWidget {
+  final Widget child;
+  final bool safe;
+  const _FootBar({required this.child, this.safe = true});
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      color: C.card,
+      border: Border(top: BorderSide(color: C.bd)),
+      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 10, offset: const Offset(0, -2))],
+    ),
+    padding: EdgeInsets.fromLTRB(12, 10, 12, 10 + (safe ? MediaQuery.viewPaddingOf(context).bottom : 0)),
+    child: child,
+  );
 }
 
 /// the round "← Back" pill used on full-page forms and the page header
@@ -2300,28 +3222,38 @@ class BackPill extends StatelessWidget {
   const BackPill({super.key, required this.onTap, this.label = 'Back'});
   @override
   Widget build(BuildContext context) => Hover(
-        onTap: onTap,
-        builder: (h) => Container(
-          height: 32,
-          padding: const EdgeInsets.fromLTRB(4, 0, 14, 0),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(C.ac.withValues(alpha: h ? .13 : .07), C.card),
-            border: Border.all(color: C.ac.withValues(alpha: h ? .4 : .22)),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(color: C.card, shape: BoxShape.circle, boxShadow: const [BoxShadow(color: Color(0x1F101828), blurRadius: 2, offset: Offset(0, 1))]),
-              alignment: Alignment.center,
-              child: Ic('ArrowLeft', size: 14, color: C.ac),
+    onTap: onTap,
+    builder: (h) => Container(
+      height: 32,
+      padding: const EdgeInsets.fromLTRB(4, 0, 14, 0),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(C.ac.withValues(alpha: h ? .13 : .07), C.card),
+        border: Border.all(color: C.ac.withValues(alpha: h ? .4 : .22)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: C.card,
+              shape: BoxShape.circle,
+              boxShadow: const [BoxShadow(color: Color(0x1F101828), blurRadius: 2, offset: Offset(0, 1))],
             ),
-            const SizedBox(width: 8),
-            Text(label, style: ts(w: FontWeight.w600, color: C.acTx)),
-          ]),
-        ),
-      );
+            alignment: Alignment.center,
+            child: Ic('ArrowLeft', size: 14, color: C.ac),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: ts(w: FontWeight.w600, color: C.acTx),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 // ───────── confirm / prompt ─────────
@@ -2332,17 +3264,32 @@ Future<bool> askConfirm(String msg, {String title = 'Confirm', String okText = '
     builder: (ctx) => ModalBox(
       title: title,
       maxWidth: 420,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 8, 0, 14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final l in msg.split('\n')) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(l, style: ts(size: 14, height: 1.5)))]),
-        ),
-        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Btn(cancelText, onTap: () => Navigator.of(ctx).pop(false)),
-          const SizedBox(width: 10),
-          danger ? Btn.bad(okText, onTap: () => Navigator.of(ctx).pop(true)) : Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(true)),
-        ]),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final l in msg.split('\n'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(l, style: ts(size: 14, height: 1.5)),
+                  ),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Btn(cancelText, onTap: () => Navigator.of(ctx).pop(false)),
+              const SizedBox(width: 10),
+              danger ? Btn.bad(okText, onTap: () => Navigator.of(ctx).pop(true)) : Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(true)),
+            ],
+          ),
+        ],
+      ),
     ),
   );
   return r == true;
@@ -2356,18 +3303,37 @@ Future<String?> askPrompt(String msg, {String title = 'Input required', String p
     builder: (ctx) => ModalBox(
       title: title,
       maxWidth: 420,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(0, 8, 0, 10), child: Text(msg, style: ts(size: 14, height: 1.5))),
-        SizedBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 10),
+            child: Text(msg, style: ts(size: 14, height: 1.5)),
+          ),
+          SizedBox(
             height: Z.hIn + 4,
-            child: TextField(controller: ctl, autofocus: true, style: ts(), decoration: inputDeco(ph: placeholder, suffix: micBtn((said) => ctl.text = said, prompt: title)), onSubmitted: (v) => Navigator.of(ctx).pop(v))),
-        const SizedBox(height: 14),
-        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Btn(cancelText, onTap: () => Navigator.of(ctx).pop(null)),
-          const SizedBox(width: 10),
-          Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(ctl.text)),
-        ]),
-      ]),
+            child: TextField(
+              controller: ctl,
+              autofocus: true,
+              style: ts(),
+              decoration: inputDeco(
+                ph: placeholder,
+                suffix: micBtn((said) => ctl.text = said, prompt: title),
+              ),
+              onSubmitted: (v) => Navigator.of(ctx).pop(v),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Btn(cancelText, onTap: () => Navigator.of(ctx).pop(null)),
+              const SizedBox(width: 10),
+              Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(ctl.text)),
+            ],
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -2383,29 +3349,64 @@ class FormSec extends StatelessWidget {
   final List<int>? fullRow; // child indexes that take the full row
   const FormSec({super.key, this.ic, required this.t, this.d, this.cols = 3, required this.children, this.action, this.fullRow});
   @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget build(BuildContext context) {
+    final ph = isPhone(context) ? 12.0 : 16.0; // round 22: less side space on phones
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: C.card,
+        border: Border.all(color: C.bdCard),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: C.sh,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))),
-            child: Row(children: [
-              if (ic != null) ...[
-                Container(width: 30, height: 30, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(ic!, size: 15, color: C.acIc)),
-                const SizedBox(width: 10),
+            padding: EdgeInsets.fromLTRB(ph, 12, ph, 12),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: C.bdCard)),
+            ),
+            child: Row(
+              children: [
+                if (ic != null) ...[
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                    alignment: Alignment.center,
+                    child: Ic(ic!, size: 15, color: C.acIc),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t,
+                        style: ts(size: Z.fs + 1, w: FontWeight.w600),
+                      ),
+                      if (d != null)
+                        Text(
+                          d!,
+                          style: ts(size: Z.fsXs, color: C.mu),
+                        ),
+                    ],
+                  ),
+                ),
+                if (action != null) action!,
               ],
-              Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(t, style: ts(size: Z.fs + 1, w: FontWeight.w600)),
-                if (d != null) Text(d!, style: ts(size: Z.fsXs, color: C.mu)),
-              ])),
-              if (action != null) action!,
-            ]),
+            ),
           ),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 12), child: Grid(cols: cols, fullRow: fullRow, children: children)),
-        ]),
-      );
+          Padding(
+            padding: EdgeInsets.fromLTRB(ph, 10, ph, 12),
+            child: Grid(cols: cols, fullRow: fullRow, children: children),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// responsive grid of fields (fgrid c2 / c3): fewer columns on narrow screens
@@ -2416,17 +3417,21 @@ class Grid extends StatelessWidget {
   final double gapX;
   const Grid({super.key, required this.cols, required this.children, this.fullRow, this.gapX = 14});
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (ctx, cons) {
-        final w = cons.maxWidth;
-        final n = w < 520 ? 1 : (w < 760 ? math.min(2, cols) : cols);
-        final cw = (w - gapX * (n - 1)) / n;
-        // one column (phones): short inputs such as amounts, quantities, dates and codes take half the width, so two sit side by side
-        bool short(Widget c) => c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12));
-        final half = (w - gapX) / 2;
-        return Wrap(spacing: gapX, runSpacing: 2, children: [
-          for (var i = 0; i < children.length; i++) SizedBox(width: (fullRow?.contains(i) ?? false) ? w : (n == 1 && w >= 300 && short(children[i]) ? half : cw), child: children[i]),
-        ]);
-      });
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (ctx, cons) {
+      final w = cons.maxWidth;
+      final n = w < 520 ? 1 : (w < 760 ? math.min(2, cols) : cols);
+      final cw = (w - gapX * (n - 1)) / n;
+      // one column (phones): short inputs such as amounts, quantities, dates and codes take half the width, so two sit side by side
+      bool short(Widget c) => c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12));
+      final half = (w - gapX) / 2;
+      return Wrap(
+        spacing: gapX,
+        runSpacing: 2,
+        children: [for (var i = 0; i < children.length; i++) SizedBox(width: (fullRow?.contains(i) ?? false) ? w : (n == 1 && w >= 300 && short(children[i]) ? half : cw), child: children[i])],
+      );
+    },
+  );
 }
 
 class FormFoot extends StatelessWidget {
@@ -2435,14 +3440,29 @@ class FormFoot extends StatelessWidget {
   const FormFoot({super.key, this.note, required this.children});
   @override
   Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
-        child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8, children: [
-          note ?? const SizedBox(),
-          Row(mainAxisSize: MainAxisSize.min, children: [for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(width: 8), children[i]]]),
-        ]),
-      );
+    margin: const EdgeInsets.only(top: 4),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    decoration: BoxDecoration(
+      color: C.card,
+      border: Border.all(color: C.bdCard),
+      borderRadius: BorderRadius.circular(12),
+      boxShadow: C.sh,
+    ),
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 8,
+      children: [
+        note ?? const SizedBox(),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(width: 8), children[i]],
+          ],
+        ),
+      ],
+    ),
+  );
 }
 
 /// a keyboard key label
@@ -2451,10 +3471,22 @@ class Kbd extends StatelessWidget {
   const Kbd(this.k, {super.key});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-        decoration: BoxDecoration(color: C.hd, border: Border(top: BorderSide(color: C.bdIn), left: BorderSide(color: C.bdIn), right: BorderSide(color: C.bdIn), bottom: BorderSide(color: C.bdIn, width: 2)), borderRadius: BorderRadius.circular(4)),
-        child: Text(k, style: ts(size: 9.5, w: FontWeight.w600, color: C.mu, height: 1)),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    decoration: BoxDecoration(
+      color: C.hd,
+      border: Border(
+        top: BorderSide(color: C.bdIn),
+        left: BorderSide(color: C.bdIn),
+        right: BorderSide(color: C.bdIn),
+        bottom: BorderSide(color: C.bdIn, width: 2),
+      ),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      k,
+      style: ts(size: 9.5, w: FontWeight.w600, color: C.mu, height: 1),
+    ),
+  );
 }
 
 // ───────── pager ─────────
@@ -2486,23 +3518,45 @@ class Pager extends StatelessWidget {
     final from = math.max(1, math.min(cur - 2, P - 4)), to = math.min(P, from + 4);
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8, children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('$total records · page $cur / $P', style: ts(size: Z.fsSm, color: C.mu)),
-          if (!noLen) ...[
-            const SizedBox(width: 12),
-            Text('Show ', style: ts(size: Z.fsSm, color: C.mu)),
-            SizedBox(width: 74, child: Combo(v: str(size), c: (v) => onSize(int.parse(v)), o: PAGE_SIZES.map((n) => [str(n), str(n)]).toList(), ns: true)),
-          ],
-        ]),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          Btn('«', onTap: cur <= 1 ? null : () => onPage(1), tip: 'First page'),
-          Btn('‹ Prev', onTap: cur <= 1 ? null : () => onPage(cur - 1)),
-          for (var n = from; n <= to; n++) n == cur ? Btn.primary('$n', onTap: () {}) : Btn('$n', onTap: () => onPage(n)),
-          Btn('Next ›', onTap: cur >= P ? null : () => onPage(cur + 1)),
-          Btn('»', onTap: cur >= P ? null : () => onPage(P), tip: 'Last page'),
-        ]),
-      ]),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$total records · page $cur / $P',
+                style: ts(size: Z.fsSm, color: C.mu),
+              ),
+              if (!noLen) ...[
+                const SizedBox(width: 12),
+                Text(
+                  'Show ',
+                  style: ts(size: Z.fsSm, color: C.mu),
+                ),
+                SizedBox(
+                  width: 74,
+                  child: Combo(v: str(size), c: (v) => onSize(int.parse(v)), o: PAGE_SIZES.map((n) => [str(n), str(n)]).toList(), ns: true),
+                ),
+              ],
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              Btn('«', onTap: cur <= 1 ? null : () => onPage(1), tip: 'First page'),
+              Btn('‹ Prev', onTap: cur <= 1 ? null : () => onPage(cur - 1)),
+              for (var n = from; n <= to; n++) n == cur ? Btn.primary('$n', onTap: () {}) : Btn('$n', onTap: () => onPage(n)),
+              Btn('Next ›', onTap: cur >= P ? null : () => onPage(cur + 1)),
+              Btn('»', onTap: cur >= P ? null : () => onPage(P), tip: 'Last page'),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2560,24 +3614,29 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Center(
-          child: hasMore
-              ? Row(mainAxisSize: MainAxisSize.min, children: [
-                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.ac)),
-                  const SizedBox(width: 10),
-                  Text('Loading more…', style: ts(size: 12.5, color: C.mu)),
-                ])
-              : Text(widget.total == 1 ? '1 record' : 'All ${widget.total} records shown', style: ts(size: 12, color: C.mu)),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Center(
+      child: hasMore
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.ac)),
+                const SizedBox(width: 10),
+                Text('Loading more…', style: ts(size: 12.5, color: C.mu)),
+              ],
+            )
+          : Text(widget.total == 1 ? '1 record' : 'All ${widget.total} records shown', style: ts(size: 12, color: C.mu)),
+    ),
+  );
 }
 
 /// date-range (+ optional party) filter used on Dashboard, Reports and others.  v = {from, to, party}
 /// round 5 (phone): the filter bottom sheet – presets, From / To and party, applied with one tap
 /// round 6: open the phone filter sheet from any page; [extra] adds page-specific choices (bill type …) that read and write the same map
-Future<void> openFilterSheet(M v, void Function(M) c, {List<M>? parties, List<Widget> Function(M f, void Function(M) set)? extra, M? reset}) =>
-    openModal((ctx) => _FilterSheet(v: v, c: c, parties: parties, extra: extra, reset: reset), title: 'Filters');
+Future<void> openFilterSheet(M v, void Function(M) c, {List<M>? parties, List<Widget> Function(M f, void Function(M) set)? extra, M? reset}) => openModal(
+  (ctx) => _FilterSheet(v: v, c: c, parties: parties, extra: extra, reset: reset),
+  title: 'Filters',
+);
 
 class _FilterSheet extends StatefulWidget {
   final M v;
@@ -2594,64 +3653,119 @@ class _FilterSheetState extends State<_FilterSheet> {
   late M f = {...widget.v};
   @override
   Widget build(BuildContext context) {
-    Widget lbl(String t) => Padding(padding: const EdgeInsets.only(bottom: 6, top: 4), child: Text(t, style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)));
+    Widget lbl(String t) => Padding(
+      padding: const EdgeInsets.only(bottom: 6, top: 4),
+      child: Text(
+        t,
+        style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600),
+      ),
+    );
     bool on(String k) {
       final r = range(k);
       return f['from'] == r[0] && f['to'] == r[1];
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      lbl('Period'),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final p in PRESETS)
-          ChoiceChip(
-            label: Text(p[1], style: ts(size: Z.fsSm, w: on(p[0]) ? FontWeight.w600 : FontWeight.w500, color: on(p[0]) ? C.acTx : C.tx2)),
-            selected: on(p[0]),
-            showCheckmark: false,
-            selectedColor: C.acSoft,
-            backgroundColor: C.card,
-            side: BorderSide(color: on(p[0]) ? C.ac : C.bdIn),
-            onSelected: (_) {
-              final r = range(p[0]);
-              setState(() => f = {...f, 'from': r[0], 'to': r[1]});
-            },
-          ),
-      ]),
-      const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [lbl('From'), DateBox(v: str(f['from']), c: (x) => setState(() => f = {...f, 'from': x}), max: truthy(f['to']) ? str(f['to']) : null)])),
-        const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [lbl('To'), DateBox(v: str(f['to']), c: (x) => setState(() => f = {...f, 'to': x}), min: truthy(f['from']) ? str(f['from']) : null)])),
-      ]),
-      if (widget.extra != null) ...[const SizedBox(height: 4), ...widget.extra!(f, (n) => setState(() => f = n))],
-      if (widget.parties != null) ...[
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        lbl('Period'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final p in PRESETS)
+              ChoiceChip(
+                label: Text(
+                  p[1],
+                  style: ts(size: Z.fsSm, w: on(p[0]) ? FontWeight.w600 : FontWeight.w500, color: on(p[0]) ? C.acTx : C.tx2),
+                ),
+                selected: on(p[0]),
+                showCheckmark: false,
+                selectedColor: C.acSoft,
+                backgroundColor: C.card,
+                side: BorderSide(color: on(p[0]) ? C.ac : C.bdIn),
+                onSelected: (_) {
+                  final r = range(p[0]);
+                  setState(() => f = {...f, 'from': r[0], 'to': r[1]});
+                },
+              ),
+          ],
+        ),
         const SizedBox(height: 10),
-        lbl('Party'),
-        Combo(
-          v: str(f['party']),
-          c: (x) => setState(() => f = {...f, 'party': x}),
-          o: widget.parties!.map((p) => [p['id'], p['name'], [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · ')]).toList(),
-          blank: 'All parties',
-          ph: 'All parties',
-          remote: 'parties',
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  lbl('From'),
+                  DateBox(v: str(f['from']), c: (x) => setState(() => f = {...f, 'from': x}), max: truthy(f['to']) ? str(f['to']) : null),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  lbl('To'),
+                  DateBox(v: str(f['to']), c: (x) => setState(() => f = {...f, 'to': x}), min: truthy(f['from']) ? str(f['from']) : null),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (widget.extra != null) ...[const SizedBox(height: 4), ...widget.extra!(f, (n) => setState(() => f = n))],
+        if (widget.parties != null) ...[
+          const SizedBox(height: 10),
+          lbl('Party'),
+          Combo(
+            v: str(f['party']),
+            c: (x) => setState(() => f = {...f, 'party': x}),
+            o: widget.parties!
+                .map(
+                  (p) => [
+                    p['id'],
+                    p['name'],
+                    [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · '),
+                  ],
+                )
+                .toList(),
+            blank: 'All parties',
+            ph: 'All parties',
+            remote: 'parties',
+          ),
+        ],
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(
+              child: Btn(
+                'Reset',
+                icon: 'RotateCcw',
+                onTap: () {
+                  final r = range('month');
+                  widget.c(widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''});
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Btn.primary(
+                'Apply',
+                icon: 'Check',
+                onTap: () {
+                  widget.c(f);
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+          ],
         ),
       ],
-      const SizedBox(height: 18),
-      Row(children: [
-        Expanded(
-            child: Btn('Reset', icon: 'RotateCcw', onTap: () {
-          final r = range('month');
-          widget.c(widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''});
-          Navigator.of(context).pop();
-        })),
-        const SizedBox(width: 10),
-        Expanded(
-            child: Btn.primary('Apply', icon: 'Check', onTap: () {
-          widget.c(f);
-          Navigator.of(context).pop();
-        })),
-      ]),
-    ]);
+    );
   }
 }
 
@@ -2684,7 +3798,10 @@ class FilterBar extends StatelessWidget {
       final pid = str(v['party']);
       final pn = pid.isEmpty || parties == null ? '' : str(parties!.where((p) => eqId(p['id'], pid)).firstOrNull?['name'] ?? '');
       final n = pid.isEmpty ? 0 : 1;
-      void open() => openModal((ctx) => _FilterSheet(v: v, c: c, parties: parties), title: 'Filters');
+      void open() => openModal(
+        (ctx) => _FilterSheet(v: v, c: c, parties: parties),
+        title: 'Filters',
+      );
       final btns = <Widget>[];
       for (final ch in children) {
         final acts = _acts(ch);
@@ -2698,116 +3815,193 @@ class FilterBar extends StatelessWidget {
       }
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: Row(children: [
-          Expanded(
-            child: Material(
-              color: C.card,
-              borderRadius: BorderRadius.circular(10),
-              child: InkWell(
+        child: Row(
+          children: [
+            Expanded(
+              child: Material(
+                color: C.card,
                 borderRadius: BorderRadius.circular(10),
-                onTap: open,
-                child: Container(
-                  height: 40,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(10)),
-                  child: Row(children: [
-                    Ic('Calendar', size: 15, color: C.mu),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(children: [
-                          TextSpan(text: pl, style: ts(size: Z.fsSm, w: FontWeight.w600)),
-                          TextSpan(text: '  $dates${pn.isNotEmpty ? ' · $pn' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
-                        ]),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: open,
+                  child: Container(
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: C.bdIn),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                  ]),
+                    child: Row(
+                      children: [
+                        Ic('Calendar', size: 15, color: C.mu),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: pl,
+                                  style: ts(size: Z.fsSm, w: FontWeight.w600),
+                                ),
+                                TextSpan(
+                                  text: '  $dates${pn.isNotEmpty ? ' · $pn' : ''}',
+                                  style: ts(size: Z.fsXs, color: C.mu),
+                                ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          sqBtn('Filter', 'Filters', open, badge: n),
-          for (final b in btns) ...[const SizedBox(width: 8), b],
-        ]),
+            const SizedBox(width: 8),
+            sqBtn('Filter', 'Filters', open, badge: n),
+            for (final b in btns) ...[const SizedBox(width: 8), b],
+          ],
+        ),
       );
     }
-    Widget partyBox(double w) => Row(mainAxisSize: MainAxisSize.min, children: [
-          Ic('Users', size: 14, color: C.mu),
-          const SizedBox(width: 6),
-          Text('Party', style: ts(size: Z.fsSm, color: C.mu)),
-          const SizedBox(width: 6),
-          Combo(
-            v: str(v['party']),
-            c: (x) => c({...v, 'party': x}),
-            o: parties!.map((p) => [p['id'], p['name'], [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · ')]).toList(),
-            blank: 'All parties',
-            ph: 'Search party by name, code or mobile',
-            width: w,
-            remote: 'parties',
-          ),
-        ]);
+    Widget partyBox(double w) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Ic('Users', size: 14, color: C.mu),
+        const SizedBox(width: 6),
+        Text(
+          'Party',
+          style: ts(size: Z.fsSm, color: C.mu),
+        ),
+        const SizedBox(width: 6),
+        Combo(
+          v: str(v['party']),
+          c: (x) => c({...v, 'party': x}),
+          o: parties!
+              .map(
+                (p) => [
+                  p['id'],
+                  p['name'],
+                  [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · '),
+                ],
+              )
+              .toList(),
+          blank: 'All parties',
+          ph: 'Search party by name, code or mobile',
+          width: w,
+          remote: 'parties',
+        ),
+      ],
+    );
     // dates on the first row; party search with the page's buttons (Refresh, New Challan) on the second
     final second = parties != null && children.isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+      decoration: BoxDecoration(
+        color: C.card,
+        border: Border.all(color: C.bdCard),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: C.sh,
+      ),
       child: second
-          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [
-                seg,
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  Ic('Calendar', size: 14, color: C.mu),
-                  const SizedBox(width: 6),
-                  Text('From', style: ts(size: Z.fsSm, color: C.mu)),
-                  const SizedBox(width: 6),
-                  DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
-                ]),
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('To', style: ts(size: Z.fsSm, color: C.mu)),
-                  const SizedBox(width: 6),
-                  DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
-                ]),
-              ]),
-              Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 6)),
-              LayoutBuilder(
-                builder: (_, bc) => Row(children: [
-                  partyBox((bc.maxWidth - 340).clamp(180, 380).toDouble()),
-                  const Spacer(),
-                  Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: children),
-                ]),
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    seg,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Ic('Calendar', size: 14, color: C.mu),
+                        const SizedBox(width: 6),
+                        Text(
+                          'From',
+                          style: ts(size: Z.fsSm, color: C.mu),
+                        ),
+                        const SizedBox(width: 6),
+                        DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'To',
+                          style: ts(size: Z.fsSm, color: C.mu),
+                        ),
+                        const SizedBox(width: 6),
+                        DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
+                      ],
+                    ),
+                  ],
+                ),
+                Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 6)),
+                LayoutBuilder(
+                  builder: (_, bc) => Row(
+                    children: [
+                      partyBox((bc.maxWidth - 340).clamp(180, 380).toDouble()),
+                      const Spacer(),
+                      Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: children),
+                    ],
+                  ),
+                ),
+              ],
+            )
+          : _withTrail(
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  seg,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Ic('Calendar', size: 14, color: C.mu),
+                      const SizedBox(width: 6),
+                      Text(
+                        'From',
+                        style: ts(size: Z.fsSm, color: C.mu),
+                      ),
+                      const SizedBox(width: 6),
+                      DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'To',
+                        style: ts(size: Z.fsSm, color: C.mu),
+                      ),
+                      const SizedBox(width: 6),
+                      DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
+                    ],
+                  ),
+                  if (parties != null && children.isEmpty) partyBox(220),
+                ],
               ),
-            ])
-          : _withTrail(Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [
-        seg,
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Ic('Calendar', size: 14, color: C.mu),
-          const SizedBox(width: 6),
-          Text('From', style: ts(size: Z.fsSm, color: C.mu)),
-          const SizedBox(width: 6),
-          DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
-        ]),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('To', style: ts(size: Z.fsSm, color: C.mu)),
-          const SizedBox(width: 6),
-          DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
-        ]),
-        if (parties != null && children.isEmpty) partyBox(220),
-      ])),
+            ),
     );
   }
 
   // desktop: the page's own buttons (Refresh, New Challan, Export…) stay on the filter row, at the right
   Widget _withTrail(Widget w) => children.isEmpty
       ? w
-      : Row(children: [
-          Expanded(child: w),
-          const SizedBox(width: 8),
-          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: children),
-        ]);
+      : Row(
+          children: [
+            Expanded(child: w),
+            const SizedBox(width: 8),
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: children),
+          ],
+        );
 }
 
 /// totals box (.totals)
@@ -2816,22 +4010,40 @@ class Totals extends StatelessWidget {
   const Totals(this.rows, {super.key});
   @override
   Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(12)),
-        child: Column(children: [
-          for (final r in rows)
-            Container(
-              padding: EdgeInsets.only(top: r.length > 2 && r[2] == true ? 7 : 3, bottom: 3),
-              margin: EdgeInsets.only(top: r.length > 2 && r[2] == true ? 4 : 0),
-              decoration: r.length > 2 && r[2] == true ? BoxDecoration(border: Border(top: BorderSide(color: C.bd))) : null,
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    decoration: BoxDecoration(
+      color: C.hd,
+      border: Border.all(color: C.bd),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      children: [
+        for (final r in rows)
+          Container(
+            padding: EdgeInsets.only(top: r.length > 2 && r[2] == true ? 7 : 3, bottom: 3),
+            margin: EdgeInsets.only(top: r.length > 2 && r[2] == true ? 4 : 0),
+            decoration: r.length > 2 && r[2] == true
+                ? BoxDecoration(
+                    border: Border(top: BorderSide(color: C.bd)),
+                  )
+                : null,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
                 Text(str(r[0]), style: ts(size: r.length > 2 && r[2] == true ? 14 : Z.fs)),
-                r[1] is Widget ? r[1] as Widget : Text(str(r[1]), style: ts(w: FontWeight.w600, size: r.length > 2 && r[2] == true ? 14 : Z.fs)),
-              ]),
+                r[1] is Widget
+                    ? r[1] as Widget
+                    : Text(
+                        str(r[1]),
+                        style: ts(w: FontWeight.w600, size: r.length > 2 && r[2] == true ? 14 : Z.fs),
+                      ),
+              ],
             ),
-        ]),
-      );
+          ),
+      ],
+    ),
+  );
 }
 
 /// a row of children with wrapping (React's `.row.wrap`)
@@ -2840,9 +4052,18 @@ Widget rowWrap(List<Widget> children, {double spacing = 10, double run = 6, Wrap
 
 /// show a long text cut with an ellipsis (table cells)
 Widget cut(String s, double maxW, {FontWeight w = FontWeight.w400, Color? color}) => ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxW),
-      child: Tooltip(message: s, waitDuration: const Duration(milliseconds: 600), child: Text(s.isEmpty ? '–' : s, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: w, color: color))),
-    );
+  constraints: BoxConstraints(maxWidth: maxW),
+  child: Tooltip(
+    message: s,
+    waitDuration: const Duration(milliseconds: 600),
+    child: Text(
+      s.isEmpty ? '–' : s,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: ts(w: w, color: color),
+    ),
+  ),
+);
 
 /// a coloured pill by tone: ok / warn / bad / info / vio (anything else = muted)
 Widget toneTag(String text, String tone, {String? icon}) {
@@ -2869,11 +4090,10 @@ class CheckTile extends StatelessWidget {
   const CheckTile({super.key, this.value, this.onChanged, this.title, this.subtitle, this.dense = false, this.contentPadding, this.controlAffinity = ListTileControlAffinity.leading});
   @override
   Widget build(BuildContext context) => Material(
-        type: MaterialType.transparency,
-        child: CheckboxListTile(value: value, onChanged: onChanged, title: title, subtitle: subtitle, dense: dense, contentPadding: contentPadding, controlAffinity: controlAffinity, activeColor: C.ac),
-      );
+    type: MaterialType.transparency,
+    child: CheckboxListTile(value: value, onChanged: onChanged, title: title, subtitle: subtitle, dense: dense, contentPadding: contentPadding, controlAffinity: controlAffinity, activeColor: C.ac),
+  );
 }
-
 
 // ───────── phone list card ─────────
 class _Act {
@@ -2901,6 +4121,7 @@ List<_Act>? _acts(dynamic w) {
     }
     return out;
   }
+
   if (w is Wrap) return all(w.children);
   if (w is Row) return all(w.children);
   if (w is Column) return all(w.children);
@@ -2908,33 +4129,45 @@ List<_Act>? _acts(dynamic w) {
 }
 
 Future<void> _actionSheet(String title, List<_Act> acts) => showModalBottomSheet<void>(
-      context: rootCtx,
-      useSafeArea: true,
-      showDragHandle: true,
-      backgroundColor: C.card,
-      barrierColor: C.overlay,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (title.isNotEmpty)
-              Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: Text(title, style: ts(size: 15, w: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
-            for (final a in acts)
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: a.onTap == null
-                    ? null
-                    : () {
-                        Navigator.of(ctx).pop();
-                        a.onTap!();
-                      },
-                child: Opacity(
-                  opacity: a.onTap == null ? .45 : 1,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-                    child: Row(children: [
+  context: rootCtx,
+  useSafeArea: true,
+  showDragHandle: true,
+  backgroundColor: C.card,
+  barrierColor: C.overlay,
+  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+  builder: (ctx) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(
+                title,
+                style: ts(size: 15, w: FontWeight.w700),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          for (final a in acts)
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: a.onTap == null
+                  ? null
+                  : () {
+                      Navigator.of(ctx).pop();
+                      a.onTap!();
+                    },
+              child: Opacity(
+                opacity: a.onTap == null ? .45 : 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+                  child: Row(
+                    children: [
                       Container(
                         width: 34,
                         height: 34,
@@ -2943,15 +4176,22 @@ Future<void> _actionSheet(String title, List<_Act> acts) => showModalBottomSheet
                         child: Ic(a.icon ?? 'ChevronRight', size: 16, color: a.kind == BtnKind.bad ? C.bad : C.acTx),
                       ),
                       const SizedBox(width: 12),
-                      Expanded(child: Text(a.label, style: ts(size: 14.5, w: FontWeight.w600, color: a.kind == BtnKind.bad ? C.bad : C.tx))),
-                    ]),
+                      Expanded(
+                        child: Text(
+                          a.label,
+                          style: ts(size: 14.5, w: FontWeight.w600, color: a.kind == BtnKind.bad ? C.bad : C.tx),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-          ]),
-        ),
+            ),
+        ],
       ),
-    );
+    ),
+  ),
+);
 
 String _plain(dynamic v) {
   if (v is String) return v;
@@ -2985,16 +4225,26 @@ class _RowCardState extends State<_RowCard> {
   @override
   Widget build(BuildContext context) {
     final heads = widget.heads, amt = widget.amt, r = widget.r, val = widget.val;
-    final cols = [for (var j = 0; j < heads.length; j++) if (!widget.skip.contains(j)) j];
+    final cols = [
+      for (var j = 0; j < heads.length; j++)
+        if (!widget.skip.contains(j)) j,
+    ];
     dynamic at(int j) => j < r.length ? r[j] : '';
     // title: the party / name / product column when there is one, else the first filled column
     var title = -1;
-    for (final re in [RegExp(r'party|customer|supplier', caseSensitive: false), RegExp(r'name|product|item', caseSensitive: false), RegExp(r'account|user|godown|category|month', caseSensitive: false)]) {
+    for (final re in [
+      RegExp(r'party|customer|supplier', caseSensitive: false),
+      RegExp(r'name|product|item', caseSensitive: false),
+      RegExp(r'account|user|godown|category|month', caseSensitive: false),
+    ]) {
       title = cols.firstWhere((j) => j != amt && !Tbl._blank(at(j)) && re.hasMatch(heads[j]), orElse: () => -1);
       if (title >= 0) break;
     }
     if (title < 0) title = cols.firstWhere((j) => j != amt && !Tbl._blank(at(j)) && heads[j].isNotEmpty, orElse: () => -1);
-    final actCells = [for (final j in cols) if (heads[j].isEmpty && at(j) is Widget) at(j) as Widget];
+    final actCells = [
+      for (final j in cols)
+        if (heads[j].isEmpty && at(j) is Widget) at(j) as Widget,
+    ];
     final menu = <_Act>[];
     final inline = <Widget>[];
     for (final w in actCells) {
@@ -3002,9 +4252,14 @@ class _RowCardState extends State<_RowCard> {
       a == null ? inline.add(w) : menu.addAll(a);
     }
     final addr = cols.where((j) => j != title && _addrRe.hasMatch(heads[j]) && !Tbl._blank(at(j))).toList();
-    final pairs = [for (final j in cols) if (j != title && j != amt && heads[j].isNotEmpty && !Tbl._blank(at(j)) && !addr.contains(j)) j];
+    final pairs = [
+      for (final j in cols)
+        if (j != title && j != amt && heads[j].isNotEmpty && !Tbl._blank(at(j)) && !addr.contains(j)) j,
+    ];
     // round 6: a party card without an address column gets the party's address from its name
-    final partyAddr = addr.isEmpty && title >= 0 && cardAddressOf != null && RegExp(r'party|customer|supplier|debtor|creditor|from|paid to', caseSensitive: false).hasMatch(heads[title]) ? cardAddressOf!(_plain(at(title))) : '';
+    final partyAddr = addr.isEmpty && title >= 0 && cardAddressOf != null && RegExp(r'party|customer|supplier|debtor|creditor|from|paid to', caseSensitive: false).hasMatch(heads[title])
+        ? cardAddressOf!(_plain(at(title)))
+        : '';
     List<int> main, rest;
     final k = widget.keys;
     if (k != null) {
@@ -3019,97 +4274,167 @@ class _RowCardState extends State<_RowCard> {
     final noCol = cols.firstWhere((j) => RegExp(r'^(no|invoice|voucher|bill no|receipt)', caseSensitive: false).hasMatch(heads[j]) && !Tbl._blank(at(j)), orElse: () => -1);
     final titleText = [if (title >= 0) _plain(at(title)), if (noCol >= 0 && noCol != title) _plain(at(noCol))].where((x) => x.isNotEmpty).join(' · ');
 
-    Widget grid(List<int> js) => LayoutBuilder(builder: (_, cs) {
-          final w = (cs.maxWidth - 12) / 2;
-          return Wrap(spacing: 12, runSpacing: 6, children: [
+    Widget grid(List<int> js) => LayoutBuilder(
+      builder: (_, cs) {
+        final w = (cs.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          children: [
             for (final j in js)
               SizedBox(
                 width: w,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text(heads[j].toUpperCase(), style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5), maxLines: 1, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 1),
-                  at(j) is Widget && at(j) is! Text
-                      ? Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: at(j) as Widget))
-                      : val(at(j), size: 13, color: at(j) is String ? acctTone(heads[j], _cellText(at(j))) : null),
-                ]),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      heads[j].toUpperCase(),
+                      style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 1),
+                    at(j) is Widget && at(j) is! Text
+                        ? Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: at(j) as Widget),
+                          )
+                        : val(at(j), size: 13, color: at(j) is String ? acctTone(heads[j], _cellText(at(j))) : null),
+                  ],
+                ),
               ),
-          ]);
-        });
+          ],
+        );
+      },
+    );
 
     final body = Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: title >= 0 ? DefaultTextStyle.merge(style: ts(size: 14.5, w: FontWeight.w700), child: val(at(title), strong: true, size: 14.5)) : const SizedBox()),
-          if (amt >= 0 && !Tbl._blank(at(amt))) ...[
-            const SizedBox(width: 8),
-            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              val(at(amt), strong: true, size: 14.5, color: at(amt) is String ? acctTone(heads[amt], _cellText(at(amt))) : null),
-              Text(heads[amt].toUpperCase(), style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5)),
-            ]),
-          ],
-          if (menu.isNotEmpty)
-            SizedBox(
-              width: 34,
-              height: 30,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Actions',
-                icon: Icon(Icons.more_vert, size: 20, color: C.mu),
-                onPressed: () => _actionSheet(titleText, menu),
+      decoration: BoxDecoration(
+        color: C.card,
+        border: Border.all(color: C.bdCard),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: title >= 0
+                    ? DefaultTextStyle.merge(
+                        style: ts(size: 14.5, w: FontWeight.w700),
+                        child: val(at(title), strong: true, size: 14.5),
+                      )
+                    : const SizedBox(),
               ),
-            )
-          else
-            const SizedBox(width: 8),
-        ]),
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            if (partyAddr.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(padding: const EdgeInsets.only(top: 2), child: Ic('MapPin', size: 12, color: C.mu)),
-                  const SizedBox(width: 4),
-                  Expanded(child: Text(partyAddr, style: ts(size: 12.5, color: C.mu))),
-                ]),
-              ),
-            for (final j in addr)
-              Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(padding: const EdgeInsets.only(top: 2), child: Ic('MapPin', size: 12, color: C.mu)),
-                  const SizedBox(width: 4),
-                  Expanded(child: Text(_plain(at(j)), style: ts(size: 12.5, color: C.mu))),
-                ]),
-              ),
-            if (main.isNotEmpty) ...[Container(height: 1, color: C.bdCard, margin: const EdgeInsets.only(top: 8, bottom: 7)), grid(main)],
-            if (open && rest.isNotEmpty) ...[const SizedBox(height: 6), grid(rest)],
-            if (rest.isNotEmpty)
-              MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => open = !open),
-                // round 19: pointer cursor on everything clickable (desktop)
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Row(children: [
-                    Text(open ? 'Less details' : 'More details', style: ts(size: 12, w: FontWeight.w600, color: C.acTx)),
-                    Icon(open ? Icons.expand_less : Icons.expand_more, size: 16, color: C.acTx),
-                  ]),
+              if (amt >= 0 && !Tbl._blank(at(amt))) ...[
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    val(at(amt), strong: true, size: 14.5, color: at(amt) is String ? acctTone(heads[amt], _cellText(at(amt))) : null),
+                    Text(
+                      heads[amt].toUpperCase(),
+                      style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5),
+                    ),
+                  ],
                 ),
-              )),
-            if (inline.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: inline),
+              ],
+              if (menu.isNotEmpty)
+                SizedBox(
+                  width: 34,
+                  height: 30,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Actions',
+                    icon: Ic('MoreVertical', size: 20, color: C.mu),
+                    onPressed: () => _actionSheet(titleText, menu),
+                  ),
+                )
+              else
+                const SizedBox(width: 8),
             ],
-          ]),
-        ),
-      ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (partyAddr.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Ic('MapPin', size: 12, color: C.mu),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(partyAddr, style: ts(size: 12.5, color: C.mu)),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final j in addr)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Ic('MapPin', size: 12, color: C.mu),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(_plain(at(j)), style: ts(size: 12.5, color: C.mu)),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (main.isNotEmpty) ...[Container(height: 1, color: C.bdCard, margin: const EdgeInsets.only(top: 8, bottom: 7)), grid(main)],
+                if (open && rest.isNotEmpty) ...[const SizedBox(height: 6), grid(rest)],
+                if (rest.isNotEmpty)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => open = !open),
+                      // round 19: pointer cursor on everything clickable (desktop)
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Row(
+                          children: [
+                            Text(
+                              open ? 'Less details' : 'More details',
+                              style: ts(size: 12, w: FontWeight.w600, color: C.acTx),
+                            ),
+                            Ic(open ? 'ChevronUp' : 'ChevronDown', size: 15, color: C.acTx),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (inline.isNotEmpty) ...[const SizedBox(height: 8), Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: inline)],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
     if (widget.onTap == null) return body;
-    return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: body));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: body),
+    );
   }
 }
 
@@ -3127,7 +4452,7 @@ Widget moreBtn(String title, List<Widget> buttons) {
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.compact,
       tooltip: 'Actions',
-      icon: Icon(Icons.more_vert, size: 20, color: C.mu),
+      icon: Ic('MoreVertical', size: 20, color: C.mu),
       onPressed: () => _actionSheet(title, acts),
     ),
   );
@@ -3145,98 +4470,180 @@ class PhoneCard extends StatelessWidget {
   final List<Widget> actions;
   final Widget? below;
   final VoidCallback? onTap;
-  const PhoneCard({super.key, this.code, required this.title, this.tag, this.amount, this.amountLbl, this.amountColor, this.facts = const [], this.menuTitle = '', this.actions = const [], this.below, this.onTap});
+
+  /// round 22: a ticked card (multi-select) – accent border and a light accent background
+  final bool selected;
+  const PhoneCard({
+    super.key,
+    this.code,
+    required this.title,
+    this.tag,
+    this.amount,
+    this.amountLbl,
+    this.amountColor,
+    this.facts = const [],
+    this.menuTitle = '',
+    this.actions = const [],
+    this.below,
+    this.onTap,
+    this.selected = false,
+  });
   @override
   Widget build(BuildContext context) {
     final body = Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            if (code != null && code!.isNotEmpty) Text(code!, style: ts(size: 11, w: FontWeight.w600, color: C.acTx, ls: .3)),
-            Row(children: [
-              Flexible(child: DefaultTextStyle.merge(style: ts(size: 14.5, w: FontWeight.w700), child: title)),
-              if (tag != null) ...[const SizedBox(width: 6), tag!],
-            ]),
-            if (facts.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text.rich(
-                  TextSpan(children: [
-                    for (var i = 0; i < facts.length; i++) ...[
-                      if (i > 0) TextSpan(text: '   ·   ', style: ts(size: 12, color: C.ph)),
-                      TextSpan(text: '${facts[i].$1} ', style: ts(size: 12, color: C.mu)),
-                      TextSpan(text: facts[i].$2, style: ts(size: 12.5, w: FontWeight.w600, color: C.tx)),
-                    ],
-                  ]),
+      decoration: BoxDecoration(
+        color: selected ? Color.alphaBlend(C.ac.withValues(alpha: .05), C.card) : C.card,
+        border: Border.all(color: selected ? C.ac : C.bdCard, width: selected ? 1.5 : 1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (code != null && code!.isNotEmpty)
+                  Text(
+                    code!,
+                    style: ts(size: 11, w: FontWeight.w600, color: C.acTx, ls: .3),
+                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: DefaultTextStyle.merge(
+                        style: ts(size: 14.5, w: FontWeight.w700),
+                        child: title,
+                      ),
+                    ),
+                    if (tag != null) ...[const SizedBox(width: 6), tag!],
+                  ],
                 ),
-              ),
-            if (below != null) Padding(padding: const EdgeInsets.only(top: 4), child: below!),
-          ]),
-        ),
-        if (amount != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text(amount!, style: ts(size: 14.5, w: FontWeight.w700, color: amountColor ?? C.tx)),
-              if (amountLbl != null) Text(amountLbl!.toUpperCase(), style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5)),
-            ]),
+                if (facts.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          for (var i = 0; i < facts.length; i++) ...[
+                            if (i > 0)
+                              TextSpan(
+                                text: '   ·   ',
+                                style: ts(size: 12, color: C.ph),
+                              ),
+                            TextSpan(
+                              text: '${facts[i].$1} ',
+                              style: ts(size: 12, color: C.mu),
+                            ),
+                            TextSpan(
+                              text: facts[i].$2,
+                              style: ts(size: 12.5, w: FontWeight.w600, color: C.tx),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                if (below != null) Padding(padding: const EdgeInsets.only(top: 4), child: below!),
+              ],
+            ),
           ),
-        moreBtn(menuTitle, actions),
-      ]),
+          if (amount != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    amount!,
+                    style: ts(size: 14.5, w: FontWeight.w700, color: amountColor ?? C.tx),
+                  ),
+                  if (amountLbl != null)
+                    Text(
+                      amountLbl!.toUpperCase(),
+                      style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5),
+                    ),
+                ],
+              ),
+            ),
+          moreBtn(menuTitle, actions),
+        ],
+      ),
     );
-    return onTap == null ? body : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body));
+    return onTap == null
+        ? body
+        : MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: body),
+          );
   }
 }
 
 /// round 5: a phone search row — search box, then small icon buttons (export, filter, add) on the same line
 Widget phoneSearchRow({required Widget search, List<Widget> buttons = const []}) => Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(children: [
-        Expanded(child: search),
-        for (final b in buttons) ...[const SizedBox(width: 8), b],
-      ]),
-    );
+  padding: const EdgeInsets.only(bottom: 10),
+  child: Row(
+    children: [
+      Expanded(child: search),
+      for (final b in buttons) ...[const SizedBox(width: 8), b],
+    ],
+  ),
+);
 
 /// round 5: a square outlined icon button for the phone search row
 Widget sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false, int badge = 0}) => Tooltip(
-      message: tip,
-      child: Material(
-        color: primary ? C.ac : C.card,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
+  message: tip,
+  child: Material(
+    color: primary ? C.ac : C.card,
+    borderRadius: BorderRadius.circular(10),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          border: Border.all(color: primary ? C.ac : C.bdIn),
           borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Container(
-            width: 40,
-            height: 40,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(border: Border.all(color: primary ? C.ac : C.bdIn), borderRadius: BorderRadius.circular(10)),
-            child: Stack(clipBehavior: Clip.none, children: [
-              Ic(icon, size: 18, color: primary ? Colors.white : C.tx2),
-              if (badge > 0)
-                Positioned(
-                  right: -7,
-                  top: -7,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                    decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(8)),
-                    alignment: Alignment.center,
-                    child: Text('$badge', style: ts(size: 9.5, w: FontWeight.w700, color: Colors.white, height: 1.1)),
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Ic(icon, size: 18, color: primary ? Colors.white : C.tx2),
+            if (badge > 0)
+              Positioned(
+                right: -7,
+                top: -7,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                  decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(8)),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '$badge',
+                    style: ts(size: 9.5, w: FontWeight.w700, color: Colors.white, height: 1.1),
                   ),
                 ),
-            ]),
-          ),
+              ),
+          ],
         ),
       ),
-    );
-
+    ),
+  ),
+);
 
 // ───────── round 5: accounting-style ledger lines (phone) ─────────
-String _crdr(num r) => money(r.abs()) + (r > 0.005 ? ' Dr' : r < -0.005 ? ' Cr' : '');
+String _crdr(num r) =>
+    money(r.abs()) +
+    (r > 0.005
+        ? ' Dr'
+        : r < -0.005
+        ? ' Cr'
+        : '');
 const _monthsAbbr = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 (String, String) _dayMon(dynamic d) {
   final s = str(d);
@@ -3247,63 +4654,163 @@ const _monthsAbbr = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SE
 }
 
 /// one ledger entry: date block, type + bill tag + details, the amount as Dr (blue) or Cr (red) and the running balance under it
-Widget ledgerLine({required dynamic date, required String type, String? bill, required String details, required double debit, required double credit, double? balance, Widget? billTag}) {
+Widget ledgerLine({
+  required dynamic date,
+  required String type,
+  String? bill,
+  required String details,
+  required double debit,
+  required double credit,
+  double? balance,
+  Widget? billTag,
+  VoidCallback? onTap,
+}) {
   final (day, mon) = _dayMon(date);
   final isDr = debit != 0;
+  final line = _ledgerLine(day, mon, isDr, type, details, debit, credit, balance, billTag, onTap != null);
+  // round 21: tap an entry to open its challan / receipt / voucher
+  return onTap == null
+      ? line
+      : Material(
+          color: Colors.transparent,
+          child: InkWell(onTap: onTap, child: line),
+        );
+}
+
+Widget _ledgerLine(String day, String mon, bool isDr, String type, String details, double debit, double credit, double? balance, Widget? billTag, bool link) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bdCard))),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(
-        width: 46,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(day, style: ts(size: 15, w: FontWeight.w700, color: C.tx)),
-          Text(mon, style: ts(size: 10, color: C.mu, w: FontWeight.w600, ls: .4)),
-        ]),
-      ),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Flexible(child: Text(type, style: ts(size: 13, w: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis)),
-            if (billTag != null) ...[const SizedBox(width: 6), billTag],
-          ]),
-          if (details.trim().isNotEmpty) ...[const SizedBox(height: 2), Text(details, style: ts(size: 11.5, color: C.mu), maxLines: 3, overflow: TextOverflow.ellipsis)],
-        ]),
-      ),
-      const SizedBox(width: 8),
-      Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (debit != 0 || credit != 0) Text('${money(isDr ? debit : credit)} ${isDr ? 'Dr' : 'Cr'}', style: ts(size: 13.5, w: FontWeight.w700, color: isDr ? kDr : kCr)),
-        if (balance != null) ...[
-          const SizedBox(height: 3),
-          Text('Bal ${_crdr(balance)}', style: ts(size: 11, color: balance < -0.005 ? kCr : kDr, w: FontWeight.w500)),
-        ],
-      ]),
-    ]),
+    decoration: BoxDecoration(
+      border: Border(top: BorderSide(color: C.bdCard)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 46,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                day,
+                style: ts(size: 15, w: FontWeight.w700, color: C.tx),
+              ),
+              Text(
+                mon,
+                style: ts(size: 10, color: C.mu, w: FontWeight.w600, ls: .4),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      type,
+                      style: ts(size: 13, w: FontWeight.w600),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (billTag != null) ...[const SizedBox(width: 6), billTag],
+                  if (link) ...[const SizedBox(width: 4), Ic('ChevronRight', size: 13, color: C.mu)],
+                ],
+              ),
+              if (details.trim().isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  details,
+                  style: ts(size: 11.5, color: C.mu),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (debit != 0 || credit != 0)
+              Text(
+                '${money(isDr ? debit : credit)} ${isDr ? 'Dr' : 'Cr'}',
+                style: ts(size: 13.5, w: FontWeight.w700, color: isDr ? kDr : kCr),
+              ),
+            if (balance != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                'Bal ${_crdr(balance)}',
+                style: ts(size: 11, color: balance < -0.005 ? kCr : kDr, w: FontWeight.w500),
+              ),
+            ],
+          ],
+        ),
+      ],
+    ),
   );
 }
 
 /// a shaded opening / closing balance row of a ledger
 Widget ledgerBand(String label, double v, {bool strong = false}) => Container(
-      color: C.hd,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      child: Row(children: [
-        Expanded(child: Text(label, style: ts(size: 12.5, w: FontWeight.w700, color: C.tx2))),
-        Text(_crdr(v), style: ts(size: strong ? 14.5 : 13, w: FontWeight.w700, color: v < -0.005 ? kCr : kDr)),
-      ]),
-    );
+  color: C.hd,
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+  child: Row(
+    children: [
+      Expanded(
+        child: Text(
+          label,
+          style: ts(size: 12.5, w: FontWeight.w700, color: C.tx2),
+        ),
+      ),
+      Text(
+        _crdr(v),
+        style: ts(size: strong ? 14.5 : 13, w: FontWeight.w700, color: v < -0.005 ? kCr : kDr),
+      ),
+    ],
+  ),
+);
 
 /// the white box that holds ledger lines, with a skeleton while loading
 Widget ledgerBox(List<Widget> lines, {bool loading = false, String empty = 'No entries'}) => Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-      child: loading
-          ? Column(children: [
-              for (var i = 0; i < 6; i++)
-                const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Row(children: [Skel(36, h: 30), SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(120), Skel(190)])), SizedBox(width: 12), Skel(70, h: 14)]))
-            ])
-          : lines.isEmpty
-              ? Padding(padding: const EdgeInsets.all(24), child: Text(empty, textAlign: TextAlign.center, style: ts(color: C.mu)))
-              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: lines),
-    );
+  clipBehavior: Clip.antiAlias,
+  decoration: BoxDecoration(
+    color: C.card,
+    border: Border.all(color: C.bdCard),
+    borderRadius: BorderRadius.circular(12),
+  ),
+  child: loading
+      ? Column(
+          children: [
+            for (var i = 0; i < 6; i++)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Skel(36, h: 30),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(120), Skel(190)]),
+                    ),
+                    SizedBox(width: 12),
+                    Skel(70, h: 14),
+                  ],
+                ),
+              ),
+          ],
+        )
+      : lines.isEmpty
+      ? Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            empty,
+            textAlign: TextAlign.center,
+            style: ts(color: C.mu),
+          ),
+        )
+      : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: lines),
+);

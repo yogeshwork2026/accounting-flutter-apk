@@ -469,7 +469,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         loading: busy,
         empty: 'No parties',
         cardKeys: const ['Mobile', 'Balance', 'GST due', 'Cash due', 'Area / category', 'GST'],
-        onRow: (i) => openDetail(list[i]['type'] == 'Supplier' ? 'creditor' : 'debtor', list[i]), // round 18
+        onRow: (i) => openPartyLedger(list[i]['id']), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
         h: ['S No', 'Code', 'Name', 'Type', 'City / Outer', 'Area / category', 'Address', 'Mobile', 'GST', 'GST due', 'Cash due', 'Balance', if (!isCred) 'Credit', ''],
         numCols: const {9, 10, 11},
         rows: [
@@ -481,7 +481,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
               return [
                 sno(i, n0(data['page'] ?? 1).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? 10).toInt()),
                 cell(str(p['code']).ifEmpty('–').toUpperCase(), 80),
-                ConstrainedBox(constraints: const BoxConstraints(minWidth: 130, maxWidth: 180), child: Who(str(p['name']), s: str(p['company']))),
+                ConstrainedBox(constraints: const BoxConstraints(minWidth: 130, maxWidth: 180), child: partyWho(db, p['id'], str(p['name']), s: str(p['company']))), // round 21: red when due 30+ days
                 cell(str(p['type']).ifEmpty('–'), 80),
                 cell(str(p['loc']).ifEmpty('City'), 90),
                 cell(str(p['group']).ifEmpty('–'), 120),
@@ -678,6 +678,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             credit: n0(row['credit']),
             balance: n0(row['balance']),
             billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
+            onTap: () => openTxn(row), // round 21
           ),
       ], loading: loading && data == null, empty: 'No ledger entries'),
       Pager(page: n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p)),
@@ -696,22 +697,15 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         } catch (_) {}
         final p = partyById(db, widget.id) ?? {};
         final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+        // round 21: dates as DD-MM-YYYY; no Account / Details columns; the amount sits in its own GST or Cash
+        // Debit / Credit column
+        final cols = ledgerPdfCols(all);
         await (share ? shareTablePdf : openTablePdf)('ledger-${str(p['name']).ifEmpty('party')}', [
           co,
           'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
           '${f == 'ALL' ? 'All accounts' : f == 'GST' ? 'GST account' : 'Cash account'} · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
-        ], const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], [
-          for (final x in all)
-            [
-              str(x['date']),
-              str(x['type']),
-              {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
-              str(x['details']),
-              n0(x['debit']) != 0 ? money(x['debit']) : '',
-              n0(x['credit']) != 0 ? money(x['credit']) : '',
-              crdr(n0(x['balance'])),
-            ]
-        ], foot: ['', '', '', 'Closing balance', '', '', crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: {4, 5, 6});
+        ], LEDGER_PDF_HEAD, cols.rows,
+            foot: ['', 'Total / closing', ...cols.totals, crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: const {2, 3, 4, 5, 6});
   }
 
   Widget _build() {
@@ -769,6 +763,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         empty: 'No ledger entries',
         h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
         numCols: const {4, 5, 6},
+        onRow: (i) => openTxn(rows[i]), // round 21: tap an entry to open its challan / receipt / voucher
         rows: [
           for (final row in rows)
             () {

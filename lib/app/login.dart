@@ -267,7 +267,7 @@ class _LoginScreenState extends State<LoginScreen> {
               IconButton(
                   tooltip: 'Toggle theme',
                   onPressed: () => ctl.setDark(!ctl.dark),
-                  icon: Icon(ctl.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, color: Colors.white)),
+                  icon: Ic(ctl.dark ? 'Sun' : 'Moon', size: 22, color: Colors.white)),
             ]),
             if (!kb) ...[
               const SizedBox(height: 18),

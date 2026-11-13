@@ -12,7 +12,9 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'print.dart' show shareTablePdf;
+import 'print.dart' show shareTablePdf, LEDGER_PDF_HEAD, ledgerPdfCols;
+import 'details.dart' show openTxn, openChallanNo;
+import 'parties.dart' show openPartyLedger;
 
 const _BILL_FILTER = [
   ['ALL', 'All'],
@@ -72,24 +74,16 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final name = isAll ? 'All accounts' : acc(db, a);
     final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'Cash account'].join(' · ');
     final op = n0(top['opening']), cl = n0(top['closing']);
+    // round 21: DD-MM-YYYY dates; no Bill / Details columns – GST Debit, GST Credit, Cash Debit and Cash Credit instead
+    final cols = ledgerPdfCols(rows,
+        balance: !isAll,
+        first: !isAll && (op != 0 || from.isNotEmpty) ? [from.isNotEmpty ? dmy(from) : '', 'Opening balance', '', '', '', '', crdr(op)] : null);
     await shareTablePdf('ledger-$name', [
       co,
       'Ledger: $name',
       if (period.isNotEmpty) period,
       isAll ? 'Debit ${money(top['debit'])} · Credit ${money(top['credit'])}' : 'Opening ${crdr(op)} · Debit ${money(top['debit'])} · Credit ${money(top['credit'])} · Closing ${crdr(cl)}',
-    ], const ['Date', 'Type', 'Bill', 'Details', 'Debit', 'Credit', 'Balance'], [
-      if (!isAll && (op != 0 || from.isNotEmpty)) [from.isNotEmpty ? fmtD(from) : '', 'Opening', '', 'Opening balance', op > 0 ? money(op) : '', op < 0 ? money(-op) : '', crdr(op)],
-      for (final x in rows)
-        [
-          truthy(x['cont']) ? '' : str(x['date']),
-          truthy(x['cont']) ? '' : str(x['type']),
-          {'GST': 'GST', 'CASH': 'Cash'}[x['bill']] ?? str(x['bill']),
-          str(x['details']),
-          n0(x['debit']) != 0 ? money(x['debit']) : '',
-          n0(x['credit']) != 0 ? money(x['credit']) : '',
-          isAll || x['balance'] == null ? '' : crdr(n0(x['balance'])),
-        ]
-    ], foot: isAll ? null : ['', '', '', 'Closing balance', money(top['debit']), money(top['credit']), crdr(cl)], right: const {4, 5, 6});
+    ], LEDGER_PDF_HEAD, cols.rows, foot: ['', isAll ? 'Total' : 'Total / closing', ...cols.totals, isAll ? '' : crdr(cl)], right: const {2, 3, 4, 5, 6});
   }
 
   @override
@@ -155,6 +149,11 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         Tbl(
           loading: busy,
           empty: 'No entries',
+          // round 21: tap an entry to open its challan / receipt / voucher (the opening row is not an entry)
+          onRow: (i) {
+            final j = !isAll && (opening != 0 || from.isNotEmpty) ? i - 1 : i;
+            if (j >= 0 && j < rows.length) openTxn(rows[j]);
+          },
           h: isAll ? const ['S No', 'Date', 'Type', 'Bill', 'Particulars', 'Debit', 'Credit'] : const ['S No', 'Date', 'Type', 'Bill', 'Details', 'Debit', 'Credit', 'Balance'],
           rows: isAll
               ? [
@@ -260,7 +259,8 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         debit: n0(r['debit']),
         credit: n0(r['credit']),
         balance: isAll ? null : n0(r['balance']),
-        billTag: truthy(r['bill']) ? billTag(str(r['bill'])) : null);
+        billTag: truthy(r['bill']) ? billTag(str(r['bill'])) : null,
+        onTap: () => openTxn(r)); // round 21
 
     Widget cont(M r) => Container(
           padding: const EdgeInsets.fromLTRB(58, 0, 12, 10),
@@ -353,6 +353,10 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
       final p = asMap(r['p']);
       openModal(
           (ctx) => Tbl(
+                onRow: (i) { // round 21: tap a bill to open its challan
+                  final x = maps(r['items'])[i];
+                  if (str(x['no']) != 'Opening balance') openChallanNo(x['no']);
+                },
                 h: const ['Date', 'Bill', 'Account', 'Days', 'Due'],
                 rows: maps(r['items']).map((x) => [str(x['date']), str(x['no']), truthy(x['bill']) ? billTag(str(x['bill'])) : 'Opening', '${age(x['date'])}', money(x['amt'])]).toList(),
                 foot: ['', '', '', 'Total', money(r['t'])],
@@ -385,6 +389,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
         Tbl(
           loading: busy,
           empty: 'Nothing unpaid',
+          onRow: (i) => openPartyLedger(asMap(rows[i]['p'])['id']), // round 21: tap a party to open its ledger
           h: const ['S No', 'Party', 'City / Outer', 'Bills due', 'GST', 'Cash', '0–30 days', '31–60 days', '60+ days', 'Total due', ''],
           rows: [
             for (var i = 0; i < rows.length; i++)
@@ -393,7 +398,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
                 return [
                   sno(i),
                   Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                    Text(str(p['name']), style: ts(w: FontWeight.w700)),
+                    Text(str(p['name']), style: ts(w: FontWeight.w700, color: dueColor(store.db!, p['id']))),
                     if ([p['mobile'], p['group']].any(truthy)) Text([p['mobile'], p['group']].where(truthy).map(str).join(' · '), style: ts(size: 11, color: C.mu)),
                   ]),
                   str(p['loc']).ifEmpty('City'),
@@ -428,6 +433,9 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
 }
 
 // ───────────────────────── Sales register ─────────────────────────
+/// a party id from its name (older servers send only the name)
+dynamic _pid(String name) => partiesOf(store.db!).where((p) => str(p['name']) == name).firstOrNull?['id'];
+
 class SalesRegisterPage extends StatefulWidget {
   final PageArgs a;
   const SalesRegisterPage(this.a, {super.key});
@@ -519,14 +527,16 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
         Tbl(
           loading: busy,
           empty: 'No bills',
+          // round 21: tap a bill to open its Challan Details page
+          onRow: (i) => openChallanNo(data[i]['no'], id: data[i]['id']),
           h: ['S No', 'Date', 'No', 'Party', 'GSTIN', 'Bill', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Due', if (admin) 'Profit'],
           rows: [
             for (var i = 0; i < rows.length; i++)
               [
                 sno(i),
                 str(rows[i][0]),
-                str(rows[i][1]),
-                str(rows[i][2]),
+                Text(str(rows[i][1]), style: ts(w: FontWeight.w600, color: C.acTx)),
+                partyWho(store.db!, data[i]['partyId'] ?? _pid(str(rows[i][2])), str(rows[i][2])),
                 str(rows[i][3]).ifEmpty('–'),
                 billTag(str(rows[i][4])),
                 for (final k in cols) n0(rows[i][k]) != 0 ? money(rows[i][k]) : '–',

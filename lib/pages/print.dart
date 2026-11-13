@@ -12,19 +12,13 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 
+import '../ui/icons.dart';
 import '../ui/widgets.dart';
 
 /// company phone numbers as printed: "98270 12345 / 98270 67890" (round 3: second phone)
 String _phones(M co) => [co['phone'], co['phone2']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).join(' / ');
 
 const _KIND = {'quote': 'QUOTATION', 'GST': 'TAX CHALLAN', 'CASH': 'CASH CHALLAN'};
-const _MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-String _fmtDate(dynamic d0) {
-  final d = str(d0);
-  if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)) return d;
-  return '${d.substring(8, 10)} ${_MONS[int.parse(d.substring(5, 7)) - 1]} ${d.substring(0, 4)}';
-}
-
 pw.ThemeData? _theme;
 Future<pw.ThemeData> _pdfTheme() async {
   if (_theme != null) return _theme!;
@@ -33,13 +27,16 @@ Future<pw.ThemeData> _pdfTheme() async {
   return _theme = pw.ThemeData.withFont(base: r, bold: b);
 }
 
-/// open the print preview of a challan / quotation
-Future<void> openPrint(M doc, String kind) => openModal((ctx) => _PrintView(doc: doc, kind: kind), title: 'Print ${doc['no']}', page: true, wide: true);
+/// open the print preview of a challan / quotation. Round 21: a Tax challan with an STP (cash) part can print the GST
+/// bill or the cash part ([part] 'cash'), each with its own amounts – the two are never mixed on one paper.
+Future<void> openPrint(M doc, String kind, {String part = ''}) =>
+    openModal((ctx) => _PrintView(doc: doc, kind: kind, part: part), title: 'Print ${doc['no']}${part == 'cash' ? ' · cash part' : ''}', page: true, wide: true);
 
 class _PrintView extends StatefulWidget {
   final M doc;
   final String kind;
-  const _PrintView({required this.doc, required this.kind});
+  final String part;
+  const _PrintView({required this.doc, required this.kind, this.part = ''});
   @override
   State<_PrintView> createState() => _PrintViewState();
 }
@@ -47,6 +44,7 @@ class _PrintView extends StatefulWidget {
 class _PrintViewState extends State<_PrintView> {
   M co = {...?firstSettings(store.db)};
   bool ready = false;
+  late String part = widget.part;
   @override
   void initState() {
     super.initState();
@@ -60,20 +58,57 @@ class _PrintViewState extends State<_PrintView> {
   @override
   Widget build(BuildContext context) {
     if (!ready) return const Loader();
-    return SizedBox(
-      height: MediaQuery.of(context).size.height - 140,
-      child: PdfPreview.builder(
+    final stp = widget.kind != 'quote' ? stpOf(widget.doc) : 0.0;
+    final k = calc(widget.doc);
+    final preview = PdfPreview.builder(
+        key: ValueKey(part),
         pagesBuilder: zoomPages,
         dpi: 220, // sharp enough to read when zoomed in
-        build: (fmt) => buildDocPdf(store.db!, widget.doc, widget.kind, co),
-        pdfFileName: '${widget.doc['no']}.pdf',
+        build: (fmt) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part),
+        pdfFileName: '${widget.doc['no']}${part == 'cash' ? '-cash-part' : ''}.pdf',
         canChangePageFormat: false,
         canChangeOrientation: false,
         canDebug: false,
         initialPageFormat: PdfPageFormat.a4,
+      );
+    if (!(stp > 0)) return SizedBox(height: MediaQuery.of(context).size.height - 140, child: preview);
+    // round 21 (STP): the GST bill and the cash part are two separate papers – pick which one to print / share
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Seg(v: part, c: (v) => setState(() => part = v), o: [
+            ['', 'GST bill · ${money(k.total)}', 'FileText'],
+            ['cash', 'Cash part · ${money(k.stp)}', 'Banknote'],
+          ]),
+          Text('This Tax challan has a cash (STP) part. The GST bill and the cash part print separately.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        ]),
       ),
-    );
+      SizedBox(height: MediaQuery.of(context).size.height - 190, child: preview),
+    ]);
   }
+}
+
+/// round 21 (STP): the cash part of a Tax challan as its own Cash challan – every line at its share of the cash part
+/// (amount with GST × cash part / challan total), so the lines add up to the cash part.
+M stpCashDoc(M doc) {
+  final full = calc({...doc, 'stp': 0}), cashPart = calc(doc).stp;
+  final f = full.total > 0 ? cashPart / full.total : 0.0, g = billOf(doc) == 'GST';
+  return {
+    ...doc,
+    'bill': 'CASH',
+    'stp': 0,
+    'inc': false,
+    'ro': false,
+    '_stpOf': doc['no'],
+    '_stpTotal': cashPart,
+    'items': [
+      for (final i in maps(doc['items']))
+        {...i, 'rate': n0(i['rate']) * (g ? 1 + n0(i['gst']) / 100 : 1) * f, if (truthy(i['sqr'])) 'sqr': n0(i['sqr']) * (g ? 1 + n0(i['gst']) / 100 : 1) * f},
+    ],
+    if (dlvOf(doc) > 0) 'dlv': dlvOf(doc) * (1 + dlvGstOf(doc) / 100) * f,
+    'dlvGst': 0,
+  };
 }
 
 Future<List<int>> _logo(M co) async {
@@ -107,13 +142,19 @@ M coForBill(M co, String bill) {
   return out;
 }
 
-Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
+Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = ''}) async {
+  // round 21: the cash (STP) part of a Tax challan prints as its own Cash challan
+  final cashPart = part == 'cash' && kind != 'quote' && stpOf(doc0) > 0;
+  final doc = cashPart ? stpCashDoc(doc0) : doc0;
   final co = coForBill(co0, billOf(doc));
   final theme = await _pdfTheme();
   final logo = await _logo(co);
   final company = str(co['name']).ifEmpty('Plywood Accounts');
   final party = partyById(db, doc['party']) ?? {};
-  final b = billOf(doc), gst = b == 'GST', k = calc(doc), ret = truthy(doc['ret']);
+  final b = billOf(doc), gst = b == 'GST', k0 = calc(doc), ret = truthy(doc['ret']);
+  // the cash part adds up to exactly the STP amount (the paise left over show as round off)
+  final cpRo = cashPart ? r2(n0(doc['_stpTotal']) - k0.total) : 0.0;
+  final k = cashPart ? Calc(k0.taxable, 0, 0, 0, 0, r2(n0(doc['_stpTotal'])), 0, 1, k0.dlv, cpRo) : k0;
   // round 11: Tax challan rates typed including GST print the rate with GST, next to the taxable value
   final inc = gst && truthy(doc['inc']);
   // STP (round 8): the tax challan shows the rates scaled to the GST part
@@ -129,10 +170,12 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
       e[1] += base * n0(i['gst']) / 100;
     }
   }
-  final pb = kind != 'quote' && !ret && doc['status'] != 'Pending' ? challanPayments(db, doc) : {'rows': [], 'paid': 0};
+  final pb = kind != 'quote' && !ret && !cashPart && doc['status'] != 'Pending' ? challanPayments(db, doc) : {'rows': [], 'paid': 0};
   final showCo = kind == 'quote' ? '' : gst ? 'full' : truthy(co['cashShowCo']) || truthy(co['_ownCash']) ? 'basic' : '';
-  final title = kind == 'quote' ? 'QUOTATION${gst ? ' (GST)' : ''}' : ret ? 'SALE RETURN / CREDIT NOTE' : truthy(doc['direct']) ? (b == 'GST' ? 'TAX INVOICE' : 'CASH SALE') : _KIND[b]!; // round 14: a direct sale is not a challan
-  final showPay = kind != 'quote' && !ret;
+  final title = cashPart
+      ? 'CASH CHALLAN (CASH PART)'
+      : kind == 'quote' ? 'QUOTATION${gst ? ' (GST)' : ''}' : ret ? 'SALE RETURN / CREDIT NOTE' : truthy(doc['direct']) ? (b == 'GST' ? 'TAX INVOICE' : 'CASH SALE') : _KIND[b]!; // round 14: a direct sale is not a challan
+  final showPay = kind != 'quote' && !ret && !cashPart;
   const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), head = PdfColor.fromInt(0xFFF1F5F9);
   pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) => pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
   pw.Widget lbl(String t) => pw.Text(t.toUpperCase(), style: s(7.5, true, grey));
@@ -192,6 +235,8 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
       ['SGST', money(k.sgst)]
     ],
     if (gst && k.igst > 0) ['IGST', money(k.igst)],
+    // round 21: automatic round off
+    if (k.ro.abs() > 0.004) ['Round off', '${k.ro > 0 ? '+' : '-'} ${money(k.ro.abs())}'],
   ];
   final grand = [ret ? 'Credit to party' : 'Total', money(k.total.abs())];
   final payRows = <List<String>>[];
@@ -224,41 +269,45 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
         ]),
       ),
       pw.SizedBox(height: 10),
-      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-        pw.Expanded(
-          child: showCo.isEmpty
-              ? pw.SizedBox()
-              : pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                  if (logo.isNotEmpty) pw.Container(height: 56, width: 110, margin: const pw.EdgeInsets.only(right: 10), child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain)),
-                  pw.Expanded(
-                      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                    pw.Text(company, style: s(15, true)),
-                    if (addr.isNotEmpty) pw.Text(addr, style: s(8.5, false, grey)),
-                    if (showCo == 'full') ...[
-                      pw.Text([if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}', if (truthy(co['email'])) 'Email: ${co['email']}', if (truthy(co['website'])) str(co['website'])].join(' · '), style: s(8.5, false, grey)),
-                      pw.Text(
-                          [if (truthy(co['gst'])) 'GSTIN: ${co['gst']}', if (truthy(co['gst'])) 'State code: ${str(co['gst']).substring(0, 2)}', if (truthy(co['pan'])) 'PAN: ${co['pan']}'].join(' · '),
-                          style: s(8.5, false, grey)),
-                    ] else if (_phones(co).isNotEmpty)
-                      pw.Text('Phone: ${_phones(co)}', style: s(8.5, false, grey)),
-                  ])),
-                ]),
-        ),
-        pw.Table(columnWidths: const {0: pw.FixedColumnWidth(90), 1: pw.FixedColumnWidth(110)}, children: [
+      // round 21: the company block uses the whole width; the challan details (no, date, made by…) are no longer a
+      // separate column on the right but one compact line under it
+      if (showCo.isNotEmpty)
+        pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          if (logo.isNotEmpty) pw.Container(height: 56, width: 110, margin: const pw.EdgeInsets.only(right: 10), child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain)),
+          pw.Expanded(
+              child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text(company, style: s(15, true)),
+            if (addr.isNotEmpty) pw.Text(addr, style: s(8.5, false, grey)),
+            if (showCo == 'full') ...[
+              pw.Text([if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}', if (truthy(co['email'])) 'Email: ${co['email']}', if (truthy(co['website'])) str(co['website'])].join(' · '), style: s(8.5, false, grey)),
+              pw.Text(
+                  [if (truthy(co['gst'])) 'GSTIN: ${co['gst']}', if (truthy(co['gst'])) 'State code: ${str(co['gst']).substring(0, 2)}', if (truthy(co['pan'])) 'PAN: ${co['pan']}'].join(' · '),
+                  style: s(8.5, false, grey)),
+            ] else if (_phones(co).isNotEmpty)
+              pw.Text('Phone: ${_phones(co)}', style: s(8.5, false, grey)),
+          ])),
+        ]),
+      pw.SizedBox(height: 8),
+      pw.Container(
+        padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+        decoration: pw.BoxDecoration(border: pw.Border.all(color: line, width: .6), borderRadius: pw.BorderRadius.circular(4)),
+        child: pw.Wrap(spacing: 18, runSpacing: 3, children: [
           for (final r in [
-            [kind == 'quote' ? 'Quotation No' : gst ? 'Tax Challan No' : 'Cash Challan No', str(doc['no'])],
-            ['Date', _fmtDate(doc['date'])],
+            [kind == 'quote' ? 'Quotation No' : gst ? 'Tax Challan No' : cashPart ? 'Cash part of' : 'Cash Challan No', str(doc['no'])],
+            ['Date', dmy(doc['date'])], // round 21: D-M-Y
             if (truthy(doc['from'])) ['Against', str(doc['from'])],
             if (truthy(doc['by'])) ['Made by', str(doc['by'])],
             if (truthy(doc['paperNo'])) ['Paper challan', str(doc['paperNo'])],
-            if (truthy(doc['nar'])) ['Narration', str(doc['nar'])],
           ])
-            pw.TableRow(children: [
-              pw.Padding(padding: const pw.EdgeInsets.all(2), child: pw.Text(r[0], style: s(8.5, false, grey))),
-              pw.Padding(padding: const pw.EdgeInsets.all(2), child: pw.Text(r[1], style: s(9, r[0].contains('No')))),
-            ]),
+            pw.RichText(text: pw.TextSpan(children: [pw.TextSpan(text: '${r[0]}: ', style: s(8.5, false, grey)), pw.TextSpan(text: r[1], style: s(9, r[0].contains('No') || r[0] == 'Cash part of'))])),
         ]),
-      ]),
+      ),
+      // round 21: the narration of the challan, on its own line
+      if (truthy(doc['nar']))
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 5),
+          child: pw.RichText(text: pw.TextSpan(children: [pw.TextSpan(text: 'Narration: ', style: s(8.5, true, grey)), pw.TextSpan(text: str(doc['nar']), style: s(9))])),
+        ),
       pw.SizedBox(height: 10),
       pw.Container(
         padding: const pw.EdgeInsets.symmetric(vertical: 8),
@@ -301,7 +350,8 @@ Future<Uint8List> buildDocPdf(M db, M doc, String kind, M co0) async {
         cellStyle: s(8.5),
         cellAlignments: {for (final i in right) i: pw.Alignment.topRight},
         headerAlignments: {for (final i in right) i: pw.Alignment.centerRight},
-        columnWidths: {0: const pw.FixedColumnWidth(22), 1: const pw.FlexColumnWidth(3)},
+        // round 21: a narrower product column, so the amounts get more room
+        columnWidths: {0: const pw.FixedColumnWidth(22), 1: const pw.FlexColumnWidth(2.2)},
       ),
       pw.SizedBox(height: 10),
       pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -471,6 +521,32 @@ Future<void> openVoucherPrint({
         page: true,
         wide: true);
 
+/// round 21: the ledger PDF columns – Date (DD-MM-YYYY), Type / No, GST Debit, GST Credit, Cash Debit, Cash Credit, Balance
+const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash Debit', 'Cash Credit', 'Balance'];
+
+/// the ledger rows for [LEDGER_PDF_HEAD]: each amount in the GST or the Cash column of its side, with the totals of the
+/// four columns. [balance] false leaves the Balance column empty (all accounts / day book).
+({List<List<String>> rows, List<String> totals}) ledgerPdfCols(List<M> all, {bool balance = true, List<String>? first}) {
+  String crdr(double n) => money(n.abs()) + (n > 0.005 ? ' Dr' : n < -0.005 ? ' Cr' : '');
+  final t = [0.0, 0.0, 0.0, 0.0];
+  final rows = <List<String>>[if (first != null) first];
+  for (final x in all) {
+    final g = str(x['bill']) == 'GST', d = n0(x['debit']).toDouble(), c = n0(x['credit']).toDouble();
+    final v = [g ? d : 0.0, g ? c : 0.0, g ? 0.0 : d, g ? 0.0 : c];
+    for (var i = 0; i < 4; i++) {
+      t[i] += v[i];
+    }
+    final cont = truthy(x['cont']);
+    rows.add([
+      cont ? '' : dmy(x['date']),
+      cont ? '  ${str(x['details'])}' : [str(x['type']), if (truthy(x['ref'])) str(x['ref'])].join('\n'),
+      for (final a in v) a.abs() > 0.005 ? money(a) : '',
+      !balance || x['balance'] == null ? '' : crdr(n0(x['balance']).toDouble()),
+    ]);
+  }
+  return (rows: rows, totals: [for (final a in t) money(r2(a))]);
+}
+
 /// a simple report / list as PDF (sharePdf in pdf.js): heading lines and one table
 Future<Uint8List> tablePdfBytes(String name, List<String> lines, List<String> head, List<List<String>> rows, {List<String>? foot, Set<int> right = const {}}) async {
   final theme = await _pdfTheme();
@@ -628,8 +704,8 @@ class _ZoomPagesState extends State<_ZoomPages> {
               bottom: 10,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 for (final z in const [
-                  [Icons.zoom_in, 1.4],
-                  [Icons.zoom_out, 1 / 1.4]
+                  ['ZoomIn', 1.4],
+                  ['ZoomOut', 1 / 1.4]
                 ])
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -638,7 +714,7 @@ class _ZoomPagesState extends State<_ZoomPages> {
                       shape: const CircleBorder(),
                       elevation: 2,
                       child: IconButton(
-                        icon: Icon(z[0] as IconData, color: Colors.black87),
+                        icon: Ic(z[0] as String, size: 22, color: Colors.black87),
                         onPressed: () {
                           final cur = tc.value.getMaxScaleOnAxis();
                           final next = (cur * (z[1] as double)).clamp(1.0, 5.0);
@@ -661,4 +737,169 @@ class _ZoomPagesState extends State<_ZoomPages> {
           ]),
         );
       });
+}
+
+// ───────────────────────── round 21: Debtors & Creditors PDF ─────────────────────────
+/// share (Android: the share sheet) or open (desktop: the preview with Share / Save / Print) any PDF
+Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co) build, {bool share = true}) async {
+  final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
+  if (share && (Platform.isAndroid || Platform.isIOS)) {
+    try {
+      M co = {...?firstSettings(store.db)};
+      try {
+        final r = await Api.settingsGet();
+        if (r is Map) co = {...co, ...asMap(r['data'] ?? r)};
+      } catch (_) {}
+      await Printing.sharePdf(bytes: await build(co), filename: '$file.pdf');
+      return;
+    } catch (_) {}
+  }
+  await openModal((ctx) => _PdfView(name: file, build: build), title: name, page: true, wide: true);
+}
+
+/// The Debtors & Creditors statement (the same layout as the server's round 18 PDF): company head, receivable /
+/// payable / net cards, A. Debtors and B. Creditors (grouped by category when [group] is empty, with subtotals),
+/// C. category summary. [rows] are the report rows ({p, g, c, t, side}).
+Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = ''}) async {
+  final co = coForBill(co0, 'GST');
+  final theme = await _pdfTheme();
+  final logo = await _logo(co);
+  final company = str(co['name']).ifEmpty('Plywood Accounts');
+  const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), hd = PdfColor.fromInt(0xFFF1F5F9), blue = PdfColor.fromInt(0xFF3870E3);
+  const green = PdfColor.fromInt(0xFF15803D), amber = PdfColor.fromInt(0xFFB45309);
+  pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) => pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
+  M pOf(M r) => r['p'] is Map ? asMap(r['p']) : r;
+  String grp(M r) => str(pOf(r)['group'] ?? pOf(r)['area']).trim().ifEmpty('No category');
+  final recv = rows.where((r) => str(r['side']) != 'pay').toList(), pay = rows.where((r) => str(r['side']) == 'pay').toList();
+  double t(List<M> l, String k) => r2(sum(l, (r) => n0(r[k])));
+  final groups = {for (final r in rows) grp(r)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  final now = DateTime.now();
+  final stamp = '${dmy(today())} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+  final addr = [co['address'], co['city'], co['state'], co['pincode']].where(truthy).map(str).join(', ');
+
+  pw.Widget card(String k, double v, double g, double c, PdfColor col) => pw.Expanded(
+        child: pw.Container(
+          padding: const pw.EdgeInsets.all(8),
+          decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: pw.BorderRadius.circular(6)),
+          child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text(k.toUpperCase(), style: s(7.5, true, grey)),
+            pw.SizedBox(height: 3),
+            pw.Text(money(v.abs()), style: s(13, true, col)),
+            pw.Text('GST ${money(g.abs())}  |  Cash ${money(c.abs())}', style: s(7.5, false, grey)),
+          ]),
+        ),
+      );
+
+  List<pw.Widget> section(String title, List<M> list, PdfColor col) {
+    final data = <List<String>>[];
+    final bold = <int>{};
+    var n = 0;
+    for (final g in group.isEmpty ? groups : [group]) {
+      final part = list.where((r) => group.isNotEmpty || grp(r) == g).toList()..sort((a, b) => n0(b['t']).compareTo(n0(a['t'])));
+      if (part.isEmpty) continue;
+      if (group.isEmpty) {
+        bold.add(data.length);
+        data.add(['', '', g, '', '', '', '', '']);
+      }
+      for (final r in part) {
+        final p = pOf(r);
+        final other = str(r['side']) == 'pay' ? p['type'] != 'Supplier' : p['type'] == 'Supplier';
+        data.add(['${++n}', str(p['code']), '${str(p['name'])}${other ? ' (${str(p['type'])})' : ''}', '${grp(r)} · ${str(p['loc']).ifEmpty('City')}', str(p['mobile']), money(r['g']), money(r['c']), money(r['t'])]);
+      }
+      if (group.isEmpty) {
+        bold.add(data.length);
+        data.add(['', '', '$g total (${part.length})', '', '', money(t(part, 'g')), money(t(part, 'c')), money(t(part, 't'))]);
+      }
+    }
+    return [
+      pw.SizedBox(height: 12),
+      pw.Text(title, style: s(11, true, col)),
+      pw.SizedBox(height: 4),
+      if (data.isEmpty)
+        pw.Text('None', style: s(9, false, grey))
+      else
+        pw.Table(
+          border: pw.TableBorder.all(color: line, width: .5),
+          columnWidths: const {0: pw.FixedColumnWidth(22), 1: pw.FixedColumnWidth(44), 2: pw.FlexColumnWidth(3), 3: pw.FlexColumnWidth(2.2), 4: pw.FixedColumnWidth(62), 5: pw.FixedColumnWidth(62), 6: pw.FixedColumnWidth(62), 7: pw.FixedColumnWidth(66)},
+          children: [
+            pw.TableRow(decoration: const pw.BoxDecoration(color: blue), children: [
+              for (final h in const ['#', 'Code', 'Party', 'Category · City/Outer', 'Mobile', 'GST', 'Cash', 'Total'])
+                pw.Padding(padding: const pw.EdgeInsets.all(3), child: pw.Text(h, textAlign: ['GST', 'Cash', 'Total'].contains(h) ? pw.TextAlign.right : pw.TextAlign.left, style: s(8, true, PdfColors.white))),
+            ]),
+            for (var i = 0; i < data.length; i++)
+              pw.TableRow(decoration: bold.contains(i) ? const pw.BoxDecoration(color: hd) : null, children: [
+                for (var j = 0; j < 8; j++)
+                  pw.Padding(padding: const pw.EdgeInsets.all(3), child: pw.Text(data[i][j], textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8, bold.contains(i)))),
+              ]),
+            pw.TableRow(decoration: const pw.BoxDecoration(color: hd), children: [
+              for (final (j, x) in ['', '', 'Total (${list.length})', '', '', money(t(list, 'g')), money(t(list, 'c')), money(t(list, 't'))].indexed)
+                pw.Padding(padding: const pw.EdgeInsets.all(3), child: pw.Text(x, textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8.5, true))),
+            ]),
+          ],
+        ),
+    ];
+  }
+
+  final rg = t(recv, 'g'), rc = t(recv, 'c'), rt = t(recv, 't'), pg = t(pay, 'g'), pc = t(pay, 'c'), pt = t(pay, 't');
+  final pdf = pw.Document(theme: theme, title: 'Debtors & Creditors');
+  pdf.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.fromLTRB(26, 26, 26, 30),
+    footer: (c) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+      pw.Text('$company · Debtors & Creditors${group.isNotEmpty ? ' · $group' : ''}', style: s(7, false, grey)),
+      pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: s(7, false, grey)),
+    ]),
+    build: (c) => [
+      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        if (logo.isNotEmpty) pw.Container(height: 48, width: 96, margin: const pw.EdgeInsets.only(right: 10), child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain)),
+        pw.Expanded(
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+          pw.Text(company, style: s(15, true)),
+          if (addr.isNotEmpty) pw.Text(addr, style: s(8.5, false, grey)),
+          pw.Text([if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}', if (truthy(co['gst'])) 'GSTIN: ${co['gst']}', if (truthy(co['pan'])) 'PAN: ${co['pan']}'].join(' · '), style: s(8.5, false, grey)),
+        ])),
+        pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+          pw.Text('DEBTORS & CREDITORS', style: s(12, true)),
+          pw.Text(group.isEmpty ? 'All categories' : 'Category: $group', style: s(9, true, blue)),
+          pw.Text('As on ${dmy(today())} · generated $stamp', style: s(7.5, false, grey)),
+          if (filters.isNotEmpty) pw.Text(filters, style: s(7.5, false, grey)),
+        ]),
+      ]),
+      pw.SizedBox(height: 10),
+      pw.Row(children: [
+        card('Total receivable (${recv.length})', rt, rg, rc, green),
+        pw.SizedBox(width: 8),
+        card('Total payable (${pay.length})', pt, pg, pc, amber),
+        pw.SizedBox(width: 8),
+        card(rt - pt >= 0 ? 'Net receivable' : 'Net payable', r2(rt - pt), r2(rg - pg), r2(rc - pc), blue),
+      ]),
+      ...section('A. Debtors – amount to receive', recv, green),
+      ...section('B. Creditors – amount to pay', pay, amber),
+      pw.SizedBox(height: 12),
+      pw.Text('C. Summary${group.isEmpty ? ' by category' : ''}', style: s(11, true, blue)),
+      pw.SizedBox(height: 4),
+      pw.TableHelper.fromTextArray(
+        headers: ['Category', 'Debtors', 'Receivable', 'Creditors', 'Payable', 'Net'],
+        data: [
+          for (final g in group.isEmpty ? groups : [group])
+            () {
+              final a = recv.where((r) => group.isNotEmpty || grp(r) == g).toList(), b = pay.where((r) => group.isNotEmpty || grp(r) == g).toList();
+              final net = r2(t(a, 't') - t(b, 't'));
+              return [g, '${a.length}', money(t(a, 't')), '${b.length}', money(t(b, 't')), '${money(net.abs())} ${net >= 0 ? 'Dr' : 'Cr'}'];
+            }(),
+          ['Grand total', '${recv.length}', money(rt), '${pay.length}', money(pt), '${money(r2(rt - pt).abs())} ${rt - pt >= 0 ? 'Dr' : 'Cr'}'],
+        ],
+        border: pw.TableBorder.all(color: line, width: .5),
+        headerStyle: s(8.5, true, PdfColors.white),
+        headerDecoration: const pw.BoxDecoration(color: blue),
+        cellStyle: s(8.5),
+        cellAlignments: {for (var i = 1; i < 6; i++) i: pw.Alignment.centerRight},
+        headerAlignments: {for (var i = 1; i < 6; i++) i: pw.Alignment.centerRight},
+      ),
+      pw.SizedBox(height: 6),
+      pw.Text('Dr = net amount to receive, Cr = net amount to pay. A party on the other side is marked, e.g. "Name (Customer)" under Creditors is a customer who paid an advance.',
+          style: s(7.5, false, grey)),
+    ],
+  ));
+  return pdf.save();
 }

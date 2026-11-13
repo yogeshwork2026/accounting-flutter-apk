@@ -6,6 +6,7 @@ import '../core/search.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/theme.dart';
+import '../ui/icons.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'stock.dart' show shareStockPdf;
@@ -39,7 +40,9 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
-    final can = ctl.me?['role'] == 'admin';
+    // round 23: every role may open this page (view); adding / editing / deleting stays with the admin and a manager
+    // who has "Add / edit products" – the same rule the server uses
+    final can = ctl.me?['role'] == 'admin' || (!isGodown(ctl.me) && canDo(ctl.me, 'stock'));
     want('cats', '$reload', () async {
       setS(() => busy = true);
       try {
@@ -540,7 +543,7 @@ class _SubRow extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
           child: Row(children: [
-            Icon(Icons.subdirectory_arrow_right, size: 16, color: C.ph),
+            Ic('CornerDownRight', size: 16, color: C.ph),
             const SizedBox(width: 8),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

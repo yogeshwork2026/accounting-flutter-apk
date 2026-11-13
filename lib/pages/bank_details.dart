@@ -7,6 +7,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
+import 'details.dart' show openTxn;
 
 class BankDetailsPage extends StatefulWidget {
   final PageArgs a;
@@ -185,6 +186,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
           const SizedBox(height: 10),
           Tbl(
             loading: busy,
+            onRow: (i) => openTxn(rows[i]), // round 21: tap an entry to open what made it
             empty: sBanks.isEmpty ? 'No bank accounts configured yet. Please add your Bank, OD or UPI accounts in Settings.' : 'No transactions found for the selected bank account and filters.',
             h: ['S No', 'Date', 'Type', 'Bank Account', 'Particulars / Narration', 'Inflow (Dr)', 'Outflow (Cr)', if (one) 'Balance'],
             rows: [

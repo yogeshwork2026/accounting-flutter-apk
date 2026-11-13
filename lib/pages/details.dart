@@ -12,8 +12,9 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'doc.dart' show docTotals;
 import 'parties.dart' show openPartyLedger;
-import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst;
+import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst, rcptRow;
 import 'print.dart' show openPrint;
+import 'purchases.dart' show openPurchaseView;
 
 /// kind: challan | sale | quote | debtor | creditor | product | receipt | payment
 Future<void> openDetail(String kind, M row) {
@@ -28,6 +29,48 @@ Future<void> openDetail(String kind, M row) {
     _ => 'Payment ${row['vno'] ?? row['ref'] ?? ''}',
   };
   return openModal((ctx) => DetailPage(kind: kind, row: row), title: t, page: true, wide: true);
+}
+
+/// round 21: open the Challan Details page of a challan / sale from its number (or id). Looks in the book first, then
+/// asks the server, so it works from the Sales Register, ledgers and reports.
+Future<void> openChallanNo(dynamic no, {dynamic id}) async {
+  final db = store.db!, n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
+  M? c = id != null && str(id).isNotEmpty ? challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull : null;
+  c ??= n.isEmpty ? null : challansOf(db).where((x) => str(x['no']) == n).firstOrNull;
+  if (c == null && n.isNotEmpty) {
+    try {
+      final r = await Api.challans.list({'search': n, 'page': 1, 'pageSize': 10});
+      final rows = maps(r is Map ? (r['rows'] ?? r['data']) : r);
+      c = rows.where((x) => str(x['no']) == n).firstOrNull;
+    } catch (_) {}
+  }
+  if (c == null) return notify(n.isEmpty ? 'This entry has no challan to open' : 'Challan $n was not found');
+  await openDetail(truthy(c['direct']) ? 'sale' : 'challan', c);
+}
+
+/// round 21: tapping a ledger / day book entry opens what made it – the challan (a sale opens the Sales Challan),
+/// the receipt, the payment voucher or the purchase invoice
+Future<void> openTxn(M row) async {
+  final db = store.db!, type = str(row['type']), ref = str(row['ref']).trim();
+  final v = vouchersOf(db).where((x) => eqId(x['id'], row['id'])).firstOrNull;
+  switch (type) {
+    case 'Sale' || 'Sale Return':
+      return openChallanNo(ref, id: row['ch'] ?? v?['ch']);
+    case 'Receipt':
+      if (v == null) break;
+      return openDetail('receipt', rcptRow(v, allocations(db)));
+    case 'Payment':
+      if (v == null) break;
+      return openDetail('payment', v);
+    case 'Purchase':
+      final pi = purchaseInvoices(db).where((i) => str(i['no']) == ref).firstOrNull;
+      if (pi != null) return openPurchaseView(pi);
+    default:
+      // a challan number in the reference opens that challan (e.g. an STP or general entry against a challan)
+      if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref);
+  }
+  if (type == 'Opening') return notify('Opening balance – there is no challan behind this entry');
+  notify('Nothing more to open for this ${type.isEmpty ? 'entry' : type.toLowerCase()}');
 }
 
 /// the "Details" button used in every list
@@ -93,14 +136,14 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   }
 
   // ───────── building blocks ─────────
-  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText'}) => AppCard(
+  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc}) => AppCard(
         child: Wrap(spacing: 14, runSpacing: 10, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Row(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 42, height: 42, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(12)), alignment: Alignment.center, child: Ic(ic, size: 20, color: C.acTx)),
             const SizedBox(width: 12),
             Flexible(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, style: ts(size: 18, w: FontWeight.w700)),
+                Text(title, style: ts(size: 18, w: FontWeight.w700, color: tc)),
                 if (sub.isNotEmpty) Text(sub, style: ts(size: Z.fsSm, color: C.mu)),
                 if (tags.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 6, runSpacing: 4, children: tags)),
               ]),
@@ -157,10 +200,12 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _head(
           str(c['no']),
-          '${fmtD(c['date'])} · ${_who(c['party'])}',
+          '${fmtD(c['date'])} · ${_who(c['party'])}${truthy(c['nar']) ? '\nNarration: ${c['nar']}' : ''}',
           [billTag(b), statusTag(str(c['status'])), if (truthy(c['direct'])) toneTag('Without challan', 'info'), if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle')],
           [
-            Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
+            Btn(stpOf(c) > 0 ? 'Print GST bill' : 'Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
+            // round 21 (STP): the cash part has its own PDF
+            if (!q && stpOf(c) > 0) Btn('Print cash part', icon: 'Banknote', onTap: () => openPrint(c, 'challan', part: 'cash')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
           ],
           ic: q ? 'FileText' : truthy(c['direct']) ? 'IndianRupee' : 'Receipt'),
@@ -238,9 +283,12 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _head(str(p['name']), [str(p['company']), str(p['code'])].where((x) => x.isNotEmpty).join(' · '), [
         toneTag(cust ? 'Debtor (customer)' : 'Creditor (supplier)', cust ? 'ok' : 'warn'),
+        // round 21: 30 / 45 days payment due
+        if (cust && dueStop(db, id).isNotEmpty) toneTag('Due ${dueAge(db, id)} days · challans stopped', 'bad', icon: 'AlertTriangle')
+        else if (cust && dueRed(db, id)) toneTag('Payment due ${dueAge(db, id)} days', 'bad', icon: 'Clock'),
       ], [
         Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
-      ], ic: cust ? 'Users' : 'Truck'),
+      ], ic: cust ? 'Users' : 'Truck', tc: cust && dueRed(db, id) ? C.bad : null),
       if (ci.isNotEmpty)
         Container(
           margin: const EdgeInsets.only(top: 10),

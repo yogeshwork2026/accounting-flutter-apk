@@ -14,7 +14,7 @@ const GD_DEFAULTS = {
   'godown_manager': {'create': ['challan', 'receipt', 'sale', 'purchase', 'payment', 'general', 'quote'], 'view': ['debtors', 'creditors', 'stock', 'bank', 'quote']},
   'godown_worker': {'create': ['challan', 'quote'], 'view': ['stock', 'quote']},
 };
-const GD_PAGES = {'debtors': ['Customers', 'Debtors & Creditors'], 'creditors': ['Suppliers', 'Debtors & Creditors'], 'stock': ['Products & Stocks'], 'bank': ['Bank Details'], 'quote': ['Quotations']};
+const GD_PAGES = {'debtors': ['Customers', 'Debtors & Creditors'], 'creditors': ['Suppliers', 'Debtors & Creditors'], 'stock': ['Categories', 'Products & Stocks'], 'bank': ['Bank Details'], 'quote': ['Quotations']};
 const GD_CREATE_PAGES = {
   'challan': ['Challans'],
   'sale': ['Sales'],
@@ -46,7 +46,8 @@ Map<String, List<String>> userGodownRights(M? db, M? u) {
 bool canCreate(M? u, M? db, String k) => !isGodown(u) || userGodownRights(db, u)['create']!.contains(k);
 const TABS = {
   'admin': ['Dashboard', 'Day Book', 'AI Assistant', 'Quotations', 'Challans', 'Sales', 'Categories', 'Products & Stocks', 'Customers', 'Suppliers', 'Debtors & Creditors', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', 'General Entry', 'Vouchers', 'Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Ledger', 'Receivables', 'Bank Details', 'Users', 'Activity Log', 'Settings'],
-  'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Sales', 'Quotations', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
+  // round 23: Categories (view) for the manager too – the Dashboard "Stock in godown" card opens it for every role
+  'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Sales', 'Quotations', 'Categories', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
 };
 const PERMS = [['approve', 'Approve, edit and delete pending challans'], ['stock', 'Add / edit products, adjust and transfer godown stock'], ['parties', 'Edit and delete customers / suppliers']];
 List<String> pagesOf(M u, [M? db]) {
@@ -247,8 +248,15 @@ class Calc {
   final double stp, k;
   /// round 16: the delivery charge inside [taxable] (before GST; scaled like the rest when there is an STP part)
   final double dlv;
-  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1, this.dlv = 0]);
+  /// round 21: the automatic round off (9.3 → 9, 9.6 → 10) added to the total of a new challan / sale
+  final double ro;
+  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1, this.dlv = 0, this.ro = 0]);
 }
+
+/// round 21: challans and sales made from round 21 on are saved with 'ro': true – their total is rounded to whole
+/// rupees (.50 and more goes up). Older challans have no flag, so their totals (and the ledgers) do not move.
+bool roOn(M c) => truthy(c['ro']) && !truthy(c['ret']);
+double roundOffOf(double full) => r2(full.roundToDouble() - full);
 
 /// round 16: the optional delivery charge of a challan / sale, before GST. On a Tax challan GST is added on it at
 /// [dlvGstOf] % (the highest GST % of its products, saved with the challan).
@@ -268,7 +276,10 @@ double billAmt(M c, String bill) => billOf(c) == bill ? total(c) : (bill == 'CAS
 Calc calc(M c) {
   final items = calcItems(c), dl = dlvOf(c);
   final taxable = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate'])));
-  if (billOf(c) != 'GST') return Calc(taxable, 0, 0, 0, 0, taxable, 0, 1, dl);
+  if (billOf(c) != 'GST') {
+    final ro = roOn(c) ? roundOffOf(taxable) : 0.0;
+    return Calc(taxable, 0, 0, 0, 0, r2(taxable + ro), 0, 1, dl, ro);
+  }
   double cgst = 0, sgst = 0, igst = 0;
   if (truthy(c['inc'])) {
     // round 11: rates typed including GST – the total is the inclusive amount, GST is what is left after the taxable value
@@ -294,12 +305,12 @@ Calc calc(M c) {
     igst = r2(igst);
   }
   final tax = r2(cgst + sgst + igst);
-  final full = r2(taxable + tax), st = math.min(stpOf(c), full);
-  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl);
+  final full0 = r2(taxable + tax), ro = roOn(c) ? roundOffOf(full0) : 0.0, full = r2(full0 + ro), st = math.min(stpOf(c), full);
+  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl, ro);
   // the tax challan is for (total − STP), with GST worked out on that amount
   final k = (full - st) / full, tot = r2(full - st);
-  final c2 = r2(cgst * k), s2 = r2(sgst * k), i2 = r2(igst * k), t2 = r2(c2 + s2 + i2);
-  return Calc(r2(tot - t2), c2, s2, i2, t2, tot, r2(st), k, r2(dl * k));
+  final c2 = r2(cgst * k), s2 = r2(sgst * k), i2 = r2(igst * k), t2 = r2(c2 + s2 + i2), ro2 = r2(ro * k);
+  return Calc(r2(tot - t2 - ro2), c2, s2, i2, t2, tot, r2(st), k, r2(dl * k), ro2);
 }
 
 double total(M c) => calc(c).total;
@@ -490,7 +501,8 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
   final k = calc(c), b = billOf(c), p = 'P:${str(c['party'])}', type = reverse ? 'Sale Return' : 'Sale';
   M? one(String a, double amt, String text) => amt > 0 ? (reverse ? V(type, a, p, amt, text, str(c['no']), b) : V(type, p, a, amt, text, str(c['no']), b)) : null;
   return [
-    one(b == 'GST' ? 'Sales-GST' : 'Sales-Cash', k.taxable, nar ?? (reverse ? 'Cancelled ${c['no']}' : '${BILLS[b]} sale')),
+    // round 21: the round off goes with the sale value, so the party is charged exactly the rounded total
+    one(b == 'GST' ? 'Sales-GST' : 'Sales-Cash', r2(k.taxable + k.ro), nar ?? (reverse ? 'Cancelled ${c['no']}' : '${BILLS[b]} sale')),
     one('Output CGST', k.cgst, 'CGST on ${c['no']}'),
     one('Output SGST', k.sgst, 'SGST on ${c['no']}'),
     one('Output IGST', k.igst, 'IGST on ${c['no']}'),
@@ -1372,4 +1384,83 @@ String fmtDate(dynamic d0) {
   final d = str(d0);
   if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)) return d;
   return '${d.substring(8, 10)} ${MON[int.parse(d.substring(5, 7)) - 1]} ${d.substring(0, 4)}';
+}
+
+// ───────────────────────── round 21: payment due alerts ─────────────────────────
+/// a customer with money due for more than 30 days shows in red; at 45 days only the admin can make a new challan.
+/// Customers in the "Personal" category are left out of both rules.
+const DUE_RED_DAYS = 30, DUE_STOP_DAYS = 45;
+
+String partyGroup(M? p) => str(p?['group']).ifEmpty(str(p?['area'])).trim();
+bool isPersonal(M? p) => partyGroup(p).toLowerCase() == 'personal';
+
+class _DueIdx {
+  final Object? ch;
+  final int n;
+  final String day;
+  final Map<String, String> m;
+  _DueIdx(this.ch, this.n, this.day, this.m);
+}
+
+_DueIdx? _dueIdx;
+
+/// party id → date of its oldest approved challan / sale that still has money due (payments clear the oldest first,
+/// so this is the first unpaid challan). Worked out once per book version.
+Map<String, String> oldestDueIndex(M db) {
+  final ch = db['challans'], n = asList(ch).length, day = today();
+  final x = _dueIdx;
+  if (x != null && identical(x.ch, ch) && x.n == n && x.day == day) return x.m;
+  final m = <String, String>{};
+  for (final c in challansOf(db)) {
+    if (!live(c) || truthy(c['ret']) || !(due(c) > 0.005)) continue;
+    final k = str(c['party']).toLowerCase(), d = str(c['date']);
+    if (k.isEmpty || d.length < 10) continue;
+    final o = m[k];
+    if (o == null || d.compareTo(o) < 0) m[k] = d;
+  }
+  _dueIdx = _DueIdx(ch, n, day, m);
+  return m;
+}
+
+/// the date of the oldest unpaid challan of a customer ('' when nothing is due)
+String oldestDueDate(M db, dynamic party) => oldestDueIndex(db)[str(party).toLowerCase()] ?? '';
+
+/// days since the oldest unpaid challan of a customer (0 when nothing is due)
+int dueAge(M db, dynamic party) {
+  final d = oldestDueDate(db, party);
+  if (d.isEmpty) return 0;
+  final a = DateTime.tryParse(d.substring(0, 10)), t = DateTime.tryParse(today());
+  if (a == null || t == null) return 0;
+  return t.difference(a).inDays;
+}
+
+/// true when the customer's name should be shown in red (due for more than 30 days, not Personal)
+bool dueRed(M db, dynamic party) {
+  final p = partyById(db, party);
+  if (p == null || p['type'] == 'Supplier' || isPersonal(p)) return false;
+  return dueAge(db, party) > DUE_RED_DAYS;
+}
+
+/// a short note for the red name, e.g. "Payment due for 34 days (since 10-10-2026)"
+String dueNote(M db, dynamic party) {
+  final n = dueAge(db, party);
+  return n > 0 ? 'Payment due for $n days (oldest unpaid challan ${dmy(oldestDueDate(db, party))})' : '';
+}
+
+/// round 21: why a new challan cannot be made for this customer ('' = allowed). Payment due for 45 days or more on the
+/// oldest unpaid challan; not for Personal customers. The admin may still make it (the form only warns the admin).
+String dueStop(M db, dynamic party) {
+  final p = partyById(db, party);
+  if (p == null || p['type'] == 'Supplier' || isPersonal(p)) return '';
+  final n = dueAge(db, party);
+  if (n < DUE_STOP_DAYS) return '';
+  return '${str(p['name'])} has a payment pending for $n days (oldest unpaid challan dated ${dmy(oldestDueDate(db, party))}). '
+      'New challans are stopped after $DUE_STOP_DAYS days. Please collect the payment first, or ask the admin to make this challan.';
+}
+
+/// round 21: dates on PDFs as DD-MM-YYYY
+String dmy(dynamic d0) {
+  final d = str(d0);
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)) return d;
+  return '${d.substring(8, 10)}-${d.substring(5, 7)}-${d.substring(0, 4)}';
 }

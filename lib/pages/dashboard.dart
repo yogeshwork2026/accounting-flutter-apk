@@ -10,6 +10,13 @@ import '../ui/widgets.dart';
 import 'challans.dart';
 import 'common.dart';
 
+/// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
+/// manager, a godown user with the Stock right); Products & Stocks only for a login without it
+String stockTilePage() {
+  final a = ctl.allowed();
+  return a.contains('Categories') ? 'Categories' : a.contains('Products & Stocks') ? 'Products & Stocks' : 'Dashboard';
+}
+
 M? _kept; // the filter is kept while the app is open, so coming back shows the same view
 
 class DashboardPage extends StatefulWidget {
@@ -115,7 +122,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
             final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
             return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
-          }(), page: ctl.allowed().contains('Categories') ? 'Categories' : 'Products & Stocks'),
+          }(), page: stockTilePage()),
         ]),
         const SizedBox(height: 14),
         CardGrid(cols: 5, minW: 190, equal: true, children: [
