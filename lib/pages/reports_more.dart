@@ -514,6 +514,42 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   /// every debtor and creditor (both sides) – for the category rows, the tab counts and the PDFs
   List<M> everyone = [];
+  M _allSm = {};
+
+  /// round 31: the page of the list worked out from [everyone] (same rules as the server's debtors-creditors report)
+  M _localPage() {
+    final ws = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final rows = everyone.where((r) {
+      final p = _p(r);
+      if (tab != 'all' && str(r['side']) != tab) return false;
+      if (gf.isNotEmpty && _grp(r) != gf) return false;
+      if (tf.isNotEmpty && str(p['type']) != tf) return false;
+      if (lf.isNotEmpty && str(p['loc']).ifEmpty('City') != lf) return false;
+      if (ws.isNotEmpty) {
+        final t = '${p['name']} ${p['company']} ${p['mobile']} ${p['code']} ${p['area']} ${p['group']}'.toLowerCase();
+        if (!ws.every(t.contains)) return false;
+      }
+      return true;
+    }).toList();
+    const ps = 10;
+    final pages = rows.isEmpty ? 1 : (rows.length / ps).ceil();
+    final pg = page.clamp(1, pages);
+    final shown = (scrollPaging || phoneLayout) ? rows.take(pg * ps).toList() : rows.skip((pg - 1) * ps).take(ps).toList();
+    return {
+      'rows': shown,
+      'total': rows.length,
+      'page': pg,
+      'pageSize': ps,
+      'pages': pages,
+      'summary': {
+        ..._allSm,
+        'totalDue': r2(sum(rows, (r) => n0(r['t'] ?? r['total']))),
+        'totalGst': r2(sum(rows, (r) => n0(r['g']))),
+        'totalCash': r2(sum(rows, (r) => n0(r['c']))),
+        'count': rows.length,
+      },
+    };
+  }
 
   static M _p(M r) => r['p'] is Map ? asMap(r['p']) : r;
   static String _grp(M r) => str(_p(r)['group'] ?? _p(r)['area']).trim();
@@ -631,25 +667,21 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       page = 1;
     }
     page = keepPage(page);
-    final key = jsonOf([fk, page]);
-    want('dc', key, () async {
-      setS(() => busy = true);
-      try {
-        final r = await Api.report('debtors-creditors', {'tab': tab, 'search': q, 'group': gf, 'type': tf, 'loc': lf, 'page': page, 'pageSize': 10});
-        if (still('dc', key)) setS(() => data = r is List ? {'summary': {}, 'rows': r, 'total': r.length, 'page': 1, 'pages': 1} : more(data, asMap(r), 10));
-      } finally {
-        if (still('dc', key)) setS(() => busy = false);
-      }
-    });
-    // every party on both sides, once (and again after any save)
+    // round 31: every debtor and creditor is loaded ONCE (and again only after a save); the tabs, categories, filters and
+    // search work on that list here – no API call (and no loader) for each tab switch
     want('dcAll', 'all', () async {
       try {
         final r = await Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000});
-        setS(() => everyone = maps(r is Map ? r['rows'] : r));
+        setS(() {
+          everyone = maps(r is Map ? r['rows'] : r);
+          _allSm = r is Map ? asMap(r['summary']) : {};
+        });
       } finally {
         setS(() => busyAll = false);
       }
     });
+    busy = busyAll;
+    if (!busyAll) data = _localPage();
     final phone = isPhone(context);
     final list = maps(data['rows']);
     final sm = asMap(data['summary']);
@@ -679,9 +711,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         }
       }),
       o: [
+        // round 30: no "· 0" counts while the parties are still loading
         ['#cat', 'All categories · ${groups.where((g) => g.isNotEmpty).length}'],
-        ['', 'All parties · ${everyone.length}'],
-        for (final g in groups.where((g) => g.isNotEmpty)) [g, '$g · ${gCount[g] ?? 0}'],
+        ['', busyAll ? 'All parties' : 'All parties · ${everyone.length}'],
+        for (final g in groups.where((g) => g.isNotEmpty)) [g, busyAll ? g : '$g · ${gCount[g] ?? 0}'],
       ],
     );
 
@@ -723,7 +756,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         }),
         h: const ['S No', 'Area / category', 'Debtors', 'To receive', 'Creditors', 'To pay', 'Net', ''],
         numCols: const {2, 3, 4, 5, 6},
+        // round 30: skeleton cards (not rows of ₹0.00) until every party's balance is in
         rows: [
+          if (!busyAll)
           for (var i = 0; i < rowsC.length; i++)
             () {
               final (g, a, b) = rowsC[i];
@@ -899,13 +934,59 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CardGrid(
-          cols: 4,
-          children: [
-            Stat(ic: 'ArrowDownLeft', k: 'Debtors · amount to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties'),
-            Stat(ic: 'ArrowUpRight', k: 'Creditors · amount to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties'),
-          ],
-        ),
+        // round 32: search and filters on top, then four small cards in one row, then the list
+        if (phoneLayout)
+          phoneSearchRow(
+            search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area'),
+            buttons: [
+              sqBtn('Filter', 'Filters', _filters, badge: (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1)),
+              // round 22: PDF in place of Export; Share stays as it was
+              sqBtn('Printer', gf.isEmpty ? 'PDF – all categories' : 'PDF – $gf', () => _pdf(gf, share: false)),
+              sqBtn('Share2', gf.isEmpty ? 'Share PDF – all categories' : 'Share PDF – $gf', () => _pdf(gf)),
+            ],
+          )
+        else
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area', maxWidth: 260),
+              SizedBox(
+                width: 190,
+                child: Fld(
+                  l: 'Type',
+                  ns: true,
+                  v: tf,
+                  c: (v) => setState(() => tf = v),
+                  o: const [
+                    ['', 'Customers & suppliers'],
+                    ['Customer', 'Customer'],
+                    ['Supplier', 'Supplier'],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Seg(
+                  v: lf,
+                  c: (v) => setState(() => lf = v),
+                  o: const [
+                    ['', 'City + Outer'],
+                    ['City', 'City'],
+                    ['Outer', 'Outer'],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        const SizedBox(height: 4),
+        StatStrip([
+          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll),
+          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll),
+          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll),
+          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} entries', loading: busyAll),
+        ]),
         const SizedBox(height: 14),
         AppCard(
           title: title,
@@ -933,51 +1014,6 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (phoneLayout)
-                phoneSearchRow(
-                  search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area'),
-                  buttons: [
-                    sqBtn('Filter', 'Filters', _filters, badge: (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1)),
-                    // round 22: PDF in place of Export; Share stays as it was
-                    sqBtn('Printer', gf.isEmpty ? 'PDF – all categories' : 'PDF – $gf', () => _pdf(gf, share: false)),
-                    sqBtn('Share2', gf.isEmpty ? 'Share PDF – all categories' : 'Share PDF – $gf', () => _pdf(gf)),
-                  ],
-                )
-              else
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  children: [
-                    SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area', maxWidth: 260),
-                    SizedBox(
-                      width: 190,
-                      child: Fld(
-                        l: 'Type',
-                        ns: true,
-                        v: tf,
-                        c: (v) => setState(() => tf = v),
-                        o: const [
-                          ['', 'Customers & suppliers'],
-                          ['Customer', 'Customer'],
-                          ['Supplier', 'Supplier'],
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Seg(
-                        v: lf,
-                        c: (v) => setState(() => lf = v),
-                        o: const [
-                          ['', 'City + Outer'],
-                          ['City', 'City'],
-                          ['Outer', 'Outer'],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
               // the categories as tabs, the same as on the Debtors and Creditors pages
               catTabs,
               if (catView) ...[
@@ -1024,6 +1060,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
+        elevation: 2, // round 30: a shadow like the other cards
+        shadowColor: const Color(0x40101828),
         color: C.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
@@ -1115,8 +1153,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     decoration: BoxDecoration(
       color: C.card,
       border: Border.all(color: C.bdCard),
-      borderRadius: BorderRadius.circular(12),
-    ),
+      borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

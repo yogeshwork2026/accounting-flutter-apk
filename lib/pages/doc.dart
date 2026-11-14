@@ -12,9 +12,9 @@ import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'challans.dart' show shortMsg;
 import 'details.dart';
 import 'common.dart';
+import 'party_picker.dart';
 import 'parties.dart' show PartyForm, saveParty, openPartyLedger;
 import 'print.dart';
 import 'product_picker.dart';
@@ -77,7 +77,7 @@ String prodTop(M db, dynamic pid) {
 String prodRemote(String cat) {
   if (cat.isEmpty) return 'products';
   final k = 'products@$cat';
-  remoteSources[k] ??= (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 5, 'category': cat});
+  remoteSources[k] ??= (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 10, '_fix': 1, 'category': cat}); // round 30: 10 per call
   return k;
 }
 
@@ -230,7 +230,13 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
       if (bill == 'GST' && inter) ['IGST', money(k.igst)],
       // round 21: automatic round off (9.30 → 9, 9.60 → 10)
       if (k.ro.abs() > 0.004) ['Round off', '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'],
-      ['Total', money(k.total), true],
+      // round 31: a Tax challan with a cash (STP) part shows both parts and the whole challan total
+      if (k.stp > 0.004) ...[
+        ['GST bill', money(k.total)],
+        ['Cash part', money(k.stp)],
+        ['Total', money(r2(k.total + k.stp)), true],
+      ] else
+        ['Total', money(k.total), true],
     ]),
   ),
 );
@@ -324,6 +330,8 @@ List<Widget> qtyRate(
           if (f != 1) '${numStr(v['qty'])} ${p['unit']}',
           if (sq != 0 && !isSqUnit(p['unit']) && l['rm'] == 's' && str(l['uq']).isNotEmpty) '${numStr(r2(n0(v['qty']) * sq))} sq.ft',
           if (room != null) 'available ${numStr(room)} ${p['unit']}',
+          // round 24: more than the stock is allowed – just said
+          if (room != null && truthy(l['pid']) && n0(v['qty']) > room + 1e-9) 'stock will go to ${numStr(r4(room - n0(v['qty'])))}',
         ].join(' · ');
   final uName = str(l['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
   final perSq = l['rm'] == 's' && sq != 0;
@@ -416,14 +424,14 @@ List<Widget> qtyRate(
 
 /// clickable rates under the rate field: selling price, last rate given to this customer, last purchase rate, average cost
 /// round 11: [mul] = 1 + GST% when the rates are typed including GST (the hints are rates before GST)
-Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, {double mul = 1}) {
-  final p = prod(db, pid);
+/// round 29: [sellMul] – the product's selling price is GST-inclusive already: shown as it is on an Inclusive GST (or
+/// Cash) challan, without its GST on an Exclusive GST challan (₹100 → ₹84.75 at 18%)
+Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, {double mul = 1, double? sellMul}) {
   final H = <List<dynamic>>[
-    ['Selling', n0(p['sell']) > 0 ? n0(p['sell']) : null],
-    ['Last to this party', truthy(party) ? lastSale(db, party, pid) : null],
-    ['Last purchase', lastBuy(db, pid)],
-    ['Avg cost', avg(db, pid) != 0 ? avg(db, pid) : null],
-  ].where((h) => h[1] != null).map((h) => [h[0], mul == 1 ? h[1] : r2(n0(h[1]) * mul)]).toList();
+    // round 31: no "Selling" / "Avg cost" labels under the product (the selling price fills the rate by itself)
+    ['Last to this party', truthy(party) ? lastSale(db, party, pid) : null, mul],
+    ['Last purchase', lastBuy(db, pid), mul],
+  ].where((h) => h[1] != null).map((h) => [h[0], h[2] == 1 ? h[1] : r2(n0(h[1]) * (h[2] as double))]).toList();
   if (H.isEmpty) return const SizedBox();
   return Wrap(
     spacing: 12,
@@ -495,6 +503,75 @@ void devMultiPick({bool add = false}) {
     }
   });
 }
+
+/// round 30 (dev): Tax challan picked, then the product selection page (no "Select all", bigger category box + search)
+void devPick30({bool tick = false}) {
+  Future.delayed(const Duration(milliseconds: 900), () {
+    final h = _devForm;
+    if (h == null || !h.mounted) return;
+    h.devSet('GST', str(partiesOf(h.db).where((p) => p['type'] != 'Supplier').first['id']), true);
+    Future.delayed(const Duration(milliseconds: 400), () => h.addProduct());
+  });
+  if (tick)
+    Future.delayed(const Duration(milliseconds: 3400), () {
+      final pk = devPicker;
+      if (pk == null) return;
+      for (final r in pk.rows.take(2)) pk.devSetQ(str(r['id']), 1);
+    });
+}
+
+/// round 24 (dev): pick a product that has no stock (qty 2) on the selection page and add it
+void devNegPick() {
+  Future.delayed(const Duration(milliseconds: 900), () => _devForm?.addProduct());
+  Future.delayed(const Duration(milliseconds: 3400), () {
+    final pk = devPicker, sel = pk?.widget.sel;
+    if (pk == null || sel == null) return;
+    final r = pk.rows.where((r) => n0(r['stock']) <= 0).firstOrNull;
+    if (r == null) return;
+    pk.devSetQ(str(r['id']), 2);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (pk.mounted) Navigator.of(pk.context).pop([for (final e in sel.qty.entries) (e.key, e.value)]);
+    });
+  });
+}
+
+/// round 28 (dev): the pencil on line [i] – the Change product page, the line's product shown selected; [step] 1 = it is
+/// unselected, 2 = another product is selected instead
+void devChangeLine({int i = 0, int step = 0}) {
+  Future.delayed(const Duration(milliseconds: 1500), () => _devForm?.addProduct(i));
+  if (step == 0) return;
+  Future.delayed(const Duration(milliseconds: 4500), () {
+    final one = devPicker?.widget.one;
+    if (one == null) return;
+    one.clear();
+    if (step < 2) return;
+    final r = devPicker!.rows.where((r) => str(r['id']) != one.current && !devPicker!.widget.added.contains(str(r['id']))).skip(1).firstOrNull;
+    if (r != null) one.toggle(str(r['id']), str(r['name']));
+  });
+}
+
+/// round 29 (dev): a Tax challan (Inclusive) with the product [code] (qty 1), then [then] = 'exc' / 'cash' / 'exc-inc'
+void devRate29(String code, String then) {
+  Future.delayed(const Duration(milliseconds: 1500), () {
+    final h = _devForm;
+    if (h == null || !h.mounted) return;
+    final d = h.db, cu = partiesOf(d).where((p) => p['type'] != 'Supplier').first;
+    final p = productsOf(d).where((p) => p['code'] == code).first;
+    h.devSet('GST', str(cu['id']), true);
+    h.pick(0, str(p['id']));
+    h.setL(0, 'uq', '1');
+  });
+  Future.delayed(const Duration(milliseconds: 2500), () {
+    final h = _devForm;
+    if (h == null || !h.mounted) return;
+    if (then.startsWith('exc')) h.devMode('GST', false);
+    if (then == 'cash') h.devMode('CASH', true);
+    if (then == 'exc-inc') Future.delayed(const Duration(milliseconds: 500), () => h.devMode('GST', true));
+  });
+}
+
+/// round 24 (dev): open the selection page again on the form (the products already added show their quantity)
+void devReopenPicker() => _devForm?.addProduct();
 
 void devReopenSheet() {
   devFillSheet(n: 2);
@@ -643,7 +720,8 @@ class _DocFormState extends State<DocForm> {
 
   double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
 
-  /// challan: quantity can never go above the stock left in that godown (other lines of the same product and godown count too)
+  /// challan: the stock left in that godown for this line (other lines of the same product and godown count too).
+  /// round 24: only shown – the quantity may go above it, and it may be below zero
   double? room(M d, int i, [List<M>? list]) {
     final ls = list ?? items, l = ls[i];
     if (!truthy(l['pid'])) return null;
@@ -651,17 +729,14 @@ class _DocFormState extends State<DocForm> {
     for (var j = 0; j < ls.length; j++) {
       if (j != i && eqId(ls[j]['pid'], l['pid']) && ls[j]['gd'] == l['gd']) other += base(d, ls[j]);
     }
-    return [0.0, r4(stockQtyFast(d, l['pid'], str(l['gd'])) - other)].reduce((a, b) => a > b ? a : b);
+    return r4(stockQtyFast(d, l['pid'], str(l['gd'])) - other);
   }
 
   void setL(int i, String k, String v) {
     final d = db;
     final n = [for (var j = 0; j < items.length; j++) j == i ? relLine(d, items[j], k, v) : items[j]];
-    if (kc && truthy(n[i]['pid']) && (k == 'uq' || k == 'gd') && base(d, n[i]) > (room(d, i, n) ?? 0)) {
-      final m = room(d, i, n) ?? 0, p = prod(d, n[i]['pid']), f = _fac(p, n[i]['uu']);
-      notify('Only ${numStr(m)} ${p['unit']} available${godowns(d).length > 1 ? ' in ${gdName(d, n[i]['gd'])}' : ''} for ${p['name']}');
-      n[i] = {...n[i], 'uq': numRaw((m / f * 1e4).floor() / 1e4)};
-    }
+    // round 24: no stock limit any more – a challan may take more than the stock (the stock goes negative); the line
+    // only says so under the Qty (see qtyRate)
     setState(() => items = n);
   }
 
@@ -670,6 +745,31 @@ class _DocFormState extends State<DocForm> {
     if (n0(p['sell']) > 0) return n0(p['sell']);
     if (kc && avg(d, pid) > 0) return r2(avg(d, pid));
     return null;
+  }
+
+  /// round 29/30: the selling price saved on a product is the rate shown on every challan – Inclusive GST, Exclusive
+  /// GST and Cash. Round 30: Exclusive no longer takes GST out of it (₹100 stays ₹100, GST ₹18 added on top);
+  /// Inclusive shows ₹100 with the GST inside it (not ₹118, fixed in round 29).
+  double sellMul(dynamic gst) => 1;
+
+  /// round 29/30: Tax ↔ Cash challan or Inclusive ↔ Exclusive GST: a rate that was filled in by itself is filled in again
+  /// for the new choice (the selling price stays as it is; an average cost gets GST added on Inclusive), so the amounts
+  /// and totals are right straight away. A rate typed by hand is kept as typed.
+  void switchMode(String b2, bool inc2) {
+    if (bill.isEmpty || (b2 == bill && inc2 == inc)) return;
+    final incl2 = b2 == 'GST' && inc2;
+    items = [
+      for (final l in items)
+        if (!truthy(l['pid']) || l['_src'] == null || l['_rv'] != l['rv'])
+          l
+        else
+          () {
+            final g = l['gst'] ?? 18, v = n0(l['_srcv']).toDouble();
+            final r = l['_src'] == 'sell' ? r2(v) : r4(v * (incl2 ? 1 + n0(g) / 100 : 1));
+            final rv = numRaw(r);
+            return {...l, 'rv': rv, '_rv': rv};
+          }(),
+    ];
   }
 
   /// picking a product fills its selling price as the rate (average cost when no selling price) and the godown that has stock
@@ -682,7 +782,11 @@ class _DocFormState extends State<DocForm> {
   void pick(int i, String pid) {
     final d = db, p = prod(d, pid), G = godownsMineFirst(d);
     final gd = kc ? str((G.where((g) => stockQtyFast(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
-    final r0 = rateOf(d, pid), r = r0 == null ? null : r4(r0 * incMul(gstOfP(p)));
+    // round 29/30: a selling price is shown as it is (Inclusive, Exclusive and Cash); an average cost is before GST
+    // (GST added on Inclusive, as before)
+    final g = gstOfP(p), fromSell = n0(p['sell']) > 0;
+    final r0 = rateOf(d, pid), r = r0 == null ? null : (fromSell ? r2(r0 * sellMul(g)) : r4(r0 * incMul(g)));
+    final rv = r != null ? numRaw(r) : null;
     setState(
       () => items = [
         for (var j = 0; j < items.length; j++)
@@ -695,7 +799,11 @@ class _DocFormState extends State<DocForm> {
                   'uu': sqPcs(p) ? p['alt'] : p['unit'],
                   'rm': sqPcs(p) ? 's' : 'u',
                   'gst': gstOfP(p),
-                  'rv': r != null ? numRaw(r) : items[j]['rv'],
+                  'rv': rv ?? items[j]['rv'],
+                  // round 30: where the rate came from, to fill it again when Tax / Cash or Incl. / Excl. is switched
+                  '_rv': rv,
+                  '_src': rv == null ? null : (fromSell ? 'sell' : 'avg'),
+                  '_srcv': r0,
                 }
               : items[j],
       ],
@@ -742,10 +850,7 @@ class _DocFormState extends State<DocForm> {
     }
     if (gst && !truthy(c0['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
     final ok = okLines(d), inter = interOf(d);
-    if (kc) {
-      final s = shortage(d, ok);
-      if (s != null) return notify(shortMsg(d, s));
-    }
+    // round 24: no stock check – a challan / sale may take the stock below zero
     if (!hasProducts) dlv = '';
     if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
     final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok), if (roundOn) 'ro': true});
@@ -889,7 +994,13 @@ class _DocFormState extends State<DocForm> {
               d: 'Bill type, date and customer',
               cols: 1,
               children: [
-                BillChoice(v: bill, c: (v) => setState(() => bill = v)),
+                BillChoice(
+                  v: bill,
+                  c: (v) => setState(() {
+                    switchMode(v, inc); // round 29: the lines are worked out again for Tax / Cash
+                    bill = v;
+                  }),
+                ),
                 Grid(
                   cols: 4,
                   children: [
@@ -905,13 +1016,14 @@ class _DocFormState extends State<DocForm> {
                   cols: 4,
                   fullRow: gst ? null : const [0],
                   children: [
-                    Pick(
+                    // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
+                    PartyBox(
                       l: 'Customer',
                       req: true,
                       v: party,
                       c: (v) => setState(() => party = v),
-                      remote: 'customers',
-                      o: partyOpts(d),
+                      title: 'Select customer',
+                      prefer: 'Customer',
                       onNew: newParty,
                       e: credit.isNotEmpty ? '⚠ $credit' : (red.isNotEmpty ? '⚠ $red' : null),
                     ),
@@ -948,7 +1060,7 @@ class _DocFormState extends State<DocForm> {
               d: '${ok.length} line${ok.length == 1 ? '' : 's'}${phoneLayout ? '' : ' · Alt + N adds a line'}',
               cols: 1,
               // round 18: with no products yet, the only (+) is here next to "Products"; after that it moves under the list
-              action: hasProducts ? null : Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addProduct), // round 18: icon + text, as before
+              action: hasProducts ? null : Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null), // round 18: icon + text, as before
               children: [
                 // round 17: the added products first, then the (+), the Delivery amount, the Inclusive / Exclusive GST
                 // choice and the totals
@@ -959,7 +1071,7 @@ class _DocFormState extends State<DocForm> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
-                        'No products yet. Tap "Add product" to select a product.',
+                        billOn ? 'No products yet. Tap "Add product" to select a product.' : '$noBillMsg, then add products.',
                         textAlign: TextAlign.center,
                         style: ts(size: Z.fsSm, color: C.mu),
                       ),
@@ -980,7 +1092,15 @@ class _DocFormState extends State<DocForm> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (kc) _delivery(ok, gst),
-                        if (gst) gstIncChoice(inc, (v) => setState(() => inc = v), lockInc: lockInc),
+                        if (gst)
+                          gstIncChoice(
+                            inc,
+                            (v) => setState(() {
+                              switchMode(bill, v); // round 29: ₹100 Inclusive ⇄ ₹84.75 Exclusive
+                              inc = v;
+                            }),
+                            lockInc: lockInc,
+                          ),
                       ],
                     ),
                   ),
@@ -1095,13 +1215,17 @@ class _DocFormState extends State<DocForm> {
   /// it as a new line and closes the page; the (+) opens it again. [at] = a line whose product is changed instead.
   /// A product that is already on the document is not added twice: its line is shown instead.
   Future<void> addProduct([int? at]) async {
+    // round 28: no products before the bill type (Tax Challan / Cash Challan) is picked
+    if (bill.isEmpty) return notify(noBillMsg);
     final added = {
       for (final l in items)
         if (truthy(l['pid'])) str(l['pid']),
     };
     final change = at != null && at < items.length && truthy(items[at]['pid']);
-    if (!change) return _addMany(added);
-    final pid = await pickProductPage(stock: kc, added: added, title: change ? 'Change product' : 'Select product');
+    if (!change) return _addMany();
+    // round 28: the pencil / tap on a line opens "Change product" – its product shown selected; unselect it, select another
+    final cur = str(items[at]['pid']);
+    final pid = await pickReplacePage(stock: kc, current: cur, added: added.difference({cur}));
     if (pid == null || !mounted) return;
     final dup = items.indexWhere((l) => str(l['pid']) == pid);
     if (dup >= 0 && dup != at) {
@@ -1118,12 +1242,34 @@ class _DocFormState extends State<DocForm> {
   }
 
   /// round 22: tick several products on the selection page (each with its quantity) and add them all at once
-  Future<void> _addMany(Set<String> added) async {
-    final got = await pickProductsPage(stock: kc, added: added);
-    if (got == null || got.isEmpty || !mounted) return;
+  /// round 24: the products already on the form open ticked with their quantity; what is changed there (+ / −, typed,
+  /// taken off) is changed on the form too, so the two always show the same quantity
+  Future<void> _addMany() async {
+    final pre = <String, double>{};
+    for (final l in items) {
+      if (truthy(l['pid'])) pre[str(l['pid'])] = n0(l['uq']).toDouble();
+    }
+    final got = await pickProductsPage(stock: kc, pre: pre);
+    if (got == null || !mounted) return;
+    final want = {for (final (pid, q) in got) pid: q};
+    // products taken off on the selection page leave the form
+    for (var i = items.length - 1; i >= 0; i--) {
+      final pid = str(items[i]['pid']);
+      if (pid.isNotEmpty && !want.containsKey(pid)) removeLine(i);
+    }
+    var changed = 0, added = 0;
     final done = <int>[];
     for (final (pid, q) in got) {
-      if (items.any((l) => str(l['pid']) == pid)) continue;
+      final at = items.indexWhere((l) => str(l['pid']) == pid);
+      if (at >= 0) {
+        // already on the form: the quantity from the selection page
+        if (n0(items[at]['uq']) != q) {
+          setL(at, 'uq', numStr(q));
+          changed++;
+          done.add(at);
+        }
+        continue;
+      }
       var i = items.indexWhere((l) => !truthy(l['pid']));
       if (i < 0) {
         setState(() => items = [...items, blankLine(db)]);
@@ -1131,10 +1277,13 @@ class _DocFormState extends State<DocForm> {
       }
       pick(i, pid);
       setL(i, 'uq', numStr(q));
+      added++;
       done.add(i);
     }
+    final removed = pre.keys.where((p) => !want.containsKey(p)).length;
     if (done.isNotEmpty) _flash(done.first);
-    notify('${got.length} product${got.length == 1 ? '' : 's'} added', 'ok');
+    final parts = [if (added > 0) '$added added', if (changed > 0) '$changed qty updated', if (removed > 0) '$removed removed'];
+    if (parts.isNotEmpty) notify('Products: ${parts.join(', ')}', 'ok');
   }
 
   /// highlight a line for a moment and scroll it into view
@@ -1159,6 +1308,12 @@ class _DocFormState extends State<DocForm> {
   });
 
   void devDlv(String v) => setState(() => dlv = v);
+  // round 29 (dev): switch Tax / Cash and Inclusive / Exclusive the way the buttons do
+  void devMode(String b, bool incl) => setState(() {
+    switchMode(b, incl);
+    bill = b;
+    inc = incl;
+  });
   void devSet(String b, String p, bool? incl) => setState(() {
     bill = b;
     party = p;
@@ -1218,6 +1373,18 @@ class _DocFormState extends State<DocForm> {
               ),
               const SizedBox(width: 6),
               Text(money(amt), style: ts(w: FontWeight.w700)),
+              // round 28: the pencil changes this line's product (keeps the qty) without deleting the line
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => addProduct(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 4, 4),
+                  child: Tooltip(
+                    message: 'Change product',
+                    child: Ic('Pencil', size: 16, color: C.acIc),
+                  ),
+                ),
+              ),
               InkWell(
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => removeLine(i),
@@ -1231,7 +1398,7 @@ class _DocFormState extends State<DocForm> {
               ),
             ],
           ),
-          rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
+          rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst'])),
           if (kc && G.length > 1)
             Fld(
               l: 'Godown',
@@ -1288,20 +1455,20 @@ class _DocFormState extends State<DocForm> {
           ),
           const SizedBox(height: 5),
           Material(
-            color: has ? C.card : C.acSoft,
+            color: has ? C.card : (billOn ? C.acSoft : C.mutedBg),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
-              side: BorderSide(color: has ? C.bd : C.ac.withValues(alpha: .5)),
+              side: BorderSide(color: has || !billOn ? C.bd : C.ac.withValues(alpha: .5)),
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () => addProduct(i),
+              onTap: !has && !billOn ? null : () => addProduct(i),
               child: Container(
                 constraints: BoxConstraints(minHeight: Z.hIn),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 child: Row(
                   children: [
-                    Ic(has ? 'Package' : 'Search', size: 15, color: has ? C.mu : C.acIc),
+                    Ic(has ? 'Package' : 'Search', size: 15, color: has || !billOn ? C.mu : C.acIc),
                     const SizedBox(width: 8),
                     Expanded(
                       child: has
@@ -1324,14 +1491,19 @@ class _DocFormState extends State<DocForm> {
                               ],
                             )
                           : Text(
-                              'Select product',
-                              style: ts(color: C.acTx, w: FontWeight.w600),
+                              billOn ? 'Select product' : 'Select ${kind == 'challan' ? 'challan' : 'bill'} type first',
+                              style: ts(color: billOn ? C.acTx : C.mu, w: FontWeight.w600),
                             ),
                     ),
-                    Text(
-                      has ? 'Change' : '',
-                      style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w600),
-                    ),
+                    // round 28: a pencil to change the product (the page shows it selected; unselect, select another)
+                    if (has) ...[
+                      Ic('Pencil', size: 14, color: C.acIc),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Change',
+                        style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w600),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1343,6 +1515,10 @@ class _DocFormState extends State<DocForm> {
   }
 
   bool get hasProducts => items.any((l) => truthy(l['pid']));
+
+  /// round 28: Add product stays disabled until the bill type is picked
+  bool get billOn => bill.isNotEmpty;
+  String get noBillMsg => 'Select the ${kind == 'challan' ? 'challan' : 'bill'} type first: Tax Challan or Cash Challan';
 
   /// round 22: the quantities of all products on the form added together (as typed, e.g. 2 + 3 = 5)
   double get totalQty => r2(items.where((l) => truthy(l['pid'])).fold(0.0, (a, l) => a + n0(l['uq'])));
@@ -1369,7 +1545,7 @@ class _DocFormState extends State<DocForm> {
   Widget _addBtn() => Padding(
     padding: const EdgeInsets.only(top: 2, bottom: 12),
     child: Center(
-      child: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: addProduct),
+      child: Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null),
     ),
   );
 
@@ -1404,7 +1580,7 @@ class _DocFormState extends State<DocForm> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _prodBtn(d, i), // round 17: the product selection page instead of a dropdown
-                    if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst'])),
+                    if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst'])),
                   ],
                 ),
               ),
@@ -1508,8 +1684,7 @@ class _ConvertFormState extends State<ConvertForm> {
           },
         )
         .toList();
-    final s = shortage(db, items);
-    if (s != null) return notify(shortMsg(db, s));
+    // round 24: no stock check on a quotation → challan either
     // round 21: 45 days of pending payment stops new challans (not Personal); only the admin may go on
     final stop = dueStop(db, q['party']);
     if (stop.isNotEmpty) {

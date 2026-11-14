@@ -46,6 +46,8 @@ dependencies:
   file_picker: ^13.3.2
   archive: ^4.0.0
   ffi: ^2.1.0
+  hugeicons: 4.4.0
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
@@ -81,6 +83,29 @@ flutter:
     - family: Outfit
       fonts:
         - asset: assets/fonts/Outfit-Variable.ttf
+    # round 30: Poppins (default), Roboto, Lato and Open Sans
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Regular.ttf
+        - asset: assets/fonts/Poppins-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Poppins-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Variable.ttf
+    - family: Lato
+      fonts:
+        - asset: assets/fonts/Lato-Regular.ttf
+        - asset: assets/fonts/Lato-Bold.ttf
+          weight: 600
+        - asset: assets/fonts/Lato-Bold.ttf
+          weight: 700
+    - family: OpenSans
+      fonts:
+        - asset: assets/fonts/OpenSans-Variable.ttf
   # round 15: the Timber & Plywood logo (app icon; the Linux window icon is read from here)
   assets:
     - assets/icon/app_icon.png

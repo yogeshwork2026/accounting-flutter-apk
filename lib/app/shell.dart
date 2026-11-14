@@ -180,8 +180,9 @@ class _ShellState extends State<Shell> {
 
   void _keyHelp() => openModal((ctx) => const _KeyHelp(), title: 'Keyboard shortcuts', maxWidth: 560);
 
+  /// round 29: the AI Assistant is not in the sidebar / phone menu any more – only the button in the header opens it
   List<MapEntry<String, List<String>>> _groups() {
-    final tabs = ctl.tabs();
+    final tabs = ctl.tabs().where((t) => t != 'AI Assistant').toList();
     return [
       for (final g in GROUPS)
         if ((g[1] as List).any((t) => tabs.contains(t))) MapEntry(g[0] as String, (g[1] as List).cast<String>().where(tabs.contains).toList()),
@@ -257,7 +258,14 @@ class _ShellState extends State<Shell> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         side,
-        Expanded(child: body),
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(child: body),
+              // round 29: no floating AI button – the AI Assistant opens from the header only
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -350,7 +358,7 @@ class _ShellState extends State<Shell> {
                             co.isEmpty ? 'Plywood Accounts' : co,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: ts(size: 13.5, w: FontWeight.w600, ls: -.1, height: 1.2),
+                            style: ts(size: 12.5, w: FontWeight.w600, ls: -.1, height: 1.2), // round 31: a little smaller
                           ),
                           Text(
                             'Accounting Suite',
@@ -434,34 +442,13 @@ class _ShellState extends State<Shell> {
       child: Row(
         children: [
           IconBtn(mob ? 'Menu' : 'PanelLeft', tip: 'Menu', box: 34, onTap: () => mob ? setState(() => menuOpen = !menuOpen) : ctl.toggleCollapse()),
-          const SizedBox(width: 10),
-          if (!mob)
-            Hover(
-              onTap: _cmdk,
-              builder: (h) => Container(
-                width: narrow ? 220 : 340,
-                height: 34,
-                padding: const EdgeInsets.only(left: 10, right: 8),
-                decoration: BoxDecoration(
-                  color: C.card,
-                  border: Border.all(color: h ? C.bdInH : C.bdIn),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Ic('Search', size: 14, color: C.ph),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text('Search pages…', style: ts(color: C.ph)),
-                    ),
-                    const Kbd('Ctrl K'),
-                  ],
-                ),
-              ),
-            )
-          else
-            IconBtn('Search', box: 34, onTap: _cmdk, tip: 'Search pages'),
+          // round 29: no Search box / icon in the header (Ctrl K still opens the page search)
           const Spacer(),
+          // round 29: the AI Assistant opens only from here (not from the sidebar)
+          if (ctl.cur() != 'AI Assistant' && ctl.allowed().contains('AI Assistant')) ...[
+            Btn(mob ? '' : 'AI Assistant', icon: 'Wand', height: 34, tip: 'Open AI Assistant', onTap: () => ctl.go('AI Assistant', {'back': ctl.cur()})),
+            const SizedBox(width: 10),
+          ],
           if (cl.isNotEmpty) ...[
             _Drop(
               width: 290,
@@ -539,15 +526,16 @@ class _ShellState extends State<Shell> {
                       ['comfortable', 'Comfortable', 'Monitor'],
                     ],
                   ),
+                  // round 30: Poppins (default), Roboto, Inter, Lato, Open Sans
                   const _DdLbl('Font'),
-                  _Tg(
-                    v: ctl.font,
-                    c: ctl.setFont,
-                    o: const [
-                      ['inter', 'Inter', 'Type'],
-                      ['outfit', 'Outfit', 'Type'],
-                    ],
-                  ),
+                  for (final f in FONTS.entries)
+                    _DdItem(
+                      icon: 'Type',
+                      text: f.value.$1,
+                      trail: ctl.font == f.key ? Ic('Check', size: 15, color: C.acIc) : null,
+                      onTap: () => ctl.setFont(f.key),
+                    ),
+                  const SizedBox(height: 4),
                 ],
               ),
             ),
@@ -597,13 +585,14 @@ class _ShellState extends State<Shell> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // round 29: the name a little smaller
                           Text(
                             str(me['name']),
-                            style: ts(size: Z.fsSm, w: FontWeight.w600, height: 1.15),
+                            style: ts(size: Z.fsSm - 1.5, w: FontWeight.w600, height: 1.15),
                           ),
                           Text(
                             ROLES[me['role']] ?? str(me['role']),
-                            style: ts(size: Z.fsXs, color: C.mu, height: 1.15),
+                            style: ts(size: Z.fsXs - 1, color: C.mu, height: 1.15),
                           ),
                         ],
                       ),
@@ -928,6 +917,13 @@ class _ShellState extends State<Shell> {
         child: view(PageArgs(nav: nav)),
       );
     }
+    // round 25: the AI Assistant fills the page (its own scrolling chat + the message box at the bottom)
+    if (denied == null && view != null && cur == 'AI Assistant') {
+      return Container(
+        color: C.bg,
+        child: KeyedSubtree(key: ValueKey('ai|${ctl.pageKey}'), child: view(PageArgs(nav: nav))),
+      );
+    }
     final scroll = SingleChildScrollView(
       // phone: pull down to load the latest data (filters on the page stay as they are)
       physics: mob ? const AlwaysScrollableScrollPhysics() : null,
@@ -1216,6 +1212,8 @@ class _ShellState extends State<Shell> {
                   () => ctl.setDensity(ctl.density == 'compact' ? 'comfortable' : 'compact'),
                   trail: Switch(value: ctl.density == 'comfortable', onChanged: (v) => ctl.setDensity(v ? 'comfortable' : 'compact')),
                 ),
+                // round 30: the font on the phone too (Poppins by default)
+                item('Type', 'Font: ${FONTS[ctl.font]?.$1 ?? 'Poppins'}', () => _pickFont()),
                 item('Layers', 'My default godown', () {
                   close();
                   _myGodown();
@@ -1231,6 +1229,30 @@ class _ShellState extends State<Shell> {
       ),
     );
   }
+
+  /// round 30: pick the app font (phone menu)
+  void _pickFont() => openModal(
+    (ctx) => ListenableBuilder(
+      listenable: ctl,
+      builder: (_, __) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final f in FONTS.entries)
+            ListTile(
+              title: Text(f.value.$1, style: TextStyle(fontFamily: f.value.$2, fontSize: 16, color: C.tx)),
+              trailing: ctl.font == f.key ? Ic('CheckCircle', size: 20, color: C.acIc) : null,
+              onTap: () {
+                ctl.setFont(f.key);
+                Navigator.of(ctx).pop();
+              },
+            ),
+        ],
+      ),
+    ),
+    title: 'Font',
+    maxWidth: 420,
+  );
 
   Widget _phoneBar(String cur) {
     final atHome = cur == ctl.home() || cur.isEmpty;
@@ -1280,13 +1302,14 @@ class _ShellState extends State<Shell> {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: ts(size: 18, w: FontWeight.w700, height: 1.2),
+                      style: ts(size: atHome ? 16 : 18, w: FontWeight.w700, height: 1.2), // round 31: company name a little smaller
                     ),
                   ],
                 ),
               ),
               const _SyncBadge(),
-              act('Search', 'Search pages', _cmdk),
+              // round 25: the AI Assistant from every page
+              if (cur != 'AI Assistant' && ctl.allowed().contains('AI Assistant')) act('Wand', 'AI Assistant', () => ctl.go('AI Assistant', {'back': cur})),
               act('Bell', 'Alerts', _alertsSheet, badge: total),
               const SizedBox(width: 2),
             ],

@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -54,7 +55,18 @@ class T extends StatelessWidget {
   final TextAlign? align;
   final double? ls, height;
   final bool ellipsis;
-  const T(this.text, {super.key, this.size, this.w = FontWeight.w400, this.color, this.lines, this.align, this.ls, this.height, this.ellipsis = false});
+  const T(
+    this.text, {
+    super.key,
+    this.size,
+    this.w = FontWeight.w400,
+    this.color,
+    this.lines,
+    this.align,
+    this.ls,
+    this.height,
+    this.ellipsis = false,
+  });
   @override
   Widget build(BuildContext context) => Text(
     text,
@@ -126,7 +138,13 @@ class Tag extends StatelessWidget {
   );
 }
 
-const _stIc = {'Pending': 'Clock', 'Approved': 'CheckCircle', 'Open': 'FileText', 'Converted': 'ArrowRight', 'Cancelled': 'Ban'};
+const _stIc = {
+  'Pending': 'Clock',
+  'Approved': 'CheckCircle',
+  'Open': 'FileText',
+  'Converted': 'ArrowRight',
+  'Cancelled': 'Ban',
+};
 Widget statusTag(String s) {
   final c = C;
   final (fg, bg, bd) = switch (s) {
@@ -153,7 +171,11 @@ Widget billTag(String? b) {
 }
 
 String initials(dynamic n) {
-  final w = str(n.toString().isEmpty ? '?' : n).split(RegExp(r'\s+')).where((x) => x.isNotEmpty).map((x) => x[0]).join();
+  final w = str(n.toString().isEmpty ? '?' : n)
+      .split(RegExp(r'\s+'))
+      .where((x) => x.isNotEmpty)
+      .map((x) => x[0])
+      .join();
   return (w.length > 2 ? w.substring(0, 2) : w).toUpperCase();
 }
 
@@ -180,7 +202,15 @@ class Avatar extends StatelessWidget {
   final double size, radius, font;
   final bool brand; // brand gradient (user avatar) instead of the name colour
   final bool k; // dashboard list palette (.k-li-av)
-  const Avatar(this.name, {super.key, this.size = 24, this.radius = 999, this.font = 9.5, this.brand = false, this.k = false});
+  const Avatar(
+    this.name, {
+    super.key,
+    this.size = 24,
+    this.radius = 999,
+    this.font = 9.5,
+    this.brand = false,
+    this.k = false,
+  });
   @override
   Widget build(BuildContext context) {
     final n = hashN(name) % 6;
@@ -259,9 +289,37 @@ class Btn extends StatelessWidget {
   final bool sm, full;
   final String? tip;
   final double? height;
-  const Btn(this.label, {super.key, this.icon, this.onTap, this.kind = BtnKind.normal, this.sm = false, this.full = false, this.tip, this.height});
-  const Btn.primary(this.label, {super.key, this.icon, this.onTap, this.sm = false, this.full = false, this.tip, this.height}) : kind = BtnKind.primary;
-  const Btn.bad(this.label, {super.key, this.icon, this.onTap, this.sm = false, this.full = false, this.tip, this.height}) : kind = BtnKind.bad;
+  const Btn(
+    this.label, {
+    super.key,
+    this.icon,
+    this.onTap,
+    this.kind = BtnKind.normal,
+    this.sm = false,
+    this.full = false,
+    this.tip,
+    this.height,
+  });
+  const Btn.primary(
+    this.label, {
+    super.key,
+    this.icon,
+    this.onTap,
+    this.sm = false,
+    this.full = false,
+    this.tip,
+    this.height,
+  }) : kind = BtnKind.primary;
+  const Btn.bad(
+    this.label, {
+    super.key,
+    this.icon,
+    this.onTap,
+    this.sm = false,
+    this.full = false,
+    this.tip,
+    this.height,
+  }) : kind = BtnKind.bad;
 
   @override
   Widget build(BuildContext context) {
@@ -272,7 +330,9 @@ class Btn extends StatelessWidget {
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
       builder: (h) {
         final prim = kind == BtnKind.primary;
-        final bg = prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (kind == BtnKind.bad ? c.badBg : c.mutedBg) : c.card);
+        final bg = prim
+            ? (h && !dis ? c.acH : c.ac)
+            : (h && !dis ? (kind == BtnKind.bad ? c.badBg : c.mutedBg) : c.card);
         final bd = prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (kind == BtnKind.bad ? c.badBd : c.bdInH) : c.bdIn);
         final fg = prim
             ? Colors.white
@@ -299,7 +359,9 @@ class Btn extends StatelessWidget {
               color: bg,
               border: Border.all(color: bd),
               borderRadius: BorderRadius.circular(sm ? 7 : 8),
-              boxShadow: prim ? [BoxShadow(color: c.ac.withValues(alpha: .32), offset: const Offset(0, 2), blurRadius: 6)] : null,
+              boxShadow: prim
+                  ? [BoxShadow(color: c.ac.withValues(alpha: .32), offset: const Offset(0, 2), blurRadius: 6)]
+                  : null,
             ),
             child: Row(
               mainAxisSize: full ? MainAxisSize.max : MainAxisSize.min,
@@ -310,7 +372,13 @@ class Btn extends StatelessWidget {
                 if (label != null && label!.isNotEmpty)
                   Text(
                     label!,
-                    style: ts(size: full ? 13 : (sm ? Z.fsSm : Z.fs), w: FontWeight.w600, color: fg, ls: 0, height: 1.2),
+                    style: ts(
+                      size: full ? 13 : (sm ? Z.fsSm : Z.fs),
+                      w: FontWeight.w600,
+                      color: fg,
+                      ls: 0,
+                      height: 1.2,
+                    ),
                   ),
               ],
             ),
@@ -330,7 +398,16 @@ class IconBtn extends StatelessWidget {
   final double size, box;
   final Widget? badge;
   final bool border;
-  const IconBtn(this.icon, {super.key, this.onTap, this.tip, this.size = 17, this.box = 30, this.badge, this.border = false});
+  const IconBtn(
+    this.icon, {
+    super.key,
+    this.onTap,
+    this.tip,
+    this.size = 17,
+    this.box = 30,
+    this.badge,
+    this.border = false,
+  });
   @override
   Widget build(BuildContext context) {
     final w = Hover(
@@ -378,28 +455,33 @@ class AppCard extends StatelessWidget {
   final Widget? action;
   final Widget child;
   final EdgeInsets? pad;
-  const AppCard({super.key, this.title, this.ic, this.action, required this.child, this.pad});
+
+  /// round 30: phone – the card's own box is dropped (the rows inside are cards already, so no card inside a card);
+  /// [box] true keeps it
+  final bool box;
+  const AppCard({super.key, this.title, this.ic, this.action, required this.child, this.pad, this.box = false});
   @override
   Widget build(BuildContext context) {
     final icon = ic ?? (title != null ? iconFor(title!)[0] : 'FileText');
-    final p = isPhone(context) ? 10.0 : Z.pad; // phone: less padding, so nested cards do not waste width (round 22: 10)
+    final flat = isPhone(context) && !box;
+    final p = flat ? 2.0 : (isPhone(context) ? 10.0 : Z.pad); // phone: less padding, so nested cards do not waste width (round 22: 10)
     return Container(
-      decoration: BoxDecoration(
-        color: C.card,
-        border: Border.all(color: C.bdCard),
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: C.sh,
-      ),
+      decoration: flat
+          ? null
+          : BoxDecoration(
+              color: C.card,
+              border: Border.all(color: C.bdCard),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: C.sh,
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null)
             Container(
               constraints: const BoxConstraints(minHeight: 46),
-              padding: EdgeInsets.fromLTRB(p, 9, p, 10),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: C.bdCard)),
-              ),
+              padding: EdgeInsets.fromLTRB(p, flat ? 4 : 9, p, flat ? 2 : 10),
+              decoration: flat ? null : BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))),
               child: Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -427,7 +509,7 @@ class AppCard extends StatelessWidget {
                 ],
               ),
             ),
-          Padding(padding: pad ?? EdgeInsets.fromLTRB(p, title != null ? 12 : p, p, p), child: child),
+          Padding(padding: flat ? EdgeInsets.fromLTRB(p, title != null ? 10 : 0, p, 0) : (pad ?? EdgeInsets.fromLTRB(p, title != null ? 12 : p, p, p)), child: child),
         ],
       ),
     );
@@ -444,7 +526,17 @@ class Stat extends StatelessWidget with TwoUp {
   final String? sub, ic, c, tone;
   final VoidCallback? on;
   final bool loading;
-  const Stat({super.key, required this.k, required this.v, this.sub, this.ic, this.c, this.tone, this.on, this.loading = false});
+  const Stat({
+    super.key,
+    required this.k,
+    required this.v,
+    this.sub,
+    this.ic,
+    this.c,
+    this.tone,
+    this.on,
+    this.loading = false,
+  });
   static const _tint = {
     'IndianRupee': 'blue',
     'FileText': 'teal',
@@ -465,6 +557,56 @@ class Stat extends StatelessWidget with TwoUp {
     'ArrowDownLeft': 'green',
     'ArrowUpRight': 'blue',
   };
+  /// round 32: the small card of a [StatStrip] – icon on the left, text on the right
+  Widget compact(BuildContext context) {
+    final auto = iconFor(k);
+    final icon = ic ?? auto[0];
+    final col = c ?? (tone == 'bad' ? 'rose' : tone == 'ok' ? 'green' : _tint[icon] ?? auto[1]);
+    return Container(
+      decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+      child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: on,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            border: Border.all(color: C.bdCard),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              loading ? const Skel(30, h: 30) : Tile(icon, c: col, box: 32, icon: 16, radius: 9),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    loading
+                        ? const Skel(70)
+                        : Text(k, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, w: FontWeight.w500, color: C.mu)),
+                    loading
+                        ? const Skel(55, h: 14)
+                        : FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(v, maxLines: 1, style: ts(size: 15.5, w: FontWeight.w700, color: C.tx, ls: -.3, height: 1.25)),
+                          ),
+                    if (sub != null && sub!.isNotEmpty && !loading)
+                      Text(sub!, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 10.5, color: C.mu, height: 1.3)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auto = iconFor(k);
@@ -561,7 +703,9 @@ class Stat extends StatelessWidget with TwoUp {
           color: C.card,
           border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : C.bdCard)),
           borderRadius: BorderRadius.circular(12),
-          boxShadow: h ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)] : C.sh,
+          boxShadow: h
+              ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)]
+              : C.sh,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -619,6 +763,84 @@ class Stat extends StatelessWidget with TwoUp {
   }
 }
 
+/// round 32: small cards in ONE row (Receipt, Day Book, Purchases, Debtors & Creditors). When they do not all fit
+/// (phone), the row moves to the left by itself, round and round; touching it stops the movement for a while.
+class StatStrip extends StatefulWidget {
+  final List<Stat> stats;
+  final double cardW;
+  const StatStrip(this.stats, {super.key, this.cardW = 196});
+  @override
+  State<StatStrip> createState() => _StatStripState();
+}
+
+class _StatStripState extends State<StatStrip> {
+  final sc = ScrollController();
+  Timer? t;
+  DateTime hold = DateTime(2000);
+  static const gap = 10.0;
+
+  @override
+  void initState() {
+    super.initState();
+    t = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
+  }
+
+  void _tick() {
+    if (!mounted || !sc.hasClients || DateTime.now().isBefore(hold)) return;
+    final p = sc.position;
+    if (!p.hasContentDimensions || p.maxScrollExtent <= 0) return;
+    final one = widget.stats.length * (widget.cardW + gap); // one full set of cards
+    var x = p.pixels + 1.0;
+    if (x >= one) x -= one; // the second set looks the same as the first: jump back without a visible step
+    sc.jumpTo(x.clamp(0, p.maxScrollExtent));
+  }
+
+  @override
+  void dispose() {
+    t?.cancel();
+    sc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (ctx, cons) {
+      final n = widget.stats.length;
+      final fits = cons.maxWidth >= n * (widget.cardW + gap) - gap;
+      if (fits) {
+        return Row(
+          children: [
+            for (var i = 0; i < n; i++) ...[
+              if (i > 0) const SizedBox(width: gap),
+              Expanded(child: widget.stats[i].compact(ctx)),
+            ],
+          ],
+        );
+      }
+      return SizedBox(
+        height: 80,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (e) {
+            if (e is ScrollStartNotification && e.dragDetails != null || e is UserScrollNotification) {
+              hold = DateTime.now().add(const Duration(seconds: 4));
+            }
+            return false;
+          },
+          child: ListView.separated(
+            controller: sc,
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            padding: const EdgeInsets.only(bottom: 4),
+            itemCount: n * 3,
+            separatorBuilder: (_, _) => const SizedBox(width: gap),
+            itemBuilder: (_, i) => SizedBox(width: widget.cardW, child: widget.stats[i % n].compact(ctx)),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// shimmer-ish placeholder bar
 class Skel extends StatefulWidget {
   final double w, h;
@@ -629,7 +851,8 @@ class Skel extends StatefulWidget {
 
 /// round 22: the grey bars gently pulse while data loads (a real skeleton loader, not a still box)
 class _SkelState extends State<Skel> with SingleTickerProviderStateMixin {
-  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
+    ..repeat(reverse: true);
   @override
   void dispose() {
     a.dispose();
@@ -675,7 +898,12 @@ class EmptyArt extends StatelessWidget {
   String _hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
   @override
   Widget build(BuildContext context) {
-    final cur = _hex(C.mu), card = _hex(C.card), acIc = _hex(C.acIc), hd = _hex(C.hd), c1 = _hex(C.tc('blue')), c2 = _hex(C.tc('green'));
+    final cur = _hex(C.mu),
+        card = _hex(C.card),
+        acIc = _hex(C.acIc),
+        hd = _hex(C.hd),
+        c1 = _hex(C.tc('blue')),
+        c2 = _hex(C.tc('green'));
     final svg =
         '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84" fill="none">
 <ellipse cx="60" cy="76" rx="44" ry="5" fill="$cur" opacity=".08"/>
@@ -744,7 +972,8 @@ final _numRe = RegExp(r'^[-−]?₹');
 final _longDec = RegExp(r'^-?\d+\.\d{3,}$');
 
 /// a table value as text: numbers (and long decimal strings from the server) show at most 2 digits after the dot
-String _cellText(dynamic c) => c is double ? numStr(c) : (c is String && _longDec.hasMatch(c.trim()) ? numStr(c) : str(c));
+String _cellText(dynamic c) =>
+    c is double ? numStr(c) : (c is String && _longDec.hasMatch(c.trim()) ? numStr(c) : str(c));
 bool _isNumCell(dynamic c) {
   if (c is num) return true;
   if (c is String) return _numRe.hasMatch(c.trim());
@@ -760,6 +989,47 @@ class NumCell extends StatelessWidget {
   const NumCell(this.child, {super.key});
   @override
   Widget build(BuildContext context) => child;
+}
+
+/// round 24: goes up by one every time a tab is switched (TabsBar on phone and desktop, Seg), with the time of it
+int tabGen = 0;
+DateTime tabAt = DateTime(2000);
+
+/// round 24: true while a list shows the skeleton over the old tab's rows. The old rows' page count must not
+/// ask for "page 2" of the new tab then (that kept the old rows on top of the new tab's page 2).
+bool tabSkel = false;
+void tabSwitched() {
+  tabGen++;
+  tabAt = DateTime.now();
+}
+
+/// round 24: a load that starts right after a tab switch is for the new tab – the rows still on screen belong to the
+/// old tab, so [builder] gets stale = true and the table shows its skeleton until the new rows are in. (A load that
+/// starts later, e.g. the next page while scrolling, keeps the rows and adds skeleton rows under them as before.)
+class _TabFresh extends StatefulWidget {
+  final bool loading;
+  final Widget Function(bool stale) builder;
+  const _TabFresh({required this.loading, required this.builder});
+  @override
+  State<_TabFresh> createState() => _TabFreshState();
+}
+
+class _TabFreshState extends State<_TabFresh> {
+  bool was = false, stale = false;
+  @override
+  Widget build(BuildContext context) {
+    if (widget.loading && !was) stale = DateTime.now().difference(tabAt) < const Duration(milliseconds: 1500);
+    if (!widget.loading) stale = false;
+    was = widget.loading;
+    tabSkel = stale;
+    return widget.builder(stale);
+  }
+
+  @override
+  void dispose() {
+    if (stale) tabSkel = false;
+    super.dispose();
+  }
 }
 
 class Tbl extends StatelessWidget {
@@ -830,28 +1100,39 @@ class Tbl extends StatelessWidget {
         break;
       }
     }
-    Widget card(List<dynamic> r, int i) => _RowCard(heads: heads, skip: skip, amt: amt, r: r, val: _val, keys: cardKeys, onTap: onRow == null ? null : () => onRow!(i));
+    Widget card(List<dynamic> r, int i) => _RowCard(
+      heads: heads,
+      skip: skip,
+      amt: amt,
+      r: r,
+      val: _val,
+      keys: cardKeys,
+      onTap: onRow == null ? null : () => onRow!(i),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (skeleton)
-          for (var i = 0; i < 4; i++)
+          for (var i = 0; i < 6; i++) // round 30: 6, like the desktop table – about a screen of cards, so less jumping
             Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: C.card,
                 border: Border.all(color: C.bdCard),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)],
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
             )
         else
-          for (var i = 0; i < rows.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)),
+          for (var i = 0; i < rows.length; i++)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)),
         // round 7: while the next page loads, skeleton cards follow the rows already shown
-        if (loading && rows.isNotEmpty)
+        if (loading && rows.isNotEmpty && !skeleton)
           for (var i = 0; i < 2; i++)
             Container(
               margin: const EdgeInsets.only(bottom: 8),
@@ -859,17 +1140,18 @@ class Tbl extends StatelessWidget {
               decoration: BoxDecoration(
                 color: C.card,
                 border: Border.all(color: C.bdCard),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)],
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Skel(140.0 - i * 12), const SizedBox(height: 10), Skel(90.0 + i * 9)]),
             ),
         if (!loading && rows.isEmpty)
           Container(
             decoration: BoxDecoration(
               color: C.card,
               border: Border.all(color: C.bdCard),
-              borderRadius: BorderRadius.circular(12),
-            ),
+              borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
             child: Empty(t: empty ?? 'No records'),
           ),
         // phones show no total card at the foot of a list
@@ -881,13 +1163,17 @@ class Tbl extends StatelessWidget {
     Widget w;
     if (c is Widget) {
       // a widget cell never shows the overflow stripes: if the column comes out a few pixels short it scales down instead
-      w = c is Text ? c : FittedBox(fit: BoxFit.scaleDown, alignment: num ? Alignment.centerRight : Alignment.centerLeft, child: c);
+      w = c is Text
+          ? c
+          : FittedBox(fit: BoxFit.scaleDown, alignment: num ? Alignment.centerRight : Alignment.centerLeft, child: c);
     } else {
       final s = _cellText(c);
       w = Text(
         s,
         softWrap: false,
-        style: head ? ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44) : ts(w: footCell ? FontWeight.w600 : FontWeight.w400, color: C.tx),
+        style: head
+            ? ts(size: Z.fsXs + .5, w: FontWeight.w600, color: C.mu, ls: .44)
+            : ts(w: footCell ? FontWeight.w600 : FontWeight.w400, color: C.tx),
       );
     }
     if (head && c is String)
@@ -903,15 +1189,21 @@ class Tbl extends StatelessWidget {
     );
   }
 
+  /// round 24: after a tab is switched, the rows still on screen belong to the old tab – while the new tab loads the
+  /// table shows its skeleton instead of them (see [TabsBar] / [tabGen])
   @override
-  Widget build(BuildContext context) {
+  // round 31: no size / fade animation – the new tab's rows (kept in memory) replace the old ones in the same frame,
+  // so nothing slides or jumps up and down while switching tabs
+  Widget build(BuildContext context) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
+
+  Widget _body(BuildContext context, bool stale) {
     final nc = List<bool>.generate(h.length, (j) {
       if (numCols != null) return numCols!.contains(j);
       if (rows.isEmpty) return false;
       final n = rows.where((r) => j < r.length && _isNumCell(r[j])).length;
       return n >= math.max(1, rows.length * .6);
     });
-    final skeleton = loading && rows.isEmpty;
+    final skeleton = loading && (rows.isEmpty || stale);
     if (isPhone(context) && !phoneTable) return _cards(nc, skeleton);
     final trows = <TableRow>[
       TableRow(
@@ -939,14 +1231,19 @@ class Tbl extends StatelessWidget {
         for (var i = 0; i < rows.length; i++)
           TableRow(
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard)),
+              border: Border(
+                bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard),
+              ),
             ),
             children: [
               for (var j = 0; j < h.length; j++)
                 onRow != null
                     ? MouseRegion(
                         cursor: SystemMouseCursors.click,
-                        child: GestureDetector(onTap: () => onRow!(i), child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j])),
+                        child: GestureDetector(
+                          onTap: () => onRow!(i),
+                          child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                        ),
                       )
                     : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
             ],
@@ -957,13 +1254,24 @@ class Tbl extends StatelessWidget {
             color: C.hd,
             border: Border(top: BorderSide(color: C.bdIn)),
           ),
-          children: [for (var j = 0; j < h.length; j++) _cell(j < foot!.length ? foot![j] : '', nc[j] || (j < foot!.length && _isNumCell(foot![j])), footCell: true)],
+          children: [
+            for (var j = 0; j < h.length; j++)
+              _cell(
+                j < foot!.length ? foot![j] : '',
+                nc[j] || (j < foot!.length && _isNumCell(foot![j])),
+                footCell: true,
+              ),
+          ],
         ),
     ];
     return LayoutBuilder(
       builder: (ctx, cons) {
         final avail = cons.maxWidth.isFinite ? cons.maxWidth : 800.0;
-        Widget table = Table(defaultColumnWidth: const IntrinsicColumnWidth(flex: 1), defaultVerticalAlignment: TableCellVerticalAlignment.middle, children: trows);
+        Widget table = Table(
+          defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: trows,
+        );
         table = SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: ConstrainedBox(
@@ -980,8 +1288,7 @@ class Tbl extends StatelessWidget {
           decoration: BoxDecoration(
             color: C.card,
             border: Border.all(color: C.bdCard),
-            borderRadius: BorderRadius.circular(8),
-          ),
+            borderRadius: BorderRadius.circular(8), boxShadow: C.sh),
           clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1007,7 +1314,8 @@ class Seg extends StatelessWidget {
   const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip});
   // phone: slides sideways instead of running off the screen
   @override
-  Widget build(BuildContext context) => isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg();
+  Widget build(BuildContext context) =>
+      isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg();
 
   Widget _seg() => Container(
     padding: const EdgeInsets.all(3),
@@ -1021,7 +1329,12 @@ class Seg extends StatelessWidget {
             child: Tooltip(
               message: off.contains(x[0]) ? (offTip ?? '') : '',
               child: Hover(
-                onTap: off.contains(x[0]) ? null : () => c(x[0]),
+                onTap: off.contains(x[0])
+                    ? null
+                    : () {
+                        if (v != x[0]) tabSwitched();
+                        c(x[0]);
+                      },
                 builder: (h0) {
                   final on = v == x[0], dis = off.contains(x[0]), h = h0 && !dis;
                   return Container(
@@ -1037,10 +1350,18 @@ class Seg extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (x.length > 2) ...[Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)), const SizedBox(width: 5)],
+                        if (x.length > 2) ...[
+                          Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)),
+                          const SizedBox(width: 5),
+                        ],
                         Text(
                           x[1],
-                          style: ts(w: on ? FontWeight.w600 : FontWeight.w500, ls: 0, height: 1.2, color: dis ? C.ph : null),
+                          style: ts(
+                            w: on ? FontWeight.w600 : FontWeight.w500,
+                            ls: 0,
+                            height: 1.2,
+                            color: dis ? C.ph : null,
+                          ),
                         ),
                       ],
                     ),
@@ -1059,8 +1380,18 @@ class TabsBar extends StatelessWidget {
   final void Function(String) c;
   final List<List<String>> o;
   const TabsBar({super.key, required this.v, required this.c, required this.o});
+  /// dev only: the tab bars on screen (screenshots / API call checks press their tabs)
+  static final dev = <TabsBar>[];
   @override
-  Widget build(BuildContext context) => isPhone(context)
+  Widget build(BuildContext context) {
+    if (kDebugMode) {
+      dev.removeWhere((t) => t.o.length == o.length && t.o.first.first == o.first.first);
+      dev.add(this);
+    }
+    return _build(context);
+  }
+
+  Widget _build(BuildContext context) => isPhone(context)
       ? _PhoneTabs(v: v, c: c, o: o)
       : Container(
           margin: const EdgeInsets.only(bottom: 10),
@@ -1076,7 +1407,10 @@ class TabsBar extends StatelessWidget {
                     message: 'Alt + ${i + 1}',
                     waitDuration: const Duration(milliseconds: 600),
                     child: Hover(
-                      onTap: () => c(o[i][0]),
+                      onTap: () {
+                        if (v != o[i][0]) tabSwitched();
+                        c(o[i][0]);
+                      },
                       builder: (h) {
                         final on = v == o[i][0];
                         return Container(
@@ -1088,7 +1422,10 @@ class TabsBar extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (o[i].length > 2) ...[Ic(o[i][2], size: 15, color: on ? C.acTx : C.mu), const SizedBox(width: 6)],
+                              if (o[i].length > 2) ...[
+                                Ic(o[i][2], size: 15, color: on ? C.acTx : C.mu),
+                                const SizedBox(width: 6),
+                              ],
                               Text(
                                 o[i][1],
                                 style: ts(w: on ? FontWeight.w600 : FontWeight.w500, color: on ? C.acTx : C.tx2),
@@ -1106,6 +1443,9 @@ class TabsBar extends StatelessWidget {
 }
 
 final _swipeTabs = <_PhoneTabsState>[];
+
+/// round 24 (dev): switch the phone tabs of the open page to the next one, as a tap would
+bool devTabStep(int d) => _swipeTabs.isNotEmpty && _swipeTabs.last.mounted && _swipeTabs.last.step(d);
 
 /// round 19 (phone): wraps the whole app. A quick swipe left / right anywhere on a page with tabs opens the next /
 /// previous tab. Lists and tables that scroll sideways keep their own swipe (they win the gesture).
@@ -1200,6 +1540,7 @@ class _PhoneTabsState extends State<_PhoneTabs> {
   bool step(int d) {
     final i = widget.o.indexWhere((x) => x[0] == widget.v), j = i + d;
     if (i < 0 || j < 0 || j >= widget.o.length) return false;
+    tabSwitched();
     widget.c(widget.o[j][0]);
     return true;
   }
@@ -1216,7 +1557,10 @@ class _PhoneTabsState extends State<_PhoneTabs> {
     final sel = widget.v == x[0];
     return InkWell(
       key: sel ? on : null,
-      onTap: () => widget.c(x[0]),
+      onTap: () {
+        if (widget.v != x[0]) tabSwitched();
+        widget.c(x[0]);
+      },
       child: Container(
         height: 42,
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1251,7 +1595,14 @@ class _PhoneTabsState extends State<_PhoneTabs> {
         // tabs share the width only when every label fits whole; otherwise they scroll sideways (no cut labels)
         double need = 0;
         for (final x in widget.o) {
-          final tp = TextPainter(text: TextSpan(text: x[1], style: ts(size: 13.5, w: FontWeight.w600)), textDirection: TextDirection.ltr, maxLines: 1)..layout();
+          final tp = TextPainter(
+            text: TextSpan(
+              text: x[1],
+              style: ts(size: 13.5, w: FontWeight.w600),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
           need += tp.width + 24 + (x.length > 2 ? 21 : 0);
         }
         final fill = cs.maxWidth.isFinite && need <= cs.maxWidth;
@@ -1270,7 +1621,10 @@ class _PhoneTabsState extends State<_PhoneTabs> {
               // a Row in a scroll view (not a ListView): the tabs often sit inside a Wrap, which gives no width limit
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final x in widget.o) _tab(x)]),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [for (final x in widget.o) _tab(x)],
+                  ),
                 ),
         );
       },
@@ -1299,8 +1653,16 @@ class Toasts {
 String _cap1(String x) => x.isEmpty ? x : x[0].toUpperCase() + x.substring(1);
 String friendly(dynamic m0) {
   final m = str(m0);
-  final r = RegExp(r'^(?:please\s+)?(?:enter|select|choose|pick|fill(?: in)?|type|give|add)\s+(?:the|a|an)?\s*(.+?)\.?$', caseSensitive: false).firstMatch(m);
-  if (r == null || RegExp(r'valid|number|more|less|between|at least|first|before|after|correct|only|cannot|must|different|\bor\b|\.xls', caseSensitive: false).hasMatch(m)) return m;
+  final r = RegExp(
+    r'^(?:please\s+)?(?:enter|select|choose|pick|fill(?: in)?|type|give|add)\s+(?:the|a|an)?\s*(.+?)\.?$',
+    caseSensitive: false,
+  ).firstMatch(m);
+  if (r == null ||
+      RegExp(
+        r'valid|number|more|less|between|at least|first|before|after|correct|only|cannot|must|different|\bor\b|\.xls',
+        caseSensitive: false,
+      ).hasMatch(m))
+    return m;
   return '${_cap1(r.group(1)!.trim())} is missing';
 }
 
@@ -1308,7 +1670,10 @@ final _okRe = RegExp(
   r'^(Saved|Done|Received|Approved|Created|Added|Updated|Deleted|Imported|Recorded|Transferred|Copied|Moved|Restored|Accepted|Paid|Sent|Logged in)\b|approved|success',
   caseSensitive: false,
 );
-final _infoRe = RegExp(r'^(please\s+)?(enter|select|choose|pick|fill|type|give|add at least)\b|is missing|is required|are missing', caseSensitive: false);
+final _infoRe = RegExp(
+  r'^(please\s+)?(enter|select|choose|pick|fill|type|give|add at least)\b|is missing|is required|are missing',
+  caseSensitive: false,
+);
 
 /// every successful action shows a green message; the same text goes into the activity log
 void notify(String m, [String? t]) {
@@ -1340,7 +1705,10 @@ class ToastHost extends StatelessWidget {
         top: phone ? mq.padding.top + 72 : 64,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
-          children: [for (final x in l) _ToastCard(x, key: ValueKey(x.id), maxW: phone ? (mq.size.width - 56).clamp(200, 340).toDouble() : 380)],
+          children: [
+            for (final x in l)
+              _ToastCard(x, key: ValueKey(x.id), maxW: phone ? (mq.size.width - 56).clamp(200, 340).toDouble() : 380),
+          ],
         ),
       ),
     );
@@ -1376,11 +1744,7 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
         : x.t == 'info'
         ? C.warnBg
         : C.badBg;
-    final title = x.t == 'ok'
-        ? 'Done'
-        : x.t == 'info'
-        ? 'Please check'
-        : 'Something went wrong';
+    final title = x.t == 'ok' ? 'Done' : ''; // round 24: an error shows only its own message (the one from the server), no "Something went wrong" title
     final curve = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
     return FadeTransition(
       opacity: curve,
@@ -1400,7 +1764,9 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
                   color: C.card,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: C.bd),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .14), blurRadius: 24, offset: const Offset(0, 8))],
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: .14), blurRadius: 24, offset: const Offset(0, 8)),
+                  ],
                 ),
                 child: IntrinsicHeight(
                   child: Row(
@@ -1436,12 +1802,20 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(
-                                      title,
-                                      style: ts(size: 12.5, w: FontWeight.w700, color: tone),
+                                    if (title.isNotEmpty) ...[
+                                      Text(
+                                        title,
+                                        style: ts(size: 12.5, w: FontWeight.w700, color: tone),
+                                      ),
+                                      const SizedBox(height: 1),
+                                    ],
+                                    Padding(
+                                      padding: EdgeInsets.only(top: title.isEmpty ? 4 : 0),
+                                      child: Text(
+                                        x.m,
+                                        style: ts(size: 13, w: title.isEmpty ? FontWeight.w600 : FontWeight.w500),
+                                      ),
                                     ),
-                                    const SizedBox(height: 1),
-                                    Text(x.m, style: ts(size: 13, w: FontWeight.w500)),
                                   ],
                                 ),
                               ),
@@ -1647,11 +2021,18 @@ String autoCheck(String l, String? t, dynamic v, bool req, [dynamic mx]) {
   return '';
 }
 
-String capitalizeWords(String s) => s.replaceAllMapped(RegExp(r'(^|[\s,.\-\/()#&_]+)([a-zA-Z])'), (m) => '${m.group(1)}${m.group(2)!.toUpperCase()}');
+String capitalizeWords(String s) =>
+    s.replaceAllMapped(RegExp(r'(^|[\s,.\-\/()#&_]+)([a-zA-Z])'), (m) => '${m.group(1)}${m.group(2)!.toUpperCase()}');
 
 /// options for a select: [value, label, small text]
 typedef Opt = List<String>;
-List<Opt> opts(List<dynamic> o) => o.map((x) => x is List ? <String>[str(x[0]), str(x.length > 1 ? (x[1] ?? x[0]) : x[0]), x.length > 2 ? str(x[2]) : ''] : <String>[str(x), str(x), '']).toList();
+List<Opt> opts(List<dynamic> o) => o
+    .map(
+      (x) => x is List
+          ? <String>[str(x[0]), str(x.length > 1 ? (x[1] ?? x[0]) : x[0]), x.length > 2 ? str(x[2]) : '']
+          : <String>[str(x), str(x), ''],
+    )
+    .toList();
 
 class Fld extends StatefulWidget {
   final String l;
@@ -1716,13 +2097,19 @@ class _FldState extends State<Fld> {
   bool _same(String a, String b) => a.toLowerCase() == b.toLowerCase();
 
   /// round 5: GSTIN / PAN / IFSC / vehicle no take capital letters only, and the keyboard opens in capitals
-  bool get _upper => (widget.t == null || widget.t == 'text') && RegExp(r'^(gstin|gst\s*(no|number)|pan(\s*no)?|ifsc(\s*code)?|vehicle\s*no)\b', caseSensitive: false).hasMatch(widget.l.trim());
+  bool get _upper =>
+      (widget.t == null || widget.t == 'text') &&
+      RegExp(
+        r'^(gstin|gst\s*(no|number)|pan(\s*no)?|ifsc(\s*code)?|vehicle\s*no)\b',
+        caseSensitive: false,
+      ).hasMatch(widget.l.trim());
 
   /// round 9: what was said, typed into this field (numbers for number fields; a note is added to, others replaced)
   void _spoken(String said) {
     if (!mounted) return;
     var v = voiceText(said, label: widget.l, type: widget.t);
-    if (v.isEmpty) return notify(widget.t == 'number' ? 'No number heard for ${widget.l}. Try again.' : 'Nothing heard. Try again.');
+    if (v.isEmpty)
+      return notify(widget.t == 'number' ? 'No number heard for ${widget.l}. Try again.' : 'Nothing heard. Try again.');
     if (widget.t == 'textarea' && ctl.text.trim().isNotEmpty) v = '${ctl.text.trimRight()} $v';
     if (!_excluded) v = capitalizeWords(v);
     if (_upper) v = v.toUpperCase();
@@ -1738,7 +2125,10 @@ class _FldState extends State<Fld> {
     final l = widget.l;
     return widget.noCaps ||
         const ['password', 'number', 'date', 'time', 'email'].contains(widget.t) ||
-        RegExp(r'email|gst|phone|mobile|code|hsn|ifsc|account\s*no|pan|url|upi|website', caseSensitive: false).hasMatch(l);
+        RegExp(
+          r'email|gst|phone|mobile|code|hsn|ifsc|account\s*no|pan|url|upi|website',
+          caseSensitive: false,
+        ).hasMatch(l);
   }
 
   @override
@@ -1960,7 +2350,13 @@ class _FldState extends State<Fld> {
 
 /// round 9: the mic button inside an input. Tap → speak → [onText] gets what was heard.
 /// round 13: on Windows / Linux too, through the app's own "Speak now" box.
-Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = false, double size = 16, String Function(String said)? fit}) {
+Widget? micBtn(
+  void Function(String said) onText, {
+  String? prompt,
+  bool dis = false,
+  double size = 16,
+  String Function(String said)? fit,
+}) {
   if (!Voice.available || dis) return null;
   return Tooltip(
     message: 'Speak to type',
@@ -1971,7 +2367,8 @@ Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = fa
           Voice.lastAlternatives = const [];
           var said = Voice.isDesktop ? await listenDesktop(prompt: prompt) : await Voice.listen(prompt: prompt);
           // round 14: of the phone's guesses, use the first that suits this field
-          if (said != null && fit != null && Voice.lastAlternatives.length > 1) said = Voice.best(Voice.lastAlternatives, fit);
+          if (said != null && fit != null && Voice.lastAlternatives.length > 1)
+            said = Voice.best(Voice.lastAlternatives, fit);
           if (said != null) onText(said);
         } on VoiceError catch (e) {
           notify(e.message);
@@ -1985,7 +2382,14 @@ Widget? micBtn(void Function(String said) onText, {String? prompt, bool dis = fa
   );
 }
 
-InputDecoration inputDeco({String? ph, bool err = false, bool good = false, bool dis = false, Widget? suffix, Widget? prefix}) {
+InputDecoration inputDeco({
+  String? ph,
+  bool err = false,
+  bool good = false,
+  bool dis = false,
+  Widget? suffix,
+  Widget? prefix,
+}) {
   OutlineInputBorder b(Color c, [double w = 1]) => OutlineInputBorder(
     borderRadius: BorderRadius.circular(8),
     borderSide: BorderSide(color: c, width: w),
@@ -2022,14 +2426,26 @@ class DateBox extends StatelessWidget {
   final bool dis, err;
   final String? min, max;
   final double? width;
-  const DateBox({super.key, required this.v, required this.c, this.dis = false, this.err = false, this.min, this.max, this.width});
-  String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d) ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}' : 'dd/mm/yyyy';
+  const DateBox({
+    super.key,
+    required this.v,
+    required this.c,
+    this.dis = false,
+    this.err = false,
+    this.min,
+    this.max,
+    this.width,
+  });
+  String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)
+      ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}'
+      : 'dd/mm/yyyy';
   @override
   Widget build(BuildContext context) => Hover(
     onTap: dis
         ? null
         : () async {
-            final first = DateTime.tryParse(min ?? '') ?? DateTime(2000), last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
+            final first = DateTime.tryParse(min ?? '') ?? DateTime(2000),
+                last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
             var init = DateTime.tryParse(v) ?? DateTime.now();
             if (init.isBefore(first)) init = first;
             if (init.isAfter(last)) init = last;
@@ -2085,6 +2501,9 @@ class Combo extends StatefulWidget {
 
   /// round 18: a taller box (e.g. 40, to match the square buttons of a phone search row)
   final double? height;
+
+  /// round 30: the open list may be taller than the usual 280
+  final double listH;
   const Combo({
     super.key,
     required this.v,
@@ -2102,6 +2521,7 @@ class Combo extends StatefulWidget {
     this.openOnFocus = false,
     this.autoFocus = false,
     this.height,
+    this.listH = 280,
   });
   @override
   State<Combo> createState() => _ComboState();
@@ -2254,7 +2674,7 @@ class _ComboState extends State<Combo> {
       // round 11: open upwards when the room below is smaller than the list and there is more room above; the list
       // height is cut to the room it has, so it is never clipped by the bottom (or top) of the window
       up = below < 280 && above > below;
-      maxH = math.max(120.0, math.min(280.0, up ? above : below));
+      maxH = math.max(120.0, math.min(widget.listH, up ? above : below));
       final rich = all.any((x) => x[2].isNotEmpty) || widget.remote != null;
       final w = math.max(box.size.width, rich ? 420.0 : 220.0).clamp(0.0, scr.width - 16);
       final over = pos.dx + w - (scr.width - 8);
@@ -2389,7 +2809,9 @@ class _ComboState extends State<Combo> {
                 enabled: !widget.dis,
                 autofocus: widget.autoFocus,
                 readOnly: !open,
-                mouseCursor: open ? SystemMouseCursors.text : (widget.dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click), // round 19
+                mouseCursor: open
+                    ? SystemMouseCursors.text
+                    : (widget.dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click), // round 19
                 showCursor: open,
                 textAlignVertical: TextAlignVertical.center,
                 // round 18: a taller box fills its height (the border is drawn around the whole box)
@@ -2468,7 +2890,10 @@ class _ComboState extends State<Combo> {
                         onTap: () => _pick(shown[n]),
                         child: Container(
                           padding: const EdgeInsets.fromLTRB(10, 7, 28, 7),
-                          decoration: BoxDecoration(color: n == hi ? C.acSoft : Colors.transparent, borderRadius: BorderRadius.circular(7)),
+                          decoration: BoxDecoration(
+                            color: n == hi ? C.acSoft : Colors.transparent,
+                            borderRadius: BorderRadius.circular(7),
+                          ),
                           child: Stack(
                             children: [
                               Column(
@@ -2478,7 +2903,9 @@ class _ComboState extends State<Combo> {
                                     shown[n][1],
                                     style: ts(
                                       color: shown[n][0] == '' ? C.mu : (shown[n][0] == widget.v ? C.acTx : C.tx),
-                                      w: shown[n][0] == widget.v && shown[n][0] != '' ? FontWeight.w600 : FontWeight.w400,
+                                      w: shown[n][0] == widget.v && shown[n][0] != ''
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
                                     ),
                                   ),
                                   if (shown[n][2].isNotEmpty)
@@ -2488,13 +2915,17 @@ class _ComboState extends State<Combo> {
                                     ),
                                 ],
                               ),
-                              if (shown[n][0] == widget.v && shown[n][0] != '') Positioned(right: -18, top: 2, child: Ic('Check', size: 13, color: C.acTx)),
+                              if (shown[n][0] == widget.v && shown[n][0] != '')
+                                Positioned(right: -18, top: 2, child: Ic('Check', size: 13, color: C.acTx)),
                             ],
                           ),
                         ),
                       ),
                     ),
-                  if (widget.remote != null && remBusy && remRows.isEmpty) _note('Searching…') else if (l.isEmpty) _note(remErr ? 'Could not load – check the connection' : 'No match for “${q.text}”'),
+                  if (widget.remote != null && remBusy && remRows.isEmpty)
+                    _note('Searching…')
+                  else if (l.isEmpty)
+                    _note(remErr ? 'Could not load – check the connection' : 'No match for “${q.text}”'),
                   if (widget.remote != null && remTotal > remRows.length)
                     _note(remBusy ? 'Loading more…' : 'Showing ${remRows.length} of $remTotal · scroll for more')
                   else if (widget.remote == null && l.length > shown.length)
@@ -2588,7 +3019,8 @@ class _PickSheetState extends State<_PickSheet> {
           });
           // small pages: when the rows do not fill the sheet yet, ask for the next page straight away
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !busy && rem.length < total && scroll.hasClients && scroll.position.maxScrollExtent <= 0) _fetch(page + 1);
+            if (mounted && !busy && rem.length < total && scroll.hasClients && scroll.position.maxScrollExtent <= 0)
+              _fetch(page + 1);
           });
         })
         .catchError((_) {
@@ -2731,7 +3163,10 @@ class _PickSheetState extends State<_PickSheet> {
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                           child: Row(
                             children: [
-                              if (x[0] == '__new') ...[Ic('PlusCircle', size: 20, color: C.acTx), const SizedBox(width: 10)],
+                              if (x[0] == '__new') ...[
+                                Ic('PlusCircle', size: 20, color: C.acTx),
+                                const SizedBox(width: 10),
+                              ],
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2739,7 +3174,11 @@ class _PickSheetState extends State<_PickSheet> {
                                   children: [
                                     Text(
                                       x[1],
-                                      style: ts(size: 15, w: sel ? FontWeight.w700 : FontWeight.w500, color: x[0] == '' ? C.mu : (sel || x[0] == '__new' ? C.acTx : C.tx)),
+                                      style: ts(
+                                        size: 15,
+                                        w: sel ? FontWeight.w700 : FontWeight.w500,
+                                        color: x[0] == '' ? C.mu : (sel || x[0] == '__new' ? C.acTx : C.tx),
+                                      ),
                                     ),
                                     if (x[2].isNotEmpty)
                                       Padding(
@@ -2776,9 +3215,33 @@ class Select extends StatelessWidget {
   final double width;
   final String? remote;
   final double? height;
-  const Select({super.key, required this.v, required this.c, required this.o, this.ph, this.blank, this.ns = false, this.width = 180, this.remote, this.height});
+  final double listH;
+  const Select({
+    super.key,
+    required this.v,
+    required this.c,
+    required this.o,
+    this.ph,
+    this.blank,
+    this.ns = false,
+    this.width = 180,
+    this.remote,
+    this.height,
+    this.listH = 280,
+  });
   @override
-  Widget build(BuildContext context) => Combo(v: v, c: c, o: o, ph: ph ?? blank ?? 'Select', blank: blank ?? 'Select', ns: ns, width: width, remote: remote, height: height);
+  Widget build(BuildContext context) => Combo(
+    v: v,
+    c: c,
+    o: o,
+    ph: ph ?? blank ?? 'Select',
+    blank: blank ?? 'Select',
+    ns: ns,
+    width: width,
+    remote: remote,
+    height: height,
+    listH: listH,
+  );
 }
 
 /// searchable dropdown with label (products, parties)
@@ -2790,7 +3253,19 @@ class Pick extends StatelessWidget {
   final bool req, autoFocus;
   final String? remote;
   final void Function()? onNew;
-  const Pick({super.key, required this.l, required this.v, required this.c, required this.o, this.e, this.hint, this.req = false, this.autoFocus = false, this.remote, this.onNew});
+  const Pick({
+    super.key,
+    required this.l,
+    required this.v,
+    required this.c,
+    required this.o,
+    this.e,
+    this.hint,
+    this.req = false,
+    this.autoFocus = false,
+    this.remote,
+    this.onNew,
+  });
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2816,7 +3291,18 @@ class Pick extends StatelessWidget {
             ),
           ),
         ),
-        Combo(v: v, c: c, o: o, ph: 'Type to search…', ns: true, openOnFocus: true, err: e != null && e!.isNotEmpty, autoFocus: autoFocus, remote: remote, onNew: onNew),
+        Combo(
+          v: v,
+          c: c,
+          o: o,
+          ph: 'Type to search…',
+          ns: true,
+          openOnFocus: true,
+          err: e != null && e!.isNotEmpty,
+          autoFocus: autoFocus,
+          remote: remote,
+          onNew: onNew,
+        ),
         if (e != null && e!.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 3),
@@ -2845,7 +3331,10 @@ class SearchIn extends StatefulWidget {
   final String ph;
   final double maxWidth;
   final int ms;
-  const SearchIn({super.key, required this.v, required this.c, this.ph = 'Search', this.maxWidth = 300, this.ms = 350});
+
+  /// round 30: a taller box (e.g. to match a dropdown under it)
+  final double? height;
+  const SearchIn({super.key, required this.v, required this.c, this.ph = 'Search', this.maxWidth = 300, this.ms = 350, this.height});
   @override
   State<SearchIn> createState() => _SearchInState();
 }
@@ -2880,7 +3369,7 @@ class _SearchInState extends State<SearchIn> {
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: BoxConstraints(maxWidth: isPhone(context) ? double.infinity : widget.maxWidth),
     child: SizedBox(
-      height: Z.hIn,
+      height: widget.height ?? Z.hIn,
       child: TextField(
         controller: ctl,
         style: ts(),
@@ -2964,7 +3453,9 @@ Future<R?> openModal<R>(
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       // the sheet stays above the keyboard and above the phone's own navigation bar (back / home buttons)
       builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: math.max(MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.viewPaddingOf(ctx).bottom)),
+        padding: EdgeInsets.only(
+          bottom: math.max(MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.viewPaddingOf(ctx).bottom),
+        ),
         child: ModalSheet(
           title: title,
           foot: foot == null ? null : Builder(builder: foot),
@@ -3127,7 +3618,10 @@ class ModalPage extends StatelessWidget {
         ),
         body: FormScope(
           id: context,
-          child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(8, 10, 8, foot != null ? 16 : 40 + MediaQuery.viewPaddingOf(context).bottom), child: child),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(8, 10, 8, foot != null ? 16 : 40 + MediaQuery.viewPaddingOf(context).bottom),
+            child: child,
+          ),
         ),
         bottomNavigationBar: foot == null ? null : _FootBar(child: foot!),
       );
@@ -3257,7 +3751,13 @@ class BackPill extends StatelessWidget {
 }
 
 // ───────── confirm / prompt ─────────
-Future<bool> askConfirm(String msg, {String title = 'Confirm', String okText = 'OK', String cancelText = 'Cancel', bool danger = true}) async {
+Future<bool> askConfirm(
+  String msg, {
+  String title = 'Confirm',
+  String okText = 'OK',
+  String cancelText = 'Cancel',
+  bool danger = true,
+}) async {
   final r = await showDialog<bool>(
     context: rootCtx,
     barrierColor: C.overlay,
@@ -3285,7 +3785,9 @@ Future<bool> askConfirm(String msg, {String title = 'Confirm', String okText = '
             children: [
               Btn(cancelText, onTap: () => Navigator.of(ctx).pop(false)),
               const SizedBox(width: 10),
-              danger ? Btn.bad(okText, onTap: () => Navigator.of(ctx).pop(true)) : Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(true)),
+              danger
+                  ? Btn.bad(okText, onTap: () => Navigator.of(ctx).pop(true))
+                  : Btn.primary(okText, onTap: () => Navigator.of(ctx).pop(true)),
             ],
           ),
         ],
@@ -3295,7 +3797,14 @@ Future<bool> askConfirm(String msg, {String title = 'Confirm', String okText = '
   return r == true;
 }
 
-Future<String?> askPrompt(String msg, {String title = 'Input required', String placeholder = '', String defaultValue = '', String okText = 'Save', String cancelText = 'Cancel'}) {
+Future<String?> askPrompt(
+  String msg, {
+  String title = 'Input required',
+  String placeholder = '',
+  String defaultValue = '',
+  String okText = 'Save',
+  String cancelText = 'Cancel',
+}) {
   final ctl = TextEditingController(text: defaultValue);
   return showDialog<String>(
     context: rootCtx,
@@ -3347,7 +3856,16 @@ class FormSec extends StatelessWidget {
   final List<Widget> children;
   final Widget? action;
   final List<int>? fullRow; // child indexes that take the full row
-  const FormSec({super.key, this.ic, required this.t, this.d, this.cols = 3, required this.children, this.action, this.fullRow});
+  const FormSec({
+    super.key,
+    this.ic,
+    required this.t,
+    this.d,
+    this.cols = 3,
+    required this.children,
+    this.action,
+    this.fullRow,
+  });
   @override
   Widget build(BuildContext context) {
     final ph = isPhone(context) ? 12.0 : 16.0; // round 22: less side space on phones
@@ -3423,12 +3941,19 @@ class Grid extends StatelessWidget {
       final n = w < 520 ? 1 : (w < 760 ? math.min(2, cols) : cols);
       final cw = (w - gapX * (n - 1)) / n;
       // one column (phones): short inputs such as amounts, quantities, dates and codes take half the width, so two sit side by side
-      bool short(Widget c) => c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12));
+      bool short(Widget c) =>
+          c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12));
       final half = (w - gapX) / 2;
       return Wrap(
         spacing: gapX,
         runSpacing: 2,
-        children: [for (var i = 0; i < children.length; i++) SizedBox(width: (fullRow?.contains(i) ?? false) ? w : (n == 1 && w >= 300 && short(children[i]) ? half : cw), child: children[i])],
+        children: [
+          for (var i = 0; i < children.length; i++)
+            SizedBox(
+              width: (fullRow?.contains(i) ?? false) ? w : (n == 1 && w >= 300 && short(children[i]) ? half : cw),
+              child: children[i],
+            ),
+        ],
       );
     },
   );
@@ -3502,7 +4027,16 @@ class Pager extends StatelessWidget {
   final bool noLen;
   final int? size;
   final void Function(int)? onSize;
-  const Pager({super.key, required this.page, required this.pages, required this.total, required this.onPage, this.noLen = false, this.size, this.onSize});
+  const Pager({
+    super.key,
+    required this.page,
+    required this.pages,
+    required this.total,
+    required this.onPage,
+    this.noLen = false,
+    this.size,
+    this.onSize,
+  });
   // app-wide "Show N" (ui.jsx setPageSize): set by main.dart
   static int Function() globalSize = () => 10;
   static void Function(int) setGlobalSize = (_) {};
@@ -3539,7 +4073,12 @@ class Pager extends StatelessWidget {
                 ),
                 SizedBox(
                   width: 74,
-                  child: Combo(v: str(size), c: (v) => onSize(int.parse(v)), o: PAGE_SIZES.map((n) => [str(n), str(n)]).toList(), ns: true),
+                  child: Combo(
+                    v: str(size),
+                    c: (v) => onSize(int.parse(v)),
+                    o: PAGE_SIZES.map((n) => [str(n), str(n)]).toList(),
+                    ns: true,
+                  ),
                 ),
               ],
             ],
@@ -3550,7 +4089,8 @@ class Pager extends StatelessWidget {
             children: [
               Btn('«', onTap: cur <= 1 ? null : () => onPage(1), tip: 'First page'),
               Btn('‹ Prev', onTap: cur <= 1 ? null : () => onPage(cur - 1)),
-              for (var n = from; n <= to; n++) n == cur ? Btn.primary('$n', onTap: () {}) : Btn('$n', onTap: () => onPage(n)),
+              for (var n = from; n <= to; n++)
+                n == cur ? Btn.primary('$n', onTap: () {}) : Btn('$n', onTap: () => onPage(n)),
               Btn('Next ›', onTap: cur >= P ? null : () => onPage(cur + 1)),
               Btn('»', onTap: cur >= P ? null : () => onPage(P), tip: 'Last page'),
             ],
@@ -3596,7 +4136,7 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
   }
 
   void _check() {
-    if (!mounted || !hasMore || asked > widget.page) return;
+    if (!mounted || !hasMore || asked > widget.page || tabSkel) return;
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return;
     final y = box.localToGlobal(Offset.zero).dy;
@@ -3616,7 +4156,9 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 14),
     child: Center(
-      child: hasMore
+      child: tabSkel
+          ? const SizedBox(height: 16)
+          : hasMore
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -3625,7 +4167,10 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
                 Text('Loading more…', style: ts(size: 12.5, color: C.mu)),
               ],
             )
-          : Text(widget.total == 1 ? '1 record' : 'All ${widget.total} records shown', style: ts(size: 12, color: C.mu)),
+          : Text(
+              widget.total == 1 ? '1 record' : 'All ${widget.total} records shown',
+              style: ts(size: 12, color: C.mu),
+            ),
     ),
   );
 }
@@ -3633,7 +4178,13 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
 /// date-range (+ optional party) filter used on Dashboard, Reports and others.  v = {from, to, party}
 /// round 5 (phone): the filter bottom sheet – presets, From / To and party, applied with one tap
 /// round 6: open the phone filter sheet from any page; [extra] adds page-specific choices (bill type …) that read and write the same map
-Future<void> openFilterSheet(M v, void Function(M) c, {List<M>? parties, List<Widget> Function(M f, void Function(M) set)? extra, M? reset}) => openModal(
+Future<void> openFilterSheet(
+  M v,
+  void Function(M) c, {
+  List<M>? parties,
+  List<Widget> Function(M f, void Function(M) set)? extra,
+  M? reset,
+}) => openModal(
   (ctx) => _FilterSheet(v: v, c: c, parties: parties, extra: extra, reset: reset),
   title: 'Filters',
 );
@@ -3678,7 +4229,11 @@ class _FilterSheetState extends State<_FilterSheet> {
               ChoiceChip(
                 label: Text(
                   p[1],
-                  style: ts(size: Z.fsSm, w: on(p[0]) ? FontWeight.w600 : FontWeight.w500, color: on(p[0]) ? C.acTx : C.tx2),
+                  style: ts(
+                    size: Z.fsSm,
+                    w: on(p[0]) ? FontWeight.w600 : FontWeight.w500,
+                    color: on(p[0]) ? C.acTx : C.tx2,
+                  ),
                 ),
                 selected: on(p[0]),
                 showCheckmark: false,
@@ -3700,7 +4255,11 @@ class _FilterSheetState extends State<_FilterSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   lbl('From'),
-                  DateBox(v: str(f['from']), c: (x) => setState(() => f = {...f, 'from': x}), max: truthy(f['to']) ? str(f['to']) : null),
+                  DateBox(
+                    v: str(f['from']),
+                    c: (x) => setState(() => f = {...f, 'from': x}),
+                    max: truthy(f['to']) ? str(f['to']) : null,
+                  ),
                 ],
               ),
             ),
@@ -3710,7 +4269,11 @@ class _FilterSheetState extends State<_FilterSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   lbl('To'),
-                  DateBox(v: str(f['to']), c: (x) => setState(() => f = {...f, 'to': x}), min: truthy(f['from']) ? str(f['from']) : null),
+                  DateBox(
+                    v: str(f['to']),
+                    c: (x) => setState(() => f = {...f, 'to': x}),
+                    min: truthy(f['from']) ? str(f['from']) : null,
+                  ),
                 ],
               ),
             ),
@@ -3746,7 +4309,9 @@ class _FilterSheetState extends State<_FilterSheet> {
                 icon: 'RotateCcw',
                 onTap: () {
                   final r = range('month');
-                  widget.c(widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''});
+                  widget.c(
+                    widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''},
+                  );
                   Navigator.of(context).pop();
                 },
               ),
@@ -3794,9 +4359,13 @@ class FilterBar extends StatelessWidget {
       // round 5 (phone): one compact line with the period; the filter icon opens presets, dates and party in a bottom sheet
       final pk = PRESETS.map((p) => p[0]).firstWhere(on, orElse: () => '');
       final pl = pk.isEmpty ? 'Custom dates' : PRESETS.firstWhere((p) => p[0] == pk)[1];
-      final dates = truthy(v['from']) || truthy(v['to']) ? '${truthy(v['from']) ? fmtD(v['from']) : '…'} – ${truthy(v['to']) ? fmtD(v['to']) : '…'}' : 'All dates';
+      final dates = truthy(v['from']) || truthy(v['to'])
+          ? '${truthy(v['from']) ? fmtD(v['from']) : '…'} – ${truthy(v['to']) ? fmtD(v['to']) : '…'}'
+          : 'All dates';
       final pid = str(v['party']);
-      final pn = pid.isEmpty || parties == null ? '' : str(parties!.where((p) => eqId(p['id'], pid)).firstOrNull?['name'] ?? '');
+      final pn = pid.isEmpty || parties == null
+          ? ''
+          : str(parties!.where((p) => eqId(p['id'], pid)).firstOrNull?['name'] ?? '');
       final n = pid.isEmpty ? 0 : 1;
       void open() => openModal(
         (ctx) => _FilterSheet(v: v, c: c, parties: parties),
@@ -3926,7 +4495,12 @@ class FilterBar extends StatelessWidget {
                           style: ts(size: Z.fsSm, color: C.mu),
                         ),
                         const SizedBox(width: 6),
-                        DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
+                        DateBox(
+                          v: str(v['from']),
+                          c: (x) => c({...v, 'from': x}),
+                          width: 128,
+                          max: truthy(v['to']) ? str(v['to']) : null,
+                        ),
                       ],
                     ),
                     Row(
@@ -3937,7 +4511,12 @@ class FilterBar extends StatelessWidget {
                           style: ts(size: Z.fsSm, color: C.mu),
                         ),
                         const SizedBox(width: 6),
-                        DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
+                        DateBox(
+                          v: str(v['to']),
+                          c: (x) => c({...v, 'to': x}),
+                          width: 128,
+                          min: truthy(v['from']) ? str(v['from']) : null,
+                        ),
                       ],
                     ),
                   ],
@@ -3971,7 +4550,12 @@ class FilterBar extends StatelessWidget {
                         style: ts(size: Z.fsSm, color: C.mu),
                       ),
                       const SizedBox(width: 6),
-                      DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 128, max: truthy(v['to']) ? str(v['to']) : null),
+                      DateBox(
+                        v: str(v['from']),
+                        c: (x) => c({...v, 'from': x}),
+                        width: 128,
+                        max: truthy(v['to']) ? str(v['to']) : null,
+                      ),
                     ],
                   ),
                   Row(
@@ -3982,7 +4566,12 @@ class FilterBar extends StatelessWidget {
                         style: ts(size: Z.fsSm, color: C.mu),
                       ),
                       const SizedBox(width: 6),
-                      DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 128, min: truthy(v['from']) ? str(v['from']) : null),
+                      DateBox(
+                        v: str(v['to']),
+                        c: (x) => c({...v, 'to': x}),
+                        width: 128,
+                        min: truthy(v['from']) ? str(v['from']) : null,
+                      ),
                     ],
                   ),
                   if (parties != null && children.isEmpty) partyBox(220),
@@ -4047,8 +4636,12 @@ class Totals extends StatelessWidget {
 }
 
 /// a row of children with wrapping (React's `.row.wrap`)
-Widget rowWrap(List<Widget> children, {double spacing = 10, double run = 6, WrapCrossAlignment cross = WrapCrossAlignment.center}) =>
-    Wrap(spacing: spacing, runSpacing: run, crossAxisAlignment: cross, children: children);
+Widget rowWrap(
+  List<Widget> children, {
+  double spacing = 10,
+  double run = 6,
+  WrapCrossAlignment cross = WrapCrossAlignment.center,
+}) => Wrap(spacing: spacing, runSpacing: run, crossAxisAlignment: cross, children: children);
 
 /// show a long text cut with an ellipsis (table cells)
 Widget cut(String s, double maxW, {FontWeight w = FontWeight.w400, Color? color}) => ConstrainedBox(
@@ -4087,11 +4680,29 @@ class CheckTile extends StatelessWidget {
   final bool dense;
   final EdgeInsetsGeometry? contentPadding;
   final ListTileControlAffinity controlAffinity;
-  const CheckTile({super.key, this.value, this.onChanged, this.title, this.subtitle, this.dense = false, this.contentPadding, this.controlAffinity = ListTileControlAffinity.leading});
+  const CheckTile({
+    super.key,
+    this.value,
+    this.onChanged,
+    this.title,
+    this.subtitle,
+    this.dense = false,
+    this.contentPadding,
+    this.controlAffinity = ListTileControlAffinity.leading,
+  });
   @override
   Widget build(BuildContext context) => Material(
     type: MaterialType.transparency,
-    child: CheckboxListTile(value: value, onChanged: onChanged, title: title, subtitle: subtitle, dense: dense, contentPadding: contentPadding, controlAffinity: controlAffinity, activeColor: C.ac),
+    child: CheckboxListTile(
+      value: value,
+      onChanged: onChanged,
+      title: title,
+      subtitle: subtitle,
+      dense: dense,
+      contentPadding: contentPadding,
+      controlAffinity: controlAffinity,
+      activeColor: C.ac,
+    ),
   );
 }
 
@@ -4172,7 +4783,10 @@ Future<void> _actionSheet(String title, List<_Act> acts) => showModalBottomSheet
                         width: 34,
                         height: 34,
                         alignment: Alignment.center,
-                        decoration: BoxDecoration(color: a.kind == BtnKind.bad ? C.badBg : C.acSoft, borderRadius: BorderRadius.circular(10)),
+                        decoration: BoxDecoration(
+                          color: a.kind == BtnKind.bad ? C.badBg : C.acSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                         child: Ic(a.icon ?? 'ChevronRight', size: 16, color: a.kind == BtnKind.bad ? C.bad : C.acTx),
                       ),
                       const SizedBox(width: 12),
@@ -4210,7 +4824,15 @@ class _RowCard extends StatefulWidget {
   final Widget Function(dynamic c, {bool strong, double size, Color? color}) val;
   final List<String>? keys;
   final VoidCallback? onTap;
-  const _RowCard({required this.heads, required this.skip, required this.amt, required this.r, required this.val, this.keys, this.onTap});
+  const _RowCard({
+    required this.heads,
+    required this.skip,
+    required this.amt,
+    required this.r,
+    required this.val,
+    this.keys,
+    this.onTap,
+  });
   @override
   State<_RowCard> createState() => _RowCardState();
 }
@@ -4240,7 +4862,8 @@ class _RowCardState extends State<_RowCard> {
       title = cols.firstWhere((j) => j != amt && !Tbl._blank(at(j)) && re.hasMatch(heads[j]), orElse: () => -1);
       if (title >= 0) break;
     }
-    if (title < 0) title = cols.firstWhere((j) => j != amt && !Tbl._blank(at(j)) && heads[j].isNotEmpty, orElse: () => -1);
+    if (title < 0)
+      title = cols.firstWhere((j) => j != amt && !Tbl._blank(at(j)) && heads[j].isNotEmpty, orElse: () => -1);
     final actCells = [
       for (final j in cols)
         if (heads[j].isEmpty && at(j) is Widget) at(j) as Widget,
@@ -4257,7 +4880,11 @@ class _RowCardState extends State<_RowCard> {
         if (j != title && j != amt && heads[j].isNotEmpty && !Tbl._blank(at(j)) && !addr.contains(j)) j,
     ];
     // round 6: a party card without an address column gets the party's address from its name
-    final partyAddr = addr.isEmpty && title >= 0 && cardAddressOf != null && RegExp(r'party|customer|supplier|debtor|creditor|from|paid to', caseSensitive: false).hasMatch(heads[title])
+    final partyAddr =
+        addr.isEmpty &&
+            title >= 0 &&
+            cardAddressOf != null &&
+            RegExp(r'party|customer|supplier|debtor|creditor|from|paid to', caseSensitive: false).hasMatch(heads[title])
         ? cardAddressOf!(_plain(at(title)))
         : '';
     List<int> main, rest;
@@ -4271,8 +4898,16 @@ class _RowCardState extends State<_RowCard> {
       rest = pairs.skip(4).toList();
     }
     // the action sheet's heading: the card's title, and the bill / document number when the row has one
-    final noCol = cols.firstWhere((j) => RegExp(r'^(no|invoice|voucher|bill no|receipt)', caseSensitive: false).hasMatch(heads[j]) && !Tbl._blank(at(j)), orElse: () => -1);
-    final titleText = [if (title >= 0) _plain(at(title)), if (noCol >= 0 && noCol != title) _plain(at(noCol))].where((x) => x.isNotEmpty).join(' · ');
+    final noCol = cols.firstWhere(
+      (j) =>
+          RegExp(r'^(no|invoice|voucher|bill no|receipt)', caseSensitive: false).hasMatch(heads[j]) &&
+          !Tbl._blank(at(j)),
+      orElse: () => -1,
+    );
+    final titleText = [
+      if (title >= 0) _plain(at(title)),
+      if (noCol >= 0 && noCol != title) _plain(at(noCol)),
+    ].where((x) => x.isNotEmpty).join(' · ');
 
     Widget grid(List<int> js) => LayoutBuilder(
       builder: (_, cs) {
@@ -4298,7 +4933,11 @@ class _RowCardState extends State<_RowCard> {
                     at(j) is Widget && at(j) is! Text
                         ? Align(
                             alignment: Alignment.centerLeft,
-                            child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: at(j) as Widget),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: at(j) as Widget,
+                            ),
                           )
                         : val(at(j), size: 13, color: at(j) is String ? acctTone(heads[j], _cellText(at(j))) : null),
                   ],
@@ -4314,8 +4953,7 @@ class _RowCardState extends State<_RowCard> {
       decoration: BoxDecoration(
         color: C.card,
         border: Border.all(color: C.bdCard),
-        borderRadius: BorderRadius.circular(12),
-      ),
+        borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -4336,7 +4974,12 @@ class _RowCardState extends State<_RowCard> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    val(at(amt), strong: true, size: 14.5, color: at(amt) is String ? acctTone(heads[amt], _cellText(at(amt))) : null),
+                    val(
+                      at(amt),
+                      strong: true,
+                      size: 14.5,
+                      color: at(amt) is String ? acctTone(heads[amt], _cellText(at(amt))) : null,
+                    ),
                     Text(
                       heads[amt].toUpperCase(),
                       style: ts(size: 9.5, color: C.mu, w: FontWeight.w600, ls: .5),
@@ -4400,7 +5043,10 @@ class _RowCardState extends State<_RowCard> {
                       ],
                     ),
                   ),
-                if (main.isNotEmpty) ...[Container(height: 1, color: C.bdCard, margin: const EdgeInsets.only(top: 8, bottom: 7)), grid(main)],
+                if (main.isNotEmpty) ...[
+                  Container(height: 1, color: C.bdCard, margin: const EdgeInsets.only(top: 8, bottom: 7)),
+                  grid(main),
+                ],
                 if (open && rest.isNotEmpty) ...[const SizedBox(height: 6), grid(rest)],
                 if (rest.isNotEmpty)
                   MouseRegion(
@@ -4423,7 +5069,10 @@ class _RowCardState extends State<_RowCard> {
                       ),
                     ),
                   ),
-                if (inline.isNotEmpty) ...[const SizedBox(height: 8), Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: inline)],
+                if (inline.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: inline),
+                ],
               ],
             ),
           ),
@@ -4496,8 +5145,7 @@ class PhoneCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: selected ? Color.alphaBlend(C.ac.withValues(alpha: .05), C.card) : C.card,
         border: Border.all(color: selected ? C.ac : C.bdCard, width: selected ? 1.5 : 1),
-        borderRadius: BorderRadius.circular(12),
-      ),
+        borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4647,9 +5295,17 @@ String _crdr(num r) =>
 const _monthsAbbr = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 (String, String) _dayMon(dynamic d) {
   final s = str(d);
-  if (s.length >= 10 && s[4] == '-') return (s.substring(8, 10), "${_monthsAbbr[((int.tryParse(s.substring(5, 7)) ?? 1) - 1).clamp(0, 11)]} '${s.substring(2, 4)}");
+  if (s.length >= 10 && s[4] == '-')
+    return (
+      s.substring(8, 10),
+      "${_monthsAbbr[((int.tryParse(s.substring(5, 7)) ?? 1) - 1).clamp(0, 11)]} '${s.substring(2, 4)}",
+    );
   final m = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})').firstMatch(s);
-  if (m != null) return (m.group(1)!.padLeft(2, '0'), "${_monthsAbbr[(int.parse(m.group(2)!) - 1).clamp(0, 11)]} '${m.group(3)!.substring(m.group(3)!.length - 2)}");
+  if (m != null)
+    return (
+      m.group(1)!.padLeft(2, '0'),
+      "${_monthsAbbr[(int.parse(m.group(2)!) - 1).clamp(0, 11)]} '${m.group(3)!.substring(m.group(3)!.length - 2)}",
+    );
   return (s, '');
 }
 
@@ -4677,7 +5333,18 @@ Widget ledgerLine({
         );
 }
 
-Widget _ledgerLine(String day, String mon, bool isDr, String type, String details, double debit, double credit, double? balance, Widget? billTag, bool link) {
+Widget _ledgerLine(
+  String day,
+  String mon,
+  bool isDr,
+  String type,
+  String details,
+  double debit,
+  double credit,
+  double? balance,
+  Widget? billTag,
+  bool link,
+) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
@@ -4781,8 +5448,7 @@ Widget ledgerBox(List<Widget> lines, {bool loading = false, String empty = 'No e
   decoration: BoxDecoration(
     color: C.card,
     border: Border.all(color: C.bdCard),
-    borderRadius: BorderRadius.circular(12),
-  ),
+    borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
   child: loading
       ? Column(
           children: [

@@ -27,7 +27,7 @@ const TINTS = {
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
 };
 const DESC = {
-  'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': '', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
+  'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
   'Stock': 'Live stock, average cost and value', 'Customers': 'Debtors accounts, dues and ledgers', 'Suppliers': 'Creditors accounts and payables',
@@ -43,7 +43,7 @@ const PAY_KIDS = [
   ['Supplier Payments', 'Payment']
 ];
 const GROUPS = [
-  ['Overview', ['Dashboard', 'Day Book']],
+  ['Overview', ['Dashboard', 'Day Book', 'AI Assistant']],
   ['Product Inventory', ['Categories', 'Products & Stocks']],
   ['Parties', ['Customers', 'Suppliers']],
   ['Sales & Purchase', ['Quotations', 'Challans', 'Sales', 'Purchases']],
@@ -52,7 +52,7 @@ const GROUPS = [
   ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
   ['Administration', ['Users', 'Activity Log', 'Settings']],
 ];
-const HIDDEN = ['Reports', 'AI Assistant', 'Debtors & Creditors', 'Vouchers'];
+const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers']; // round 25: AI Assistant is in the menu now
 final VIEW0 = [...TABS['admin']!, 'Products', 'Stock'];
 
 String label(String t) {
@@ -88,7 +88,7 @@ class AppCtl extends ChangeNotifier {
   String? denied;
   int pageKey = 0;
   bool collapsed = false, dark = false;
-  String density = 'compact', font = 'inter';
+  String density = 'compact', font = 'poppins';
   // alerts under the bell (/reports/alerts)
   List<M> alerts = [];
   M alertSummary = {'totalAlerts': 0};
@@ -99,7 +99,8 @@ class AppCtl extends ChangeNotifier {
     final p = Api.prefs;
     dark = p.getString('theme') == 'dark';
     density = p.getString('density') ?? 'compact';
-    font = p.getString('font2') ?? 'inter';
+    // round 30: Poppins is the default font (a new setting, so everyone starts on Poppins)
+    font = FONTS.containsKey(p.getString('font3')) ? p.getString('font3')! : 'poppins';
     collapsed = p.getString('sbc') == '1';
     me = Api.getToken() != null ? Api.savedUser() : null;
     userGd = str(me?['defaultGodown']);
@@ -109,7 +110,7 @@ class AppCtl extends ChangeNotifier {
   void _applyLook() {
     Look.c = dark ? Tk.darkTk : Tk.light;
     Look.z = density == 'comfortable' ? Dz.comfortable : Dz.compact;
-    Look.font = font == 'outfit' ? 'Outfit' : 'Inter';
+    Look.font = FONTS[font]?.$2 ?? 'Poppins';
   }
 
   void setDark(bool v) {
@@ -128,7 +129,7 @@ class AppCtl extends ChangeNotifier {
 
   void setFont(String v) {
     font = v;
-    Api.prefs.setString('font2', v);
+    Api.prefs.setString('font3', v);
     _applyLook();
     notifyListeners();
   }
@@ -145,12 +146,18 @@ class AppCtl extends ChangeNotifier {
   String cur() {
     final a = allowed();
     if (a.contains(tab)) return tab;
-    final t = tabs();
+    final t = _landing();
     return t.isNotEmpty ? t.first : '';
   }
 
+  // round 25: the AI Assistant is in every menu, but a login still lands on its usual first page
+  List<String> _landing() {
+    final t = tabs(), o = t.where((x) => x != 'AI Assistant').toList();
+    return o.isNotEmpty ? o : t;
+  }
+
   String home() {
-    final t = tabs();
+    final t = _landing();
     return t.contains('Dashboard') ? 'Dashboard' : (t.isNotEmpty ? t.first : '');
   }
 
@@ -189,6 +196,7 @@ class AppCtl extends ChangeNotifier {
       return;
     }
     _lastLive = DateTime.now();
+    if (force) Api.clearCache();
     await Future.wait([refreshMe(force: true), store.up()]);
     fetchAlerts();
   }
@@ -261,3 +269,12 @@ class AppCtl extends ChangeNotifier {
     Api.api('/logs', method: 'POST', body: {'at': now(), 'uid': u['id'], 'by': u['name'], 'role': u['role'], 'msg': msg}).catchError((_) => null);
   }
 }
+
+/// round 30: the fonts a user can pick (Appearance) – key → (name shown, font family)
+const FONTS = <String, (String, String)>{
+  'poppins': ('Poppins', 'Poppins'),
+  'roboto': ('Roboto', 'Roboto'),
+  'inter': ('Inter', 'Inter'),
+  'lato': ('Lato', 'Lato'),
+  'opensans': ('Open Sans', 'OpenSans'),
+};

@@ -16,12 +16,13 @@ import '../ui/widgets.dart';
 import 'common.dart';
 
 /// opens the page; [added] = products already on the document (marked "Added")
-Future<String?> pickProductPage({bool stock = true, Set<String> added = const {}, String title = 'Select product'}) => openModal<String>(
-  (ctx) => ProductPicker(stock: stock, added: added),
-  title: title,
-  page: phoneLayout,
-  maxWidth: 640,
-);
+Future<String?> pickProductPage({bool stock = true, Set<String> added = const {}, String title = 'Select product'}) =>
+    openModal<String>(
+      (ctx) => ProductPicker(stock: stock, added: added),
+      title: title,
+      page: phoneLayout,
+      maxWidth: 640,
+    );
 
 /// round 22: the products ticked on the selection page, in the order they were ticked, with their quantity
 class PickSel extends ChangeNotifier {
@@ -32,6 +33,14 @@ class PickSel extends ChangeNotifier {
   void toggle(String id, String name) {
     qty.containsKey(id) ? qty.remove(id) : qty[id] = 1;
     names[id] = name;
+    notifyListeners();
+  }
+
+  /// round 27: untick these products at once
+  void drop(Iterable<String> ids) {
+    for (final id in ids) {
+      qty.remove(id);
+    }
     notifyListeners();
   }
 
@@ -48,10 +57,12 @@ class PickSel extends ChangeNotifier {
 /// round 22: pick several products at once – tap to tick a product, change its quantity with − / + (or type it), then
 /// "Add" at the bottom adds them all. Cancel and Add stay at the bottom while the list scrolls.
 /// Returns (product id, quantity) for every ticked product, or null when cancelled.
-Future<List<(String, double)>?> pickProductsPage({bool stock = true, Set<String> added = const {}}) {
-  final sel = PickSel();
+/// round 24: [pre] = the products already on the form with their quantity – they open ticked with that quantity, so
+/// + / − on this page keeps the form's quantity in step (un-ticking one takes it off the form)
+Future<List<(String, double)>?> pickProductsPage({bool stock = true, Map<String, double> pre = const {}}) {
+  final sel = PickSel()..qty.addAll(pre);
   return openModal<List<(String, double)>>(
-    (ctx) => ProductPicker(stock: stock, added: added, sel: sel),
+    (ctx) => ProductPicker(stock: stock, sel: sel, pre: pre),
     title: 'Select products',
     page: phoneLayout,
     maxWidth: 640,
@@ -78,14 +89,77 @@ Future<List<(String, double)>?> pickProductsPage({bool stock = true, Set<String>
                 const SizedBox(width: 10),
                 Expanded(
                   child: Btn.primary(
-                    n == 0 ? 'Add' : 'Add $n product${n == 1 ? '' : 's'}',
-                    icon: 'Plus',
+                    pre.isNotEmpty
+                        ? 'Done${n > 0 ? ' · $n product${n == 1 ? '' : 's'}' : ''}'
+                        : (n == 0 ? 'Add' : 'Add $n product${n == 1 ? '' : 's'}'),
+                    icon: pre.isNotEmpty ? 'Check' : 'Plus',
                     full: true,
                     height: 44,
-                    onTap: n == 0 ? null : () => Navigator.of(ctx).pop([for (final e in sel.qty.entries) (e.key, e.value)]),
+                    onTap: n == 0 && pre.isEmpty
+                        ? null
+                        : () => Navigator.of(ctx).pop([for (final e in sel.qty.entries) (e.key, e.value)]),
                   ),
                 ),
               ],
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// round 28: the one product of a line, on the "Change product" page – the line's product opens ticked; untick it and
+/// tick another one (or tick another straight away), then "Replace"
+class PickOne extends ChangeNotifier {
+  final String current;
+  String? id;
+  final names = <String, String>{};
+  PickOne(this.current, String name) : id = current {
+    names[current] = name;
+  }
+  void toggle(String x, String name) {
+    names[x] = name;
+    id = id == x ? null : x;
+    notifyListeners();
+  }
+
+  void clear() {
+    id = null;
+    notifyListeners();
+  }
+}
+
+/// round 28: the pencil on a product line opens this page: the line's product is shown selected at the top; unselect it
+/// and select a different product, then "Replace product". Returns the new product id, or null (cancelled / no change).
+/// [added] = the other products already on the document (they cannot be picked twice).
+Future<String?> pickReplacePage({bool stock = true, required String current, Set<String> added = const {}}) {
+  final one = PickOne(current, str(prod(store.db!, current)['name']));
+  return openModal<String>(
+    (ctx) => ProductPicker(stock: stock, added: added, one: one),
+    title: 'Change product',
+    page: phoneLayout,
+    maxWidth: 640,
+    foot: (ctx) => ListenableBuilder(
+      listenable: one,
+      builder: (ctx, _) {
+        final id = one.id, same = id == one.current;
+        return Row(
+          children: [
+            Expanded(child: Btn('Cancel', full: true, height: 44, onTap: () => Navigator.of(ctx).pop())),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Btn.primary(
+                id == null
+                    ? 'Select a product'
+                    : same
+                    ? 'No change'
+                    : 'Replace product',
+                icon: 'Check',
+                full: true,
+                height: 44,
+                onTap: id == null || same ? null : () => Navigator.of(ctx).pop(id),
+              ),
             ),
           ],
         );
@@ -103,7 +177,13 @@ class ProductPicker extends StatefulWidget {
 
   /// round 22: set = several products can be ticked (with − / + quantity); null = a tap returns one product
   final PickSel? sel;
-  const ProductPicker({super.key, this.stock = true, this.added = const {}, this.sel});
+
+  /// round 24: products already on the form (with their quantity) – shown ticked with an "On challan" tag
+  final Map<String, double> pre;
+
+  /// round 28: set = change the product of one line (single choice, the line's product opens ticked)
+  final PickOne? one;
+  const ProductPicker({super.key, this.stock = true, this.added = const {}, this.sel, this.pre = const {}, this.one});
   @override
   State<ProductPicker> createState() => ProductPickerState();
 }
@@ -125,12 +205,14 @@ class ProductPickerState extends State<ProductPicker> {
     super.initState();
     devPicker = this;
     widget.sel?.addListener(_selChanged);
+    widget.one?.addListener(_selChanged);
     _load(reset: true);
   }
 
   void _selChanged() => setState(() {});
   final _qc = <String, TextEditingController>{};
-  TextEditingController _qtyCtl(String id) => _qc.putIfAbsent(id, () => TextEditingController(text: numStr(widget.sel!.qty[id] ?? 1)));
+  TextEditingController _qtyCtl(String id) =>
+      _qc.putIfAbsent(id, () => TextEditingController(text: numStr(widget.sel!.qty[id] ?? 1)));
 
   void devSetQ(String id, double q) => _setQ(id, q);
 
@@ -156,6 +238,7 @@ class ProductPickerState extends State<ProductPicker> {
   void dispose() {
     pos?.removeListener(_onScroll);
     widget.sel?.removeListener(_selChanged);
+    widget.one?.removeListener(_selChanged);
     for (final c in _qc.values) {
       c.dispose();
     }
@@ -186,7 +269,14 @@ class ProductPickerState extends State<ProductPicker> {
     setState(() => busy = true);
     try {
       requests++;
-      final r = listOf(await Api.report('products-stocks', {'page': page + 1, 'pageSize': pageSize, 'category': cat, 'search': q.trim()}));
+      final r = listOf(
+        await Api.report('products-stocks', {
+          'page': page + 1,
+          'pageSize': pageSize,
+          'category': cat,
+          'search': q.trim(),
+        }),
+      );
       if (g != gen || !mounted) return;
       setState(() {
         rows.addAll(maps(r['rows']));
@@ -198,7 +288,11 @@ class ProductPickerState extends State<ProductPicker> {
       if (g != gen || !mounted) return;
       // no server: the products the app already has
       final inCat = cat.isNotEmpty ? catAll(db, cat).map(str).toSet() : null;
-      final all = smartFilter(productsOf(db).where((p) => inCat == null || inCat.contains(str(p['cid']))), q, (M p) => '${p['name']} ${p['code'] ?? ''} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}');
+      final all = smartFilter(
+        productsOf(db).where((p) => inCat == null || inCat.contains(str(p['cid']))),
+        q,
+        (M p) => '${p['name']} ${p['code'] ?? ''} ${p['hsn'] ?? ''} ${catName(db, p['cid'])}',
+      );
       setState(() {
         offline = true;
         rows
@@ -231,21 +325,33 @@ class ProductPickerState extends State<ProductPicker> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        SearchIn(v: q, c: _search, ph: 'Search product, size, HSN or category', maxWidth: 1000),
-        const SizedBox(height: 8),
+        // round 30: the search box and the All categories dropdown are the same width and height, and bigger; the
+        // dropdown opens a taller list and filters as you type in it
         LayoutBuilder(
-          builder: (_, cons) => Select(
-            v: cat,
-            c: (v) {
-              setState(() => cat = v);
-              _load(reset: true);
-            },
-            o: cats,
-            blank: 'All categories',
-            width: cons.maxWidth,
+          builder: (_, cons) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SearchIn(v: q, c: _search, ph: 'Search product, size, HSN or category', maxWidth: cons.maxWidth, height: 46),
+              const SizedBox(height: 10),
+              Select(
+                v: cat,
+                c: (v) {
+                  setState(() => cat = v);
+                  _load(reset: true);
+                },
+                o: cats,
+                blank: 'All categories',
+                ph: 'All categories · type to search',
+                width: cons.maxWidth,
+                height: 46,
+                listH: 420,
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
+        if (widget.sel != null && rows.isNotEmpty) _selBar(widget.sel!),
+        if (widget.one != null) _oneBar(widget.one!),
         if (rows.isEmpty && busy)
           Tbl(loading: true, h: const ['Product'], rows: const [])
         else if (rows.isEmpty)
@@ -285,7 +391,9 @@ class ProductPickerState extends State<ProductPicker> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Text(
-              offline ? 'Showing the products saved on this device' : '${rows.length == 1 ? 'The only product' : 'All ${rows.length} products'} shown',
+              offline
+                  ? 'Showing the products saved on this device'
+                  : '${rows.length == 1 ? 'The only product' : 'All ${rows.length} products'} shown',
               textAlign: TextAlign.center,
               style: ts(size: Z.fsXs, color: C.mu),
             ),
@@ -294,11 +402,35 @@ class ProductPickerState extends State<ProductPicker> {
     );
   }
 
+  /// round 27: "Select all shown" ticks every product in the list (qty 1, ticked ones keep theirs); "Unselect all"
+  /// clears the ticks
+  Widget _selBar(PickSel sel) {
+    final n = sel.qty.length;
+    if (n == 0) return const SizedBox();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          // round 30: no "Select all" box any more – products are ticked one by one
+          const Spacer(),
+          if (n > 0)
+            LinkBtn(
+              'Unselect all ($n)',
+              onTap: () {
+                sel.drop(sel.qty.keys.toList());
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _card(M p) {
     final id = str(p['id']), n = n0(p['stock']), added = widget.added.contains(id);
     final (sq, u) = pieceQty(p, n);
     final sel = widget.sel;
     if (sel != null) return _multiCard(p, id, n, added, sq, u, sel);
+    if (widget.one != null) return _oneCard(p, id, n, added, sq, u, widget.one!);
     return PhoneCard(
       code: str(p['code']),
       title: Text(str(p['name'])),
@@ -314,8 +446,7 @@ class ProductPickerState extends State<ProductPicker> {
             )
           : null,
       onTap: () {
-        // a challan / sale cannot take a product that has no stock
-        if (widget.stock && n <= 0 && !added) return notify('${p['name']} is out of stock');
+        // round 24: a product without stock can be picked too (the stock goes negative)
         pick(id);
       },
     );
@@ -351,11 +482,19 @@ class ProductPickerState extends State<ProductPicker> {
     return PhoneCard(
       selected: on,
       code: str(p['code']),
-      title: Text(str(p['name'])),
-      tag: added
-          ? Tag('Added', icon: 'Check', fg: C.ok, bg: C.okBg, border: C.okBg)
-          : on
-          ? Tag('Selected', icon: 'Check', fg: C.acTx, bg: C.acSoft, border: C.acSoft)
+      // round 27: a Select / Unselect box on every product – a tap on the card (or the box) ticks or unticks it
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1, right: 8),
+            child: _TickBox(on: on),
+          ),
+          Expanded(child: Text(str(p['name']))),
+        ],
+      ),
+      tag: on && widget.pre.containsKey(id)
+          ? Tag('On challan', icon: 'Check', fg: C.ok, bg: C.okBg, border: C.okBg)
           : null,
       amount: n0(p['sell']) > 0 ? money(p['sell']) : null,
       amountLbl: 'Price',
@@ -404,7 +543,8 @@ class ProductPickerState extends State<ProductPicker> {
                       ),
                       onChanged: (v) {
                         final x = double.tryParse(v.trim());
-                        if (x != null && x > 0) sel.set(id, x); // a blank box keeps the last quantity until a number is typed
+                        if (x != null && x > 0)
+                          sel.set(id, x); // a blank box keeps the last quantity until a number is typed
                       },
                     ),
                   ),
@@ -424,16 +564,142 @@ class ProductPickerState extends State<ProductPicker> {
             ),
         ],
       ),
+      // round 27: a tap toggles – ticks a product (qty 1) or unticks it; − and + change the quantity
+      onTap: () => _setQ(id, on ? 0 : 1),
+    );
+  }
+}
+
+/// round 28: the "Selected product" box on top of the Change product page – the ticked product (tap to unselect it)
+extension _OneBar on ProductPickerState {
+  Widget _oneBar(PickOne one) {
+    final id = one.id, d = store.db!;
+    final p = id == null ? const <String, dynamic>{} : prod(d, id);
+    final name = id == null ? '' : str(p['name']).ifEmpty(one.names[id] ?? '');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: id == null ? C.mutedBg : C.acSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: id == null ? C.bd : C.ac.withValues(alpha: .6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Selected product',
+            style: ts(size: Z.fsXs, w: FontWeight.w600, color: C.mu),
+          ),
+          const SizedBox(height: 6),
+          if (id == null)
+            Text(
+              'None · tap a product below to select it',
+              style: ts(size: Z.fsSm, color: C.mu),
+            )
+          else
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: one.clear,
+              child: Row(
+                children: [
+                  const _TickBox(on: true),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: ts(w: FontWeight.w700),
+                        ),
+                        Text(
+                          [if (id == one.current) 'On this line now', str(p['code']), catName(d, p['cid'])].where((x) => x.isNotEmpty).join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ts(size: 11, color: C.mu),
+                        ),
+                      ],
+                    ),
+                  ),
+                  LinkBtn('Unselect', onTap: one.clear),
+                ],
+              ),
+            ),
+          if (id == one.current)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Unselect it, then select the product you want instead',
+                style: ts(size: Z.fsXs, color: C.mu),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// a product card of the Change product page – one tick at a time; products already on the document can't be picked
+  Widget _oneCard(M p, String id, double n, bool added, double sq, String u, PickOne one) {
+    final on = one.id == id;
+    return PhoneCard(
+      selected: on,
+      code: str(p['code']),
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1, right: 8),
+            child: _TickBox(on: on),
+          ),
+          Expanded(child: Text(str(p['name']))),
+        ],
+      ),
+      tag: added
+          ? Tag('On challan', icon: 'Check', fg: C.ok, bg: C.okBg, border: C.okBg)
+          : id == one.current
+          ? Tag('This line', icon: 'Package', fg: C.acTx, bg: C.acSoft, border: C.acSoft)
+          : null,
+      amount: n0(p['sell']) > 0 ? money(p['sell']) : null,
+      amountLbl: 'Price',
+      amountColor: C.acTx,
+      facts: [('Stock', '${numStr(sq)} ${u.ifEmpty(str(p['unit']))}'), ('GST', '${numStr(n0(p['gst'] ?? 18))}%')],
+      below: widget.stock && n <= 5
+          ? Text(
+              n <= 0 ? 'Out of stock' : 'Low stock',
+              style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn),
+            )
+          : null,
       onTap: () {
-        if (added) return notify('${p['name']} is already on the challan – change its Qty there');
-        // a challan / sale cannot take a product that has no stock
-        if (widget.stock && n <= 0 && !on) return notify('${p['name']} is out of stock');
-        if (on) {
-          sel.set(id, 0);
-        } else {
-          _setQ(id, 1);
-        }
+        if (added) return notify('${str(p['name']).ifEmpty('This product')} is already on the challan – change its Qty there');
+        one.toggle(id, str(p['name']));
       },
     );
   }
+}
+
+/// round 27: the select box on the product cards (ticked / empty / part-ticked)
+class _TickBox extends StatelessWidget {
+  final bool on, part;
+  const _TickBox({required this.on, this.part = false});
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: const Duration(milliseconds: 120),
+    width: 20,
+    height: 20,
+    decoration: BoxDecoration(
+      color: on || part ? C.ac : C.card,
+      borderRadius: BorderRadius.circular(5),
+      border: Border.all(color: on || part ? C.ac : C.bdIn, width: 1.6),
+    ),
+    child: on
+        ? const Center(child: Ic('Check', size: 14, color: Colors.white, stroke: 3))
+        : part
+        ? const Center(child: Ic('Minus', size: 14, color: Colors.white, stroke: 3))
+        : null,
+  );
 }

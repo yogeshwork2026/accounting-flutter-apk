@@ -74,15 +74,18 @@ class Api {
   }
 
   /// the plain HTTP call (also used to send the offline entries)
-  static Future<dynamic> rawApi(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params}) async {
-    if (params != null && params['page'] != null && (params['pageSize'] == 10 || params['pageSize'] == 20) && !path.startsWith('/reports/alerts')) {
+  static Future<dynamic> rawApi(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params, Duration? timeout}) async {
+    // round 30: '_fix' keeps the page size as asked (dropdowns load exactly 10 at a time); it is not sent to the server
+    final fix = params != null && params['_fix'] != null;
+    if (fix) params = {...params}..remove('_fix');
+    if (!fix && params != null && params['page'] != null && (params['pageSize'] == 10 || params['pageSize'] == 20) && !path.startsWith('/reports/alerts')) {
       final n = pageSizePref();
       if (n != 0) params = {...params, 'pageSize': n};
     }
     final uri = Uri.parse(base + path + _qs(params));
     active.value++;
     try {
-      return await _send(uri, path, method, body);
+      return await _send(uri, path, method, body, timeout);
     } finally {
       active.value--;
     }
@@ -91,13 +94,16 @@ class Api {
   /// requests in flight (reads too): drives the thin progress bar under the top bar
   static final active = ValueNotifier<int>(0);
 
-  static Future<dynamic> _send(Uri uri, String path, String method, dynamic body) async {
+  static Future<dynamic> _send(Uri uri, String path, String method, dynamic body, [Duration? timeout]) async {
     if (method != 'GET') trace('API $method $path');
+    if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] $method $uri');
+    // development only: PLY_SLOW=<ms> makes every reply late (to see the loading skeletons on a fast local server)
+    if (kDebugMode && (int.tryParse(Platform.environment['PLY_SLOW'] ?? '') ?? 0) > 0) await Future.delayed(Duration(milliseconds: int.parse(Platform.environment['PLY_SLOW']!)));
     http.Response r;
     try {
       final req = http.Request(method, uri)..headers.addAll(_headers());
       if (body != null) req.body = jsonOf(body);
-      final streamed = await req.send().timeout(const Duration(seconds: 45));
+      final streamed = await req.send().timeout(timeout ?? const Duration(seconds: 45)); // round 25: the AI may take longer
       r = await http.Response.fromStream(streamed);
     } on SocketException {
       throw _NetError();
@@ -123,10 +129,14 @@ class Api {
       d = <String, dynamic>{};
     }
     if (r.statusCode < 200 || r.statusCode >= 300 || (d is Map && d['status'] == false)) {
-      final m = d is Map ? (d['message'] ?? d['error'] ?? 'Request failed') : 'Request failed';
-      throw ApiError(str(m), status: r.statusCode);
+      // round 24: the server's own message; only when it sent none, say what failed in plain words
+      final m = d is Map ? (d['message'] ?? d['error']) : null;
+      throw ApiError(str(m).trim().isNotEmpty ? str(m) : _plain(r.statusCode), status: r.statusCode);
     }
-    if (method != 'GET' && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) changes.add('api-write');
+    if (method != 'GET' && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) {
+      clearCache();
+      changes.add('api-write');
+    }
     if (d is Map && d['status'] != null && d.containsKey('data') && d['data'] != null) {
       if (d['data'] is List && d['total'] != null) {
         return <String, dynamic>{'rows': d['data'], 'total': d['total'], 'page': d['page'], 'pageSize': d['pageSize'], 'pages': d['pages'], if (d['summary'] != null) 'summary': d['summary']};
@@ -137,17 +147,54 @@ class Api {
   }
 
   /// authed call, always against the live server (round 3: no offline mode, no cached business data)
-  static Future<dynamic> api(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params}) async {
+  static Future<dynamic> api(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params, Duration? timeout}) async {
+    // round 31: a list / report already loaded (and nothing saved since) comes from memory: switching tabs back and
+    // forth makes no new API call and shows no loader. The same request asked twice at once goes to the server once.
+    if (method == 'GET' && _cacheable(path)) {
+      final key = path + _qs(params);
+      final hit = _cache[key];
+      if (hit != null && DateTime.now().difference(hit.$1) < cacheTtl) return deepCopy(hit.$2);
+      final gen = cacheGen;
+      final run = _inflight[key] ??= () async {
+        try {
+          final d = await _get(path, params, timeout);
+          if (gen == cacheGen) _cache[key] = (DateTime.now(), d);
+          return d;
+        } finally {
+          _inflight.remove(key);
+        }
+      }();
+      return deepCopy(await run);
+    }
     // a write shows the app-wide "working" loader until the server answers
     final show = method != 'GET' && !RegExp(r'^/(logs|ai)\b').hasMatch(path);
     if (show) busy.value++;
     try {
-      return await rawApi(path, method: method, body: body, params: params);
+      return await rawApi(path, method: method, body: body, params: params, timeout: timeout);
     } on _NetError {
       throw ApiError('Could not reach the server. Check the internet connection and try again.', offline: true);
     } finally {
       if (show) busy.value--;
     }
+  }
+
+  static Future<dynamic> _get(String path, Map<String, dynamic>? params, Duration? timeout) async {
+    try {
+      return await rawApi(path, params: params, timeout: timeout);
+    } on _NetError {
+      throw ApiError('Could not reach the server. Check the internet connection and try again.', offline: true);
+    }
+  }
+
+  /// round 31: GET answers kept in memory until anything is saved (or [cacheTtl] passes, for other users' changes)
+  static const cacheTtl = Duration(seconds: 45);
+  static int cacheGen = 0;
+  static final _cache = <String, (DateTime, dynamic)>{};
+  static final _inflight = <String, Future<dynamic>>{};
+  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|reports/alerts|notifications|users/me)\b').hasMatch(path);
+  static void clearCache() {
+    cacheGen++;
+    _cache.clear();
   }
 
   /// number of writes in flight (create / update / delete / submit) — drives the app-wide loader
@@ -261,6 +308,17 @@ class Crud {
 }
 
 class _NetError implements Exception {}
+
+/// round 24: a short, clear message for a server reply that carried no message of its own
+String _plain(int code) => switch (code) {
+      400 => 'The server could not accept these details. Please check the form and try again.',
+      403 => 'You do not have access to do this. Ask the admin.',
+      404 => 'This record or page was not found on the server.',
+      409 => 'This conflicts with an existing record.',
+      413 => 'The file or data is too large to send.',
+      >= 500 => 'The server had a problem ($code). Please try again in a moment.',
+      _ => 'The server did not accept the request ($code).',
+    };
 
 /// Round 6 offline engine (cache + outbox), kept in a JSON file in the app's support folder.
 class _Offline {

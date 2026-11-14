@@ -11,6 +11,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'details.dart';
 import 'common.dart';
+import 'party_picker.dart';
 import 'doc.dart' show partyOpts;
 import 'print.dart';
 
@@ -178,7 +179,8 @@ class _ReceiptFormState extends State<ReceiptForm> {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: 3, children: [
-        Pick(l: 'Customer', req: true, remote: 'customers', v: party, c: (v) => set('party', v), o: partyOpts(db)),
+        // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
+        PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
         Fld(
             l: 'Account',
             req: true,
@@ -366,13 +368,6 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // round 5: on phone the new receipt opens in a bottom sheet from the + button next to the filter
       if (!phoneLayout) ...[AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: _refetch)), const SizedBox(height: 14)],
-      CardGrid(cols: 4, children: [
-        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque'),
-        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
-        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used'),
-        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates'),
-      ]),
-      const SizedBox(height: 14),
       FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, children: [
         Btn('Export Excel',
             icon: 'Download',
@@ -388,19 +383,26 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                       }),
                   title: 'New receipt')),
       ]),
+      // round 32: search and filters on top, then the four small cards in one row, then the list (no heading)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+            ['ALL', 'All'],
+            ...ACCT
+          ]),
+          SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: phoneLayout ? 1000 : 360),
+        ]),
+      ),
+      StatStrip([
+        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque'),
+        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
+        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used'),
+        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates'),
+      ]),
+      const SizedBox(height: 14),
       AppCard(
-        title: 'Receipt entries',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
-                ['ALL', 'All'],
-                ...ACCT
-              ]),
-              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 320),
-            ]),
-          ),
           Tbl(
             loading: busy,
             empty: 'No receipts found',

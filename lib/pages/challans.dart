@@ -3,7 +3,9 @@
 // the Challans stage (see PORT_CHECKLIST.md).
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
@@ -37,13 +39,25 @@ class ChallanList extends StatefulWidget {
   final bool newBtn; // the dashboard shows New challan in its filter row instead
   /// round 14: the Sales page – Sale without challan entries (direct sales) instead of challans
   final bool sales;
-  const ChallanList({super.key, this.nav, this.defaultTab, this.pageSize = 10, this.from, this.to, this.party, this.newBtn = true, this.sales = false});
+  const ChallanList({
+    super.key,
+    this.nav,
+    this.defaultTab,
+    this.pageSize = 10,
+    this.from,
+    this.to,
+    this.party,
+    this.newBtn = true,
+    this.sales = false,
+  });
   @override
   State<ChallanList> createState() => _ChallanListState();
 }
 
 class _ChallanListState extends State<ChallanList> with Refetch {
   late String tab = widget.defaultTab ?? str(widget.nav?['tab']).ifEmpty('pending');
+  M fl = {'from': '', 'to': '', 'party': ''}; // round 32: from / to / party
+  String bf = ''; // round 32: '' | GST | CASH
   String q = '';
   int page = 1;
   int reload = 0;
@@ -51,24 +65,37 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   String _fk = '';
 
-  M? get nav => widget.nav;
+  M? get nav => navOff ? null : widget.nav;
+
+  /// round 27: the date / party filter brought from the Dashboard card is shown above the list; Clear drops it
+  bool navOff = false;
 
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
     final me = ctl.me!;
     final admin = me['role'] == 'admin', ok = canDo(me, 'approve');
-    final party = widget.party ?? nav?['party'], from = widget.from ?? nav?['from'], to = widget.to ?? nav?['to'];
-    final fk = jsonOf([tab, q, from, to, party, nav?['bill']]);
+    // round 32: the page's own filters (date range, customer, bill type) – not on the Dashboard's embedded list
+    final party = widget.party ?? nav?['party'] ?? (truthy(fl['party']) ? fl['party'] : null),
+        from = widget.from ?? nav?['from'] ?? (truthy(fl['from']) ? fl['from'] : null),
+        to = widget.to ?? nav?['to'] ?? (truthy(fl['to']) ? fl['to'] : null);
+    final billF = nav?['bill'] ?? (bf.isEmpty ? null : bf);
+    final fk = jsonOf([tab, q, from, to, party, billF]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
     }
     page = keepPage(page);
-    final key = jsonOf([page, tab, q, reload, party, from, to, nav?['bill']]);
+    final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
     want('list', key, () async {
       setS(() => busy = true);
-      final status = tab == 'all' ? null : tab == 'pending' ? 'Pending' : tab == 'approved' ? 'Approved' : tab;
+      final status = tab == 'all'
+          ? null
+          : tab == 'pending'
+          ? 'Pending'
+          : tab == 'approved'
+          ? 'Approved'
+          : tab;
       try {
         final d = await Api.challans.list({
           'page': page,
@@ -78,10 +105,25 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'party': party,
           'from': from,
           'to': to,
-          'bill': nav?['bill'],
+          'bill': billF,
           'direct': widget.sales ? 'true' : 'false',
         });
         if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        // round 31: the other tabs' first page is fetched quietly once, so switching tabs shows them at once
+        if (page == 1 && q.trim().isEmpty)
+          for (final st in const ['Pending', 'Approved', null])
+            if (st != status)
+              Api.challans.list({
+                'page': 1,
+                'pageSize': widget.pageSize,
+                'status': st,
+                'search': q,
+                'party': party,
+                'from': from,
+                'to': to,
+                'bill': billF,
+                'direct': widget.sales ? 'true' : 'false',
+              }).ignore();
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -101,108 +143,288 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       _refetch();
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // round 5 phone: search and the New challan button at the top
-      if (phone)
-        phoneSearchRow(
-            search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search number / party / vehicle', maxWidth: 1000),
-            buttons: [if (widget.newBtn) sqBtn('Plus', 'New $word', newChallan, primary: true)]),
-      Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          TabsBar(v: tab, c: (v) => setState(() => tab = v), o: [
-            ['pending', 'Pending approval ($pendingCount)', 'Clock'],
-            ['approved', 'Approved ($approvedCount)', 'CheckCircle'],
-            ['all', 'All ($allCount)', 'Receipt'],
-          ]),
-          if (!phone) SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search number / party / made by / vehicle', maxWidth: 280),
-        ]),
-      ),
-      if (widget.newBtn && !phone)
-      Align(
-        alignment: Alignment.centerRight,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Btn.primary('New $word', icon: 'Plus', onTap: newChallan),
-        ),
-      ),
-      if (tab == 'pending' && !ok)
+    final fromNav =
+        widget.from == null &&
+        widget.to == null &&
+        widget.party == null &&
+        (str(nav?['from']).isNotEmpty || str(nav?['to']).isNotEmpty || str(nav?['party']).isNotEmpty);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (fromNav)
+          _FilterNote(
+            from: str(from),
+            to: str(to),
+            party: str(party).isEmpty ? '' : pname(db, party),
+            onClear: () => setState(() => navOff = true),
+          ),
+        // round 32: filters on the Challans / Sales page – date range, customer and bill type
+        if (widget.newBtn && !fromNav)
+          FilterBar(
+            v: fl,
+            c: (v) => setState(() => fl = v),
+            parties: partiesOf(db).toList(),
+            children: [
+              Seg(
+                v: bf,
+                c: (v) => setState(() => bf = v),
+                o: const [
+                  ['', 'All bills'],
+                  ['GST', 'Tax'],
+                  ['CASH', 'Cash'],
+                ],
+              ),
+            ],
+          ),
+        // round 5 phone: search and the New challan button at the top
+        if (phone)
+          phoneSearchRow(
+            search: SearchIn(
+              v: q,
+              c: (v) => setState(() => q = v),
+              ph: 'Search number / party / vehicle',
+              maxWidth: 1000,
+            ),
+            buttons: [if (widget.newBtn) sqBtn('Plus', 'New $word', newChallan, primary: true)],
+          ),
         Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TabsBar(
+                v: tab,
+                c: (v) => setState(() => tab = v),
+                o: [
+                  ['pending', 'Pending approval ($pendingCount)', 'Clock'],
+                  ['approved', 'Approved ($approvedCount)', 'CheckCircle'],
+                  ['all', 'All ($allCount)', 'Receipt'],
+                ],
+              ),
+              if (!phone)
+                SearchIn(
+                  v: q,
+                  c: (v) => setState(() => q = v),
+                  ph: 'Search number / party / made by / vehicle',
+                  maxWidth: 280,
+                ),
+            ],
+          ),
+        ),
+        if (widget.newBtn && !phone)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Btn.primary('New $word', icon: 'Plus', onTap: newChallan),
+            ),
+          ),
+        if (tab == 'pending' && !ok)
+          Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text('These ${word}s are waiting for the admin. Stock and party balance change only after approval.', style: ts(size: Z.fsXs, color: C.mu))),
-      Tbl(
-        loading: busy,
-        empty: 'No ${word}s found',
-        h: ['S No', 'No', 'Date & time', 'Party', 'Bill', 'Made by', 'Total', if (showPaid) ...['Received', 'Due'], if (admin) 'Profit', 'Status', ''],
-        // round 18: tapping anywhere on a challan / sale opens its Details page
-        onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
-        rows: [
-          for (var i = 0; i < list.length; i++) _row(db, list[i], i, admin, ok, showPaid),
-        ],
-      ),
-      Pager(page: n0(data['page']).toInt().clamp(1, 1 << 30), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
-    ]);
+            child: Text(
+              'These ${word}s are waiting for the admin. Stock and party balance change only after approval.',
+              style: ts(size: Z.fsXs, color: C.mu),
+            ),
+          ),
+        Tbl(
+          loading: busy,
+          empty: 'No ${word}s found',
+          h: [
+            'S No',
+            'No',
+            'Date & time',
+            'Party',
+            'Bill',
+            'Made by',
+            'Total',
+            if (showPaid) ...['Received', 'Due'],
+            if (admin) 'Profit',
+            'Status',
+            '',
+          ],
+          // round 18: tapping anywhere on a challan / sale opens its Details page
+          onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
+          rows: [for (var i = 0; i < list.length; i++) _row(db, list[i], i, admin, ok, showPaid)],
+        ),
+        Pager(
+          page: n0(data['page']).toInt().clamp(1, 1 << 30),
+          pages: n0(data['pages']).toInt(),
+          total: n0(data['total']).toInt(),
+          onPage: (p) => setState(() => page = p),
+        ),
+      ],
+    );
+  }
+
+  /// round 31: received on the cash part of each Tax challan (worked out once per change of the book)
+  static (int, Map<String, double>)? _sp;
+  static Map<String, double> _stpPaid(M db) {
+    final v = store.dataVersion;
+    if (_sp == null || _sp!.$1 != v) _sp = (v, stpPaidOf(db));
+    return _sp!.$2;
   }
 
   List<dynamic> _row(M db, M c, int i, bool admin, bool ok, bool showPaid) {
     final retOf = truthy(c['ret']) ? challansOf(db).where((h) => h['id'] == c['ret']).firstOrNull : null;
     final profit = c['profit'] != null ? n0(c['profit']) : profitOf(db, c);
+    // round 31: a Tax challan with a cash (STP) part is one challan: total = GST bill + cash part, received and due
+    // count both parts
+    final cp = stpOf(c) > 0 ? calc(c).stp : 0.0;
+    final gT = n0(c['total'] ?? total(c));
+    final tAll = r2(gT + cp);
+    final paidAll = r2(n0(c['paid']) + (cp > 0 ? (_stpPaid(db)[str(c['id'])] ?? 0) : 0));
+    final dueAll = cp > 0 ? (c['status'] == 'Approved' ? r2(tAll - paidAll) : 0.0) : n0(c['due'] ?? due(c));
     return [
       sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? widget.pageSize).toInt()),
-      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text.rich(TextSpan(children: [
-          TextSpan(text: str(c['no']), style: ts(w: FontWeight.w600)),
-          if (truthy(c['ret'])) TextSpan(text: ' · return of ${retOf?['no'] ?? c['ret']}', style: ts(size: Z.fsXs, color: C.mu)),
-          if (truthy(c['direct']) && truthy(c['paperNo'])) TextSpan(text: ' · paper no ${c['paperNo']}', style: ts(size: Z.fsXs, color: C.mu)),
-        ])),
-        if (truthy(c['vehicle'])) Text('${c['vehicle']}${truthy(c['driver']) ? ' · ${c['driver']}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
-        // round 21: the narration of the challan
-        if (truthy(c['nar'])) ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(str(c['nar']), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: Z.fsXs, color: C.tx2).copyWith(fontStyle: FontStyle.italic))),
-      ]),
-      Text.rich(TextSpan(children: [
-        TextSpan(text: str(c['date'])),
-        if (truthy(c['at'])) TextSpan(text: ' ${timeOf(c)}', style: ts(size: Z.fsXs, color: C.mu)),
-      ])),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: str(c['no']),
+                  style: ts(w: FontWeight.w600),
+                ),
+                if (truthy(c['ret']))
+                  TextSpan(
+                    text: ' · return of ${retOf?['no'] ?? c['ret']}',
+                    style: ts(size: Z.fsXs, color: C.mu),
+                  ),
+                if (truthy(c['direct']) && truthy(c['paperNo']))
+                  TextSpan(
+                    text: ' · paper no ${c['paperNo']}',
+                    style: ts(size: Z.fsXs, color: C.mu),
+                  ),
+              ],
+            ),
+          ),
+          if (truthy(c['vehicle']))
+            Text(
+              '${c['vehicle']}${truthy(c['driver']) ? ' · ${c['driver']}' : ''}',
+              style: ts(size: Z.fsXs, color: C.mu),
+            ),
+          // round 21: the narration of the challan
+          if (truthy(c['nar']))
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: Text(
+                str(c['nar']),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: ts(size: Z.fsXs, color: C.tx2).copyWith(fontStyle: FontStyle.italic),
+              ),
+            ),
+        ],
+      ),
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: str(c['date'])),
+            if (truthy(c['at']))
+              TextSpan(
+                text: ' ${timeOf(c)}',
+                style: ts(size: Z.fsXs, color: C.mu),
+              ),
+          ],
+        ),
+      ),
       partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))), // round 21: red when due 30+ days
       stpOf(c) > 0
-          ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              billTag(billOf(c)),
-              Text('STP ${money(stpOf(c))} → Cash', style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
-            ])
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                billTag(billOf(c)),
+                Text(
+                  'GST ${money(gT)} + Cash ${money(cp)}',
+                  style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600),
+                ),
+              ],
+            )
           : billTag(billOf(c)),
       truthy(c['by']) ? Who(str(c['by'])) : Text('–', style: ts(color: C.mu)),
-      money(c['total'] ?? total(c)),
-      if (showPaid) ...[truthy(c['ret']) ? '–' : money(n0(c['paid'])), truthy(c['ret']) ? '–' : money(c['due'] ?? due(c))],
+      money(tAll),
+      if (showPaid) ...[
+        truthy(c['ret']) ? '–' : money(paidAll),
+        truthy(c['ret']) ? '–' : money(dueAll),
+      ],
       if (admin)
         maps(c['items']).any((i) => !(n0(i['rate']) > 0))
-            ? Text('Rate pending', style: ts(size: Z.fsXs, color: C.warn, w: FontWeight.w600)) // round 14
-            : NumCell(Text(money(profit), style: ts(color: profit < 0 ? C.bad : C.ok, w: FontWeight.w600))),
-      truthy(c['ret']) ? Tag('Return', icon: 'RotateCcw', fg: C.bad, bg: C.badBg, border: C.badBd) : statusTag(str(c['status'])),
-      Wrap(spacing: 6, runSpacing: 4, children: [
-        detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c), // round 14
-        Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan')),
-        if (ok && c['status'] == 'Pending') ...[
-          Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
-          Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, false)),
-          Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+            ? Text(
+                'Rate pending',
+                style: ts(size: Z.fsXs, color: C.warn, w: FontWeight.w600),
+              ) // round 14
+            : NumCell(
+                Text(
+                  money(profit),
+                  style: ts(color: profit < 0 ? C.bad : C.ok, w: FontWeight.w600),
+                ),
+              ),
+      truthy(c['ret'])
+          ? Tag('Return', icon: 'RotateCcw', fg: C.bad, bg: C.badBg, border: C.badBd)
+          : statusTag(str(c['status'])),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c), // round 14
+          Btn(
+            'Print',
+            icon: 'Printer',
+            sm: true,
+            onTap: () =>
+                openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'),
+          ),
+          if (ok && c['status'] == 'Pending') ...[
+            Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
+            Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, false)),
+            Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+          ],
+          if (admin && c['status'] == 'Approved' && !truthy(c['ret'])) ...[
+            Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this approved challan', onTap: () => _edit(c, true)),
+            Btn(
+              'Payments',
+              icon: 'IndianRupee',
+              sm: true,
+              tip: 'Change the money received on this challan',
+              onTap: () async {
+                final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull;
+                if (h == null) return;
+                final r = await openModal<bool>(
+                  (ctx) => ChallanPayEdit(c: h),
+                  title: 'Payments received · ${c['no']}',
+                  wide: true,
+                );
+                if (r == true) _refetch();
+              },
+            ),
+          ],
+          if (admin && live(c) && !truthy(c['ret']))
+            Btn(
+              'Return',
+              icon: 'RotateCcw',
+              sm: true,
+              onTap: () async {
+                final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
+                final r = await openModal<bool>(
+                  (ctx) => ReturnForm(c: h),
+                  title: 'Sale return · ${c['no']}',
+                  wide: true,
+                );
+                if (r == true) _refetch();
+              },
+            ),
+          if (admin && live(c))
+            truthy(c['ret'])
+                ? Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c))
+                : Btn.bad('Cancel', icon: 'Ban', sm: true, onTap: () => _cancel(db, c)),
         ],
-        if (admin && c['status'] == 'Approved' && !truthy(c['ret'])) ...[
-          Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this approved challan', onTap: () => _edit(c, true)),
-          Btn('Payments', icon: 'IndianRupee', sm: true, tip: 'Change the money received on this challan', onTap: () async {
-            final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull;
-            if (h == null) return;
-            final r = await openModal<bool>((ctx) => ChallanPayEdit(c: h), title: 'Payments received · ${c['no']}', wide: true);
-            if (r == true) _refetch();
-          }),
-        ],
-        if (admin && live(c) && !truthy(c['ret']))
-          Btn('Return', icon: 'RotateCcw', sm: true, onTap: () async {
-            final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
-            final r = await openModal<bool>((ctx) => ReturnForm(c: h), title: 'Sale return · ${c['no']}', wide: true);
-            if (r == true) _refetch();
-          }),
-        if (admin && live(c)) truthy(c['ret']) ? Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)) : Btn.bad('Cancel', icon: 'Ban', sm: true, onTap: () => _cancel(db, c)),
-      ]),
+      ),
     ];
   }
 
@@ -210,7 +432,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final db = store.db!;
     final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
     if (h == null) return notify('Reload the page and try again');
-    if (approved && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id']))) return notify('This challan has a sale return. Delete the return first, then edit the challan.');
+    if (approved && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id'])))
+      return notify('This challan has a sale return. Delete the return first, then edit the challan.');
     await openDoc(widget.sales || truthy(h['direct']) ? 'sale' : 'challan', init: h);
     _refetch();
   }
@@ -222,23 +445,42 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   }
 
   Future<void> _approve(M db, M c) async {
-    final s = shortage(db, maps(c['items']));
-    if (s != null) return notify('${shortMsg(db, s)}. Edit the challan or add stock first.');
+    // round 24: approving is not stopped by the stock – it may go below zero
     final ci = creditIssue(db, c['party'], total(c));
-    if (ci.isNotEmpty && !await askConfirm('${pname(db, c['party'])}: $ci\n\nApprove anyway?', title: 'Credit Limit Warning', danger: false)) return;
+    if (ci.isNotEmpty &&
+        !await askConfirm(
+          '${pname(db, c['party'])}: $ci\n\nApprove anyway?',
+          title: 'Credit Limit Warning',
+          danger: false,
+        ))
+      return;
     final h = challansOf(store.db!).where((x) => x['id'] == c['id']).firstOrNull;
     if (h == null) return notify('This challan is not loaded yet — please refresh the page');
-    final done = await openModal<bool>((ctx) => ApproveForm(c: h), title: 'Approve ${truthy(h['direct']) ? 'sale' : 'challan'} ${c['no']}', maxWidth: 560);
+    final done = await openModal<bool>(
+      (ctx) => ApproveForm(c: h),
+      title: 'Approve ${truthy(h['direct']) ? 'sale' : 'challan'} ${c['no']}',
+      maxWidth: 560,
+    );
     if (done == true) _refetch();
   }
 
   Future<void> _del(M db, M c) async {
-    if (!await askConfirm('Delete ${truthy(c['ret']) ? 'sale return ' : truthy(c['direct']) ? 'pending sale ' : 'pending challan '}${c['no']} of ${pname(db, c['party'])}?')) return;
+    if (!await askConfirm(
+      'Delete ${truthy(c['ret'])
+          ? 'sale return '
+          : truthy(c['direct'])
+          ? 'pending sale '
+          : 'pending challan '}${c['no']} of ${pname(db, c['party'])}?',
+    ))
+      return;
     try {
       if (truthy(c['id'])) await Api.challans.remove(str(c['id']));
       store.up((d) {
         d['challans'] = maps(d['challans']).where((h) => !eqId(h['id'], c['id'])).toList();
-        if (truthy(c['ret'])) d['vouchers'] = maps(d['vouchers']).where((v) => !(v['type'] == 'Sale Return' && v['ref'] == c['no'])).toList();
+        if (truthy(c['ret']))
+          d['vouchers'] = maps(d['vouchers'])
+              .where((v) => !(v['type'] == 'Sale Return' && v['ref'] == c['no']))
+              .toList();
       });
       notify('Done – ${c['no']} deleted');
       _refetch();
@@ -248,8 +490,12 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   }
 
   Future<void> _cancel(M db, M c) async {
-    if (challansOf(db).any((r) => live(r) && r['ret'] == c['id'])) return notify('This challan has a sale return. Delete the return first.');
-    if (!await askConfirm('Cancel ${c['no']}? A reversing entry will be posted and its stock comes back.${n0(c['paid']) > 0 ? ' Money received against it stays with the party as advance.' : ''}')) return;
+    if (challansOf(db).any((r) => live(r) && r['ret'] == c['id']))
+      return notify('This challan has a sale return. Delete the return first.');
+    if (!await askConfirm(
+      'Cancel ${c['no']}? A reversing entry will be posted and its stock comes back.${n0(c['paid']) > 0 ? ' Money received against it stays with the party as advance.' : ''}',
+    ))
+      return;
     store.up((d) {
       final t = maps(d['challans']).where((h) => eqId(h['id'], c['id'])).firstOrNull;
       if (t != null) {
@@ -285,7 +531,10 @@ class _ApproveFormState extends State<ApproveForm> {
   bool _amtTouched = false;
 
   /// round 14: lines saved without a rate – the admin types them here before approving
-  late final List<int> noRate = [for (var i = 0; i < maps(c['items']).length; i++) if (!(n0(maps(c['items'])[i]['rate']) > 0)) i];
+  late final List<int> noRate = [
+    for (var i = 0; i < maps(c['items']).length; i++)
+      if (!(n0(maps(c['items'])[i]['rate']) > 0)) i,
+  ];
   final Map<int, String> rateTxt = {};
 
   /// round 14: the admin types the GST bill amount; the rest of the challan goes to the party's Cash account
@@ -312,8 +561,12 @@ class _ApproveFormState extends State<ApproveForm> {
       ...c,
       'items': [
         for (var i = 0; i < items.length; i++)
-          noRate.contains(i) ? (Map<String, dynamic>.from(items[i])..['rate'] = _rateOf(items[i], num0(rateTxt[i]).toDouble())..remove('sqr')) : items[i]
-      ]
+          noRate.contains(i)
+              ? (Map<String, dynamic>.from(items[i])
+                  ..['rate'] = _rateOf(items[i], num0(rateTxt[i]).toDouble())
+                  ..remove('sqr'))
+              : items[i],
+      ],
     };
   }
 
@@ -355,15 +608,33 @@ class _ApproveFormState extends State<ApproveForm> {
 
   @override
   Widget build(BuildContext context) {
-    final modes = [...moneyAccts(db).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheque (in hand)']];
+    final modes = [
+      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ['Cheque', 'Cheque (in hand)'],
+    ];
     final amt = r2(num0(f['amt']).toDouble());
-    final amtE = how == 'collect' ? (!(amt > 0) ? 'Enter the amount received' : amt > left + 0.005 ? 'Cannot be more than the remaining ${money(left)}' : '') : '';
-    final stpE = gstTxt.trim().isEmpty ? '' : !(gstAmt > 0) ? 'Enter a valid amount' : gstAmt > tot0 + 0.005 ? 'Cannot be more than the challan total ${money(tot0)}' : '';
+    final amtE = how == 'collect'
+        ? (!(amt > 0)
+              ? 'Enter the amount received'
+              : amt > left + 0.005
+              ? 'Cannot be more than the remaining ${money(left)}'
+              : '')
+        : '';
+    final stpE = gstTxt.trim().isEmpty
+        ? ''
+        : !(gstAmt > 0)
+        ? 'Enter a valid amount'
+        : gstAmt > tot0 + 0.005
+        ? 'Cannot be more than the challan total ${money(tot0)}'
+        : '';
     final fc = filled, items = maps(fc['items']);
     // what the GST bill and the cash part come to (the same split the challan stores as STP)
     final split = calc({...fc, if (stp > 0) 'stp': stp});
     void go() {
-      if (ratesMissing) return notify('Enter the rate for ${noRate.where((i) => !(num0(rateTxt[i]) > 0)).length == 1 ? 'the product' : 'every product'} without a rate before approving this challan');
+      if (ratesMissing)
+        return notify(
+          'Enter the rate for ${noRate.where((i) => !(num0(rateTxt[i]) > 0)).length == 1 ? 'the product' : 'every product'} without a rate before approving this challan',
+        );
       if (stpE.isNotEmpty) return notify(stpE);
       if (how == 'collect') {
         if (amtE.isNotEmpty) return notify(amtE);
@@ -379,139 +650,244 @@ class _ApproveFormState extends State<ApproveForm> {
         if (how == 'collect' && amt > 0) {
           rno = nextNo(maps(d['vouchers']).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
           (d['vouchers'] as List).add({
-            ...V('Receipt', f['mode'], 'P:${c['party']}', amt, str(f['note']).trim().ifEmpty('Received on approval of ${c['no']}'), rno, b),
+            ...V(
+              'Receipt',
+              f['mode'],
+              'P:${c['party']}',
+              amt,
+              str(f['note']).trim().ifEmpty('Received on approval of ${c['no']}'),
+              rno,
+              b,
+            ),
             'date': today(),
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
           });
         }
       });
-      notify('${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${used > 0.005 ? ' · ${money(used)} adjusted from $acct advance' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}', 'ok');
+      notify(
+        '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${used > 0.005 ? ' · ${money(used)} adjusted from $acct advance' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
+        'ok',
+      );
       Navigator.of(context).pop(true);
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      if (noRate.isNotEmpty)
-        Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          decoration: BoxDecoration(color: C.warnBg, border: Border.all(color: C.warnBd), borderRadius: BorderRadius.circular(10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Ic('AlertTriangle', size: 15, color: C.warn),
-              const SizedBox(width: 6),
-              Expanded(child: Text('Rate missing for ${noRate.length == 1 ? '1 product' : '${noRate.length} products'}. Enter the rate before approving this challan.', style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.warn))),
-            ]),
-            const SizedBox(height: 6),
-            for (final i in noRate)
-              () {
-                final it = items[i], p = prod(db, it['pid']);
-                final unit = str(it['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
-                final q = truthy(it['uq']) ? n0(it['uq']) : n0(it['qty']);
-                final r = num0(rateTxt[i]).toDouble();
-                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 26),
-                      child: Text('${p['name'] ?? 'Product'} · ${numStr(q)} $unit${r > 0 ? ' = ${money(r2(q * r * (truthy(c['inc']) || b != 'GST' ? 1 : 1 + n0(it['gst']) / 100)))}' : ''}', style: ts(size: Z.fsSm), maxLines: 2, overflow: TextOverflow.ellipsis),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (noRate.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            decoration: BoxDecoration(
+              color: C.warnBg,
+              border: Border.all(color: C.warnBd),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Ic('AlertTriangle', size: 15, color: C.warn),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Rate missing for ${noRate.length == 1 ? '1 product' : '${noRate.length} products'}. Enter the rate before approving this challan.',
+                        style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.warn),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                for (final i in noRate)
+                  () {
+                    final it = items[i], p = prod(db, it['pid']);
+                    final unit = str(it['uu']).ifEmpty(str(p['unit']).ifEmpty('unit'));
+                    final q = truthy(it['uq']) ? n0(it['uq']) : n0(it['qty']);
+                    final r = num0(rateTxt[i]).toDouble();
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 26),
+                            child: Text(
+                              '${p['name'] ?? 'Product'} · ${numStr(q)} $unit${r > 0 ? ' = ${money(r2(q * r * (truthy(c['inc']) || b != 'GST' ? 1 : 1 + n0(it['gst']) / 100)))}' : ''}',
+                              style: ts(size: Z.fsSm),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 200,
+                          child: Fld(
+                            l: 'Rate per $unit${b == 'GST' ? (truthy(c['inc']) ? ' (incl. GST)' : ' (excl. GST)') : ''}',
+                            t: 'number',
+                            req: true,
+                            v: rateTxt[i] ?? '',
+                            c: (v) {
+                              rateTxt[i] = v;
+                              // the totals are worked out on a copy of the whole book: once typing pauses, not on every key
+                              _deb?.cancel();
+                              _deb = Timer(const Duration(milliseconds: 300), () => setState(_rerun));
+                            },
+                          ),
+                        ),
+                      ],
+                    );
+                  }(),
+              ],
+            ),
+          ),
+        if (canStp)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Fld(
+                  l: 'GST bill amount (₹)',
+                  t: 'number',
+                  v: gstTxt,
+                  e: stpE,
+                  c: (v) => setState(() {
+                    gstTxt = v;
+                    if (how == 'collect' && left > 0) f['amt'] = numStr(left);
+                  }),
+                  ph: numStr(tot0),
+                  hint:
+                      'Leave empty to bill the whole ${money(tot0)} with GST. A smaller amount: the rest goes to the Cash account.',
+                ),
+                if (stp > 0 && stpE.isEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: C.infoBg,
+                      border: Border.all(color: C.infoBd),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'GST bill ${money(split.total)} = taxable ${money(split.taxable)} + GST ${money(split.tax)}. Cash account ${money(stp)} (challan ${money(tot0)} − GST bill).${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the cash part is covered by the Cash advance.' : ''}',
+                      style: ts(size: Z.fsXs, color: C.info, w: FontWeight.w600),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 200,
-                    child: Fld(
-                        l: 'Rate per $unit${b == 'GST' ? (truthy(c['inc']) ? ' (incl. GST)' : ' (excl. GST)') : ''}',
-                        t: 'number',
-                        req: true,
-                        v: rateTxt[i] ?? '',
-                        c: (v) {
-                          rateTxt[i] = v;
-                          // the totals are worked out on a copy of the whole book: once typing pauses, not on every key
-                          _deb?.cancel();
-                          _deb = Timer(const Duration(milliseconds: 300), () => setState(_rerun));
-                        }),
-                  ),
-                ]);
-              }(),
-          ]),
-        ),
-      if (canStp)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Fld(
-                l: 'GST bill amount (₹)',
-                t: 'number',
-                v: gstTxt,
-                e: stpE,
-                c: (v) => setState(() {
-                      gstTxt = v;
-                      if (how == 'collect' && left > 0) f['amt'] = numStr(left);
-                    }),
-                ph: numStr(tot0),
-                hint: 'Leave empty to bill the whole ${money(tot0)} with GST. A smaller amount: the rest goes to the Cash account.'),
-            if (stp > 0 && stpE.isEmpty)
-              Container(
-                margin: const EdgeInsets.only(top: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(color: C.infoBg, border: Border.all(color: C.infoBd), borderRadius: BorderRadius.circular(8)),
-                child: Text(
-                    'GST bill ${money(split.total)} = taxable ${money(split.taxable)} + GST ${money(split.tax)}. Cash account ${money(stp)} (challan ${money(tot0)} − GST bill).${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the cash part is covered by the Cash advance.' : ''}',
-                    style: ts(size: Z.fsXs, color: C.info, w: FontWeight.w600)),
-              ),
-          ]),
-        ),
-      Totals([
-        ['${pname(db, c['party'])} · $acct account', billTag(b)],
-        ['Challan total', money(tot0)],
-        if (stp > 0 && stpE.isEmpty) ...[
-          ['GST bill amount', money(tot)],
-          ['  of which GST', money(split.tax)],
-          ['Cash account (rest)', money(stp)],
-        ],
-        ['$acct advance / credit available', Text(money(advBefore), style: ts(w: FontWeight.w600, color: C.ok))],
-        ['Adjusted from advance', money(used)],
-        ['Remaining receivable', Text(money(left), style: ts(size: 14, w: FontWeight.w600, color: left > 0.005 ? C.bad : C.ok)), true],
-      ]),
-      const SizedBox(height: 4),
-      if (left > 0.005) ...[
-        Align(
-            alignment: Alignment.centerLeft,
-            child: Seg(v: how, c: (v) => setState(() => how = v), o: const [
-              ['keep', 'Keep as outstanding'],
-              ['collect', 'Collect payment now']
-            ])),
-        if (how == 'collect')
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Wrap(spacing: 12, runSpacing: 4, children: [
-              Fld(l: 'Amount received (₹)', t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => setState(() {
-                    f['amt'] = v;
-                    _amtTouched = true;
-                  }), width: 170),
-              Fld(l: 'Received in', req: true, ns: true, v: f['mode'], c: (v) => setState(() => f['mode'] = v), o: modes, hint: 'Goes to the $acct account of the party', width: 220),
-              if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => setState(() => f['chq'] = v), width: 150),
-              Fld(l: 'Note', v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UPI ref / remarks (optional)', width: 220),
-            ]),
+              ],
+            ),
           ),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
+        Totals([
+          ['${pname(db, c['party'])} · $acct account', billTag(b)],
+          ['Challan total', money(tot0)],
+          if (stp > 0 && stpE.isEmpty) ...[
+            ['GST bill amount', money(tot)],
+            ['  of which GST', money(split.tax)],
+            ['Cash account (rest)', money(stp)],
+          ],
+          [
+            '$acct advance / credit available',
+            Text(
+              money(advBefore),
+              style: ts(w: FontWeight.w600, color: C.ok),
+            ),
+          ],
+          ['Adjusted from advance', money(used)],
+          [
+            'Remaining receivable',
+            Text(
+              money(left),
+              style: ts(size: 14, w: FontWeight.w600, color: left > 0.005 ? C.bad : C.ok),
+            ),
+            true,
+          ],
+        ]),
+        const SizedBox(height: 4),
+        if (left > 0.005) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Seg(
+              v: how,
+              c: (v) => setState(() => how = v),
+              o: const [
+                ['keep', 'Keep as outstanding'],
+                ['collect', 'Collect payment now'],
+              ],
+            ),
+          ),
+          if (how == 'collect')
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  Fld(
+                    l: 'Amount received (₹)',
+                    t: 'number',
+                    req: true,
+                    e: amtE,
+                    v: f['amt'],
+                    c: (v) => setState(() {
+                      f['amt'] = v;
+                      _amtTouched = true;
+                    }),
+                    width: 170,
+                  ),
+                  Fld(
+                    l: 'Received in',
+                    req: true,
+                    ns: true,
+                    v: f['mode'],
+                    c: (v) => setState(() => f['mode'] = v),
+                    o: modes,
+                    hint: 'Goes to the $acct account of the party',
+                    width: 220,
+                  ),
+                  if (f['mode'] == 'Cheque')
+                    Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => setState(() => f['chq'] = v), width: 150),
+                  Fld(
+                    l: 'Note',
+                    v: f['note'],
+                    c: (v) => setState(() => f['note'] = v),
+                    ph: 'UPI ref / remarks (optional)',
+                    width: 220,
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
               how == 'keep'
                   ? '${money(left)} stays as outstanding receivable in the $acct account.'
                   : amt < left - 0.005 && amt > 0
-                      ? '${money(r2(left - amt))} will stay outstanding.'
-                      : '',
-              style: ts(size: Z.fsXs, color: C.mu)),
+                  ? '${money(r2(left - amt))} will stay outstanding.'
+                  : '',
+              style: ts(size: Z.fsXs, color: C.mu),
+            ),
+          ),
+        ] else
+          Text(
+            '✓ Fully covered by the $acct advance — nothing to collect.',
+            style: ts(size: Z.fsXs, color: C.ok),
+          ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Btn('Cancel', onTap: () => Navigator.of(context).pop(false)),
+            const SizedBox(width: 8),
+            Btn.primary(
+              'Approve${how == 'collect' && amt > 0 ? ' & receive ${money(amt)}' : ''}',
+              icon: 'Check',
+              onTap: ratesMissing ? null : go,
+            ),
+          ],
         ),
-      ] else
-        Text('✓ Fully covered by the $acct advance — nothing to collect.', style: ts(size: Z.fsXs, color: C.ok)),
-      const SizedBox(height: 12),
-      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Btn('Cancel', onTap: () => Navigator.of(context).pop(false)),
-        const SizedBox(width: 8),
-        Btn.primary('Approve${how == 'collect' && amt > 0 ? ' & receive ${money(amt)}' : ''}', icon: 'Check', onTap: ratesMissing ? null : go),
-      ]),
-    ]);
+      ],
+    );
   }
 }
 
@@ -535,12 +911,18 @@ class _ReturnFormState extends State<ReturnForm> {
   @override
   Widget build(BuildContext context) {
     final its = maps(c['items']);
-    final amt = calc({...c, 'dlv': 0, 'items': lines.map((l) => {...its[l[0].toInt()], 'qty': l[1]}).toList()}).total;
+    final amt = calc({
+      ...c,
+      'dlv': 0,
+      'items': lines.map((l) => {...its[l[0].toInt()], 'qty': l[1]}).toList(),
+    }).total;
     void save() {
       if (lines.isEmpty) return notify('Enter the quantity coming back');
       if (date.isEmpty) return notify('Select the date');
       if (date.compareTo(str(c['date'])) < 0) return notify('Return date cannot be before the challan date');
-      final over = lines.where((l) => l[1] > r4(n0(its[l[0].toInt()]['qty']) - (done[l[0].toInt()] ?? 0)) + 1e-9).firstOrNull;
+      final over = lines
+          .where((l) => l[1] > r4(n0(its[l[0].toInt()]['qty']) - (done[l[0].toInt()] ?? 0)) + 1e-9)
+          .firstOrNull;
       if (over != null) return notify('More than sold for ${prod(db, its[over[0].toInt()]['pid'])['name']}');
       var no = '';
       final ls = lines;
@@ -552,30 +934,65 @@ class _ReturnFormState extends State<ReturnForm> {
       Navigator.of(context).pop(true);
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Text("${pname(db, c['party'])} · ${BILLS[billOf(c)]} · ${c['date']}. Returned goods go back to stock; the amount is credited to the party's ${billOf(c) == 'GST' ? 'GST' : 'Cash'} account.",
-          style: ts(size: Z.fsXs, color: C.mu)),
-      const SizedBox(height: 10),
-      Tbl(h: const ['Product', 'Sold', 'Returned before', 'Return now (base unit)', 'Rate'], rows: [
-        for (var n = 0; n < its.length; n++)
-          () {
-            final i = its[n], p = prod(db, i['pid']), left = r4(n0(i['qty']) - (done[n] ?? 0));
-            return [
-              str(p['name']),
-              '${numStr(i['qty'])} ${p['unit']}',
-              '${numStr(done[n] ?? 0)} ${p['unit']}',
-              SizedBox(width: 140, child: Fld(l: '', t: 'number', v: q[n] ?? '', ph: 'max ${numStr(left)}', c: (v) => setState(() => q[n] = v), noCheck: true)),
-              money(i['rate']),
-            ];
-          }(),
-      ]),
-      const SizedBox(height: 10),
-      Wrap(spacing: 16, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
-        SizedBox(width: 200, child: Fld(l: 'Return date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v))),
-        SizedBox(width: 260, child: Totals([['Credit to party', money(amt), true]])),
-      ]),
-      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save sale return', icon: 'Save', onTap: save)),
-    ]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          "${pname(db, c['party'])} · ${BILLS[billOf(c)]} · ${c['date']}. Returned goods go back to stock; the amount is credited to the party's ${billOf(c) == 'GST' ? 'GST' : 'Cash'} account.",
+          style: ts(size: Z.fsXs, color: C.mu),
+        ),
+        const SizedBox(height: 10),
+        Tbl(
+          h: const ['Product', 'Sold', 'Returned before', 'Return now (base unit)', 'Rate'],
+          rows: [
+            for (var n = 0; n < its.length; n++)
+              () {
+                final i = its[n], p = prod(db, i['pid']), left = r4(n0(i['qty']) - (done[n] ?? 0));
+                return [
+                  str(p['name']),
+                  '${numStr(i['qty'])} ${p['unit']}',
+                  '${numStr(done[n] ?? 0)} ${p['unit']}',
+                  SizedBox(
+                    width: 140,
+                    child: Fld(
+                      l: '',
+                      t: 'number',
+                      v: q[n] ?? '',
+                      ph: 'max ${numStr(left)}',
+                      c: (v) => setState(() => q[n] = v),
+                      noCheck: true,
+                    ),
+                  ),
+                  money(i['rate']),
+                ];
+              }(),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            SizedBox(
+              width: 200,
+              child: Fld(l: 'Return date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v)),
+            ),
+            SizedBox(
+              width: 260,
+              child: Totals([
+                ['Credit to party', money(amt), true],
+              ]),
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Btn.primary('Save sale return', icon: 'Save', onTap: save),
+        ),
+      ],
+    );
   }
 }
 
@@ -598,23 +1015,37 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
   void initState() {
     super.initState();
     final al = allocations(db);
-    final mine = vouchersOf(db).where((v) => v['type'] == 'Receipt' && v['cr'] == 'P:${c['party']}' && v['bill'] == b && (al[str(v['id'])] ?? []).any((z) => z['c'] is Map && eqId(z['c']['id'], c['id'])));
+    final mine = vouchersOf(db).where(
+      (v) =>
+          v['type'] == 'Receipt' &&
+          v['cr'] == 'P:${c['party']}' &&
+          v['bill'] == b &&
+          (al[str(v['id'])] ?? []).any((z) => z['c'] is Map && eqId(z['c']['id'], c['id'])),
+    );
     rows = mine
-        .map((v) => <String, dynamic>{
-              'id': v['id'],
-              'ref': v['ref'],
-              'date': v['date'],
-              'mode': v['dr'],
-              'chq': str(v['chq']),
-              'amt': numStr(v['amt']),
-              'del': false,
-              'lock': truthy(v['dep']),
-              'other': (al[str(v['id'])] ?? [])
-                  .where((z) => !(z['c'] is Map && eqId(z['c']['id'], c['id'])))
-                  .map((z) => truthy(z['ob']) ? 'opening' : truthy(z['ge']) ? 'general entry' : str((z['c'] as Map?)?['no']))
-                  .where((s) => s.isNotEmpty)
-                  .toList(),
-            })
+        .map(
+          (v) => <String, dynamic>{
+            'id': v['id'],
+            'ref': v['ref'],
+            'date': v['date'],
+            'mode': v['dr'],
+            'chq': str(v['chq']),
+            'amt': numStr(v['amt']),
+            'del': false,
+            'lock': truthy(v['dep']),
+            'other': (al[str(v['id'])] ?? [])
+                .where((z) => !(z['c'] is Map && eqId(z['c']['id'], c['id'])))
+                .map(
+                  (z) => truthy(z['ob'])
+                      ? 'opening'
+                      : truthy(z['ge'])
+                      ? 'general entry'
+                      : str((z['c'] as Map?)?['no']),
+                )
+                .where((s) => s.isNotEmpty)
+                .toList(),
+          },
+        )
         .toList();
   }
 
@@ -637,7 +1068,15 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
     for (final a in add.where((a) => n0(a['amt']) > 0)) {
       final rno = nextNo(vouchersOf(d).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
       (d['vouchers'] as List).add({
-        ...V('Receipt', a['mode'], 'P:${c['party']}', r2(n0(a['amt'])), str(a['note']).trim().ifEmpty('Received for ${c['no']}'), rno, b),
+        ...V(
+          'Receipt',
+          a['mode'],
+          'P:${c['party']}',
+          r2(n0(a['amt'])),
+          str(a['note']).trim().ifEmpty('Received for ${c['no']}'),
+          rno,
+          b,
+        ),
         'date': str(a['date']).ifEmpty(today()),
         if (a['mode'] == 'Cheque' && str(a['chq']).trim().isNotEmpty) 'chq': str(a['chq']).trim(),
       });
@@ -646,14 +1085,27 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
 
   @override
   Widget build(BuildContext context) {
-    final modes = [...moneyAccts(db).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheque (in hand)']];
+    final modes = [
+      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ['Cheque', 'Cheque (in hand)'],
+    ];
     final t = deepCopy(db) as M;
     apply(t);
     settle(t);
-    final after = challansOf(t).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, tot = total(c), adv = advance(t, c['party'], b);
+    final after = challansOf(t).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c,
+        tot = total(c),
+        adv = advance(t, c['party'], b);
     final bad = [
-      ...rows.where((r) => !truthy(r['del']) && !truthy(r['lock'])).map((r) => r['mode'] == 'Cheque' && str(r['chq']).trim().isEmpty ? 'Enter the cheque number of ${r['ref']}' : ''),
-      for (var i = 0; i < add.length; i++) n0(add[i]['amt']) > 0 && add[i]['mode'] == 'Cheque' && str(add[i]['chq']).trim().isEmpty ? 'Enter the cheque number of new payment ${i + 1}' : '',
+      ...rows
+          .where((r) => !truthy(r['del']) && !truthy(r['lock']))
+          .map(
+            (r) =>
+                r['mode'] == 'Cheque' && str(r['chq']).trim().isEmpty ? 'Enter the cheque number of ${r['ref']}' : '',
+          ),
+      for (var i = 0; i < add.length; i++)
+        n0(add[i]['amt']) > 0 && add[i]['mode'] == 'Cheque' && str(add[i]['chq']).trim().isEmpty
+            ? 'Enter the cheque number of new payment ${i + 1}'
+            : '',
     ].where((s) => s.isNotEmpty).firstOrNull;
     void save() {
       if (bad != null) return notify(bad);
@@ -664,57 +1116,237 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
 
     void setR(int i, String k, dynamic v) => setState(() => rows[i] = {...rows[i], k: v});
     void setA(int i, String k, dynamic v) => setState(() => add[i] = {...add[i], k: v});
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Text(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
           '${pname(db, c['party'])} · $acct account · challan total ${money(tot)}. Receipts of this account clear the oldest dues first, so a change here can also move what other challans of ${pname(db, c['party'])} show as paid.',
-          style: ts(size: Z.fsXs, color: C.mu)),
-      const SizedBox(height: 10),
-      Tbl(empty: 'No payment received on this challan yet', h: const ['Receipt', 'Date', 'Received in', 'Amount (₹)', 'Also clears', ''], rows: [
-        for (var i = 0; i < rows.length; i++)
-          () {
-            final r = rows[i], del = truthy(r['del']), lock = truthy(r['lock']);
-            return [
-              Text(str(r['ref']).ifEmpty('–'), style: ts(w: FontWeight.w600, color: del ? C.mu : null).copyWith(decoration: del ? TextDecoration.lineThrough : null)),
-              str(r['date']),
-              lock
-                  ? Text('${acc(db, r['mode'])} (deposited cheque)', style: ts(color: C.mu))
-                  : Row(mainAxisSize: MainAxisSize.min, children: [
-                      Select(v: str(r['mode']), c: (v) => setR(i, 'mode', v), o: modes, ns: true, width: 170),
-                      if (r['mode'] == 'Cheque') ...[const SizedBox(width: 6), SizedBox(width: 110, child: Fld(l: '', v: r['chq'], ph: 'Cheque no', c: (v) => setR(i, 'chq', v), noCheck: true))],
-                    ]),
-              lock ? money(n0(r['amt'])) : SizedBox(width: 120, child: Fld(l: '', t: 'number', v: r['amt'], dis: del, c: (v) => setR(i, 'amt', v), noCheck: true)),
-              (r['other'] as List).isEmpty ? '–' : Text((r['other'] as List).join(', '), style: ts(size: Z.fsXs, color: C.mu)),
-              lock ? Text('edit on the Receipt page', style: ts(size: Z.fsXs, color: C.mu)) : Btn(del ? 'Keep' : 'Remove', icon: del ? null : 'Trash', sm: true, onTap: () => setR(i, 'del', !del)),
-            ];
-          }(),
-      ]),
-      for (var i = 0; i < add.length; i++)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.end, children: [
-            SizedBox(width: 160, child: Fld(l: 'New payment ${i + 1} (₹)', t: 'number', v: add[i]['amt'], c: (v) => setA(i, 'amt', v))),
-            SizedBox(width: 190, child: Fld(l: 'Received in', ns: true, v: add[i]['mode'], c: (v) => setA(i, 'mode', v), o: modes)),
-            if (add[i]['mode'] == 'Cheque') SizedBox(width: 140, child: Fld(l: 'Cheque no', req: true, v: add[i]['chq'], c: (v) => setA(i, 'chq', v))),
-            SizedBox(width: 170, child: Fld(l: 'Date', t: 'date', v: add[i]['date'], c: (v) => setA(i, 'date', v))),
-            SizedBox(width: 200, child: Fld(l: 'Note', v: add[i]['note'], c: (v) => setA(i, 'note', v), ph: 'UPI ref / remarks')),
-            Padding(padding: const EdgeInsets.only(bottom: 6), child: Btn.bad('', icon: 'Trash', tip: 'Remove', onTap: () => setState(() => add.removeAt(i)))),
-          ]),
+          style: ts(size: Z.fsXs, color: C.mu),
         ),
-      const SizedBox(height: 8),
-      Align(
+        const SizedBox(height: 10),
+        Tbl(
+          empty: 'No payment received on this challan yet',
+          h: const ['Receipt', 'Date', 'Received in', 'Amount (₹)', 'Also clears', ''],
+          rows: [
+            for (var i = 0; i < rows.length; i++)
+              () {
+                final r = rows[i], del = truthy(r['del']), lock = truthy(r['lock']);
+                return [
+                  Text(
+                    str(r['ref']).ifEmpty('–'),
+                    style: ts(
+                      w: FontWeight.w600,
+                      color: del ? C.mu : null,
+                    ).copyWith(decoration: del ? TextDecoration.lineThrough : null),
+                  ),
+                  str(r['date']),
+                  lock
+                      ? Text('${acc(db, r['mode'])} (deposited cheque)', style: ts(color: C.mu))
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Select(v: str(r['mode']), c: (v) => setR(i, 'mode', v), o: modes, ns: true, width: 170),
+                            if (r['mode'] == 'Cheque') ...[
+                              const SizedBox(width: 6),
+                              SizedBox(
+                                width: 110,
+                                child: Fld(
+                                  l: '',
+                                  v: r['chq'],
+                                  ph: 'Cheque no',
+                                  c: (v) => setR(i, 'chq', v),
+                                  noCheck: true,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                  lock
+                      ? money(n0(r['amt']))
+                      : SizedBox(
+                          width: 120,
+                          child: Fld(
+                            l: '',
+                            t: 'number',
+                            v: r['amt'],
+                            dis: del,
+                            c: (v) => setR(i, 'amt', v),
+                            noCheck: true,
+                          ),
+                        ),
+                  (r['other'] as List).isEmpty
+                      ? '–'
+                      : Text(
+                          (r['other'] as List).join(', '),
+                          style: ts(size: Z.fsXs, color: C.mu),
+                        ),
+                  lock
+                      ? Text(
+                          'edit on the Receipt page',
+                          style: ts(size: Z.fsXs, color: C.mu),
+                        )
+                      : Btn(
+                          del ? 'Keep' : 'Remove',
+                          icon: del ? null : 'Trash',
+                          sm: true,
+                          onTap: () => setR(i, 'del', !del),
+                        ),
+                ];
+              }(),
+          ],
+        ),
+        for (var i = 0; i < add.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              children: [
+                SizedBox(
+                  width: 160,
+                  child: Fld(l: 'New payment ${i + 1} (₹)', t: 'number', v: add[i]['amt'], c: (v) => setA(i, 'amt', v)),
+                ),
+                SizedBox(
+                  width: 190,
+                  child: Fld(l: 'Received in', ns: true, v: add[i]['mode'], c: (v) => setA(i, 'mode', v), o: modes),
+                ),
+                if (add[i]['mode'] == 'Cheque')
+                  SizedBox(
+                    width: 140,
+                    child: Fld(l: 'Cheque no', req: true, v: add[i]['chq'], c: (v) => setA(i, 'chq', v)),
+                  ),
+                SizedBox(
+                  width: 170,
+                  child: Fld(l: 'Date', t: 'date', v: add[i]['date'], c: (v) => setA(i, 'date', v)),
+                ),
+                SizedBox(
+                  width: 200,
+                  child: Fld(l: 'Note', v: add[i]['note'], c: (v) => setA(i, 'note', v), ph: 'UPI ref / remarks'),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Btn.bad('', icon: 'Trash', tip: 'Remove', onTap: () => setState(() => add.removeAt(i))),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+        Align(
           alignment: Alignment.centerLeft,
-          child: Btn('Add payment', icon: 'Plus', onTap: () => setState(() => add.add({'amt': due(after) > 0 ? numStr(r2(due(after))) : '', 'mode': 'Cash', 'chq': '', 'date': today(), 'note': ''})))),
-      const SizedBox(height: 12),
-      Totals([
-        ['Received on this challan (after saving)', money(n0(after['paid']))],
-        ['Still due', Text(money(due(after)), style: ts(size: 14, w: FontWeight.w600, color: due(after) > 0.005 ? C.bad : C.ok)), true],
-        if (adv > 0.005) ['$acct advance of ${pname(db, c['party'])}', Text(money(adv), style: ts(w: FontWeight.w600, color: C.ok))],
-      ]),
-      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Btn('Cancel', onTap: () => Navigator.of(context).pop(false)),
-        const SizedBox(width: 8),
-        Btn.primary('Save payments', icon: 'Save', onTap: save),
-      ]),
-    ]);
+          child: Btn(
+            'Add payment',
+            icon: 'Plus',
+            onTap: () => setState(
+              () => add.add({
+                'amt': due(after) > 0 ? numStr(r2(due(after))) : '',
+                'mode': 'Cash',
+                'chq': '',
+                'date': today(),
+                'note': '',
+              }),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Totals([
+          ['Received on this challan (after saving)', money(n0(after['paid']))],
+          [
+            'Still due',
+            Text(
+              money(due(after)),
+              style: ts(size: 14, w: FontWeight.w600, color: due(after) > 0.005 ? C.bad : C.ok),
+            ),
+            true,
+          ],
+          if (adv > 0.005)
+            [
+              '$acct advance of ${pname(db, c['party'])}',
+              Text(
+                money(adv),
+                style: ts(w: FontWeight.w600, color: C.ok),
+              ),
+            ],
+        ]),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Btn('Cancel', onTap: () => Navigator.of(context).pop(false)),
+            const SizedBox(width: 8),
+            Btn.primary('Save payments', icon: 'Save', onTap: save),
+          ],
+        ),
+      ],
+    );
   }
+}
+
+/// round 27: "Filter: Today (14 Nov 2026) · Party …" above a list opened from a Dashboard card, with Clear
+String rangeLabel(String from, String to) {
+  String? preset;
+  for (final k in const [
+    ['today', 'Today'],
+    ['month', 'This month'],
+    ['last', 'Last month'],
+    ['fy', 'This financial year'],
+  ]) {
+    final r = range(k[0]);
+    if (r[0] == from && r[1] == to) {
+      preset = k[1];
+      break;
+    }
+  }
+  final dates = from.isEmpty && to.isEmpty
+      ? 'All dates'
+      : from == to
+      ? fmtD(from)
+      : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
+  return preset == null ? dates : '$preset · $dates';
+}
+
+class _FilterNote extends StatelessWidget {
+  final String from, to, party;
+  final VoidCallback onClear;
+  const _FilterNote({required this.from, required this.to, required this.party, required this.onClear});
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: C.acSoft,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: C.ac.withValues(alpha: .25)),
+      ),
+      child: Row(
+        children: [
+          Ic('Filter', size: 15, color: C.ac),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Filter: ',
+                    style: ts(size: 12.5, w: FontWeight.w600, color: C.ac),
+                  ),
+                  TextSpan(
+                    text: rangeLabel(from, to),
+                    style: ts(size: 12.5, w: FontWeight.w600),
+                  ),
+                  if (party.isNotEmpty)
+                    TextSpan(
+                      text: '  ·  Party: $party',
+                      style: ts(size: 12.5, w: FontWeight.w600),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Btn('Clear', icon: 'X', sm: true, onTap: onClear, tip: 'Show all challans'),
+        ],
+      ),
+    ),
+  );
 }

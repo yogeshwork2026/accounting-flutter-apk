@@ -1,19 +1,33 @@
 // Development-only helpers (debug builds): open a screen directly for screenshots.
+import 'dart:io' show File, Platform, stderr;
+
+import 'package:flutter/material.dart' show Navigator;
+
 import 'challans.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/widgets.dart';
 import 'parties.dart';
+import 'purchases.dart' show openPurchaseForm, devFillPurchase;
 import 'stock.dart';
 import 'dashboard.dart' show stockTilePage;
 import 'doc.dart';
 import 'details.dart';
+import 'party_picker.dart' show pickPartyPage;
 import 'print.dart';
 import 'registry.dart';
 import '../core/api.dart';
+import 'assistant.dart';
+import 'product_picker.dart' show devPicker;
+import 'admin_pages.dart' show devPerms;
 
 void runDevAction(String a) {
+  // round 25: AI Assistant script for screenshots: PLY_OPEN='ai:show debtors|new challan|#yes' (one message after another)
+  if (a.startsWith('ai:')) {
+    _aiScript(a.substring(3).split('|'));
+    return;
+  }
   final db = store.db!;
   switch (a) {
     case 'cashledger':
@@ -22,7 +36,45 @@ void runDevAction(String a) {
       final p = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
       openPartyLedger(p['id']);
     case 'newparty':
-      openModal((ctx) => PartyForm(kind: 'Debtor', save: (_) {}), title: 'New Debtor', page: true, wide: true);
+      openModal(
+        (ctx) => PartyForm(kind: 'Debtor', save: (_) {}),
+        title: 'New Debtor',
+        page: true,
+        wide: true,
+      );
+    case 'partyopt': // round 26: New Debtor / New Creditor after Save on an empty form – Email and GST no show no error
+      openModal(
+        (ctx) => PartyForm(kind: str(Platform.environment['PLY_KIND']).ifEmpty('Debtor'), save: (_) {}, showErr: true),
+        title: 'New ${str(Platform.environment['PLY_KIND']).ifEmpty('Debtor')}',
+        page: true,
+        wide: true,
+      );
+    case 'rcptcard': // round 27: the Dashboard Receipt card
+      Future.delayed(
+        const Duration(seconds: 3),
+        () => ctl.go('Customer Payments', {
+          'back': 'Dashboard',
+          'from': range('month')[0],
+          'to': range('month')[1],
+          'party': '',
+        }),
+      );
+    case 'purchro': // round 27: a new purchase – the round off is filled by itself
+      openPurchaseForm();
+      Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call());
+    case 'dashtoday': // round 27: Dashboard on Today, then the Challans card
+      ctl.go('Challans', {'back': 'Dashboard', 'from': today(), 'to': today(), 'party': '', 'tab': 'pending'});
+    case 'dashmonth':
+      ctl.go('Challans', {
+        'back': 'Dashboard',
+        'from': range('month')[0],
+        'to': range('month')[1],
+        'party': '',
+        'tab': 'pending',
+      });
+    case 'salero': // round 27: a new Sale without challan – rounded to the rupee like a challan
+      openDoc('sale');
+      Future.delayed(const Duration(milliseconds: 1500), devDelivery);
     case 'newproduct':
       openModal((ctx) => ProductForm(done: () {}), title: 'New product', page: true, wide: true);
     case 'sqcat': // round 10: Products & Stocks filtered on the first category that has Sq.Ft products
@@ -34,6 +86,89 @@ void runDevAction(String a) {
       openDoc('challan');
     case 'users':
       ctl.go('Users');
+    case 'inc29': // round 29: product with selling price ₹100 on an Inclusive / Exclusive / Cash challan
+    case 'exc29':
+    case 'cash29':
+    case 'excinc29':
+      openDoc('challan');
+      devRate29(str(Platform.environment['PLY_CODE']).ifEmpty('P-1115'), {'inc29': '', 'exc29': 'exc', 'cash29': 'cash', 'excinc29': 'exc-inc'}[a]!);
+    case 'tabs31': // round 31: press every tab of the page, then go back and forth (to count API calls / see flicker)
+      Future.delayed(const Duration(seconds: 3), () async {
+        final t0 = TabsBar.dev.isEmpty ? null : TabsBar.dev.last;
+        if (t0 == null) return;
+        final vs = [for (final x in t0.o.take(4)) x.first];
+        for (final v in [...vs.skip(1), vs.first, ...vs.skip(1), vs.first]) {
+          stderr.writeln('[tab] $v');
+          tabSwitched();
+          (TabsBar.dev.lastWhere((t) => t.o.first.first == t0.o.first.first)).c(v);
+          await Future.delayed(const Duration(milliseconds: 900));
+        }
+      });
+    case 'pick30':
+    case 'pick30t':
+      openDoc('challan');
+      devPick30(tick: a == 'pick30t');
+    case 'aidoc30': // round 30: a PDF attached in the AI chat → "Create a challan from this document" → details → (yes) form
+    case 'aidoc30y':
+      AiChat.i.newChat();
+      ctl.go('AI Assistant');
+      Future.delayed(const Duration(seconds: 2), () async {
+        final f = File(str(Platform.environment['PLY_DOC']));
+        AiChat.i.devAttach(f.uri.pathSegments.last, await f.readAsBytes());
+        await Future.delayed(const Duration(milliseconds: 800));
+        AiChat.i.send('Create a challan from this document');
+        if (a == 'aidoc30y') {
+          await Future.delayed(const Duration(seconds: 4));
+          AiChat.i.send('Yes, fill the challan');
+        }
+      });
+    case 'aiimg33': // round 33: a photo attached → "stock add karna hai" → the details read from it (purchase)
+    case 'aiask33': // … or "Maine image diya na, isme kya hai?" → the AI's answer about the photo
+      AiChat.i.newChat();
+      ctl.go('AI Assistant');
+      Future.delayed(const Duration(seconds: 2), () async {
+        final f = File(str(Platform.environment['PLY_DOC']));
+        AiChat.i.devAttach('Photo 14:47', await f.readAsBytes());
+        await Future.delayed(const Duration(milliseconds: 800));
+        AiChat.i.send(a == 'aiimg33' ? 'stock add karna hai' : 'Maine image diya na, isme kya kya hai aur total kitna hai?');
+      });
+    case 'nobill': // round 28: a new challan before the challan type is picked – Add product is disabled
+      openDoc('challan');
+    case 'swap0': // round 28: edit a challan › pencil on a product – Change product with it shown selected
+    case 'swap1':
+    case 'swap2':
+      final c = challansOf(db).where((c) => maps(c['items']).length > 1).last;
+      openDoc('challan', init: c);
+      devChangeLine(step: int.parse(a.substring(4)));
+    case 'swapdone': // … and Replace pressed: the line has the new product, same qty
+      final c = challansOf(db).where((c) => maps(c['items']).length > 1).last;
+      openDoc('challan', init: c);
+      devChangeLine(step: 2);
+      Future.delayed(const Duration(milliseconds: 6000), () {
+        final pk = devPicker, one = pk?.widget.one;
+        if (pk != null && pk.mounted && one?.id != null) Navigator.of(pk.context).pop(one!.id);
+      });
+    case 'ledger28': // round 28: the ledger PDF of the party with a split (GST + cash) tax challan
+      final c = challansOf(db).where((c) => stpOf(c) > 0).last;
+      final p = partyById(db, c['party'])!;
+      Api.report('ledger', {'account': 'P:${p['id']}', 'pageSize': 'all', 'order': 'asc'}).then((r) {
+        final all = maps(asMap(r)['rows']);
+        final cols = ledgerPdfCols(all);
+        openTablePdf(
+          'ledger-${p['name']}',
+          [str(firstSettings(store.db!)?['name']), 'Ledger: ${p['name']}'],
+          LEDGER_PDF_HEAD,
+          cols.rows,
+          foot: ['', 'Total / closing', ...cols.totals, ''],
+          right: const {2, 3, 4, 5, 6},
+        );
+      });
+    case 'perms28': // round 28: Users › Permissions of the manager – the new Products & Stock tick
+      ctl.go('Users');
+      Future.delayed(const Duration(seconds: 3), () => devPerms?.call('suresh'));
+    case 'ledgerscr28': // round 28: that party's ledger on screen
+      final c = challansOf(db).where((c) => stpOf(c) > 0).last;
+      openPartyLedger(c['party']);
     case 'newchallan':
       openDoc('challan');
     case 'multipick': // round 22: Add challan › product page with 3 products ticked (− qty +, Cancel / Add at the bottom)
@@ -43,18 +178,50 @@ void runDevAction(String a) {
       openDoc('challan');
       devMultiPick(add: true);
       Future.delayed(const Duration(milliseconds: 5200), () {
-        final p = partiesOf(store.db!).where((p) => p['type'] != 'Supplier' && dueStop(store.db!, p['id']).isEmpty).first;
+        final p = partiesOf(store.db!)
+            .where((p) => p['type'] != 'Supplier' && dueStop(store.db!, p['id']).isEmpty)
+            .first;
         devSetParty(str(p['id']));
+      });
+    case 'negstock': // round 24: a new challan with a product that has no stock (qty 2) – allowed, stock goes negative
+      openDoc('challan');
+      devNegPick();
+      Future.delayed(const Duration(milliseconds: 5500), () {
+        final p = partiesOf(store.db!)
+            .where((p) => p['type'] != 'Supplier' && dueStop(store.db!, p['id']).isEmpty)
+            .first;
+        devSetParty(str(p['id']));
+      });
+    case 'reopenqty': // round 24: 3 products added (qty 2, 3, 1), then the selection page opened again – it shows them
+      openDoc('challan');
+      devMultiPick(add: true);
+      Future.delayed(const Duration(milliseconds: 6500), devReopenPicker);
+    case 'tabskel': // round 24: Challans › next tab – the old rows give way to the skeleton while the new tab loads
+      ctl.go('Challans');
+      Future.delayed(const Duration(seconds: 4), () => devTabStep(1));
+    case 'apierr': // round 24: a real error from the server, shown as it is
+      Future.delayed(const Duration(seconds: 2), () async {
+        try {
+          await Api.categories.create({'name': ''});
+        } on ApiError catch (e) {
+          notify(e.message);
+        }
       });
     case 'dcdetail': // round 22: Debtors & Creditors › ⋮ › Details of the first debtor
       final p = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
       ctl.go('Debtors & Creditors');
       Future.delayed(const Duration(milliseconds: 1500), () => openDetail('debtor', p));
     case 'print':
-      final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull ?? challansOf(db).where((c) => c['bill'] == 'GST').lastOrNull ?? challansOf(db).last;
+      final c =
+          challansOf(db).where((c) => stpOf(c) > 0).lastOrNull ??
+          challansOf(db).where((c) => c['bill'] == 'GST').lastOrNull ??
+          challansOf(db).last;
       openPrint(c, 'challan');
     case 'printsq':
-      openPrint(challansOf(db).where((c) => maps(c['items']).any((i) => truthy(i['sqr']) && truthy(i['uu']))).last, 'challan');
+      openPrint(
+        challansOf(db).where((c) => maps(c['items']).any((i) => truthy(i['sqr']) && truthy(i['uu']))).last,
+        'challan',
+      );
     case 'printcash':
       openPrint(challansOf(db).where((c) => c['bill'] != 'GST' && c['status'] == 'Approved').last, 'challan');
     case 'cmdk':
@@ -68,14 +235,42 @@ void runDevAction(String a) {
       final pr = maps(db['products']).first, sup = partiesOf(db).where((p) => p['type'] == 'Supplier').first;
       store.up((d) {
         (d['purchases'] as List).add({
-          'id': uid('B'), 'date': today(), 'pid': pr['id'], 'qty': 2, 'amt': 200, 'gst': 18, 'tax': 36, 'gd': myGd(d), 'sup': sup['id'], 'inv': uid('PI'),
-          'invNo': nextNo(purchasesOf(d), 'PUR-${fy(today())}-', 'invNo'), 'billNo': 'T-1', 'mode': 'Multi', 'pays': [{'m': 'credit', 'amt': 0}], 'bill': 'GST', 'inter': false, 'round': 0,
-          'part': 0, 'partMode': 'Cash', 'part2': 0, 'partMode2': 'Cash', 'advAmt': 0, 'advAmt2': 0, 'paidNow': 0, 'by': ctl.me?['name'], 'pend': true,
+          'id': uid('B'),
+          'date': today(),
+          'pid': pr['id'],
+          'qty': 2,
+          'amt': 200,
+          'gst': 18,
+          'tax': 36,
+          'gd': myGd(d),
+          'sup': sup['id'],
+          'inv': uid('PI'),
+          'invNo': nextNo(purchasesOf(d), 'PUR-${fy(today())}-', 'invNo'),
+          'billNo': 'T-1',
+          'mode': 'Multi',
+          'pays': [
+            {'m': 'credit', 'amt': 0},
+          ],
+          'bill': 'GST',
+          'inter': false,
+          'round': 0,
+          'part': 0,
+          'partMode': 'Cash',
+          'part2': 0,
+          'partMode2': 'Cash',
+          'advAmt': 0,
+          'advAmt2': 0,
+          'paidNow': 0,
+          'by': ctl.me?['name'],
+          'pend': true,
         });
       });
     case 'acceptlast': // the admin's Accept on the newest pending purchase
       final v = purchaseInvoices(db).where((p) => truthy(p['pend']) && !truthy(p['rej'])).lastOrNull;
-      if (v != null) store.save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name']))).then((ok) => trace('accept ${v['no']} ok=$ok'));
+      if (v != null)
+        store
+            .save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name'])))
+            .then((ok) => trace('accept ${v['no']} ok=$ok'));
     case 'approveform': // the approval pop-up of the oldest pending GST challan (STP field)
       final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
       if (c != null) openModal((ctx) => ApproveForm(c: c), title: 'Approve ${c['no']}');
@@ -83,11 +278,26 @@ void runDevAction(String a) {
       final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
       if (c != null) {
         final s = r2(total(c) * .4);
-        store.save((d) => approveChallan(d, c['id'], str(ctl.me?['name']), stp: s)).then((ok) => trace('approvestp ${c['no']} party=${c['party']} total=${total(c)} stp=$s ok=$ok'));
+        store
+            .save((d) => approveChallan(d, c['id'], str(ctl.me?['name']), stp: s))
+            .then((ok) => trace('approvestp ${c['no']} party=${c['party']} total=${total(c)} stp=$s ok=$ok'));
       }
     case 'gdquote':
       final pr = maps(db['products']).first, cu = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
-      store.up((d) => (d['quotes'] as List).add({'id': uid('Q'), 'no': nextNo(quotesOf(d), 'QT-'), 'date': today(), 'party': cu['id'], 'bill': 'GST', 'inter': false, 'items': [{'pid': pr['id'], 'qty': 1, 'rate': 100, 'gst': 18}], 'status': 'Open'}));
+      store.up(
+        (d) => (d['quotes'] as List).add({
+          'id': uid('Q'),
+          'no': nextNo(quotesOf(d), 'QT-'),
+          'date': today(),
+          'party': cu['id'],
+          'bill': 'GST',
+          'inter': false,
+          'items': [
+            {'pid': pr['id'], 'qty': 1, 'rate': 100, 'gst': 18},
+          ],
+          'status': 'Open',
+        }),
+      );
     case 'addrows': // round 14 (phone): new challan with the Add products sheet holding 3 products, the last without a rate
       openDoc('challan');
       Future.delayed(const Duration(milliseconds: 900), () => devFillSheet());
@@ -95,18 +305,33 @@ void runDevAction(String a) {
       openDoc('challan');
       Future.delayed(const Duration(milliseconds: 900), () => devFillSheet(exclusive: true));
     case 'norate': // round 14: a pending GST challan with one product without a rate, then its approval pop-up
-      final ps = productsOf(db).where((p) => stockQtyFast(db, p['id']) > 20).take(2).toList(), cu = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
+      final ps = productsOf(db).where((p) => stockQtyFast(db, p['id']) > 20).take(2).toList(),
+          cu = partiesOf(db).where((p) => p['type'] != 'Supplier').first;
       final id = uid('H');
-      store.save((d) => (d['challans'] as List).add({
-            'id': id, 'no': nextNo(challansOf(d), billPrefix('GST', today())), 'date': today(), 'at': now(), 'party': cu['id'], 'bill': 'GST', 'inter': false, 'inc': true, 'paid': 0, 'status': 'Pending', 'by': ctl.me?['name'],
-            'items': [
-              {'pid': ps[0]['id'], 'gd': myGd(d), 'qty': 4, 'rate': 1000, 'gst': 18},
-              {'pid': ps[1]['id'], 'gd': myGd(d), 'qty': 6, 'rate': 0, 'gst': 18},
-            ],
-          })).then((_) {
-        final c = challansOf(store.db!).firstWhere((h) => h['id'] == id);
-        openModal((ctx) => ApproveForm(c: c), title: 'Approve challan ${c['no']}', maxWidth: 560);
-      });
+      store
+          .save(
+            (d) => (d['challans'] as List).add({
+              'id': id,
+              'no': nextNo(challansOf(d), billPrefix('GST', today())),
+              'date': today(),
+              'at': now(),
+              'party': cu['id'],
+              'bill': 'GST',
+              'inter': false,
+              'inc': true,
+              'paid': 0,
+              'status': 'Pending',
+              'by': ctl.me?['name'],
+              'items': [
+                {'pid': ps[0]['id'], 'gd': myGd(d), 'qty': 4, 'rate': 1000, 'gst': 18},
+                {'pid': ps[1]['id'], 'gd': myGd(d), 'qty': 6, 'rate': 0, 'gst': 18},
+              ],
+            }),
+          )
+          .then((_) {
+            final c = challansOf(store.db!).firstWhere((h) => h['id'] == id);
+            openModal((ctx) => ApproveForm(c: c), title: 'Approve challan ${c['no']}', maxWidth: 560);
+          });
     case 'reopen': // round 15 (phone): 3 products added, then the sheet opened again from the 2nd line
       openDoc('challan');
       Future.delayed(const Duration(milliseconds: 900), devReopenSheet);
@@ -139,20 +364,40 @@ void runDevAction(String a) {
       ctl.go('Debtors & Creditors', {'group': 'Local Bikaner Dealer'});
       final p = partiesOf(db).where((p) => partyGroup(p) == 'Local Bikaner Dealer').first;
       Future.delayed(const Duration(seconds: 3), () => openPartyLedger(p['id']));
-      Future.delayed(const Duration(seconds: 6), () => openTablePdf('ledger-test', ['On top of the ledger pop-up'], const ['A'], const [['1']]));
+      Future.delayed(
+        const Duration(seconds: 6),
+        () => openTablePdf('ledger-test', ['On top of the ledger pop-up'], const ['A'], const [
+          ['1'],
+        ]),
+      );
     case 'dcpdf': // the Debtors & Creditors PDF of all categories / one category
     case 'dcpdf1':
       final g = a == 'dcpdf1' ? 'Local Bikaner Dealer' : '';
       Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000}).then((r) {
-        final rows = maps(r is Map ? r['rows'] : r).where((x) => g.isEmpty || str(asMap(x['p'])['group']) == g).toList();
+        final rows = maps(r is Map ? r['rows'] : r)
+            .where((x) => g.isEmpty || str(asMap(x['p'])['group']) == g)
+            .toList();
         sharePdfBytes('Debtors-Creditors', (co) => debtorsCreditorsPdfBytes(co, rows, group: g), share: false);
       });
     case 'partyledgerpdf': // the party ledger PDF (GST / Cash debit and credit columns)
-      final p = partiesOf(db).where((p) => p['type'] != 'Supplier' && vouchersOf(db).where((v) => v['dr'] == 'P:${p['id']}' || v['cr'] == 'P:${p['id']}').length > 4).first;
+      final p = partiesOf(db)
+          .where(
+            (p) =>
+                p['type'] != 'Supplier' &&
+                vouchersOf(db).where((v) => v['dr'] == 'P:${p['id']}' || v['cr'] == 'P:${p['id']}').length > 4,
+          )
+          .first;
       Api.report('ledger', {'account': 'P:${p['id']}', 'pageSize': 'all', 'order': 'asc'}).then((r) {
         final all = maps(asMap(r)['rows']);
         final cols = ledgerPdfCols(all);
-        openTablePdf('ledger', ['Company', 'Ledger: ${p['name']}'], LEDGER_PDF_HEAD, cols.rows, foot: ['', 'Total / closing', ...cols.totals, ''], right: const {2, 3, 4, 5, 6});
+        openTablePdf(
+          'ledger',
+          ['Company', 'Ledger: ${p['name']}'],
+          LEDGER_PDF_HEAD,
+          cols.rows,
+          foot: ['', 'Total / closing', ...cols.totals, ''],
+          right: const {2, 3, 4, 5, 6},
+        );
       });
     case 'srtap': // Sales Register › tap the first bill → its Challan Details page
       ctl.go('Sales Register');
@@ -161,7 +406,13 @@ void runDevAction(String a) {
         openChallanNo(c['no']);
       });
     case 'ledgertap': // party ledger › tap the first sale → the Sales Challan
-      final p = partiesOf(db).where((p) => p['type'] != 'Supplier' && challansOf(db).any((c) => eqId(c['party'], p['id']) && c['status'] == 'Approved')).first;
+      final p = partiesOf(db)
+          .where(
+            (p) =>
+                p['type'] != 'Supplier' &&
+                challansOf(db).any((c) => eqId(c['party'], p['id']) && c['status'] == 'Approved'),
+          )
+          .first;
       openPartyLedger(p['id']);
       Future.delayed(const Duration(seconds: 3), () {
         final v = vouchersOf(store.db!).where((v) => v['type'] == 'Sale' && v['dr'] == 'P:${p['id']}').first;
@@ -170,6 +421,17 @@ void runDevAction(String a) {
     case 'stpcash': // print of an STP challan, cash part
       final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull;
       if (c != null) openPrint(c, 'challan', part: 'cash');
+    case 'party32': // round 32: New Challan › the customer selection page (Debtors and Creditors)
+      openDoc('challan');
+      Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'Select customer', prefer: 'Customer'));
+    case 'pdetail32': // round 32: a purchase invoice's details page
+      final pi = purchaseInvoices(db).lastOrNull;
+      if (pi != null) openDetail('purchase', pi);
+    case 'chall31': // round 31: Challans › All
+      ctl.go('Challans', {'tab': 'all'});
+    case 'stpdetail31': // round 31: details of a Tax challan with a cash part – one challan, both parts, one Print
+      final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull;
+      if (c != null) openDetail('challan', c);
     case 'stpgst':
       final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull;
       if (c != null) openPrint(c, 'challan');
@@ -207,7 +469,9 @@ void runDevAction(String a) {
       if (a.startsWith('detail:')) {
         final k = a.substring(7);
         final row = switch (k) {
-          'challan' => challansOf(db).where((c) => c['status'] == 'Approved' && billOf(c) == 'GST' && !truthy(c['ret'])).last,
+          'challan' => challansOf(
+            db,
+          ).where((c) => c['status'] == 'Approved' && billOf(c) == 'GST' && !truthy(c['ret'])).last,
           'debtor' => partiesOf(db).where((p) => p['type'] != 'Supplier').first,
           'creditor' => partiesOf(db).where((p) => p['type'] == 'Supplier').first,
           'product' => productsOf(db).where((p) => stockQtyFast(db, p['id']) > 0).first,
@@ -217,5 +481,22 @@ void runDevAction(String a) {
         openDetail(k, row);
       }
       if (a.startsWith('create:')) createForm(a.substring(7))?.call();
+  }
+}
+
+Future<void> _aiScript(List<String> steps) async {
+  ctl.go('AI Assistant');
+  final c = AiChat.i;
+  await Future.delayed(const Duration(seconds: 2));
+  for (final st in steps) {
+    while (c.busy) {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+    await Future.delayed(const Duration(milliseconds: 600));
+    if (st == '#yes') {
+      c.confirmYes();
+    } else {
+      c.send(st);
+    }
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 // Colour / size tokens taken from the React app's computed CSS variables (styles.css → ui-polish.css → theme.css),
 // so the Flutter screens use the same palette. One place to re-brand, like the :root block in styles.css.
 import 'package:flutter/material.dart';
@@ -162,9 +163,10 @@ class Tk {
 
   Color tc(String? c) => tint[c] ?? tint['blue']!;
 
+  // round 30: a clearer shadow under every card / box (native app look)
   List<BoxShadow> get sh => const [
-        BoxShadow(color: Color(0x0D101828), offset: Offset(0, 1), blurRadius: 3),
-        BoxShadow(color: Color(0x14101828), offset: Offset(0, 4), blurRadius: 14, spreadRadius: -6),
+        BoxShadow(color: Color(0x12101828), offset: Offset(0, 1), blurRadius: 3),
+        BoxShadow(color: Color(0x1F101828), offset: Offset(0, 6), blurRadius: 16, spreadRadius: -4),
       ];
   List<BoxShadow> get shPop => const [
         BoxShadow(color: Color(0x38101828), offset: Offset(0, 12), blurRadius: 32, spreadRadius: -8),
@@ -225,6 +227,8 @@ TextStyle ts({double? size, FontWeight w = FontWeight.w400, Color? color, double
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+bool get _touch => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
 ThemeData buildTheme() {
   final c = C;
   return ThemeData(
@@ -236,9 +240,16 @@ ThemeData buildTheme() {
     textSelectionTheme: TextSelectionThemeData(cursorColor: c.ac, selectionColor: c.acSoft2),
     scrollbarTheme: ScrollbarThemeData(thumbColor: WidgetStatePropertyAll(c.mu.withValues(alpha: .35)), radius: const Radius.circular(9), thickness: const WidgetStatePropertyAll(7)),
     tooltipTheme: TooltipThemeData(textStyle: ts(size: 11, color: Colors.white), decoration: BoxDecoration(color: const Color(0xE61F2433), borderRadius: BorderRadius.circular(6))),
-    splashFactory: NoSplash.splashFactory,
-    highlightColor: Colors.transparent,
+    // round 30: on the phone a tap shows the native ripple and pages slide like a native app; desktop keeps no ripple
+    splashFactory: _touch ? InkRipple.splashFactory : NoSplash.splashFactory,
+    highlightColor: _touch ? c.ac.withValues(alpha: .06) : Colors.transparent,
+    splashColor: c.ac.withValues(alpha: .12),
     hoverColor: c.mutedBg,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: ZoomPageTransitionsBuilder(allowEnterRouteSnapshotting: false),
+      },
+    ),
   );
 }
 

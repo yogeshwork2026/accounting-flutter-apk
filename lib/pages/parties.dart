@@ -2,6 +2,7 @@
 // add / edit with GST & Cash opening balances, delete, and the party ledger from /reports/ledger.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
@@ -22,7 +23,9 @@ M partyErr(M f, M? db, bool sh) {
   String t(String k) => str(f[k]).trim();
   if (t('name').isEmpty) {
     if (sh || str(f['name']).isNotEmpty) e['name'] = '$type name is required';
-  } else if (same.any((p) => p['type'] == f['type'] && str(p['name']).trim().toLowerCase() == t('name').toLowerCase())) {
+  } else if (same.any(
+    (p) => p['type'] == f['type'] && str(p['name']).trim().toLowerCase() == t('name').toLowerCase(),
+  )) {
     e['name'] = 'A ${type.toLowerCase()} with this name already exists';
   }
   if (t('company').isEmpty && (sh || str(f['company']).isNotEmpty)) e['company'] = 'Company name is required';
@@ -32,15 +35,12 @@ M partyErr(M f, M? db, bool sh) {
     final m = vMobile(str(f['mobile']));
     if (m.isNotEmpty) e['mobile'] = m;
   }
-  if (t('email').isEmpty) {
-    if (sh || str(f['email']).isNotEmpty) e['email'] = 'Email is required';
-  } else {
+  // round 26: Email and GST no are optional for both Debtors and Creditors; when filled they must still be valid
+  if (t('email').isNotEmpty) {
     final m = vEmail(str(f['email']));
     if (m.isNotEmpty) e['email'] = m;
   }
-  if (t('gst').isEmpty) {
-    if (sh || str(f['gst']).isNotEmpty) e['gst'] = 'GST no is required';
-  } else {
+  if (t('gst').isNotEmpty) {
     final g = vGst(str(f['gst']));
     if (g.isNotEmpty) {
       e['gst'] = g;
@@ -57,7 +57,8 @@ M partyErr(M f, M? db, bool sh) {
     if (v.isNotEmpty && (double.tryParse(v) == null || double.parse(v) < 0)) e[k] = 'Opening balance must be 0 or more';
   }
   final cl = str(f['creditLimit']);
-  if (cl.isNotEmpty && (double.tryParse(cl) == null || double.parse(cl) < 0)) e['creditLimit'] = 'Credit limit must be 0 or more';
+  if (cl.isNotEmpty && (double.tryParse(cl) == null || double.parse(cl) < 0))
+    e['creditLimit'] = 'Credit limit must be 0 or more';
   final cd = str(f['creditDays']);
   if (cd.isNotEmpty && !RegExp(r'^\d+$').hasMatch(cd)) e['creditDays'] = 'Enter whole days, e.g. 30';
   return e;
@@ -65,17 +66,18 @@ M partyErr(M f, M? db, bool sh) {
 
 const LOCS = [
   ['City', 'City (local)'],
-  ['Outer', 'Outer (outstation)']
+  ['Outer', 'Outer (outstation)'],
 ];
-List<String> groupsOf(M db) => {for (final p in partiesOf(db)) str(p['group']).trim()}.where((g) => g.isNotEmpty).toList()..sort();
+List<String> groupsOf(M db) =>
+    {for (final p in partiesOf(db)) str(p['group']).trim()}.where((g) => g.isNotEmpty).toList()..sort();
 List<List<String>> obSides(String type) => type == 'Supplier'
     ? [
         ['Cr', 'Cr – we owe the supplier (payable)'],
-        ['Dr', 'Dr – advance paid to the supplier']
+        ['Dr', 'Dr – advance paid to the supplier'],
       ]
     : [
         ['Dr', 'Dr – customer owes us (receivable)'],
-        ['Cr', 'Cr – advance received from the customer']
+        ['Cr', 'Cr – advance received from the customer'],
       ];
 String obHint(M db, dynamic amt, String side, String via) {
   final a = r2(num0(amt).toDouble());
@@ -89,7 +91,9 @@ M saveParty(M d, M f) {
   final p = {...f}..removeWhere((k, _) => const ['obG', 'obGSide', 'obGBank', 'obC', 'obCSide', 'obCBank'].contains(k));
   final id = truthy(p['id']) ? p['id'] : uid('P');
   if (!truthy(p['code'])) {
-    p['code'] = partiesOf(d).where((x) => eqId(x['id'], id)).firstOrNull?['code'] ?? nextPartyCode(partiesOf(d), str(p['type']).ifEmpty('Customer'));
+    p['code'] =
+        partiesOf(d).where((x) => eqId(x['id'], id)).firstOrNull?['code'] ??
+        nextPartyCode(partiesOf(d), str(p['type']).ifEmpty('Customer'));
   } else {
     p['code'] = str(p['code']).trim().toUpperCase();
   }
@@ -118,7 +122,10 @@ class PartyForm extends StatefulWidget {
   final M? init;
   final String kind;
   final void Function(M f) save;
-  const PartyForm({super.key, this.init, required this.kind, required this.save});
+
+  /// dev only: open with the errors already shown (as after pressing Save on an empty form)
+  final bool showErr;
+  const PartyForm({super.key, this.init, required this.kind, required this.save, this.showErr = false});
   @override
   State<PartyForm> createState() => _PartyFormState();
 }
@@ -126,19 +133,22 @@ class PartyForm extends StatefulWidget {
 class _PartyFormState extends State<PartyForm> {
   late final M db = store.db!;
   M? get init => widget.init;
-  late final String defaultType = str(init?['type']).ifEmpty(widget.kind == 'Creditor' || widget.kind == 'Supplier' ? 'Supplier' : 'Customer');
+  late final String defaultType = str(init?['type'])
+      .ifEmpty(widget.kind == 'Creditor' || widget.kind == 'Supplier' ? 'Supplier' : 'Customer');
   late final M g = truthy(init?['id']) ? getPartyOb(db, init!['id'], 'GST') : {'amt': 0, 'side': '', 'bank': ''};
   late final M k = truthy(init?['id']) ? getPartyOb(db, init!['id'], 'CASH') : {'amt': 0, 'side': '', 'bank': ''};
   // round 3: every user may pick an existing bank / Cash here (adding or editing bank accounts stays with the admin)
   final bool canVia = true;
   late M f;
-  bool sh = false;
+  late bool sh = widget.showErr;
 
   // round 10: no "Capital – no bank / cash change" choice any more; the bank / Cash must be picked. A party saved earlier
   // with a Capital opening balance keeps it (shown as its current choice) so its balances do not move.
   String viaOf(M o, dynamic saved) => truthy(o['bank']) && o['bank'] != 'Capital'
       ? str(o['bank'])
-      : (truthy(saved) && saved != 'Capital' ? str(saved) : (truthy(init?['id']) && n0(o['amt']) != 0 ? 'Capital' : ''));
+      : (truthy(saved) && saved != 'Capital'
+            ? str(saved)
+            : (truthy(init?['id']) && n0(o['amt']) != 0 ? 'Capital' : ''));
   late final bool oldCapG = f['obGBank'] == 'Capital', oldCapC = f['obCBank'] == 'Capital';
 
   @override
@@ -171,14 +181,20 @@ class _PartyFormState extends State<PartyForm> {
     }
   }
 
-  void s(String key, String v) => setState(() => f[key] = key == 'gst' ? v.toUpperCase().replaceAll(RegExp(r'\s'), '') : key == 'mobile' ? v.replaceAll(RegExp(r'\s'), '') : v);
+  void s(String key, String v) => setState(
+    () => f[key] = key == 'gst'
+        ? v.toUpperCase().replaceAll(RegExp(r'\s'), '')
+        : key == 'mobile'
+        ? v.replaceAll(RegExp(r'\s'), '')
+        : v,
+  );
 
   M obErrs(bool show) {
     final o = <String, dynamic>{};
     final bankList = banks(db);
     for (final r in [
       ['obG', 'obGSide', 'obGBank', 'GST'],
-      ['obC', 'obCSide', 'obCBank', 'Cash']
+      ['obC', 'obCSide', 'obCBank', 'Cash'],
     ]) {
       final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]), book = r[3];
       final capOk = book == 'GST' ? oldCapG : oldCapC;
@@ -187,7 +203,8 @@ class _PartyFormState extends State<PartyForm> {
         if (show) o[r[1]] = 'Select Dr or Cr';
         continue;
       }
-      final okVia = (via == 'Capital' && capOk) || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
+      final okVia =
+          (via == 'Capital' && capOk) || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
       if (!okVia) {
         if (show) o[r[2]] = 'Select ${book == 'GST' ? 'a bank account' : 'Cash in hand'}';
         continue;
@@ -206,11 +223,18 @@ class _PartyFormState extends State<PartyForm> {
     final errs = {...partyErr(f, db, true), ...obErrs(true)};
     if (errs.isNotEmpty) {
       final ob = errs.keys.where((x) => x.startsWith('ob')).firstOrNull;
-      return notify(ob != null && errs.length == 1 ? 'Opening balance: ${errs[ob]}' : 'Please fill all required fields correctly');
+      return notify(
+        ob != null && errs.length == 1 ? 'Opening balance: ${errs[ob]}' : 'Please fill all required fields correctly',
+      );
     }
     final type = str(f['type']).ifEmpty(defaultType);
-    final finalCode = str(f['code']).trim().toUpperCase().ifEmpty(truthy(init?['code']) ? str(init!['code']).trim().toUpperCase() : nextPartyCode(partiesOf(db), type));
-    final dup = partiesOf(db).where((p) => !eqId(p['id'], init?['id']) && str(p['code']).toUpperCase() == finalCode).firstOrNull;
+    final finalCode = str(f['code'])
+        .trim()
+        .toUpperCase()
+        .ifEmpty(truthy(init?['code']) ? str(init!['code']).trim().toUpperCase() : nextPartyCode(partiesOf(db), type));
+    final dup = partiesOf(db)
+        .where((p) => !eqId(p['id'], init?['id']) && str(p['code']).toUpperCase() == finalCode)
+        .firstOrNull;
     if (dup != null) return notify('Party code "$finalCode" already exists for ${dup['name']}. Code must be unique.');
     widget.save({
       ...f,
@@ -241,28 +265,116 @@ class _PartyFormState extends State<PartyForm> {
     final obDate = str(asMap(firstSettings(db))['obDate']);
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): onSave},
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        FormSec(ic: 'User', t: '$T details', d: 'Name, firm and how to reach them', cols: 2, action: Tag(str(f['code'])), children: [
-          Fld(l: '$T name', req: true, e: er('name'), v: f['name'], c: (v) => s('name', v), ph: 'Enter ${T.toLowerCase()} name', autoFocus: true),
-          Fld(l: 'Company name', req: true, e: er('company'), v: f['company'], c: (v) => s('company', v), ph: 'Enter firm / company name'),
-          Fld(l: 'Mobile no', req: true, e: er('mobile'), okm: okM, v: f['mobile'], c: (v) => s('mobile', v), ml: 10, ph: '10-digit mobile number'),
-          Fld(l: 'Email', req: true, e: er('email'), okm: okE, v: f['email'], c: (v) => s('email', v), ph: 'name@example.com'),
-        ]),
-        FormSec(ic: 'MapPin', t: 'Tax & address', d: 'GSTIN decides CGST + SGST or IGST', cols: 3, fullRow: const [3], children: [
-          Fld(l: 'GST no', req: true, e: er('gst'), okm: okG, v: f['gst'], c: (v) => s('gst', v), ml: 15, ph: 'e.g. 22ABCDE1234F1Z5', hint: '15 characters; the first 2 digits are the state code'),
-          Fld(l: 'City / Outer', req: true, ns: true, e: er('loc'), v: f['loc'], c: (v) => s('loc', v), o: LOCS, hint: 'Outer = outside the city (outstation)'),
-          Fld(l: 'Area / category', req: true, e: er('group'), v: f['group'], c: (v) => s('group', v), dl: groupsOf(db), ph: 'e.g. Pandri, Nagpur', hint: 'Groups parties in lists and filters'),
-          Fld(l: 'Address', req: true, e: er('address'), v: f['address'], c: (v) => s('address', v), ph: 'Full street address, shop / office / warehouse location'),
-        ]),
-        FormSec(
-          ic: 'Scale',
-          t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
-          d: 'Pick the bank / Cash the money moved through (required when there is an opening balance)',
-          cols: 3,
-          children: [
-            Fld(l: 'GST account (₹)', t: 'number', e: er('obG'), v: f['obG'], c: (v) => s('obG', v), ph: '0.00'),
-            Fld(l: 'GST balance type', ns: true, v: f['obGSide'], c: (v) => s('obGSide', v), o: obSides(type), e: er('obGSide')),
-            Fld(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FormSec(
+            ic: 'User',
+            t: '$T details',
+            d: 'Name, firm and how to reach them',
+            cols: 2,
+            action: Tag(str(f['code'])),
+            children: [
+              Fld(
+                l: '$T name',
+                req: true,
+                e: er('name'),
+                v: f['name'],
+                c: (v) => s('name', v),
+                ph: 'Enter ${T.toLowerCase()} name',
+                autoFocus: true,
+              ),
+              Fld(
+                l: 'Company name',
+                req: true,
+                e: er('company'),
+                v: f['company'],
+                c: (v) => s('company', v),
+                ph: 'Enter firm / company name',
+              ),
+              Fld(
+                l: 'Mobile no',
+                req: true,
+                e: er('mobile'),
+                okm: okM,
+                v: f['mobile'],
+                c: (v) => s('mobile', v),
+                ml: 10,
+                ph: '10-digit mobile number',
+              ),
+              Fld(
+                l: 'Email',
+                e: er('email'),
+                okm: okE,
+                v: f['email'],
+                c: (v) => s('email', v),
+                ph: 'Optional · name@example.com',
+              ),
+            ],
+          ),
+          FormSec(
+            ic: 'MapPin',
+            t: 'Tax & address',
+            d: 'GSTIN decides CGST + SGST or IGST',
+            cols: 3,
+            fullRow: const [3],
+            children: [
+              Fld(
+                l: 'GST no',
+                e: er('gst'),
+                okm: okG,
+                v: f['gst'],
+                c: (v) => s('gst', v),
+                ml: 15,
+                ph: 'e.g. 22ABCDE1234F1Z5',
+                hint: 'Optional · 15 characters; the first 2 digits are the state code',
+              ),
+              Fld(
+                l: 'City / Outer',
+                req: true,
+                ns: true,
+                e: er('loc'),
+                v: f['loc'],
+                c: (v) => s('loc', v),
+                o: LOCS,
+                hint: 'Outer = outside the city (outstation)',
+              ),
+              Fld(
+                l: 'Area / category',
+                req: true,
+                e: er('group'),
+                v: f['group'],
+                c: (v) => s('group', v),
+                dl: groupsOf(db),
+                ph: 'e.g. Pandri, Nagpur',
+                hint: 'Groups parties in lists and filters',
+              ),
+              Fld(
+                l: 'Address',
+                req: true,
+                e: er('address'),
+                v: f['address'],
+                c: (v) => s('address', v),
+                ph: 'Full street address, shop / office / warehouse location',
+              ),
+            ],
+          ),
+          FormSec(
+            ic: 'Scale',
+            t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
+            d: 'Pick the bank / Cash the money moved through (required when there is an opening balance)',
+            cols: 3,
+            children: [
+              Fld(l: 'GST account (₹)', t: 'number', e: er('obG'), v: f['obG'], c: (v) => s('obG', v), ph: '0.00'),
+              Fld(
+                l: 'GST balance type',
+                ns: true,
+                v: f['obGSide'],
+                c: (v) => s('obGSide', v),
+                o: obSides(type),
+                e: er('obGSide'),
+              ),
+              Fld(
                 l: f['obGSide'] == 'Cr' ? 'Received in (bank)' : 'Paid from (bank)',
                 req: true,
                 ns: true,
@@ -272,12 +384,24 @@ class _PartyFormState extends State<PartyForm> {
                 e: er('obGBank'),
                 o: [
                   if (oldCapG) ['Capital', 'Capital – no bank change (saved earlier)'],
-                  ...(f['obGSide'] == 'Cr' ? bankList : banksThatCanPay(db, f['obG'], f['obGBank'])).map((b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}'])
+                  ...(f['obGSide'] == 'Cr' ? bankList : banksThatCanPay(db, f['obG'], f['obGBank'])).map(
+                    (b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}'],
+                  ),
                 ],
-                hint: canVia ? obHint(db, f['obG'], str(f['obGSide']), str(f['obGBank'])) : 'Only the admin can move bank money here'),
-            Fld(l: 'Cash account (₹)', t: 'number', e: er('obC'), v: f['obC'], c: (v) => s('obC', v), ph: '0.00'),
-            Fld(l: 'Cash balance type', ns: true, v: f['obCSide'], c: (v) => s('obCSide', v), o: obSides(type), e: er('obCSide')),
-            Fld(
+                hint: canVia
+                    ? obHint(db, f['obG'], str(f['obGSide']), str(f['obGBank']))
+                    : 'Only the admin can move bank money here',
+              ),
+              Fld(l: 'Cash account (₹)', t: 'number', e: er('obC'), v: f['obC'], c: (v) => s('obC', v), ph: '0.00'),
+              Fld(
+                l: 'Cash balance type',
+                ns: true,
+                v: f['obCSide'],
+                c: (v) => s('obCSide', v),
+                o: obSides(type),
+                e: er('obCSide'),
+              ),
+              Fld(
                 l: f['obCSide'] == 'Cr' ? 'Received in' : 'Paid from',
                 req: true,
                 ns: true,
@@ -287,47 +411,77 @@ class _PartyFormState extends State<PartyForm> {
                 e: er('obCBank'),
                 o: [
                   if (oldCapC) ['Capital', 'Capital – no cash change (saved earlier)'],
-                  ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}']
+                  ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}'],
                 ],
-                hint: canVia ? obHint(db, f['obC'], str(f['obCSide']), str(f['obCBank'])) : 'Only the admin can move cash here'),
-          ],
-        ),
-        if (type != 'Supplier')
-          FormSec(ic: 'Wallet', t: 'Credit limit & payment terms', d: 'Optional · leave empty for no limit', cols: 2, children: [
-            Fld(
-                l: 'Credit limit (₹)',
-                t: 'number',
-                e: er('creditLimit'),
-                v: f['creditLimit'],
-                c: (v) => s('creditLimit', v),
-                ph: 'No limit',
-                hint: 'Stop new challans once total outstanding (GST + Cash) crosses this'),
-            Fld(
-                l: 'Credit days (payment terms)',
-                t: 'number',
-                e: er('creditDays'),
-                v: f['creditDays'],
-                c: (v) => s('creditDays', v),
-                ph: 'No limit',
-                hint: 'Stop new challans while an invoice older than this is unpaid'),
-          ]),
-        FormFoot(
-          note: Text.rich(TextSpan(children: [
-            TextSpan(text: 'Fields marked ', style: ts(size: Z.fsXs, color: C.mu)),
-            TextSpan(text: '*', style: ts(size: Z.fsXs, color: C.bad)),
-            TextSpan(text: ' are required · Ctrl S saves', style: ts(size: Z.fsXs, color: C.mu)),
-          ])),
-          children: [
-            Btn('Cancel', onTap: () => Navigator.of(context).pop()),
-            Btn.primary(
+                hint: canVia
+                    ? obHint(db, f['obC'], str(f['obCSide']), str(f['obCBank']))
+                    : 'Only the admin can move cash here',
+              ),
+            ],
+          ),
+          if (type != 'Supplier')
+            FormSec(
+              ic: 'Wallet',
+              t: 'Credit limit & payment terms',
+              d: 'Optional · leave empty for no limit',
+              cols: 2,
+              children: [
+                Fld(
+                  l: 'Credit limit (₹)',
+                  t: 'number',
+                  e: er('creditLimit'),
+                  v: f['creditLimit'],
+                  c: (v) => s('creditLimit', v),
+                  ph: 'No limit',
+                  hint: 'Stop new challans once total outstanding (GST + Cash) crosses this',
+                ),
+                Fld(
+                  l: 'Credit days (payment terms)',
+                  t: 'number',
+                  e: er('creditDays'),
+                  v: f['creditDays'],
+                  c: (v) => s('creditDays', v),
+                  ph: 'No limit',
+                  hint: 'Stop new challans while an invoice older than this is unpaid',
+                ),
+              ],
+            ),
+          FormFoot(
+            note: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Fields marked ',
+                    style: ts(size: Z.fsXs, color: C.mu),
+                  ),
+                  TextSpan(
+                    text: '*',
+                    style: ts(size: Z.fsXs, color: C.bad),
+                  ),
+                  TextSpan(
+                    text: ' are required · Ctrl S saves',
+                    style: ts(size: Z.fsXs, color: C.mu),
+                  ),
+                ],
+              ),
+            ),
+            children: [
+              Btn('Cancel', onTap: () => Navigator.of(context).pop()),
+              Btn.primary(
                 truthy(init?['id'])
                     ? 'Save changes'
-                    : 'Save ${widget.kind == 'Debtor' ? 'debtor' : widget.kind == 'Creditor' ? 'creditor' : type.toLowerCase()}',
+                    : 'Save ${widget.kind == 'Debtor'
+                          ? 'debtor'
+                          : widget.kind == 'Creditor'
+                          ? 'creditor'
+                          : type.toLowerCase()}',
                 icon: 'Save',
-                onTap: onSave),
-          ],
-        ),
-      ]),
+                onTap: onSave,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -359,7 +513,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
   void _save(M f) {
     final t = deepCopy(store.db) as M;
     final r = saveParty(t, f);
-    if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005)) return notify('Opening balance cannot be less than what is already paid against it');
+    if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
+      return notify('Opening balance cannot be less than what is already paid against it');
     store.up((d) => saveParty(d, f));
     Navigator.of(rootCtx).pop();
     _refetch();
@@ -369,8 +524,17 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
   void _edit(M? p) {
     final title = truthy(p?['id'])
         ? 'Edit ${p!['type'] == 'Supplier' ? 'Supplier' : 'Customer'}: ${p['name']}'
-        : 'New ${kind == 'Debtor' ? 'Debtor' : kind == 'Creditor' ? 'Creditor' : 'Customer'}';
-    openModal((ctx) => PartyForm(init: p, kind: kind, save: _save), title: title, page: true, wide: true);
+        : 'New ${kind == 'Debtor'
+              ? 'Debtor'
+              : kind == 'Creditor'
+              ? 'Creditor'
+              : 'Customer'}';
+    openModal(
+      (ctx) => PartyForm(init: p, kind: kind, save: _save),
+      title: title,
+      page: true,
+      wide: true,
+    );
   }
 
   Future<void> _del(M p) async {
@@ -403,7 +567,14 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     want('parties', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('parties', {'type': kind, 'search': q, 'group': gf, 'loc': lf, 'page': page, 'pageSize': 10});
+        final r = await Api.report('parties', {
+          'type': kind,
+          'search': q,
+          'group': gf,
+          'loc': lf,
+          'page': page,
+          'pageSize': 10,
+        });
         if (still('parties', key)) setS(() => data = more(data, listOf(r)));
       } finally {
         if (still('parties', key)) setS(() => busy = false);
@@ -418,70 +589,120 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       final g = grp(p);
       if (g.isNotEmpty) gCount[g] = (gCount[g] ?? 0) + 1;
     }
-    final groups = {for (final p in partiesOf(db)) grp(p)}.where((g) => g.isNotEmpty).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final groups = {for (final p in partiesOf(db)) grp(p)}.where((g) => g.isNotEmpty).toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (gf.isNotEmpty && !groups.contains(gf)) groups.insert(0, gf);
-    final catTabs = TabsBar(v: gf, c: (v) => setState(() => gf = v), o: [
-      ['', 'All · ${mine.length}'],
-      for (final g in groups) [g, '$g · ${gCount[g] ?? 0}'],
-    ]);
+    final catTabs = TabsBar(
+      v: gf,
+      c: (v) => setState(() => gf = v),
+      o: [
+        ['', 'All · ${mine.length}'],
+        for (final g in groups) [g, '$g · ${gCount[g] ?? 0}'],
+      ],
+    );
     final list = maps(data['rows']);
-    final title = kind == 'Debtor' || kind == 'Customer' ? 'Debtors' : isCred ? 'Creditors' : 'Parties';
+    final title = kind == 'Debtor' || kind == 'Customer'
+        ? 'Debtors'
+        : isCred
+        ? 'Creditors'
+        : 'Parties';
 
     Widget cell(dynamic v, double w) {
       final s = str(v);
       if (s.isEmpty || s == '–') return Text('–', style: ts());
-      return Tooltip(message: s, waitDuration: const Duration(milliseconds: 500), child: ConstrainedBox(constraints: BoxConstraints(maxWidth: w), child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts())));
+      return Tooltip(
+        message: s,
+        waitDuration: const Duration(milliseconds: 500),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: w),
+          child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts()),
+        ),
+      );
     }
 
     Widget table;
     if (vw == 'area' && !isPhone(context)) {
       final gs = {for (final p in list) str(p['group'])}.toList()..sort();
-      table = Tbl(h: const [
-        'Area / category',
-        'City / Outer',
-        'Parties',
-        'GST due',
-        'Cash due',
-        'Balance',
-        ''
-      ], rows: [
-        for (final g in gs)
-          () {
-            final ps = list.where((p) => str(p['group']) == g).toList(), b = sum(ps, (p) => n0(p['bal'])), c = ps.where((p) => p['type'] == 'Customer');
-            return [
-              Text(g.ifEmpty('No area'), style: ts(w: FontWeight.w600)),
-              {for (final p in ps) str(p['loc']).ifEmpty('City')}.join(' / '),
-              '${ps.length}',
-              money(sum(c, (p) => n0(p['gstDue']))),
-              money(sum(c, (p) => n0(p['cashDue']))),
-              NumCell(Text('${money(b.abs())}${b > 0.005 ? ' Dr' : b < -0.005 ? ' Cr' : ''}', style: ts(color: b > 0 ? C.bad : C.ok))),
-              Btn('Show parties',
+      table = Tbl(
+        h: const ['Area / category', 'City / Outer', 'Parties', 'GST due', 'Cash due', 'Balance', ''],
+        rows: [
+          for (final g in gs)
+            () {
+              final ps = list.where((p) => str(p['group']) == g).toList(),
+                  b = sum(ps, (p) => n0(p['bal'])),
+                  c = ps.where((p) => p['type'] == 'Customer');
+              return [
+                Text(g.ifEmpty('No area'), style: ts(w: FontWeight.w600)),
+                {for (final p in ps) str(p['loc']).ifEmpty('City')}.join(' / '),
+                '${ps.length}',
+                money(sum(c, (p) => n0(p['gstDue']))),
+                money(sum(c, (p) => n0(p['cashDue']))),
+                NumCell(
+                  Text(
+                    '${money(b.abs())}${b > 0.005
+                        ? ' Dr'
+                        : b < -0.005
+                        ? ' Cr'
+                        : ''}',
+                    style: ts(color: b > 0 ? C.bad : C.ok),
+                  ),
+                ),
+                Btn(
+                  'Show parties',
                   sm: true,
                   onTap: () => setState(() {
-                        gf = g;
-                        vw = 'list';
-                      })),
-            ];
-          }(),
-      ]);
+                    gf = g;
+                    vw = 'list';
+                  }),
+                ),
+              ];
+            }(),
+        ],
+      );
     } else {
       table = Tbl(
         loading: busy,
         empty: 'No parties',
         cardKeys: const ['Mobile', 'Balance', 'GST due', 'Cash due', 'Area / category', 'GST'],
-        onRow: (i) => openPartyLedger(list[i]['id']), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
-        h: ['S No', 'Code', 'Name', 'Type', 'City / Outer', 'Area / category', 'Address', 'Mobile', 'GST', 'GST due', 'Cash due', 'Balance', if (!isCred) 'Credit', ''],
+        onRow: (i) => openPartyLedger(
+          list[i]['id'],
+        ), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
+        h: [
+          'S No',
+          'Code',
+          'Name',
+          'Type',
+          'City / Outer',
+          'Area / category',
+          'Address',
+          'Mobile',
+          'GST',
+          'GST due',
+          'Cash due',
+          'Balance',
+          if (!isCred) 'Credit',
+          '',
+        ],
         numCols: const {9, 10, 11},
         rows: [
           for (var i = 0; i < list.length; i++)
             () {
-              final p = list[i], b = n0(p['bal']), cust = p['type'] == 'Customer', ci = cust ? str(p['creditIssue']) : '';
-              final lim = [if (n0(p['creditLimit']) > 0) money(p['creditLimit']), if (n0(p['creditDays']) > 0) '${numStr(n0(p['creditDays']))} days'].join(' · ');
+              final p = list[i],
+                  b = n0(p['bal']),
+                  cust = p['type'] == 'Customer',
+                  ci = cust ? str(p['creditIssue']) : '';
+              final lim = [
+                if (n0(p['creditLimit']) > 0) money(p['creditLimit']),
+                if (n0(p['creditDays']) > 0) '${numStr(n0(p['creditDays']))} days',
+              ].join(' · ');
               String dueCell(dynamic x) => n0(x) > 0.005 ? money(x) : (b.abs() > 0.005 ? money(0) : '–');
               return [
                 sno(i, n0(data['page'] ?? 1).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? 10).toInt()),
                 cell(str(p['code']).ifEmpty('–').toUpperCase(), 80),
-                ConstrainedBox(constraints: const BoxConstraints(minWidth: 130, maxWidth: 180), child: partyWho(db, p['id'], str(p['name']), s: str(p['company']))), // round 21: red when due 30+ days
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 130, maxWidth: 180),
+                  child: partyWho(db, p['id'], str(p['name']), s: str(p['company'])),
+                ), // round 21: red when due 30+ days
                 cell(str(p['type']).ifEmpty('–'), 80),
                 cell(str(p['loc']).ifEmpty('City'), 90),
                 cell(str(p['group']).ifEmpty('–'), 120),
@@ -490,24 +711,57 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                 cell(str(p['gst']).ifEmpty('–'), 135),
                 dueCell(p['gstDue']),
                 dueCell(p['cashDue']),
-                NumCell(Text('${money(b.abs())} ${b > 0.005 ? 'Dr' : b < -0.005 ? 'Cr' : ''}', style: ts(color: b > 0 ? C.bad : b < -0.005 ? C.ok : C.tx))),
+                NumCell(
+                  Text(
+                    '${money(b.abs())} ${b > 0.005
+                        ? 'Dr'
+                        : b < -0.005
+                        ? 'Cr'
+                        : ''}',
+                    style: ts(
+                      color: b > 0
+                          ? C.bad
+                          : b < -0.005
+                          ? C.ok
+                          : C.tx,
+                    ),
+                  ),
+                ),
                 if (!isCred)
                   ci.isNotEmpty
-                      ? Tooltip(message: ci, child: Tag('Stop', icon: 'AlertTriangle', fg: C.bad, bg: C.badBg, border: C.badBd))
+                      ? Tooltip(
+                          message: ci,
+                          child: Tag('Stop', icon: 'AlertTriangle', fg: C.bad, bg: C.badBg, border: C.badBd),
+                        )
                       : lim.isNotEmpty
-                          ? cell(lim, 90)
-                          : '–',
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  detailBtn(p['type'] == 'Supplier' ? 'creditor' : 'debtor', p), // round 14
-                  const SizedBox(width: 4),
-                  Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
-                  if (full) ...[
+                      ? cell(lim, 90)
+                      : '–',
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    detailBtn(p['type'] == 'Supplier' ? 'creditor' : 'debtor', p), // round 14
                     const SizedBox(width: 4),
-                    Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit party', onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p)),
-                    const SizedBox(width: 4),
-                    Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
+                    Btn(
+                      'Ledger',
+                      icon: 'BookMarked',
+                      sm: true,
+                      tip: 'View party ledger',
+                      onTap: () => openPartyLedger(p['id']),
+                    ),
+                    if (full) ...[
+                      const SizedBox(width: 4),
+                      Btn(
+                        'Edit',
+                        icon: 'Pencil',
+                        sm: true,
+                        tip: 'Edit party',
+                        onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p),
+                      ),
+                      const SizedBox(width: 4),
+                      Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
+                    ],
                   ],
-                ]),
+                ),
               ];
             }(),
         ],
@@ -516,75 +770,147 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
 
     // round 5 phone: no List / Area-wise switch; search + New on one line; round 17: Area / category and City / Outer filters
     if (isPhone(context)) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        PartyKpis(db: db, kind: kind, group: gf),
-        phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / mobile / area', maxWidth: 1000), buttons: [
-          if (full || !isCred) sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
-        ]),
-        // round 20: the Area / category dropdown became tabs, right under the search (swipe left / right to change)
-        if (groups.isNotEmpty) catTabs,
-        // round 17: City / Outer filter on the phone too
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Row(children: [
-            Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
-              ['', 'All'],
-              ['City', 'City'],
-              ['Outer', 'Outer']
-            ]),
-            const Spacer(),
-            if (gf.isNotEmpty || lf.isNotEmpty)
-              Btn('Clear', icon: 'X', sm: true, onTap: () => setState(() {
-                    gf = '';
-                    lf = '';
-                  })),
-          ]),
-        ),
-        if (!busy && (gf.isNotEmpty || lf.isNotEmpty))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text('${n0(data['total']).toInt()} ${isCred ? 'creditor' : 'debtor'}${n0(data['total']) == 1 ? '' : 's'}${gf.isNotEmpty ? ' in $gf' : ''}${lf.isNotEmpty ? ' · $lf' : ''}', style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600)),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PartyKpis(db: db, kind: kind, group: gf),
+          phoneSearchRow(
+            search: SearchIn(
+              v: q,
+              c: (v) => setState(() => q = v),
+              ph: 'Search name / code / mobile / area',
+              maxWidth: 1000,
+            ),
+            buttons: [
+              if (full || !isCred)
+                sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
+            ],
           ),
-        table,
-        if (n0(data['pages']) > 1) Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
-      ]);
-    }
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PartyKpis(db: db, kind: kind, group: gf),
-      AppCard(
-        title: title,
-        action: (full || !isCred) ? Btn.primary('New ${isCred ? 'supplier' : 'customer'}', icon: 'UserPlus', tip: 'Alt + N', onTap: () => _edit(null)) : null,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // round 20: the Area / category dropdown became tabs, right under the search (swipe left / right to change)
+          if (groups.isNotEmpty) catTabs,
+          // round 17: City / Outer filter on the phone too
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
-              Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name / code / contact / area / address', maxWidth: 300),
-                Seg(v: lf, c: (v) => setState(() => lf = v), o: const [
-                  ['', 'All'],
-                  ['City', 'City'],
-                  ['Outer', 'Outer']
-                ]),
-              ]),
-              Seg(v: vw, c: (v) => setState(() => vw = v), o: const [
-                ['list', 'List'],
-                ['area', 'Area-wise']
-              ]),
-            ]),
+            child: Row(
+              children: [
+                Seg(
+                  v: lf,
+                  c: (v) => setState(() => lf = v),
+                  o: const [
+                    ['', 'All'],
+                    ['City', 'City'],
+                    ['Outer', 'Outer'],
+                  ],
+                ),
+                const Spacer(),
+                if (gf.isNotEmpty || lf.isNotEmpty)
+                  Btn(
+                    'Clear',
+                    icon: 'X',
+                    sm: true,
+                    onTap: () => setState(() {
+                      gf = '';
+                      lf = '';
+                    }),
+                  ),
+              ],
+            ),
           ),
-          if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs under the search
+          // round 31: no count text under the All / City / Outer filter
           table,
-          if (vw == 'list' && n0(data['pages']) > 1)
-            Pager(page: n0(data['page']).toInt(), pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
-        ]),
-      ),
-    ]);
+          if (n0(data['pages']) > 1)
+            Pager(
+              page: n0(data['page']).toInt(),
+              pages: n0(data['pages']).toInt(),
+              total: n0(data['total']).toInt(),
+              onPage: (p) => setState(() => page = p),
+            ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PartyKpis(db: db, kind: kind, group: gf),
+        AppCard(
+          title: title,
+          action: (full || !isCred)
+              ? Btn.primary(
+                  'New ${isCred ? 'supplier' : 'customer'}',
+                  icon: 'UserPlus',
+                  tip: 'Alt + N',
+                  onTap: () => _edit(null),
+                )
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SearchIn(
+                          v: q,
+                          c: (v) => setState(() => q = v),
+                          ph: 'Search name / code / contact / area / address',
+                          maxWidth: 300,
+                        ),
+                        Seg(
+                          v: lf,
+                          c: (v) => setState(() => lf = v),
+                          o: const [
+                            ['', 'All'],
+                            ['City', 'City'],
+                            ['Outer', 'Outer'],
+                          ],
+                        ),
+                      ],
+                    ),
+                    Seg(
+                      v: vw,
+                      c: (v) => setState(() => vw = v),
+                      o: const [
+                        ['list', 'List'],
+                        ['area', 'Area-wise'],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs under the search
+              table,
+              if (vw == 'list' && n0(data['pages']) > 1)
+                Pager(
+                  page: n0(data['page']).toInt(),
+                  pages: n0(data['pages']).toInt(),
+                  total: n0(data['total']).toInt(),
+                  onPage: (p) => setState(() => page = p),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
 // phone: a full screen that scrolls (and loads more) as one page
-void openPartyLedger(dynamic id) => openModal((ctx) => PartyLedger(id: id), title: 'Ledger: ${pname(store.db!, id)}', maxWidth: 1180, page: phoneLayout);
+void openPartyLedger(dynamic id) => openModal(
+  (ctx) => PartyLedger(id: id),
+  title: 'Ledger: ${pname(store.db!, id)}',
+  maxWidth: 1180,
+  page: phoneLayout,
+);
 
 /// Party statement from /reports/ledger: GST / Cash account filter, running balance, pages (latest page first)
 class PartyLedger extends StatefulWidget {
@@ -615,8 +941,13 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       final on = f == k;
       return Expanded(
         child: Material(
+          elevation: 2, // round 30: a shadow like the other cards
+          shadowColor: const Color(0x40101828),
           color: on ? C.acSoft : C.card,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(phone ? 14 : 12), side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(phone ? 14 : 12),
+            side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1),
+          ),
           child: InkWell(
             borderRadius: BorderRadius.circular(phone ? 14 : 12),
             onTap: () => setState(() {
@@ -625,20 +956,53 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
               data = null;
             }),
             child: Padding(
-              padding: phone ? const EdgeInsets.fromLTRB(10, 10, 10, 10) : const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(children: [
-                if (!phone) ...[
-                  Container(width: 38, height: 38, decoration: BoxDecoration(color: on ? C.card : C.acSoft, borderRadius: BorderRadius.circular(9)), alignment: Alignment.center, child: Ic(ic, size: 18, color: C.acIc)),
-                  const SizedBox(width: 12),
+              padding: phone
+                  ? const EdgeInsets.fromLTRB(10, 10, 10, 10)
+                  : const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  if (!phone) ...[
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(color: on ? C.card : C.acSoft, borderRadius: BorderRadius.circular(9)),
+                      alignment: Alignment.center,
+                      child: Ic(ic, size: 18, color: C.acIc),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ts(size: phone ? 11.5 : 12.5, w: FontWeight.w600, color: on ? C.acTx : C.mu),
+                        ),
+                        const SizedBox(height: 3),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            crdr(b),
+                            style: ts(
+                              size: phone ? 15 : 18,
+                              w: FontWeight.w700,
+                              color: b > 0.005
+                                  ? kDr
+                                  : b < -0.005
+                                  ? kCr
+                                  : C.tx,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 11.5 : 12.5, w: FontWeight.w600, color: on ? C.acTx : C.mu)),
-                    const SizedBox(height: 3),
-                    FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(crdr(b), style: ts(size: phone ? 15 : 18, w: FontWeight.w700, color: b > 0.005 ? kDr : b < -0.005 ? kCr : C.tx))),
-                  ]),
-                ),
-              ]),
+              ),
             ),
           ),
         ),
@@ -646,66 +1010,111 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     }
 
     final gap = SizedBox(width: phone ? 8 : 12);
-    return Row(children: [
-      card('GST', 'GST balance', 'FileText', gstB),
-      gap,
-      card('CASH', 'Cash balance', 'Banknote', cashB),
-      gap,
-      card('ALL', 'Total balance', 'Scale', totB),
-    ]);
+    return Row(
+      children: [
+        card('GST', 'GST balance', 'FileText', gstB),
+        gap,
+        card('CASH', 'Cash balance', 'Banknote', cashB),
+        gap,
+        card('ALL', 'Total balance', 'Scale', totB),
+      ],
+    );
   }
 
   /// phone: the GST / Cash / Total balance cards and the entries, which keep loading as you scroll
   Widget _phone(List<M> rows, double gstB, double cashB, double totB, String Function(double) crdr) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      _balCards(gstB, cashB, totB, crdr),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
-        child: Row(children: [
-          Expanded(child: Text(f == 'ALL' ? 'All transactions · tap GST or Cash to see only that one' : '${f == 'GST' ? 'GST' : 'Cash'} account entries', style: ts(size: 12, color: C.mu))),
-          // round 10: share the party's ledger as a PDF (WhatsApp, mail…), like an invoice
-          Btn('Share', icon: 'Share2', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
-        ]),
-      ),
-      // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
-      ledgerBox([
-        for (final row in rows)
-          ledgerLine(
-            date: row['date'],
-            type: str(row['type']),
-            details: (truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']))).trim(),
-            debit: n0(row['debit']),
-            credit: n0(row['credit']),
-            balance: n0(row['balance']),
-            billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
-            onTap: () => openTxn(row), // round 21
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _balCards(gstB, cashB, totB, crdr),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  f == 'ALL'
+                      ? 'All transactions · tap GST or Cash to see only that one'
+                      : '${f == 'GST' ? 'GST' : 'Cash'} account entries',
+                  style: ts(size: 12, color: C.mu),
+                ),
+              ),
+              // round 10: share the party's ledger as a PDF (WhatsApp, mail…), like an invoice
+              Btn('Share', icon: 'Share2', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
+            ],
           ),
-      ], loading: loading && data == null, empty: 'No ledger entries'),
-      Pager(page: n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p)),
-    ]);
+        ),
+        // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
+        ledgerBox(
+          [
+            for (final row in rows)
+              ledgerLine(
+                date: row['date'],
+                type: str(row['type']),
+                details:
+                    (truthy(row['ref'])
+                            ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}'
+                            : str(row['nar']).ifEmpty(str(row['details'])))
+                        .trim(),
+                debit: n0(row['debit']),
+                credit: n0(row['credit']),
+                balance: n0(row['balance']),
+                billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
+                onTap: () => openTxn(row), // round 21
+              ),
+          ],
+          loading: loading && data == null,
+          empty: 'No ledger entries',
+        ),
+        Pager(
+          page: n0(data?['page'] ?? 1).toInt(),
+          pages: n0(data?['pages'] ?? 1).toInt(),
+          total: n0(data?['total']).toInt(),
+          onPage: (p) => setState(() => page = p),
+        ),
+      ],
+    );
   }
 
   /// the whole ledger (all pages) as a PDF to print or save; round 10: [share] sends it straight to the share sheet
-  Future<void> _pdf(List<M> rows, double gstB, double cashB, double totB, String Function(double) crdr, {bool share = false}) async {
+  Future<void> _pdf(
+    List<M> rows,
+    double gstB,
+    double cashB,
+    double totB,
+    String Function(double) crdr, {
+    bool share = false,
+  }) async {
     final db = store.db!;
     final a = 'P:${widget.id}';
-        // the whole ledger (all pages) as a PDF to print, share or save
-        var all = rows;
-        try {
-          final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'pageSize': 'all', 'order': 'asc'});
-          if (r is Map && r['rows'] is List) all = maps(r['rows']);
-        } catch (_) {}
-        final p = partyById(db, widget.id) ?? {};
-        final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
-        // round 21: dates as DD-MM-YYYY; no Account / Details columns; the amount sits in its own GST or Cash
-        // Debit / Credit column
-        final cols = ledgerPdfCols(all);
-        await (share ? shareTablePdf : openTablePdf)('ledger-${str(p['name']).ifEmpty('party')}', [
-          co,
-          'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
-          '${f == 'ALL' ? 'All accounts' : f == 'GST' ? 'GST account' : 'Cash account'} · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
-        ], LEDGER_PDF_HEAD, cols.rows,
-            foot: ['', 'Total / closing', ...cols.totals, crdr(f == 'GST' ? gstB : f == 'CASH' ? cashB : totB)], right: const {2, 3, 4, 5, 6});
+    // round 27: the printed / shared ledger always has every entry – GST and Cash – whichever balance card is
+    // picked on screen, and never only the rows loaded so far (a failed download is reported instead)
+    List<M> all;
+    try {
+      final r = await Api.report('ledger', {'account': a, 'bill': '', 'pageSize': 'all', 'order': 'asc'});
+      if (r is! Map || r['rows'] is! List) throw ApiError('Could not load the full ledger. Please try again.');
+      all = maps(r['rows']);
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the full ledger. Please try again.');
+    }
+    final p = partyById(db, widget.id) ?? {};
+    final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+    final nG = all.where((x) => str(x['bill']) == 'GST').length, nC = all.length - nG;
+    // round 21: dates as DD-MM-YYYY; the amount sits in its own GST or Cash Debit / Credit column
+    final cols = ledgerPdfCols(all);
+    await (share ? shareTablePdf : openTablePdf)(
+      'ledger-${str(p['name']).ifEmpty('party')}',
+      [
+        co,
+        'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
+        'GST and Cash accounts · $nG GST + $nC Cash entries · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
+      ],
+      LEDGER_PDF_HEAD,
+      cols.rows,
+      foot: ['', 'Total / closing', ...cols.totals, crdr(totB)],
+      right: const {2, 3, 4, 5, 6},
+    );
   }
 
   Widget _build() {
@@ -725,7 +1134,13 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     want('ledger', key, () async {
       setS(() => loading = true);
       try {
-        final r = await Api.report('ledger', {'account': a, 'bill': f == 'ALL' ? '' : f, 'page': page, 'pageSize': pageSize, 'order': 'asc'});
+        final r = await Api.report('ledger', {
+          'account': a,
+          'bill': f == 'ALL' ? '' : f,
+          'page': page,
+          'pageSize': pageSize,
+          'order': 'asc',
+        });
         if (r is Map) {
           setS(() {
             data = more(data ?? {}, Map<String, dynamic>.from(r), pageSize is int ? pageSize as int : null);
@@ -736,77 +1151,141 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         setS(() => loading = false);
       }
     });
-    String crdr(double n) => money(n.abs()) + (n > 0.005 ? ' Dr' : n < -0.005 ? ' Cr' : '');
+    String crdr(double n) =>
+        money(n.abs()) +
+        (n > 0.005
+            ? ' Dr'
+            : n < -0.005
+            ? ' Cr'
+            : '');
     final pb = asMap(data?['partyBalances']);
     final gstB = pb['gst'] != null ? n0(pb['gst']) : bal(db, a, 'GST');
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);
     final rows = maps(data?['rows']);
     if (isPhone(context)) return _phone(rows, gstB, cashB, totB, crdr);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      // round 15: no party profile / KPI cards / recent list – only the three balances, then every transaction
-      _balCards(gstB, cashB, totB, crdr),
-      Padding(
-        padding: const EdgeInsets.only(top: 12, bottom: 10),
-        child: Row(children: [
-          Text(f == 'ALL' ? 'All transactions' : '${f == 'GST' ? 'GST' : 'Cash'} account transactions', style: ts(size: 14, w: FontWeight.w700)),
-          const SizedBox(width: 8),
-          if (data != null) Text('${n0(data?['total']).toInt()}', style: ts(size: 12, color: C.mu)),
-          const Spacer(),
-          Btn('Share', icon: 'Share2', sm: true, tip: 'Share this ledger as a PDF', onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true)),
-          const SizedBox(width: 6),
-          Btn('Print / PDF', icon: 'Printer', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr)),
-        ]),
-      ),
-      Tbl(
-        loading: loading && data == null,
-        empty: 'No ledger entries',
-        h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
-        numCols: const {4, 5, 6},
-        onRow: (i) => openTxn(rows[i]), // round 21: tap an entry to open its challan / receipt / voucher
-        rows: [
-          for (final row in rows)
-            () {
-              final d = n0(row['debit']), c = n0(row['credit']), r = n0(row['balance']);
-              final isPay = row['type'] == 'Receipt' || row['type'] == 'Payment';
-              final link = truthy(row['linkRef']) && row['linkRef'] != 'Opening balance' && row['linkRef'] != row['ref'] ? ' · Against ${row['linkRef']}' : '';
-              final base = truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–'));
-              final detail = isPay && link.isNotEmpty ? base + link : (truthy(row['ref']) ? '${row['ref']}${truthy(row['nar']) ? ' · ${row['nar']}' : ''}' : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–')));
-              return [
-                str(row['date']),
-                str(row['type']),
-                truthy(row['bill']) ? billTag(str(row['bill'])) : '',
-                ConstrainedBox(constraints: const BoxConstraints(minWidth: 260, maxWidth: 440), child: Text(detail, style: ts(height: 1.35))),
-                d != 0 ? money(d) : '–',
-                c != 0 ? money(c) : '–',
-                NumCell(Text('${money(r.abs())} ${r > 0.005 ? 'Dr' : r < -0.005 ? 'Cr' : ''}', style: ts(w: FontWeight.w600, color: r > 0.005 ? C.bad : r < -0.005 ? C.ok : C.tx))),
-              ];
-            }(),
-        ],
-      ),
-      Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8, children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Text('Rows per page:', style: ts(size: 12, color: C.mu)),
-            const SizedBox(width: 6),
-            Seg(
-                v: str(pageSize),
-                c: (v) => setState(() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // round 15: no party profile / KPI cards / recent list – only the three balances, then every transaction
+        _balCards(gstB, cashB, totB, crdr),
+        Padding(
+          padding: const EdgeInsets.only(top: 12, bottom: 10),
+          child: Row(
+            children: [
+              Text(
+                f == 'ALL' ? 'All transactions' : '${f == 'GST' ? 'GST' : 'Cash'} account transactions',
+                style: ts(size: 14, w: FontWeight.w700),
+              ),
+              const SizedBox(width: 8),
+              if (data != null) Text('${n0(data?['total']).toInt()}', style: ts(size: 12, color: C.mu)),
+              const Spacer(),
+              Btn(
+                'Share',
+                icon: 'Share2',
+                sm: true,
+                tip: 'Share this ledger as a PDF',
+                onTap: () => _pdf(rows, gstB, cashB, totB, crdr, share: true),
+              ),
+              const SizedBox(width: 6),
+              Btn('Print / PDF', icon: 'Printer', sm: true, onTap: () => _pdf(rows, gstB, cashB, totB, crdr)),
+            ],
+          ),
+        ),
+        Tbl(
+          loading: loading && data == null,
+          empty: 'No ledger entries',
+          h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
+          numCols: const {4, 5, 6},
+          onRow: (i) => openTxn(rows[i]), // round 21: tap an entry to open its challan / receipt / voucher
+          rows: [
+            for (final row in rows)
+              () {
+                final d = n0(row['debit']), c = n0(row['credit']), r = n0(row['balance']);
+                final isPay = row['type'] == 'Receipt' || row['type'] == 'Payment';
+                final link =
+                    truthy(row['linkRef']) && row['linkRef'] != 'Opening balance' && row['linkRef'] != row['ref']
+                    ? ' · Against ${row['linkRef']}'
+                    : '';
+                final base = truthy(row['ref'])
+                    ? '${row['ref']}${truthy(row['nar']) && row['nar'] != 'n' ? ' · ${row['nar']}' : ''}'
+                    : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–'));
+                final detail = isPay && link.isNotEmpty
+                    ? base + link
+                    : (truthy(row['ref'])
+                          ? '${row['ref']}${truthy(row['nar']) ? ' · ${row['nar']}' : ''}'
+                          : str(row['nar']).ifEmpty(str(row['details']).ifEmpty('–')));
+                return [
+                  str(row['date']),
+                  str(row['type']),
+                  truthy(row['bill']) ? billTag(str(row['bill'])) : '',
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 260, maxWidth: 440),
+                    child: Text(detail, style: ts(height: 1.35)),
+                  ),
+                  d != 0 ? money(d) : '–',
+                  c != 0 ? money(c) : '–',
+                  NumCell(
+                    Text(
+                      '${money(r.abs())} ${r > 0.005
+                          ? 'Dr'
+                          : r < -0.005
+                          ? 'Cr'
+                          : ''}',
+                      style: ts(
+                        w: FontWeight.w600,
+                        color: r > 0.005
+                            ? C.bad
+                            : r < -0.005
+                            ? C.ok
+                            : C.tx,
+                      ),
+                    ),
+                  ),
+                ];
+              }(),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 8,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Rows per page:', style: ts(size: 12, color: C.mu)),
+                  const SizedBox(width: 6),
+                  Seg(
+                    v: str(pageSize),
+                    c: (v) => setState(() {
                       pageSize = v == 'all' ? 'all' : int.parse(v);
                       page = 1;
                       data = null;
                     }),
-                o: const [
-                  ['10', '10'],
-                  ['20', '20'],
-                  ['50', '50'],
-                  ['all', 'All']
-                ]),
-          ]),
-          Pager(page: page is int ? page : n0(data?['page'] ?? 1).toInt(), pages: n0(data?['pages'] ?? 1).toInt(), total: n0(data?['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
-        ]),
-      ),
-    ]);
+                    o: const [
+                      ['10', '10'],
+                      ['20', '20'],
+                      ['50', '50'],
+                      ['all', 'All'],
+                    ],
+                  ),
+                ],
+              ),
+              Pager(
+                page: page is int ? page : n0(data?['page'] ?? 1).toInt(),
+                pages: n0(data?['pages'] ?? 1).toInt(),
+                total: n0(data?['total']).toInt(),
+                onPage: (p) => setState(() => page = p),
+                noLen: true,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

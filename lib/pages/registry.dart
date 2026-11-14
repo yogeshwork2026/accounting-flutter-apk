@@ -18,6 +18,7 @@ import 'reports_more.dart';
 import 'extra_pages.dart';
 import 'bank_details.dart';
 import 'admin_pages.dart';
+import 'assistant.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -25,6 +26,8 @@ typedef PageBuilder = Widget Function(PageArgs a);
 
 final Map<String, PageBuilder> _views = {
   'Dashboard': (a) => DashboardPage(a),
+  // round 25: the AI Assistant (same backend as the website)
+  'AI Assistant': (a) => AssistantPage(a),
   'Categories': (a) => CategoriesPage(a),
   'Products & Stocks': (a) => StockPage(a),
   'Products': (a) => StockPage(a),

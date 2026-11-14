@@ -434,6 +434,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void emitDataChanged([bool now = false]) {
+    Api.clearCache(); // round 31: lists load fresh after any change
     _dcT?.cancel();
     if (now) {
       dataVersion++;

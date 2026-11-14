@@ -28,7 +28,7 @@ class KTile extends StatelessWidget with TwoUp {
     if (isPhone(context)) {
       return Container(
         padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Row(children: [
             Container(width: 26, height: 26, decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic(ic, size: 14, color: fg)),
@@ -130,8 +130,7 @@ class PartyOverview extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border.all(color: C.bdCard),
             borderRadius: BorderRadius.circular(10),
-            gradient: LinearGradient(colors: [C.acSoft, C.card.withValues(alpha: 0)], stops: const [0, .6], begin: const Alignment(-1, -.4), end: const Alignment(1, .4)),
-          ),
+            gradient: LinearGradient(colors: [C.acSoft, C.card.withValues(alpha: 0)], stops: const [0, .6], begin: const Alignment(-1, -.4), end: const Alignment(1, .4)), boxShadow: C.sh),
           child: Wrap(spacing: 14, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Container(
               width: 52,

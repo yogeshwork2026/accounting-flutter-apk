@@ -316,7 +316,9 @@ class _StockPageState extends State<StockPage> with Refetch {
   Widget build(BuildContext context) {
     final db = store.db!;
     final me = ctl.me!;
-    final tax = canDo(me, 'stock');
+    // round 28: full = "Products & Stock: full" (edit, delete, transfer too); tax = full or "add, view and adjust only"
+    final full = canDo(me, 'stock');
+    final tax = full || canDo(me, 'stock_add');
     final G = godowns(db);
     final fk = jsonOf([cf, q]);
     if (fk != _fk) {
@@ -520,11 +522,11 @@ class _StockPageState extends State<StockPage> with Refetch {
     // round 5 phone layout: no card title (the app bar shows it), search + export + add on one line, compact cards with ⋮
     // actions; round 16: with a Category dropdown under the search
     if (isPhone(context)) {
-      M full(M p) => productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p;
+      M fullP(M p) => productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search product, size, HSN or category', maxWidth: 1000), buttons: [
           sqBtn('Download', 'Export Excel', exportX),
-          if (tax && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
+          if (full && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
           if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
         ]),
         // round 16: a Category dropdown on the phone too – the list shows only that category's products and stock
@@ -578,10 +580,10 @@ class _StockPageState extends State<StockPage> with Refetch {
                 // round 7: no category name or sq.ft line on the card; only the stock warning
                 below: n <= 5 ? Text(n <= 0 ? 'Out of stock' : 'Low stock', style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn)) : null,
                 menuTitle: str(p['name']),
-                onTap: () => openDetail('product', full(p)), // round 18: tap the card for its Details page
+                onTap: () => openDetail('product', fullP(p)), // round 18: tap the card for its Details page
                 actions: [
-                  Btn('Details', icon: 'Eye', onTap: () => openDetail('product', full(p))), // round 14
-                  if (tax) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(full(p))),
+                  Btn('Details', icon: 'Eye', onTap: () => openDetail('product', fullP(p))), // round 14
+                  if (full) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(fullP(p))),
                   if (tax)
                     Btn('Adjust stock / price',
                         icon: 'Sliders',
@@ -597,8 +599,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                                 }),
                             title: 'Adjust ${p['name']}')),
                   Btn('Share stock', icon: 'Share2', onTap: () => shareOne(p)),
-                  if (tax && G.length > 1) Btn('Transfer', icon: 'ArrowRight', onTap: () => transfer(p)),
-                  if (tax) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
+                  if (full && G.length > 1) Btn('Transfer', icon: 'ArrowRight', onTap: () => transfer(p)),
+                  if (full) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
                 ],
               );
             }(),
@@ -614,7 +616,7 @@ class _StockPageState extends State<StockPage> with Refetch {
               setState(() => adj = null);
               editProduct(null);
             }),
-          if (tax)
+          if (full)
             Btn('New purchase entry',
                 icon: 'ShoppingCart',
                 onTap: purchaseForm),
@@ -707,16 +709,17 @@ class _StockPageState extends State<StockPage> with Refetch {
                             ])
                           : Row(mainAxisSize: MainAxisSize.min, children: [
                               detailBtn('product', {...p, 'stock': n}), // round 14
-                              const SizedBox(width: 4),
-                              Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
-                                setState(() => adj = null);
-                                editProduct(productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p);
-                              }),
+                              if (full) ...[
+                                const SizedBox(width: 4),
+                                Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
+                                  setState(() => adj = null);
+                                  editProduct(productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p);
+                                }),
+                              ],
                               const SizedBox(width: 4),
                               Btn('Adjust', icon: 'Sliders', sm: true, onTap: () => setState(() => adj = {'id': p['id'], 'sell': p['sell'] != null && p['sell'] != '' ? str(p['sell']) : '', 'qty': numStr(n)})),
-                              if (G.length > 1) ...[const SizedBox(width: 4), Btn('Transfer', icon: 'ArrowRight', sm: true, onTap: () => transfer(p))],
-                              const SizedBox(width: 4),
-                              Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p)),
+                              if (full && G.length > 1) ...[const SizedBox(width: 4), Btn('Transfer', icon: 'ArrowRight', sm: true, onTap: () => transfer(p))],
+                              if (full) ...[const SizedBox(width: 4), Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p))],
                               const SizedBox(width: 4),
                               Btn('', icon: 'Share2', sm: true, tip: 'Share stock as PDF', onTap: () => shareOne(p)),
                             ]),

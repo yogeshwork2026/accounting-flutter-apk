@@ -83,8 +83,14 @@ class _LoginScreenState extends State<LoginScreen> {
       final me = await Api.login(u.text.trim(), p.text);
       ctl.login(me);
     } catch (e) {
+      // round 24: "User not found." shows under the username, "Wrong password." (and anything else) under the password
+      final m = e is ApiError ? e.message : 'Login failed';
       setState(() {
-        ep = e is ApiError ? e.message : 'Login failed';
+        if (RegExp(r'user not found', caseSensitive: false).hasMatch(m)) {
+          eu = m;
+        } else {
+          ep = m;
+        }
         busy = false;
       });
     }

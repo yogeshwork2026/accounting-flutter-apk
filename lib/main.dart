@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'app/ctl.dart';
 import 'app/login.dart';
@@ -52,7 +53,7 @@ Future<void> main() async {
   };
   // the server's search endpoints that feed the big dropdowns (products / debtors / creditors / all parties)
   // round 11: 5 products per request (the picker asks for more as you scroll, or at once when the list does not fill it)
-  remoteSources['products'] = (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 5});
+  remoteSources['products'] = (q, page) => Api.products.list({'search': q, 'page': page, 'pageSize': 10, '_fix': 1}); // round 30: 10 per call (was 5)
   // round 12: main categories for the challan's Category dropdown, 5 at a time (backend round 13; older ones send all)
   remoteSources['categories'] = (q, page) => Api.categories.list({'search': q, 'page': page, 'pageSize': 5, 'top': 1});
   remoteSources['customers'] = (q, page) => Api.parties.list({'search': q, 'page': page, 'pageSize': 15, 'type': 'Customer'});
@@ -96,7 +97,17 @@ class PlywoodApp extends StatelessWidget {
           locale: const Locale('en', 'IN'),
           supportedLocales: const [Locale('en', 'IN'), Locale('en', 'US')],
           localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
-          builder: (ctx, child) => Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
+          // round 30: the phone's status bar and navigation bar take the app's colours (native look)
+          builder: (ctx, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: C.card,
+              statusBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
+              statusBarBrightness: C.dark ? Brightness.dark : Brightness.light,
+              systemNavigationBarColor: C.card,
+              systemNavigationBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
+            ),
+            child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
+          ),
           home: const _Root(),
         ),
       );

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:hugeicons/hugeicons.dart';
+import 'huge_map.dart';
 import 'icon_data.dart';
 import 'theme.dart';
 
-/// The React app's own stroke icons (icons.jsx), drawn from the same SVG paths.
+/// The app's icons by name. Round 30: drawn from the HugeIcons package (see huge_map.dart).
 class Ic extends StatelessWidget {
   final String name;
   final double size;
@@ -13,8 +15,11 @@ class Ic extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = kIconSvg[name] ?? kIconSvg['FileText']!;
     final col = color ?? IconTheme.of(context).color ?? C.tx;
+    // round 30: every icon comes from HugeIcons (stroke rounded); the old SVG set is only a fallback for a name with no match
+    final h = kHuge[name];
+    if (h != null) return HugeIcon(icon: h, color: col, size: size, strokeWidth: stroke);
+    final body = kIconSvg[name] ?? kIconSvg['FileText']!;
     return SvgPicture.string(
       '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>',
       width: size,

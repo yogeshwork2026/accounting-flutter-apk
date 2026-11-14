@@ -256,6 +256,9 @@ class UsersPage extends StatefulWidget {
   State<UsersPage> createState() => _UsersPageState();
 }
 
+/// development only (round 28): open Permissions of a user for screenshots
+void Function(String username)? devPerms;
+
 class _UsersPageState extends State<UsersPage> with Refetch {
   M get db => store.db!;
   late List<M> users = maps(db['users']);
@@ -377,6 +380,11 @@ class _UsersPageState extends State<UsersPage> with Refetch {
             ])), title: 'Permissions · ${u['name']}', wide: true);
   }
 
+  void devOpenPerms(String un) {
+    final u = users.where((x) => x['username'] == un).firstOrNull;
+    if (u != null) perms(u);
+  }
+
   void perms(M u) {
     final extra = asList(u['extra']).map(str).toList(), pm = asList(u['perms']).map(str).toList();
     final ep = extraPages;
@@ -398,7 +406,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 const Expanded(child: Sec('Extra actions')),
                 LinkBtn('Select all', onTap: () => ss(() => pm
                   ..clear()
-                  ..addAll(PERMS.map((p) => p[0])))),
+                  ..addAll(PERMS.map((p) => p[0]).where((k) => k != 'stock_add')))),
                 Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Clear', onTap: () => ss(pm.clear)),
               ]),
@@ -408,7 +416,16 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
                   value: pm.contains(p[0]),
-                  onChanged: (v) => ss(() => v == true ? pm.add(p[0]) : pm.remove(p[0])),
+                  // round 28: the two Products & Stock levels go one at a time (full, or add / view / adjust only)
+                  onChanged: (v) => ss(() {
+                    if (v == true) {
+                      pm.add(p[0]);
+                      if (p[0] == 'stock') pm.remove('stock_add');
+                      if (p[0] == 'stock_add') pm.remove('stock');
+                    } else {
+                      pm.remove(p[0]);
+                    }
+                  }),
                   title: Text(p[1], style: ts()),
                 ),
               const SizedBox(height: 14),
@@ -488,6 +505,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
       final u = await Api.users.list();
       if (u is List) setS(() => users = maps(u));
     });
+    devPerms = devOpenPerms;
     return AppCard(
       title: 'Users & roles (${users.length})',
       ic: 'Users',

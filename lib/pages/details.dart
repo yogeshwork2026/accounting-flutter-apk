@@ -14,7 +14,7 @@ import 'doc.dart' show docTotals;
 import 'parties.dart' show openPartyLedger;
 import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst, rcptRow;
 import 'print.dart' show openPrint;
-import 'purchases.dart' show openPurchaseView;
+import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel;
 
 /// kind: challan | sale | quote | debtor | creditor | product | receipt | payment
 Future<void> openDetail(String kind, M row) {
@@ -26,6 +26,7 @@ Future<void> openDetail(String kind, M row) {
     'creditor' => 'Creditor · ${row['name']}',
     'product' => 'Product · ${row['name']}',
     'receipt' => 'Receipt ${row['no'] ?? row['ref'] ?? ''}',
+    'purchase' => 'Purchase ${row['no'] ?? ''}',
     _ => 'Payment ${row['vno'] ?? row['ref'] ?? ''}',
   };
   return openModal((ctx) => DetailPage(kind: kind, row: row), title: t, page: true, wide: true);
@@ -98,6 +99,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     if (kind == 'challan' || kind == 'sale') return challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? widget.row;
     if (kind == 'debtor' || kind == 'creditor') return partiesOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? widget.row;
     if (kind == 'product') return {...widget.row, ...productsOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? const {}};
+    if (kind == 'purchase') return {...widget.row, ...?purchaseInvoices(db).where((x) => str(x['no']) == str(widget.row['no'])).firstOrNull};
     final v = widget.row['v'] is Map ? asMap(widget.row['v']) : widget.row;
     return vouchersOf(db).where((x) => eqId(x['id'], v['id'])).firstOrNull ?? v;
   }
@@ -126,6 +128,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       'challan' || 'sale' || 'quote' => _doc(d),
       'debtor' || 'creditor' => _party(d),
       'product' => _product(d),
+      'purchase' => _purchase(d),
       _ => _voucher(d),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -191,6 +194,89 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     return p == null ? str(party) : [p['name'], if (truthy(p['company']) && p['company'] != p['name']) p['company']].join(' · ');
   }
 
+  // ───────── round 32: purchase invoice ─────────
+  Widget _purchase(M v) {
+    final gst = v['bill'] == 'GST';
+    final ls = maps(v['lines'] ?? v['items']);
+    final b = payBreakdown(db, v);
+    final st = truthy(v['rej']) ? 'Rejected' : (truthy(v['pend']) ? 'Pending' : 'Accepted');
+    final taxable = r2(sum(ls, (l) => n0(l['amt']))), tax = r2(sum(ls, (l) => n0(l['tax'])));
+    final total = v['total'] != null ? n0(v['total']) : r2(taxable + tax + n0(v['round']));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _head(
+        str(v['no']),
+        '${fmtD(v['date'])} · ${truthy(v['sup']) ? _who(v['sup']) : str(v['supName']).ifEmpty('Cash purchase')}',
+        [billTag(str(v['bill'])), statusTag(st == 'Accepted' ? 'Approved' : st)],
+        [
+          Btn('Print', icon: 'Printer', onTap: () => openPurchaseView({...v, 'lines': ls})),
+          if (truthy(v['sup'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(v['sup'])),
+        ],
+        ic: 'ShoppingCart',
+      ),
+      _kv('Details', [
+        ['Invoice no', str(v['no'])],
+        ['Date', fmtD(v['date'])],
+        ['Supplier', truthy(v['sup']) ? pname(db, v['sup']) : str(v['supName']).ifEmpty('Cash purchase')],
+        ['Supplier bill no', str(v['billNo'])],
+        ['Bill', gst ? 'GST bill (with tax)' : 'Cash bill (no tax)'],
+        ['Status', st],
+        ['Made by', str(v['by'])],
+        if (truthy(v['okBy'])) [st == 'Rejected' ? 'Rejected by' : 'Accepted by', str(v['okBy'])],
+        ['Payment', payLabel(db, v)],
+        if (truthy(v['nar'])) ['Narration', str(v['nar'])],
+      ]),
+      _sec(
+        'Products (${ls.length})',
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Tbl(h: ['S No', 'Product', 'Qty', 'Amount', if (gst) 'GST'], rows: [
+            for (var i = 0; i < ls.length; i++)
+              () {
+                final l = ls[i], pr = prod(db, l['pid']);
+                return [
+                  '${i + 1}',
+                  Text(str(pr['name']).ifEmpty('Product'), style: ts(w: FontWeight.w600)),
+                  '${numStr(n0(l['qty']))} ${str(pr['unit'])}',
+                  money(n0(l['amt'])),
+                  if (gst) '${money(n0(l['tax']))} (${numStr(n0(l['gst']))}%)',
+                ];
+              }(),
+          ]),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Totals([
+                [gst ? 'Taxable value' : 'Sub total', money(taxable)],
+                if (gst) ['GST', money(tax)],
+                if (n0(v['round']).abs() > 0.004) ['Round off', money(n0(v['round']))],
+                ['Total', money(total), true],
+              ]),
+            ),
+          ),
+        ]),
+        ic: 'Package',
+      ),
+      _sec(
+        'Payment',
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final l in (b['lines'] as List).cast<List>())
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [Expanded(child: Text(str(l[0]))), Text(money(l[1]), style: ts(w: FontWeight.w600, color: C.ok))]),
+            ),
+          if ((b['lines'] as List).isEmpty) Text('Nothing paid yet (credit).', style: ts(color: C.mu)),
+          const Divider(),
+          Row(children: [
+            Expanded(child: Text('Balance payable', style: ts(w: FontWeight.w700))),
+            Text(money(r2((total - n0(b['paid'])).clamp(0, double.infinity))), style: ts(w: FontWeight.w700, color: total - n0(b['paid']) > 0.005 ? C.bad : C.ok)),
+          ]),
+        ]),
+        ic: 'Wallet',
+      ),
+    ]);
+  }
+
   // ───────── challan / sale / quotation ─────────
   Widget _doc(M c) {
     final q = kind == 'quote', b = billOf(c), gst = b == 'GST', inc = gst && truthy(c['inc']);
@@ -203,9 +289,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           '${fmtD(c['date'])} · ${_who(c['party'])}${truthy(c['nar']) ? '\nNarration: ${c['nar']}' : ''}',
           [billTag(b), statusTag(str(c['status'])), if (truthy(c['direct'])) toneTag('Without challan', 'info'), if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle')],
           [
-            Btn(stpOf(c) > 0 ? 'Print GST bill' : 'Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
-            // round 21 (STP): the cash part has its own PDF
-            if (!q && stpOf(c) > 0) Btn('Print cash part', icon: 'Banknote', onTap: () => openPrint(c, 'challan', part: 'cash')),
+            // round 31: one print for the whole challan (GST bill and cash part together)
+            Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
           ],
           ic: q ? 'FileText' : truthy(c['direct']) ? 'IndianRupee' : 'Receipt'),
@@ -226,7 +311,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['Paper no', str(c['paperNo'])],
         if (dlvOf(c) > 0) ['Freight amount', '${money(dlvOf(c))}${dlvGstOf(c) > 0 ? ' + ${numStr(dlvGstOf(c))}% GST' : ''}'],
         if (truthy(c['nar'])) ['Narration', str(c['nar'])],
-        if (stpOf(c) > 0) ['GST bill / Cash part', '${money(k.total)} / ${money(stpOf(c))}'],
+        if (stpOf(c) > 0) ['GST bill + Cash part', '${money(k.total)} + ${money(k.stp)} = ${money(r2(k.total + k.stp))}'],
       ]),
       _sec(
           'Products (${items.length})',

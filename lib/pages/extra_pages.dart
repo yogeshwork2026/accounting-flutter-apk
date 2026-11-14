@@ -287,7 +287,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
       if (badRange) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('The From date is after the To date. Change one of them to see entries.', style: ts(color: C.bad, size: 13))),
       Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
             Expanded(child: Text(isAll ? 'All accounts' : acc(store.db!, a), style: ts(size: 14.5, w: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),

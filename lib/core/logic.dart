@@ -2,19 +2,51 @@
 // (receipts clear opening balance then challans, purchase posting, opening balances), validators and dates.
 // Records are the same JSON maps the backend's /api/data returns, so both apps work on identical data.
 import 'dart:math' as math;
+
 import 'js.dart';
 
 // ───────────────────────── constants ─────────────────────────
 const UNITS = ['Sheet', 'Pcs', 'Sq.Ft', 'Cu.Ft', 'Run.Ft', 'mm', 'Bundle', 'Box', 'Kg', 'Ltr'];
-const ROLES = {'admin': 'Admin', 'manager': 'Manager', 'godown_manager': 'Godown Manager', 'godown_worker': 'Godown Worker'};
-bool isGodown(M? u) => u?['role'] == 'godown_manager' || u?['role'] == 'godown_worker';
-const GD_CREATE = [['challan', 'Challan'], ['receipt', 'Receipt'], ['sale', 'Sales (without challan)'], ['purchase', 'Purchase'], ['payment', 'Payment'], ['general', 'General Entry'], ['quote', 'Quotation']];
-const GD_VIEW = [['debtors', 'Debtors'], ['creditors', 'Creditors'], ['stock', 'Stock'], ['bank', 'Cash & Bank'], ['quote', 'Quotation']];
-const GD_DEFAULTS = {
-  'godown_manager': {'create': ['challan', 'receipt', 'sale', 'purchase', 'payment', 'general', 'quote'], 'view': ['debtors', 'creditors', 'stock', 'bank', 'quote']},
-  'godown_worker': {'create': ['challan', 'quote'], 'view': ['stock', 'quote']},
+const ROLES = {
+  'admin': 'Admin',
+  'manager': 'Manager',
+  'godown_manager': 'Godown Manager',
+  'godown_worker': 'Godown Worker',
 };
-const GD_PAGES = {'debtors': ['Customers', 'Debtors & Creditors'], 'creditors': ['Suppliers', 'Debtors & Creditors'], 'stock': ['Categories', 'Products & Stocks'], 'bank': ['Bank Details'], 'quote': ['Quotations']};
+bool isGodown(M? u) => u?['role'] == 'godown_manager' || u?['role'] == 'godown_worker';
+const GD_CREATE = [
+  ['challan', 'Challan'],
+  ['receipt', 'Receipt'],
+  ['sale', 'Sales (without challan)'],
+  ['purchase', 'Purchase'],
+  ['payment', 'Payment'],
+  ['general', 'General Entry'],
+  ['quote', 'Quotation'],
+];
+const GD_VIEW = [
+  ['debtors', 'Debtors'],
+  ['creditors', 'Creditors'],
+  ['stock', 'Stock'],
+  ['bank', 'Cash & Bank'],
+  ['quote', 'Quotation'],
+];
+const GD_DEFAULTS = {
+  'godown_manager': {
+    'create': ['challan', 'receipt', 'sale', 'purchase', 'payment', 'general', 'quote'],
+    'view': ['debtors', 'creditors', 'stock', 'bank', 'quote'],
+  },
+  'godown_worker': {
+    'create': ['challan', 'quote'],
+    'view': ['stock', 'quote'],
+  },
+};
+const GD_PAGES = {
+  'debtors': ['Customers', 'Debtors & Creditors'],
+  'creditors': ['Suppliers', 'Debtors & Creditors'],
+  'stock': ['Categories', 'Products & Stocks'],
+  'bank': ['Bank Details'],
+  'quote': ['Quotations'],
+};
 const GD_CREATE_PAGES = {
   'challan': ['Challans'],
   'sale': ['Sales'],
@@ -26,7 +58,9 @@ const GD_CREATE_PAGES = {
 };
 Map<String, List<String>> godownRights(M? db, String? role) {
   final rp = asMap(asMap(firstSettings(db))['rolePerms']);
-  final r = rp[role] is Map ? asMap(rp[role]) : (GD_DEFAULTS[role] != null ? asMap(GD_DEFAULTS[role]) : {'create': [], 'view': []});
+  final r = rp[role] is Map
+      ? asMap(rp[role])
+      : (GD_DEFAULTS[role] != null ? asMap(GD_DEFAULTS[role]) : {'create': [], 'view': []});
   return {'create': asList(r['create']).map(str).toList(), 'view': asList(r['view']).map(str).toList()};
 }
 
@@ -45,16 +79,71 @@ Map<String, List<String>> userGodownRights(M? db, M? u) {
 
 bool canCreate(M? u, M? db, String k) => !isGodown(u) || userGodownRights(db, u)['create']!.contains(k);
 const TABS = {
-  'admin': ['Dashboard', 'Day Book', 'AI Assistant', 'Quotations', 'Challans', 'Sales', 'Categories', 'Products & Stocks', 'Customers', 'Suppliers', 'Debtors & Creditors', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', 'General Entry', 'Vouchers', 'Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Ledger', 'Receivables', 'Bank Details', 'Users', 'Activity Log', 'Settings'],
+  'admin': [
+    'Dashboard',
+    'Day Book',
+    'AI Assistant',
+    'Quotations',
+    'Challans',
+    'Sales',
+    'Categories',
+    'Products & Stocks',
+    'Customers',
+    'Suppliers',
+    'Debtors & Creditors',
+    'Purchases',
+    'Customer Payments',
+    'Supplier Payments',
+    'Opening Balance',
+    'Expenses',
+    'Incomes',
+    'Transfer',
+    'General Entry',
+    'Vouchers',
+    'Challan Report',
+    'GST Summary',
+    'Reports',
+    'Sales Register',
+    'Ledger',
+    'Receivables',
+    'Bank Details',
+    'Users',
+    'Activity Log',
+    'Settings',
+  ],
   // round 23: Categories (view) for the manager too – the Dashboard "Stock in godown" card opens it for every role
-  'manager': ['Dashboard', 'AI Assistant', 'Challans', 'Sales', 'Quotations', 'Categories', 'Products & Stocks', 'Customers', 'Debtors & Creditors'],
+  'manager': [
+    'Dashboard',
+    'AI Assistant',
+    'Challans',
+    'Sales',
+    'Quotations',
+    'Categories',
+    'Products & Stocks',
+    'Customers',
+    'Debtors & Creditors',
+  ],
 };
-const PERMS = [['approve', 'Approve, edit and delete pending challans'], ['stock', 'Add / edit products, adjust and transfer godown stock'], ['parties', 'Edit and delete customers / suppliers']];
+const PERMS = [
+  ['approve', 'Approve, edit and delete pending challans'],
+  ['stock', 'Products & Stock: full – add, edit and delete products, adjust and transfer godown stock'],
+  // round 28: add / view / adjust only – Edit, Delete and Transfer stay hidden
+  ['stock_add', 'Products & Stock: add products, view and adjust stock only (no edit, delete or transfer)'],
+  ['parties', 'Edit and delete customers / suppliers'],
+];
 List<String> pagesOf(M u, [M? db]) {
   if (isGodown(u)) {
     final r = userGodownRights(db, u), view = r['view']!, create = r['create']!;
     // round 7: what a godown user may create also gets its page in the sidebar (the same entries as the + menu)
-    return TABS['admin']!.where((t) => view.any((k) => (GD_PAGES[k] ?? const []).contains(t)) || create.any((k) => (GD_CREATE_PAGES[k] ?? const []).contains(t))).toList();
+    // round 25: every role has the AI Assistant (it can only do what the role may do; the server checks it)
+    return TABS['admin']!
+        .where(
+          (t) =>
+              t == 'AI Assistant' ||
+              view.any((k) => (GD_PAGES[k] ?? const []).contains(t)) ||
+              create.any((k) => (GD_CREATE_PAGES[k] ?? const []).contains(t)),
+        )
+        .toList();
   }
   if (u['role'] == 'admin') return TABS['admin']!;
   final extra = asList(u['extra']).map(str).toList();
@@ -68,8 +157,19 @@ const BILL_KEYS = ['GST', 'CASH'];
 const GST_RATES = [0, 5, 12, 18, 28];
 const TAX_ACCOUNTS = ['Output CGST', 'Output SGST', 'Output IGST'];
 const INPUT_TAX = ['Input CGST', 'Input SGST', 'Input IGST'];
-const _LABELS = {'Sales-GST': 'Sales (Tax challans)', 'Sales-Cash': 'Sales (Cash challans)', 'Cheque': 'Cheques in hand', 'Advance_GST': 'Advance (GST)', 'Advance_CASH': 'Advance (Cash)', 'Advance': 'Advance'};
-const BANK_KINDS = [['Bank', 'Bank account'], ['OD', 'Overdraft (OD)'], ['UPI', 'UPI / wallet (PhonePe)']];
+const _LABELS = {
+  'Sales-GST': 'Sales (Tax challans)',
+  'Sales-Cash': 'Sales (Cash challans)',
+  'Cheque': 'Cheques in hand',
+  'Advance_GST': 'Advance (GST)',
+  'Advance_CASH': 'Advance (Cash)',
+  'Advance': 'Advance',
+};
+const BANK_KINDS = [
+  ['Bank', 'Bank account'],
+  ['OD', 'Overdraft (OD)'],
+  ['UPI', 'UPI / wallet (PhonePe)'],
+];
 
 String fmtBankName(dynamic name, [String kind = 'Bank']) {
   if (!truthy(name)) return '';
@@ -78,7 +178,11 @@ String fmtBankName(dynamic name, [String kind = 'Bank']) {
 
 M? firstSettings(M? db) {
   final s = asList(db?['settings']);
-  return s.isEmpty ? null : asMap(s[0]).isEmpty ? null : s[0] as M;
+  return s.isEmpty
+      ? null
+      : asMap(s[0]).isEmpty
+      ? null
+      : s[0] as M;
 }
 
 M co(M db) => db['settings'][0] as M;
@@ -86,7 +190,11 @@ List<M> banks(M? db) => maps(firstSettings(db)?['banks']);
 List<String> moneyAccts(M db) => ['Cash', ...banks(db).map((b) => str(b['id']))];
 const ACCOUNTS = ['Capital', 'Expense', 'Income', 'Sales-GST', 'Sales-Cash', 'Purchase', ...TAX_ACCOUNTS, ...INPUT_TAX];
 List<String> accounts(M db) => [...moneyAccts(db), 'Cheque', ...ACCOUNTS];
-String modeKind(dynamic acct, dynamic chq) => truthy(chq) || acct == 'Cheque' ? 'Cheque' : acct == 'Cash' ? 'Cash' : 'Bank';
+String modeKind(dynamic acct, dynamic chq) => truthy(chq) || acct == 'Cheque'
+    ? 'Cheque'
+    : acct == 'Cash'
+    ? 'Cash'
+    : 'Bank';
 
 // ───────────────────────── small helpers ─────────────────────────
 double r2(num n) => _round(n.toDouble(), 100);
@@ -204,10 +312,12 @@ String acc(M db, dynamic a) {
   final s = str(a);
   if (s.toLowerCase().startsWith('p:')) return pname(db, s.substring(2));
   for (final b in [...banks(db), ...maps(db['banks'])]) {
-    if (str(b['id']) == s || str(b['id']).toLowerCase() == s.toLowerCase()) return fmtBankName(b['name'], str(b['kind']));
+    if (str(b['id']) == s || str(b['id']).toLowerCase() == s.toLowerCase())
+      return fmtBankName(b['name'], str(b['kind']));
   }
   if (_LABELS[s] != null) return _LABELS[s]!;
-  if (RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', caseSensitive: false).hasMatch(s)) return 'Bank / Online';
+  if (RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', caseSensitive: false).hasMatch(s))
+    return 'Bank / Online';
   return s;
 }
 
@@ -223,8 +333,15 @@ int catDepth(M db, dynamic id) {
   return n;
 }
 
-List<M> catTree(M db, [dynamic parent]) => catsOf(db).where((c) => (truthy(c['parent']) ? c['parent'] : null) == parent).expand((c) => [c, ...catTree(db, c['id'])]).toList();
-List<dynamic> catAll(M db, dynamic id) => [id, ...catsOf(db).where((c) => eqId(c['parent'], id)).expand((c) => catAll(db, c['id']))];
+List<M> catTree(M db, [dynamic parent]) =>
+    catsOf(db)
+        .where((c) => (truthy(c['parent']) ? c['parent'] : null) == parent)
+        .expand((c) => [c, ...catTree(db, c['id'])])
+        .toList();
+List<dynamic> catAll(M db, dynamic id) => [
+  id,
+  ...catsOf(db).where((c) => eqId(c['parent'], id)).expand((c) => catAll(db, c['id'])),
+];
 String catName(M db, dynamic id) {
   final c = catsOf(db).where((x) => eqId(x['id'], id)).firstOrNull;
   if (c == null) return '';
@@ -244,13 +361,27 @@ bool isInter(M? co, M? party) {
 // ───────────────────────── invoice maths ─────────────────────────
 class Calc {
   final double taxable, cgst, sgst, igst, tax, total;
+
   /// round 8 (STP): the part of the challan moved to the party's Cash account, and the factor the tax challan was scaled by
   final double stp, k;
+
   /// round 16: the delivery charge inside [taxable] (before GST; scaled like the rest when there is an STP part)
   final double dlv;
+
   /// round 21: the automatic round off (9.3 → 9, 9.6 → 10) added to the total of a new challan / sale
   final double ro;
-  const Calc(this.taxable, this.cgst, this.sgst, this.igst, this.tax, this.total, [this.stp = 0, this.k = 1, this.dlv = 0, this.ro = 0]);
+  const Calc(
+    this.taxable,
+    this.cgst,
+    this.sgst,
+    this.igst,
+    this.tax,
+    this.total, [
+    this.stp = 0,
+    this.k = 1,
+    this.dlv = 0,
+    this.ro = 0,
+  ]);
 }
 
 /// round 21: challans and sales made from round 21 on are saved with 'ro': true – their total is rounded to whole
@@ -262,10 +393,15 @@ double roundOffOf(double full) => r2(full.roundToDouble() - full);
 /// [dlvGstOf] % (the highest GST % of its products, saved with the challan).
 double dlvOf(M c) => truthy(c['ret']) ? 0 : math.max(0, n0(c['dlv'])).toDouble();
 double dlvGstOf(M c) => billOf(c) == 'GST' ? n0(c['dlvGst']).toDouble() : 0;
+
 /// the GST % for delivery: the highest GST % of the products (delivery goes with the goods)
 double dlvRateFor(Iterable<M> items) => items.fold<double>(0, (a, i) => math.max(a, n0(i['gst']).toDouble()));
+
 /// the lines the totals are worked out on: the products plus the delivery charge as one more line
-List<M> calcItems(M c) => [...maps(c['items']), if (dlvOf(c) > 0) {'qty': 1, 'rate': dlvOf(c), 'gst': dlvGstOf(c), 'dlv': true}];
+List<M> calcItems(M c) => [
+  ...maps(c['items']),
+  if (dlvOf(c) > 0) {'qty': 1, 'rate': dlvOf(c), 'gst': dlvGstOf(c), 'dlv': true},
+];
 
 /// STP (round 8): set by the admin when approving a GST challan; that part is a Cash sale, the rest stays the tax challan
 double stpOf(M c) => billOf(c) == 'GST' && !truthy(c['ret']) ? n0(c['stp']) : 0;
@@ -283,7 +419,8 @@ Calc calc(M c) {
   double cgst = 0, sgst = 0, igst = 0;
   if (truthy(c['inc'])) {
     // round 11: rates typed including GST – the total is the inclusive amount, GST is what is left after the taxable value
-    final gross = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate']) * (1 + n0(i['gst']) / 100))), t = r2(gross - taxable);
+    final gross = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate']) * (1 + n0(i['gst']) / 100))),
+        t = r2(gross - taxable);
     if (truthy(c['inter'])) {
       igst = t;
     } else {
@@ -305,7 +442,10 @@ Calc calc(M c) {
     igst = r2(igst);
   }
   final tax = r2(cgst + sgst + igst);
-  final full0 = r2(taxable + tax), ro = roOn(c) ? roundOffOf(full0) : 0.0, full = r2(full0 + ro), st = math.min(stpOf(c), full);
+  final full0 = r2(taxable + tax),
+      ro = roOn(c) ? roundOffOf(full0) : 0.0,
+      full = r2(full0 + ro),
+      st = math.min(stpOf(c), full);
   if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl, ro);
   // the tax challan is for (total − STP), with GST worked out on that amount
   final k = (full - st) / full, tot = r2(full - st);
@@ -319,7 +459,11 @@ double due(M c) => live(c) && !truthy(c['ret']) ? r2(total(c) - n0(c['paid'])) :
 // ───────────────────────── stock ─────────────────────────
 List<M> godowns(M db) {
   final g = maps(co(db)['godowns']);
-  return g.isNotEmpty ? g : [{'id': 'G1', 'name': 'Main godown'}];
+  return g.isNotEmpty
+      ? g
+      : [
+          {'id': 'G1', 'name': 'Main godown'},
+        ];
 }
 
 /// the logged-in user's default godown (set by the admin under Users, or by the user from the account menu)
@@ -335,8 +479,18 @@ List<M> godownsMineFirst(M db) {
 String myGd(M db) => str(godownsMineFirst(db)[0]['id']);
 String gdOf(M db, M x) => truthy(x['gd']) ? str(x['gd']) : str(godowns(db)[0]['id']);
 double stockQty(M db, dynamic pid, [String? gd]) =>
-    sum(purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend']) && (gd == null || gdOf(db, p) == gd)), (p) => n0(p['qty'])) -
-    sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], pid) && (gd == null || gdOf(db, i) == gd)), (i) => n0(i['qty'])));
+    sum(
+      purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend']) && (gd == null || gdOf(db, p) == gd)),
+      (p) => n0(p['qty']),
+    ) -
+    sum(
+      challansOf(db).where(live),
+      (c) => sum(
+        maps(c['items']).where((i) => eqId(i['pid'], pid) && (gd == null || gdOf(db, i) == gd)),
+        (i) => n0(i['qty']),
+      ),
+    );
+
 /// round 11 (speed): the stock of every product (and per godown) worked out in ONE pass over purchases and challans,
 /// kept until the book changes. stockQty() scans the whole book for one product, so pickers that list 1,700
 /// products used to scan it 1,700 times on every key press.
@@ -393,14 +547,18 @@ M? shortage(M db, List<M> items) {
   }
   for (final k in need.keys) {
     final parts = k.split('|');
-    if (need[k]! > stockQty(db, parts[0], parts[1]) + 1e-9) return {'pid': parts[0], 'gd': parts[1], 'have': stockQty(db, parts[0], parts[1])};
+    if (need[k]! > stockQty(db, parts[0], parts[1]) + 1e-9)
+      return {'pid': parts[0], 'gd': parts[1], 'have': stockQty(db, parts[0], parts[1])};
   }
   return null;
 }
 
 // ───────────────────────── units & square feet ─────────────────────────
 double sizeSqft(dynamic name) {
-  final m = RegExp(r"(\d+(?:\.\d+)?)\s*(?:ft|')?\s*[x×*]\s*(\d+(?:\.\d+)?)", caseSensitive: false).firstMatch(str(name));
+  final m = RegExp(
+    r"(\d+(?:\.\d+)?)\s*(?:ft|')?\s*[x×*]\s*(\d+(?:\.\d+)?)",
+    caseSensitive: false,
+  ).firstMatch(str(name));
   return m != null ? r2(double.parse(m.group(1)!) * double.parse(m.group(2)!)) : 0;
 }
 
@@ -408,7 +566,8 @@ double sizeSqft(dynamic name) {
 bool isSqUnit(dynamic u) => RegExp(r'^sq\.?\s*ft$', caseSensitive: false).hasMatch(str(u).trim());
 
 /// round 7: stock of a sq.ft product with "sq.ft per piece" is shown in pieces; others in their own unit → (qty, unit)
-(double, String) pieceQty(M p, double n) => isSqUnit(p['unit']) && n0(p['af']) > 0 ? (r2(n / n0(p['af'])), str(p['alt']).ifEmpty('Pcs')) : (n, str(p['unit']));
+(double, String) pieceQty(M p, double n) =>
+    isSqUnit(p['unit']) && n0(p['af']) > 0 ? (r2(n / n0(p['af'])), str(p['alt']).ifEmpty('Pcs')) : (n, str(p['unit']));
 
 /// round 10: Products & Stocks, categories and sub-categories show a sq.ft product's stock in sq.ft; others in their own unit
 (double, String) stockShow(M p, double n) => isSqUnit(p['unit']) ? (r2(n), 'sq.ft') : (n, str(p['unit']));
@@ -420,9 +579,9 @@ bool sqPcs(M p) => isSqUnit(p['unit']) && n0(p['af']) > 0 && truthy(p['alt']);
 double sqPer(M p) => isSqUnit(p['unit']) ? 1 : n0(p['sqft']).toDouble();
 
 List<List<dynamic>> unitsOf(M p) => [
-      [truthy(p['unit']) ? str(p['unit']) : 'Pcs', 1.0],
-      if (truthy(p['alt']) && n0(p['af']) > 0) [str(p['alt']), n0(p['af'])],
-    ];
+  [truthy(p['unit']) ? str(p['unit']) : 'Pcs', 1.0],
+  if (truthy(p['alt']) && n0(p['af']) > 0) [str(p['alt']), n0(p['af'])],
+];
 double _factor(M p, dynamic uu) {
   for (final u in unitsOf(p)) {
     if (u[0] == uu) return (u[1] as num).toDouble();
@@ -438,10 +597,22 @@ M lineVals(M p, M l, {bool inc = false}) {
   if (inc) {
     final rv = n0(l['rv']) / (1 + n0(l['gst']) / 100);
     final rate = l['rm'] == 's' && sq != 0 ? r8(rv * sq) : r8(rv / f);
-    return {'qty': qty, 'rate': rate, if (f != 1) 'uq': num0(l['uq']), if (f != 1) 'uu': l['uu'], if (l['rm'] == 's' && sq != 0) 'sqr': r8(rv)};
+    return {
+      'qty': qty,
+      'rate': rate,
+      if (f != 1) 'uq': num0(l['uq']),
+      if (f != 1) 'uu': l['uu'],
+      if (l['rm'] == 's' && sq != 0) 'sqr': r8(rv),
+    };
   }
   final rate = l['rm'] == 's' && sq != 0 ? r4(n0(l['rv']) * sq) : r4(n0(l['rv']) / f);
-  return {'qty': qty, 'rate': rate, if (f != 1) 'uq': num0(l['uq']), if (f != 1) 'uu': l['uu'], if (l['rm'] == 's' && sq != 0) 'sqr': num0(l['rv'])};
+  return {
+    'qty': qty,
+    'rate': rate,
+    if (f != 1) 'uq': num0(l['uq']),
+    if (f != 1) 'uu': l['uu'],
+    if (l['rm'] == 's' && sq != 0) 'sqr': num0(l['rv']),
+  };
 }
 
 /// [inc] (round 11): show the rate with the line's GST again, as it was typed on an inclusive challan
@@ -449,12 +620,24 @@ M lineEntry(M p, M i, {bool inc = false}) {
   final f = _factor(p, i['uu']);
   if (inc) {
     final m = 1 + n0(i['gst']) / 100;
-    return {'uu': i['uu'] ?? p['unit'], 'uq': numRaw(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numRaw(r4((truthy(i['sqr']) ? n0(i['sqr']) : n0(i['rate']) * f) * m))};
+    return {
+      'uu': i['uu'] ?? p['unit'],
+      'uq': numRaw(i['uq'] ?? i['qty']),
+      'rm': truthy(i['sqr']) ? 's' : 'u',
+      'rv': numRaw(r4((truthy(i['sqr']) ? n0(i['sqr']) : n0(i['rate']) * f) * m)),
+    };
   }
-  return {'uu': i['uu'] ?? p['unit'], 'uq': numRaw(i['uq'] ?? i['qty']), 'rm': truthy(i['sqr']) ? 's' : 'u', 'rv': numRaw(i['sqr'] ?? r4(n0(i['rate']) * f))};
+  return {
+    'uu': i['uu'] ?? p['unit'],
+    'uq': numRaw(i['uq'] ?? i['qty']),
+    'rm': truthy(i['sqr']) ? 's' : 'u',
+    'rv': numRaw(i['sqr'] ?? r4(n0(i['rate']) * f)),
+  };
 }
 
-String qtyText(M p, M i) => truthy(i['uu']) ? '${numStr(i['uq'])} ${i['uu']} (${numStr(i['qty'])} ${str(p['unit'])})' : '${numStr(i['qty'])} ${str(p['unit'])}';
+String qtyText(M p, M i) => truthy(i['uu'])
+    ? '${numStr(i['uq'])} ${i['uu']} (${numStr(i['qty'])} ${str(p['unit'])})'
+    : '${numStr(i['qty'])} ${str(p['unit'])}';
 double sqftOf(M p, M i) => n0(p['sqft']) > 0 ? r2(n0(i['qty']) * n0(p['sqft'])) : 0;
 
 void transferStock(M d, dynamic pid, String from, String to, double qty, String date) {
@@ -472,7 +655,9 @@ String creditIssue(M db, dynamic party, [double add = 0]) {
   final out = r2(sum(BILL_KEYS, (b) => outstanding(db, party, b)));
   final m = <String>[];
   if (n0(p['creditLimit']) > 0 && out + add > n0(p['creditLimit']) + 0.005) {
-    m.add('Credit limit ${money(p['creditLimit'])} crossed (outstanding ${money(out)}${add != 0 ? ' + this challan ${money(add)}' : ''})');
+    m.add(
+      'Credit limit ${money(p['creditLimit'])} crossed (outstanding ${money(out)}${add != 0 ? ' + this challan ${money(add)}' : ''})',
+    );
   }
   if (n0(p['creditDays']) > 0) {
     final dates = [
@@ -490,19 +675,40 @@ dynamic _nk(dynamic x) => x is String ? x.toLowerCase() : x;
 double bal(M db, String a, [String? bill]) {
   final t = _nk(a);
   final vs = vouchersOf(db);
-  return sum(vs.where((v) => _nk(v['dr']) == t && (bill == null || bill.isEmpty || v['bill'] == bill)), (v) => n0(v['amt'])) -
-      sum(vs.where((v) => _nk(v['cr']) == t && (bill == null || bill.isEmpty || v['bill'] == bill)), (v) => n0(v['amt']));
+  return sum(
+        vs.where((v) => _nk(v['dr']) == t && (bill == null || bill.isEmpty || v['bill'] == bill)),
+        (v) => n0(v['amt']),
+      ) -
+      sum(
+        vs.where((v) => _nk(v['cr']) == t && (bill == null || bill.isEmpty || v['bill'] == bill)),
+        (v) => n0(v['amt']),
+      );
 }
 
-M V(String type, dynamic dr, dynamic cr, dynamic amt, [String? nar, String? ref, String? bill]) =>
-    {'id': uid(), 'date': today(), 'type': type, 'dr': dr, 'cr': cr, 'amt': r2(n0(amt)), 'nar': nar ?? '', 'ref': ref ?? '', if (bill != null && bill.isNotEmpty) 'bill': bill};
+M V(String type, dynamic dr, dynamic cr, dynamic amt, [String? nar, String? ref, String? bill]) => {
+  'id': uid(),
+  'date': today(),
+  'type': type,
+  'dr': dr,
+  'cr': cr,
+  'amt': r2(n0(amt)),
+  'nar': nar ?? '',
+  'ref': ref ?? '',
+  if (bill != null && bill.isNotEmpty) 'bill': bill,
+};
 
 List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
   final k = calc(c), b = billOf(c), p = 'P:${str(c['party'])}', type = reverse ? 'Sale Return' : 'Sale';
-  M? one(String a, double amt, String text) => amt > 0 ? (reverse ? V(type, a, p, amt, text, str(c['no']), b) : V(type, p, a, amt, text, str(c['no']), b)) : null;
+  M? one(String a, double amt, String text) => amt > 0
+      ? (reverse ? V(type, a, p, amt, text, str(c['no']), b) : V(type, p, a, amt, text, str(c['no']), b))
+      : null;
   return [
     // round 21: the round off goes with the sale value, so the party is charged exactly the rounded total
-    one(b == 'GST' ? 'Sales-GST' : 'Sales-Cash', r2(k.taxable + k.ro), nar ?? (reverse ? 'Cancelled ${c['no']}' : '${BILLS[b]} sale')),
+    one(
+      b == 'GST' ? 'Sales-GST' : 'Sales-Cash',
+      r2(k.taxable + k.ro),
+      nar ?? (reverse ? 'Cancelled ${c['no']}' : '${BILLS[b]} sale'),
+    ),
     one('Output CGST', k.cgst, 'CGST on ${c['no']}'),
     one('Output SGST', k.sgst, 'SGST on ${c['no']}'),
     one('Output IGST', k.igst, 'IGST on ${c['no']}'),
@@ -520,31 +726,80 @@ int _byDate(M a, M b) {
 }
 
 bool isGE(M v) => v['type'] == 'Journal' && v['cat'] == 'General entry';
-List<M> _rcptsOf(M db, dynamic party, String bill) => vouchersOf(db).where((v) => (v['type'] == 'Receipt' || isGE(v)) && v['cr'] == 'P:${str(party)}' && v['bill'] == bill).toList();
-List<M> _geDr(M db, dynamic party, String bill) => vouchersOf(db).where((v) => isGE(v) && v['dr'] == 'P:${str(party)}' && v['bill'] == bill).toList();
-List<M> _billsOf(M db, dynamic party, String bill) =>
-    challansOf(db).where((c) => live(c) && !truthy(c['ret']) && eqId(c['party'], party) && (billOf(c) == bill || (bill == 'CASH' && stpOf(c) > 0))).toList();
-List<M> _retsOf(M db, dynamic party, String bill) => challansOf(db).where((c) => live(c) && truthy(c['ret']) && eqId(c['party'], party) && billOf(c) == bill).toList();
+
+/// round 27: vouchers and challans grouped by party once per book (the Receipt page asked for every customer's
+/// outstanding and advance on each build, and every one of those scanned the whole book several times – with a
+/// big book the page froze). Rebuilt when the vouchers / challans lists are replaced or change length; the
+/// filters (status, bill …) are still applied on each call, so edits made in place are seen.
+class _PartyIdx {
+  final Object? vs, ch;
+  final int nv, nc;
+  final Map<String, List<M>> vCr = {}, vDr = {}, chOf = {};
+  final Map<String, M> ob = {};
+  _PartyIdx(this.vs, this.ch, this.nv, this.nc);
+}
+
+_PartyIdx? _pIdx;
+_PartyIdx _pidx(M db) {
+  final vs = db['vouchers'], ch = db['challans'];
+  final nv = asList(vs).length, nc = asList(ch).length;
+  final x = _pIdx;
+  if (x != null && identical(x.vs, vs) && identical(x.ch, ch) && x.nv == nv && x.nc == nc) return x;
+  final n = _PartyIdx(vs, ch, nv, nc);
+  for (final v in vouchersOf(db)) {
+    (n.vCr[str(v['cr'])] ??= []).add(v);
+    (n.vDr[str(v['dr'])] ??= []).add(v);
+    final k = v['ob'];
+    if (k != null) n.ob.putIfAbsent(str(k), () => v);
+  }
+  for (final c in challansOf(db)) {
+    (n.chOf[str(c['party'])] ??= []).add(c);
+  }
+  return _pIdx = n;
+}
+
+List<M> _rcptsOf(M db, dynamic party, String bill) => (_pidx(db).vCr['P:${str(party)}'] ?? const <M>[])
+    .where((v) => (v['type'] == 'Receipt' || isGE(v)) && v['bill'] == bill)
+    .toList();
+List<M> _geDr(M db, dynamic party, String bill) =>
+    (_pidx(db).vDr['P:${str(party)}'] ?? const <M>[]).where((v) => isGE(v) && v['bill'] == bill).toList();
+List<M> _billsOf(M db, dynamic party, String bill) => (_pidx(db).chOf[str(party)] ?? const <M>[])
+    .where((c) => live(c) && !truthy(c['ret']) && (billOf(c) == bill || (bill == 'CASH' && stpOf(c) > 0)))
+    .toList();
+List<M> _retsOf(M db, dynamic party, String bill) =>
+    (_pidx(db).chOf[str(party)] ?? const <M>[]).where((c) => live(c) && truthy(c['ret']) && billOf(c) == bill).toList();
 double _pool(M db, dynamic party, String bill) {
   final o = getPartyOb(db, party, bill);
-  return r2(sum(_rcptsOf(db, party, bill), (v) => n0(v['amt'])) - sum(_retsOf(db, party, bill), total) + (o['side'] == 'Cr' ? n0(o['amt']) : 0));
+  return r2(
+    sum(_rcptsOf(db, party, bill), (v) => n0(v['amt'])) -
+        sum(_retsOf(db, party, bill), total) +
+        (o['side'] == 'Cr' ? n0(o['amt']) : 0),
+  );
 }
 
 double _debt(M db, dynamic party, String bill) {
   final o = getPartyOb(db, party, bill);
-  return r2((o['side'] == 'Dr' ? n0(o['amt']) : 0) + sum(_geDr(db, party, bill), (v) => n0(v['amt'])) + sum(_billsOf(db, party, bill), (c) => billAmt(c, bill)));
+  return r2(
+    (o['side'] == 'Dr' ? n0(o['amt']) : 0) +
+        sum(_geDr(db, party, bill), (v) => n0(v['amt'])) +
+        sum(_billsOf(db, party, bill), (c) => billAmt(c, bill)),
+  );
 }
 
-double outstanding(M db, dynamic party, String bill) => math.max(0, r2(_debt(db, party, bill) - _pool(db, party, bill)));
-double advance(M db, dynamic party, [String? bill]) =>
-    bill != null && bill.isNotEmpty ? math.max(0, r2(_pool(db, party, bill) - _debt(db, party, bill))) : r2(sum(BILL_KEYS, (b) => advance(db, party, b)));
+double outstanding(M db, dynamic party, String bill) =>
+    math.max(0, r2(_debt(db, party, bill) - _pool(db, party, bill)));
+double advance(M db, dynamic party, [String? bill]) => bill != null && bill.isNotEmpty
+    ? math.max(0, r2(_pool(db, party, bill) - _debt(db, party, bill)))
+    : r2(sum(BILL_KEYS, (b) => advance(db, party, b)));
 
 /// receipt id → [{ob:true, amt} | {c: challan, amt} | {ge: id, amt}]
 Map<String, List<M>> allocations(M db) {
   final out = <String, List<M>>{};
   final parties = <String>{
     ...challansOf(db).map((c) => str(c['party'])),
-    ...vouchersOf(db).where((v) => (v['type'] == 'Receipt' || isGE(v)) && str(v['cr']).startsWith('P:')).map((v) => str(v['cr']).substring(2)),
+    ...vouchersOf(db)
+        .where((v) => (v['type'] == 'Receipt' || isGE(v)) && str(v['cr']).startsWith('P:'))
+        .map((v) => str(v['cr']).substring(2)),
   };
   for (final party in parties) {
     for (final bill in BILL_KEYS) {
@@ -552,15 +807,37 @@ Map<String, List<M>> allocations(M db) {
       final cr = <M>[
         if (o['side'] == 'Cr' && n0(o['amt']) != 0) {'id': 'OB:$party#$bill', 'left': n0(o['amt'])},
         ...([
-          ..._rcptsOf(db, party, bill).map((v) => <String, dynamic>{'id': str(v['id']), 'date': v['date'], 'ref': v['ref'], 'left': n0(v['amt'])}),
-          ..._retsOf(db, party, bill).map((c) => <String, dynamic>{'id': 'RET:${c['id']}', 'date': c['date'], 'ref': c['no'], 'left': -total(c)}),
+          ..._rcptsOf(
+            db,
+            party,
+            bill,
+          ).map((v) => <String, dynamic>{'id': str(v['id']), 'date': v['date'], 'ref': v['ref'], 'left': n0(v['amt'])}),
+          ..._retsOf(
+            db,
+            party,
+            bill,
+          ).map((c) => <String, dynamic>{'id': 'RET:${c['id']}', 'date': c['date'], 'ref': c['no'], 'left': -total(c)}),
         ]..sort(_byDate)),
       ];
       final bs = _billsOf(db, party, bill)..sort(_byDate);
       final dr = <M>[
-        if (o['side'] == 'Dr' && n0(o['amt']) != 0) {'t': {'ob': true}, 'left': n0(o['amt'])},
-        ..._geDr(db, party, bill).map((v) => {'t': {'ge': v['id']}, 'left': n0(v['amt'])}),
-        ...bs.map((c) => {'t': billOf(c) == bill ? {'c': c} : {'c': c, 'stp': true}, 'left': billAmt(c, bill)}),
+        if (o['side'] == 'Dr' && n0(o['amt']) != 0)
+          {
+            't': {'ob': true},
+            'left': n0(o['amt']),
+          },
+        ..._geDr(db, party, bill).map(
+          (v) => {
+            't': {'ge': v['id']},
+            'left': n0(v['amt']),
+          },
+        ),
+        ...bs.map(
+          (c) => {
+            't': billOf(c) == bill ? {'c': c} : {'c': c, 'stp': true},
+            'left': billAmt(c, bill),
+          },
+        ),
       ];
       var i = 0, j = 0;
       while (i < cr.length && j < dr.length) {
@@ -577,43 +854,91 @@ Map<String, List<M>> allocations(M db) {
 }
 
 M challanPayments(M db, M doc) {
-  final ch = challansOf(db).where((x) => x['id'] == doc['id']).firstOrNull ?? challansOf(db).where((x) => x['no'] == doc['no']).firstOrNull ?? doc;
+  final ch =
+      challansOf(db).where((x) => x['id'] == doc['id']).firstOrNull ??
+      challansOf(db).where((x) => x['no'] == doc['no']).firstOrNull ??
+      doc;
   final rows = <M>[];
   allocations(db).forEach((rid, list) {
     for (final x in list) {
-      if (x['c'] == null || x['stp'] == true || (x['c'] as M)['id'] != ch['id'] || !(n0(x['amt']) > 0)) continue;
+      if (x['c'] == null || (x['c'] as M)['id'] != ch['id'] || !(n0(x['amt']) > 0)) continue;
+      // round 31: money against the cash (STP) part is shown on the same challan, marked "cash part"
+      final cp = x['stp'] == true ? ' (cash part)' : '';
       final id = rid;
       if (id.startsWith('OB:')) {
-        rows.add({'kind': 'adv', 'label': 'Advance adjusted · opening balance', 'amt': x['amt']});
+        rows.add({'kind': 'adv', 'label': 'Advance adjusted · opening balance$cp', 'amt': x['amt']});
         continue;
       }
       if (id.startsWith('RET:')) {
         final r = challansOf(db).where((c) => str(c['id']) == id.substring(4)).firstOrNull;
-        rows.add({'kind': 'ret', 'label': 'Sale return${r != null ? ' · ${r['no']}' : ''}', 'amt': x['amt']});
+        rows.add({'kind': 'ret', 'label': 'Sale return${r != null ? ' · ${r['no']}' : ''}$cp', 'amt': x['amt']});
         continue;
       }
       final v = vouchersOf(db).where((z) => str(z['id']) == rid).firstOrNull;
       if (v == null) continue;
       if (isGE(v)) {
-        rows.add({'kind': 'ge', 'label': 'General entry · ${str(v['ref'])} (paid to ${pname(db, str(v['dr']).substring(2))})', 'amt': x['amt']});
+        rows.add({
+          'kind': 'ge',
+          'label': 'General entry · ${str(v['ref'])} (paid to ${pname(db, str(v['dr']).substring(2))})$cp',
+          'amt': x['amt'],
+        });
         continue;
       }
       final how = modeKind(v['dr'], v['chq']);
-      final where = how == 'Cash' ? 'Cash' : how == 'Cheque' ? 'Cheque${truthy(v['chq']) ? ' ${v['chq']}' : ''}' : acc(db, v['dr']);
+      final where = how == 'Cash'
+          ? 'Cash'
+          : how == 'Cheque'
+          ? 'Cheque${truthy(v['chq']) ? ' ${v['chq']}' : ''}'
+          : acc(db, v['dr']);
       if (str(v['date']).compareTo(str(ch['date'])) < 0) {
-        rows.add({'kind': 'adv', 'label': 'Advance adjusted · ${str(v['ref'])} ($where, ${str(v['date']).split('-').reversed.join('-')})', 'amt': x['amt']});
+        rows.add({
+          'kind': 'adv',
+          'label': 'Advance adjusted · ${str(v['ref'])} ($where, ${str(v['date']).split('-').reversed.join('-')})$cp',
+          'amt': x['amt'],
+        });
       } else {
         rows.add({
           'kind': how.toLowerCase(),
-          'label': (how == 'Bank' ? 'Bank received · $where' : how == 'Cheque' ? '$where received' : 'Cash received') + (truthy(v['ref']) ? ' · ${v['ref']}' : ''),
-          'amt': x['amt']
+          'label':
+              (how == 'Bank'
+                  ? 'Bank received · $where'
+                  : how == 'Cheque'
+                  ? '$where received'
+                  : 'Cash received') +
+              (truthy(v['ref']) ? ' · ${v['ref']}' : '') +
+              cp,
+          'amt': x['amt'],
         });
       }
     }
   });
   double by(String k) => r2(sum(rows.where((r) => r['kind'] == k), (r) => n0(r['amt'])));
-  final t = total(ch), paid = r2(sum(rows, (r) => n0(r['amt'])));
-  return {'rows': rows, 'advance': by('adv'), 'cash': by('cash'), 'bank': by('bank'), 'cheque': by('cheque'), 'ret': by('ret'), 'paid': paid, 'total': t, 'due': r2(t - paid)};
+  final k = calc(ch), t = r2(k.total + k.stp), paid = r2(sum(rows, (r) => n0(r['amt'])));
+  return {
+    'rows': rows,
+    'advance': by('adv'),
+    'cash': by('cash'),
+    'bank': by('bank'),
+    'cheque': by('cheque'),
+    'ret': by('ret'),
+    'paid': paid,
+    'total': t,
+    'due': r2(t - paid),
+  };
+}
+
+/// round 31: money received against the cash (STP) part of each Tax challan, by challan id
+Map<String, double> stpPaidOf(M db) {
+  final out = <String, double>{};
+  allocations(db).forEach((_, l) {
+    for (final x in l) {
+      if (x['c'] != null && x['stp'] == true) {
+        final id = str((x['c'] as M)['id']);
+        out[id] = r2((out[id] ?? 0) + n0(x['amt']));
+      }
+    }
+  });
+  return out;
 }
 
 /// recomputes "paid" on every challan from the receipts
@@ -647,7 +972,12 @@ void approveChallan(M d, dynamic id, String by, {double stp = 0}) {
   }
 }
 
-double profitOf(M db, M c) => r2(sum(maps(c['items']), (i) => n0(i['qty']) * (n0(i['rate']) - (i['cost'] != null ? n0(i['cost']) : avg(db, i['pid'])))));
+double profitOf(M db, M c) => r2(
+  sum(
+    maps(c['items']),
+    (i) => n0(i['qty']) * (n0(i['rate']) - (i['cost'] != null ? n0(i['cost']) : avg(db, i['pid']))),
+  ),
+);
 Map<int, double> returnedQty(M db, M c) {
   final q = <int, double>{};
   for (final r in challansOf(db).where((r) => live(r) && eqId(r['ret'], c['id']))) {
@@ -681,11 +1011,22 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
       final i = items[n];
       // a challan with STP: the goods come back at the tax-challan rate (the STP part stays in the Cash account)
       final kk = calc(c).k;
-      return {'pid': i['pid'], 'gd': i['gd'], 'gst': i['gst'], 'rate': kk < 1 ? (truthy(c['inc']) ? r8(n0(i['rate']) * kk) : r4(n0(i['rate']) * kk)) : i['rate'], 'cost': i['cost'], 'qty': -q, 'line': n};
+      return {
+        'pid': i['pid'],
+        'gd': i['gd'],
+        'gst': i['gst'],
+        'rate': kk < 1 ? (truthy(c['inc']) ? r8(n0(i['rate']) * kk) : r4(n0(i['rate']) * kk)) : i['rate'],
+        'cost': i['cost'],
+        'qty': -q,
+        'line': n,
+      };
     }).toList(),
   };
   (d['challans'] as List).add(r);
-  final pos = {...r, 'items': maps(r['items']).map((i) => {...i, 'qty': -n0(i['qty'])}).toList()};
+  final pos = {
+    ...r,
+    'items': maps(r['items']).map((i) => {...i, 'qty': -n0(i['qty'])}).toList(),
+  };
   for (final v in saleEntries(pos, true, 'Sale return against ${c['no']}')) {
     (d['vouchers'] as List).add({...v, 'ref': r['no'], 'date': date});
   }
@@ -693,23 +1034,43 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
 }
 
 double? lastSale(M db, dynamic party, dynamic pid) {
-  final l = challansOf(db).where((c) => live(c) && !truthy(c['ret']) && eqId(c['party'], party) && maps(c['items']).any((i) => eqId(i['pid'], pid))).toList()
-    ..sort((a, b) => str(b['date']).compareTo(str(a['date'])));
+  final l =
+      challansOf(db)
+          .where(
+            (c) =>
+                live(c) &&
+                !truthy(c['ret']) &&
+                eqId(c['party'], party) &&
+                maps(c['items']).any((i) => eqId(i['pid'], pid)),
+          )
+          .toList()
+        ..sort((a, b) => str(b['date']).compareTo(str(a['date'])));
   return l.isEmpty ? null : n0(maps(l[0]['items']).firstWhere((i) => eqId(i['pid'], pid))['rate']);
 }
 
 double? lastBuy(M db, dynamic pid) {
-  final l = purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['adj']) && !truthy(p['pend']) && n0(p['qty']) > 0).toList()
-    ..sort((a, b) => str(b['date']).compareTo(str(a['date'])));
+  final l =
+      purchasesOf(db)
+          .where((p) => eqId(p['pid'], pid) && !truthy(p['adj']) && !truthy(p['pend']) && n0(p['qty']) > 0)
+          .toList()
+        ..sort((a, b) => str(b['date']).compareTo(str(a['date'])));
   return l.isEmpty ? null : r2(n0(l[0]['amt']) / n0(l[0]['qty']));
 }
 
 List<M> ledgerVs(M db, String a, [String? bill]) {
   final out = <M>[];
   final seen = <String, M>{};
-  for (final v in vouchersOf(db).where((v) => (v['dr'] == a || v['cr'] == a) && v['dr'] != v['cr'] && (bill == null || bill.isEmpty || v['bill'] == bill))) {
-    final isP = a.startsWith('P:') && (v['type'] == 'Sale' || v['type'] == 'Sale Return' || v['type'] == 'Purchase') && truthy(v['ref']);
-    final k = isP ? '${v['type']}|${v['ref']}|${v['dr'] == a ? 'D' : 'C'}|${v['type'] == 'Purchase' ? str(v['bill']) : ''}' : null;
+  for (final v in vouchersOf(db).where(
+    (v) => (v['dr'] == a || v['cr'] == a) && v['dr'] != v['cr'] && (bill == null || bill.isEmpty || v['bill'] == bill),
+  )) {
+    final isP =
+        a.startsWith('P:') &&
+        (v['type'] == 'Sale' || v['type'] == 'Sale Return' || v['type'] == 'Purchase') &&
+        truthy(v['ref']);
+    final k = isP
+        // round 28: the bill is part of the key for sales too – the cash part (STP) of a split tax challan stays its own Cash line
+        ? '${v['type']}|${v['ref']}|${v['dr'] == a ? 'D' : 'C'}|${str(v['bill'])}'
+        : null;
     if (k != null && seen[k] != null) {
       seen[k]!['amt'] = r2(n0(seen[k]!['amt']) + n0(v['amt']));
       final c = v['dr'] == a ? 'cr' : 'dr';
@@ -752,7 +1113,13 @@ M partyAdvanceBreakdown(M db, dynamic partyId) {
 
 String cashLimitNote(M db, dynamic party, String date, dynamic amt, String kind) {
   final pa = 'P:${str(party)}';
-  double day(List<M> vs) => vs.where((v) => v['date'] == date && (kind == 'pay' ? v['dr'] == pa && v['cr'] == 'Cash' : v['cr'] == pa && v['dr'] == 'Cash')).fold(0.0, (s, v) => s + n0(v['amt']));
+  double day(List<M> vs) => vs
+      .where(
+        (v) =>
+            v['date'] == date &&
+            (kind == 'pay' ? v['dr'] == pa && v['cr'] == 'Cash' : v['cr'] == pa && v['dr'] == 'Cash'),
+      )
+      .fold(0.0, (s, v) => s + n0(v['amt']));
   final tot = r2(day(vouchersOf(db)) + n0(amt));
   if (kind == 'pay' && tot > 10000) {
     return 'Reminder: cash paid to this party on $date is ${money(tot)}. Above ₹10,000 a day, sec 40A(3) of the Income-tax Act does not allow it as an expense. Pay by bank where you can.';
@@ -769,13 +1136,17 @@ double availToPay(M db, String mode) {
   return b != null && b['kind'] == 'OD' && n0(b['odLimit']) > 0 ? r2(b0 + n0(b['odLimit'])) : b0;
 }
 
-List<M> banksThatCanPay(M db, dynamic amt, [dynamic keep]) => banks(db).where((b) => b['id'] == keep || availToPay(db, str(b['id'])) >= math.max(0.01, r2(n0(amt))) - 0.005).toList();
+List<M> banksThatCanPay(M db, dynamic amt, [dynamic keep]) =>
+    banks(db)
+        .where((b) => b['id'] == keep || availToPay(db, str(b['id'])) >= math.max(0.01, r2(n0(amt))) - 0.005)
+        .toList();
 String checkPayBalance(M db, String? mode, dynamic amt) {
   final needed = r2(n0(amt));
   if (needed <= 0.005) return '';
   if (mode == 'Cash') {
     final cashBal = r2(bal(db, 'Cash'));
-    if (cashBal < needed - 0.005) return 'Insufficient Cash in hand! Available: ${money(cashBal)}, Required: ${money(needed)}';
+    if (cashBal < needed - 0.005)
+      return 'Insufficient Cash in hand! Available: ${money(cashBal)}, Required: ${money(needed)}';
   } else if (mode != null && mode.isNotEmpty && mode != 'Credit' && !mode.startsWith('Advance') && mode != 'Cheque') {
     final b = banks(db).where((x) => x['id'] == mode).firstOrNull;
     final bankBal = r2(bal(db, mode));
@@ -787,7 +1158,8 @@ String checkPayBalance(M db, String? mode, dynamic amt) {
       }
       return '';
     }
-    if (bankBal < needed - 0.005) return 'Insufficient balance in $bankName! Available: ${money(bankBal)}, Required: ${money(needed)}';
+    if (bankBal < needed - 0.005)
+      return 'Insufficient balance in $bankName! Available: ${money(bankBal)}, Required: ${money(needed)}';
   }
   return '';
 }
@@ -827,47 +1199,61 @@ List<M> purchaseInvoices(M db) {
     if (truthy(p['adj'])) continue;
     final key = truthy(p['inv']) ? str(p['inv']) : 'L${str(p['id'])}';
     m.putIfAbsent(
-        key,
-        () => {
-              'key': key,
-              'no': truthy(p['invNo']) ? str(p['invNo']) : 'PUR-${pad(i + 1, 4)}',
-              'date': p['date'],
-              'sup': truthy(p['sup']) ? str(p['sup']) : '',
-              'billNo': str(p['billNo']),
-              'mode': str(p['mode']),
-              'paid': p['paidNow'],
-              'bill': truthy(p['bill']) ? str(p['bill']) : 'CASH',
-              'inter': truthy(p['inter']),
-              'round': n0(p['round']),
-              'part': n0(p['part']),
-              'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
-              'part2': n0(p['part2']),
-              'partMode2': truthy(p['partMode2']) ? str(p['partMode2']) : 'Cash',
-              'advAmt': n0(p['advAmt']),
-              'advAmt2': n0(p['advAmt2']),
-              'pays': p['pays'] is List ? p['pays'] : null,
-              'pend': truthy(p['pend']),
-              'rej': truthy(p['rej']),
-              'okBy': str(p['okBy']),
-              'src': str(p['src']),
-              'by': str(p['by']),
-              'nar': str(p['nar']), // round 16
-              'lines': <M>[],
-            });
+      key,
+      () => {
+        'key': key,
+        'no': truthy(p['invNo']) ? str(p['invNo']) : 'PUR-${pad(i + 1, 4)}',
+        'date': p['date'],
+        'sup': truthy(p['sup']) ? str(p['sup']) : '',
+        'billNo': str(p['billNo']),
+        'mode': str(p['mode']),
+        'paid': p['paidNow'],
+        'bill': truthy(p['bill']) ? str(p['bill']) : 'CASH',
+        'inter': truthy(p['inter']),
+        'round': n0(p['round']),
+        'part': n0(p['part']),
+        'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
+        'part2': n0(p['part2']),
+        'partMode2': truthy(p['partMode2']) ? str(p['partMode2']) : 'Cash',
+        'advAmt': n0(p['advAmt']),
+        'advAmt2': n0(p['advAmt2']),
+        'pays': p['pays'] is List ? p['pays'] : null,
+        'pend': truthy(p['pend']),
+        'rej': truthy(p['rej']),
+        'okBy': str(p['okBy']),
+        'src': str(p['src']),
+        'by': str(p['by']),
+        'nar': str(p['nar']), // round 16
+        'lines': <M>[],
+      },
+    );
     (m[key]!['lines'] as List<M>).add(p);
   }
   final vs = vouchersOf(db);
   return m.values.map((v) {
     final lines = v['lines'] as List<M>;
-    final taxable = r2(sum(lines, (l) => n0(l['amt']))), tax = r2(sum(lines, (l) => n0(l['tax']))), tot = r2(taxable + tax + n0(v['round']));
+    final taxable = r2(sum(lines, (l) => n0(l['amt']))),
+        tax = r2(sum(lines, (l) => n0(l['tax']))),
+        tot = r2(taxable + tax + n0(v['round']));
     final mode = str(v['mode']);
     final isAdv = mode.startsWith('Advance');
     final isAdv2 = isAdv && str(v['partMode']).startsWith('Advance');
-    final advUsed = isAdv ? (n0(v['advAmt']) != 0 ? n0(v['advAmt']) : (v['partMode'] == 'Credit' ? r2(math.max(0, tot - n0(v['part']))) : tot)) : 0.0;
+    final advUsed = isAdv
+        ? (n0(v['advAmt']) != 0
+              ? n0(v['advAmt'])
+              : (v['partMode'] == 'Credit' ? r2(math.max(0, tot - n0(v['part']))) : tot))
+        : 0.0;
     final adv2Used = isAdv2 ? (n0(v['advAmt2']) != 0 ? n0(v['advAmt2']) : n0(v['part'])) : 0.0;
-    final paymentsSum = r2(sum(vs.where((x) => x['type'] == 'Payment' && x['ref'] == v['no'] && x['dr'] == 'P:${v['sup']}'), (x) => n0(x['amt'])));
+    final paymentsSum = r2(
+      sum(
+        vs.where((x) => x['type'] == 'Payment' && x['ref'] == v['no'] && x['dr'] == 'P:${v['sup']}'),
+        (x) => n0(x['amt']),
+      ),
+    );
     final pays = maps(v['pays']);
-    final advMulti = mode == 'Multi' && v['pays'] != null ? r2(math.min(tot, sum(pays.where((x) => str(x['m']).startsWith('Advance')), (x) => n0(x['amt'])))) : 0.0;
+    final advMulti = mode == 'Multi' && v['pays'] != null
+        ? r2(math.min(tot, sum(pays.where((x) => str(x['m']).startsWith('Advance')), (x) => n0(x['amt']))))
+        : 0.0;
     double? paid;
     if (truthy(v['pend'])) {
       paid = 0;
@@ -876,17 +1262,29 @@ List<M> purchaseInvoices(M db) {
     } else if (mode == 'Credit' || mode == 'Split') {
       paid = paymentsSum;
     } else if (isAdv) {
-      paid = r2(advUsed +
-          adv2Used +
-          (v['partMode'] == 'Credit' || (isAdv2 && v['partMode2'] == 'Credit') ? paymentsSum : (isAdv2 ? n0(v['part2']) : r2(tot - advUsed))));
+      paid = r2(
+        advUsed +
+            adv2Used +
+            (v['partMode'] == 'Credit' || (isAdv2 && v['partMode2'] == 'Credit')
+                ? paymentsSum
+                : (isAdv2 ? n0(v['part2']) : r2(tot - advUsed))),
+      );
     } else {
       paid = v['paid'] != null ? n0(v['paid']) : tot;
     }
-    return <String, dynamic>{...v, 'taxable': taxable, 'tax': tax, 'total': tot, 'paid': paid, 'bal': r2(math.max(0, tot - paid))};
+    return <String, dynamic>{
+      ...v,
+      'taxable': taxable,
+      'tax': tax,
+      'total': tot,
+      'paid': paid,
+      'bal': r2(math.max(0, tot - paid)),
+    };
   }).toList();
 }
 
-List<double> _purchaseRound(M db) => purchaseInvoices(db).where((v) => !truthy(v['pend']) && n0(v['round']) != 0).map((v) => n0(v['round'])).toList();
+List<double> _purchaseRound(M db) =>
+    purchaseInvoices(db).where((v) => !truthy(v['pend']) && n0(v['round']) != 0).map((v) => n0(v['round'])).toList();
 
 void Function(String cr, dynamic amt, String nar, String bill) _purchaseBillPoster(M d, M v) {
   var taxLeft = r2(n0(v['tax'])), left = r2(n0(v['total']));
@@ -898,7 +1296,8 @@ void Function(String cr, dynamic amt, String nar, String bill) _purchaseBillPost
     taxLeft = r2(taxLeft - t);
     left = r2(left - amt);
     void push(String dr, double a) {
-      if (a.abs() > 0.005) (d['vouchers'] as List).add({...V('Purchase', dr, cr, r2(a), nar, str(v['no']), bill), 'date': v['date']});
+      if (a.abs() > 0.005)
+        (d['vouchers'] as List).add({...V('Purchase', dr, cr, r2(a), nar, str(v['no']), bill), 'date': v['date']});
     }
 
     push('Purchase', amt - t);
@@ -916,7 +1315,13 @@ void Function(String cr, dynamic amt, String nar, String bill) _purchaseBillPost
 
 void _postPurchasePay(M d, M v, String? mode, dynamic amt0, String nar) {
   final amt = r2(n0(amt0));
-  if (!truthy(v['sup']) || amt <= 0.005 || mode == null || mode.isEmpty || mode == 'Credit' || mode.startsWith('Advance')) return;
+  if (!truthy(v['sup']) ||
+      amt <= 0.005 ||
+      mode == null ||
+      mode.isEmpty ||
+      mode == 'Credit' ||
+      mode.startsWith('Advance'))
+    return;
   (d['vouchers'] as List).add({
     ...V('Payment', 'P:${v['sup']}', mode, amt, nar, str(v['no']), str(v['bill'])),
     'date': v['date'],
@@ -931,13 +1336,18 @@ void postPurchase(M d, String key) {
   final mode = str(v['mode']);
   final isAdv = mode.startsWith('Advance');
   final isCred = mode == 'Credit', isSplit = mode == 'Split';
-  final b = str(v['bill']), bn = truthy(v['billNo']) ? ' · supplier bill ${v['billNo']}' : '', nar = 'Purchase invoice$bn';
+  final b = str(v['bill']),
+      bn = truthy(v['billNo']) ? ' · supplier bill ${v['billNo']}' : '',
+      nar = 'Purchase invoice$bn';
   final book = _purchaseBillPoster(d, v);
   final sup = str(v['sup']);
   final tot = n0(v['total']);
 
   if (mode == 'Multi' && v['pays'] is List) {
-    final rows = maps(v['pays']).map((x) => {'m': str(x['m']), 'amt': r2(n0(x['amt']))}).where((x) => (x['m'] as String).isNotEmpty && (x['amt'] as double) > 0.005).toList();
+    final rows = maps(v['pays'])
+        .map((x) => {'m': str(x['m']), 'amt': r2(n0(x['amt']))})
+        .where((x) => (x['m'] as String).isNotEmpty && (x['amt'] as double) > 0.005)
+        .toList();
     if (sup.isEmpty) {
       var left = tot;
       for (final x in rows.where((x) => !(x['m'] as String).startsWith('Advance'))) {
@@ -956,7 +1366,17 @@ void postPurchase(M d, String key) {
     }
     book('P:$sup', rem, nar, b);
     for (final x in rows.where((x) => !(x['m'] as String).startsWith('Advance'))) {
-      _postPurchasePay(d, v, x['m'] as String, x['amt'], 'Payment against purchase invoice$bn (${x['m'] == 'Cash' ? 'cash' : x['m'] == 'Cheque' ? 'cheque' : 'bank'})');
+      _postPurchasePay(
+        d,
+        v,
+        x['m'] as String,
+        x['amt'],
+        'Payment against purchase invoice$bn (${x['m'] == 'Cash'
+            ? 'cash'
+            : x['m'] == 'Cheque'
+            ? 'cheque'
+            : 'bank'})',
+      );
     }
     return;
   }
@@ -969,14 +1389,35 @@ void postPurchase(M d, String key) {
     final partMode = str(v['partMode']);
     if (rem > 0.005 && partMode.startsWith('Advance')) {
       final adv2Pool = partMode == 'Advance_CASH' ? 'CASH' : 'GST';
-      final adv2Used = r2(math.min(rem, n0(v['advAmt2']) != 0 ? n0(v['advAmt2']) : (n0(v['part']) != 0 ? n0(v['part']) : partyAdvance(d, sup, adv2Pool))));
+      final adv2Used = r2(
+        math.min(
+          rem,
+          n0(v['advAmt2']) != 0
+              ? n0(v['advAmt2'])
+              : (n0(v['part']) != 0 ? n0(v['part']) : partyAdvance(d, sup, adv2Pool)),
+        ),
+      );
       book('P:$sup', adv2Used, 'Purchase invoice · advance ($adv2Pool)$bn', adv2Pool);
       rem = r2(math.max(0, rem - adv2Used));
       book('P:$sup', rem, 'Purchase invoice (balance)$bn', b);
-      if (v['partMode2'] != 'Credit') _postPurchasePay(d, v, truthy(v['partMode2']) ? str(v['partMode2']) : 'Cash', rem, 'Part payment (balance after advances) · ${v['no']}');
+      if (v['partMode2'] != 'Credit')
+        _postPurchasePay(
+          d,
+          v,
+          truthy(v['partMode2']) ? str(v['partMode2']) : 'Cash',
+          rem,
+          'Part payment (balance after advances) · ${v['no']}',
+        );
     } else if (rem > 0.005) {
       book('P:$sup', rem, 'Purchase invoice (balance)$bn', b);
-      if (partMode != 'Credit') _postPurchasePay(d, v, partMode.isNotEmpty ? partMode : 'Cash', rem, 'Part payment (balance after advance) · ${v['no']}');
+      if (partMode != 'Credit')
+        _postPurchasePay(
+          d,
+          v,
+          partMode.isNotEmpty ? partMode : 'Cash',
+          rem,
+          'Part payment (balance after advance) · ${v['no']}',
+        );
     }
     return;
   }
@@ -987,12 +1428,24 @@ void postPurchase(M d, String key) {
   }
   book('P:$sup', tot, nar, b);
   if (isSplit) {
-    _postPurchasePay(d, v, truthy(v['partMode']) ? str(v['partMode']) : 'Cash', v['part'], 'Cash payment against purchase invoice$bn');
+    _postPurchasePay(
+      d,
+      v,
+      truthy(v['partMode']) ? str(v['partMode']) : 'Cash',
+      v['part'],
+      'Cash payment against purchase invoice$bn',
+    );
     _postPurchasePay(d, v, str(v['partMode2']), v['part2'], 'Bank payment against purchase invoice$bn');
   } else if (isCred) {
     _postPurchasePay(d, v, truthy(v['partMode']) ? str(v['partMode']) : 'Cash', v['part'], 'Part payment · ${v['no']}');
   } else {
-    _postPurchasePay(d, v, mode.isNotEmpty ? mode : 'Cash', tot, 'Payment against purchase invoice${truthy(v['billNo']) ? ' (Bill ${v['billNo']})' : ''}');
+    _postPurchasePay(
+      d,
+      v,
+      mode.isNotEmpty ? mode : 'Cash',
+      tot,
+      'Payment against purchase invoice${truthy(v['billNo']) ? ' (Bill ${v['billNo']})' : ''}',
+    );
   }
 }
 
@@ -1007,7 +1460,9 @@ void acceptPurchase(M d, String key, String by) {
 }
 
 String nextNo(List<M> list, String prefix, [String key = 'no']) {
-  final nums = list.where((x) => str(x[key]).startsWith(prefix)).map((x) => parseIntJs(str(x[key]).substring(prefix.length)));
+  final nums = list
+      .where((x) => str(x[key]).startsWith(prefix))
+      .map((x) => parseIntJs(str(x[key]).substring(prefix.length)));
   final n = nums.fold<int>(0, (a, b) => math.max(a, b));
   return prefix + (n + 1).toString().padLeft(4, '0');
 }
@@ -1018,21 +1473,43 @@ String fy(String d) {
 }
 
 String billPrefix(String b, [String? d]) => '${b == 'GST' ? 'GST-' : 'CASH-'}${fy(d ?? today())}-';
+
 /// round 14: a Sale without challan has its own numbers (SALE-GST-… / SALE-CASH-…), so no challan number is used
 String salePrefix(String b, [String? d]) => 'SALE-${billPrefix(b, d)}';
-const CH_TABS = [['pending', 'Pending approval'], ['approved', 'Approved']];
+const CH_TABS = [
+  ['pending', 'Pending approval'],
+  ['approved', 'Approved'],
+];
 bool inTab(M c, String t) => t == 'pending' ? c['status'] == 'Pending' : live(c);
 
 M fin(M db) {
   final cl = challansOf(db).where(live).toList();
   final g = cl.where((c) => billOf(c) == 'GST'), k = cl.where((c) => billOf(c) != 'GST');
-  final salesGst = sum(g, (c) => calc(c).taxable), salesCash = sum(k, (c) => calc(c).taxable), tax = sum(cl, (c) => calc(c).tax);
-  final purchase = r2(sum(purchasesOf(db).where((p) => !truthy(p['pend'])), (p) => n0(p['amt'])) + sum(_purchaseRound(db), (x) => x));
+  final salesGst = sum(g, (c) => calc(c).taxable),
+      salesCash = sum(k, (c) => calc(c).taxable),
+      tax = sum(cl, (c) => calc(c).tax);
+  final purchase = r2(
+    sum(purchasesOf(db).where((p) => !truthy(p['pend'])), (p) => n0(p['amt'])) + sum(_purchaseRound(db), (x) => x),
+  );
   final stock = sum(productsOf(db), (p) => stockQty(db, p['id']) * avg(db, p['id']));
   final E = _headTotals(db, 'Expense'), I = _headTotals(db, 'Income');
   final exp = E['D']! + E['I']!, income = I['D']! + I['I']!;
   final sales = salesGst + salesCash;
-  return {'salesGst': salesGst, 'salesCash': salesCash, 'sales': sales, 'tax': tax, 'purchase': purchase, 'stock': stock, 'exp': exp, 'expD': E['D'], 'expI': E['I'], 'income': income, 'incD': I['D'], 'incI': I['I'], 'profit': sales + stock - purchase - exp + income};
+  return {
+    'salesGst': salesGst,
+    'salesCash': salesCash,
+    'sales': sales,
+    'tax': tax,
+    'purchase': purchase,
+    'stock': stock,
+    'exp': exp,
+    'expD': E['D'],
+    'expI': E['I'],
+    'income': income,
+    'incD': I['D'],
+    'incI': I['I'],
+    'profit': sales + stock - purchase - exp + income,
+  };
 }
 
 M billSummary(M db, String bill) {
@@ -1049,7 +1526,28 @@ M billSummary(M db, String bill) {
 }
 
 // ───────────────────────── amount in words (Indian system) ─────────────────────────
-const _ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const _ONES = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
 const _TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 String _twoW(int n) => n < 20 ? _ONES[n] : _TENS[n ~/ 10] + (n % 10 != 0 ? ' ${_ONES[n % 10]}' : '');
 String _threeW(int n) => (n >= 100 ? '${_ONES[n ~/ 100]} Hundred${n % 100 != 0 ? ' ' : ''}' : '') + _twoW(n % 100);
@@ -1059,7 +1557,11 @@ String inWords(num amt) {
   final p = r % 100;
   if (r == 0) return 'Zero Rupees Only';
   final out = <String>[];
-  for (final e in [[10000000, 'Crore'], [100000, 'Lakh'], [1000, 'Thousand']]) {
+  for (final e in [
+    [10000000, 'Crore'],
+    [100000, 'Lakh'],
+    [1000, 'Thousand'],
+  ]) {
     final q = n ~/ (e[0] as int);
     if (q != 0) {
       out.add('${_threeW(q)} ${e[1]}');
@@ -1072,20 +1574,32 @@ String inWords(num amt) {
 
 String nextPartyCode(List<M> parties, [String type = 'Customer']) {
   final prefix = type == 'Supplier' ? 'CRE-' : 'DEB-';
-  final nums = parties.where((p) => (type == 'Supplier' ? p['type'] == 'Supplier' : p['type'] != 'Supplier') && str(p['code']).toUpperCase().startsWith(prefix)).map((p) => parseIntJs(str(p['code']).substring(prefix.length)));
+  final nums = parties
+      .where(
+        (p) =>
+            (type == 'Supplier' ? p['type'] == 'Supplier' : p['type'] != 'Supplier') &&
+            str(p['code']).toUpperCase().startsWith(prefix),
+      )
+      .map((p) => parseIntJs(str(p['code']).substring(prefix.length)));
   return prefix + (nums.fold<int>(0, math.max) + 1).toString().padLeft(3, '0');
 }
 
 String nextProductCode(List<M> products) {
   const prefix = 'PROD-';
-  final nums = products.where((p) => str(p['code']).toUpperCase().startsWith(prefix)).map((p) => parseIntJs(str(p['code']).substring(prefix.length)));
+  final nums = products
+      .where((p) => str(p['code']).toUpperCase().startsWith(prefix))
+      .map((p) => parseIntJs(str(p['code']).substring(prefix.length)));
   return prefix + (nums.fold<int>(0, math.max) + 1).toString().padLeft(3, '0');
 }
 
 String nextCategoryCode(List<M> cats, [dynamic parentId]) {
   final prefix = truthy(parentId) ? 'SUBCAT-' : 'CAT-';
   final nums = cats
-      .where((c) => (truthy(parentId) ? truthy(c['parent'] ?? c['parentId']) : !truthy(c['parent'] ?? c['parentId'])) && str(c['code']).toUpperCase().startsWith(prefix))
+      .where(
+        (c) =>
+            (truthy(parentId) ? truthy(c['parent'] ?? c['parentId']) : !truthy(c['parent'] ?? c['parentId'])) &&
+            str(c['code']).toUpperCase().startsWith(prefix),
+      )
       .map((c) => parseIntJs(str(c['code']).substring(prefix.length)));
   return prefix + (nums.fold<int>(0, math.max) + 1).toString().padLeft(3, '0');
 }
@@ -1095,7 +1609,11 @@ String sno(int i, [int page = 1, int pageSize = 10]) => (i + 1).toString().padLe
 
 // ───────────────────────── date ranges, scoping, expenses, P&L ─────────────────────────
 String addDays(String d, int n) {
-  final x = DateTime.utc(int.parse(d.substring(0, 4)), int.parse(d.substring(5, 7)), int.parse(d.substring(8, 10))).add(Duration(days: n));
+  final x = DateTime.utc(
+    int.parse(d.substring(0, 4)),
+    int.parse(d.substring(5, 7)),
+    int.parse(d.substring(8, 10)),
+  ).add(Duration(days: n));
   return '${x.year}-${_two(x.month)}-${_two(x.day)}';
 }
 
@@ -1104,7 +1622,13 @@ bool inR(dynamic d, String? from, String? to) {
   return (from == null || from.isEmpty || s.compareTo(from) >= 0) && (to == null || to.isEmpty || s.compareTo(to) <= 0);
 }
 
-const PRESETS = [['today', 'Today'], ['month', 'This month'], ['last', 'Last month'], ['fy', 'This FY'], ['all', 'All time']];
+const PRESETS = [
+  ['today', 'Today'],
+  ['month', 'This month'],
+  ['last', 'Last month'],
+  ['fy', 'This FY'],
+  ['all', 'All time'],
+];
 List<String> range(String k) {
   final t = today(), y = int.parse(t.substring(0, 4)), m = int.parse(t.substring(5, 7));
   String ms(int yy, int mm) => '$yy-${_two(mm)}-01';
@@ -1116,23 +1640,55 @@ List<String> range(String k) {
 }
 
 M scope(M db, String from, String to, [String? party]) => {
-      ...db,
-      'challans': challansOf(db).where((c) => inR(c['date'], from, to) && (party == null || party.isEmpty || eqId(c['party'], party))).toList(),
-      'purchases': purchasesOf(db).where((p) => inR(p['date'], from, to)).toList(),
-      'vouchers': vouchersOf(db).where((v) => inR(v['date'], from, to) && (party == null || party.isEmpty || v['dr'] == 'P:$party' || v['cr'] == 'P:$party')).toList(),
-    };
+  ...db,
+  'challans': challansOf(db)
+      .where((c) => inR(c['date'], from, to) && (party == null || party.isEmpty || eqId(c['party'], party)))
+      .toList(),
+  'purchases': purchasesOf(db).where((p) => inR(p['date'], from, to)).toList(),
+  'vouchers': vouchersOf(db)
+      .where(
+        (v) =>
+            inR(v['date'], from, to) &&
+            (party == null || party.isEmpty || v['dr'] == 'P:$party' || v['cr'] == 'P:$party'),
+      )
+      .toList(),
+};
 
-const EXP_CATS = ['Rent', 'Salary & Wages', 'Transport & Freight', 'Loading & Unloading', 'Electricity', 'Telephone & Internet', 'Repairs & Maintenance', 'Office & Stationery', 'Tea & Refreshments', 'Fuel', 'Insurance', 'Bank Charges', 'Marketing', 'Other'];
+const EXP_CATS = [
+  'Rent',
+  'Salary & Wages',
+  'Transport & Freight',
+  'Loading & Unloading',
+  'Electricity',
+  'Telephone & Internet',
+  'Repairs & Maintenance',
+  'Office & Stationery',
+  'Tea & Refreshments',
+  'Fuel',
+  'Insurance',
+  'Bank Charges',
+  'Marketing',
+  'Other',
+];
 List<String> expCats(M db) => co(db)['expCats'] is List ? asList(co(db)['expCats']).map(str).toList() : EXP_CATS;
 const DIRECT_EXP = ['Transport & Freight', 'Loading & Unloading'];
 const INC_CATS = ['Freight charged', 'Commission received', 'Discount received', 'Interest received', 'Other income'];
 List<String> incCats(M db) => co(db)['incCats'] is List ? asList(co(db)['incCats']).map(str).toList() : INC_CATS;
 bool isDirect(M db, String kind, String cat) =>
-    (kind == 'Income' ? (co(db)['incDirect'] is List ? asList(co(db)['incDirect']).map(str).toList() : ['Freight charged']) : (co(db)['expDirect'] is List ? asList(co(db)['expDirect']).map(str).toList() : DIRECT_EXP)).contains(cat);
+    (kind == 'Income'
+            ? (co(db)['incDirect'] is List ? asList(co(db)['incDirect']).map(str).toList() : ['Freight charged'])
+            : (co(db)['expDirect'] is List ? asList(co(db)['expDirect']).map(str).toList() : DIRECT_EXP))
+        .contains(cat);
 Map<String, double> _headTotals(M db, String a) {
   double d = 0, i = 0;
   for (final v in vouchersOf(db)) {
-    final sg = (v['dr'] == a ? 1 : v['cr'] == a ? -1 : 0) * (a == 'Income' ? -1 : 1);
+    final sg =
+        (v['dr'] == a
+            ? 1
+            : v['cr'] == a
+            ? -1
+            : 0) *
+        (a == 'Income' ? -1 : 1);
     if (sg != 0) {
       if (isDirect(db, a, catOf(v))) {
         d += sg * n0(v['amt']);
@@ -1144,11 +1700,18 @@ Map<String, double> _headTotals(M db, String a) {
   return {'D': r2(d), 'I': r2(i)};
 }
 
-String catOf(M v) => truthy(v['cat']) ? str(v['cat']) : (v['nar'] == 'Stock written off' ? 'Stock write-off' : 'Uncategorised');
+String catOf(M v) =>
+    truthy(v['cat']) ? str(v['cat']) : (v['nar'] == 'Stock written off' ? 'Stock write-off' : 'Uncategorised');
 List<List<dynamic>> expByCat(M db, [String a = 'Expense']) {
   final o = <String, List<dynamic>>{};
   for (final v in vouchersOf(db)) {
-    final sg = (v['dr'] == a ? 1 : v['cr'] == a ? -1 : 0) * (a == 'Income' ? -1 : 1);
+    final sg =
+        (v['dr'] == a
+            ? 1
+            : v['cr'] == a
+            ? -1
+            : 0) *
+        (a == 'Income' ? -1 : 1);
     if (sg != 0) {
       final k = catOf(v);
       o[k] ??= [k, 0.0, 0];
@@ -1156,7 +1719,8 @@ List<List<dynamic>> expByCat(M db, [String a = 'Expense']) {
       o[k]![2] = (o[k]![2] as int) + 1;
     }
   }
-  final l = o.values.map((r) => [r[0], r2(r[1] as double), r[2]]).toList()..sort((a, b) => (b[1] as double).compareTo(a[1] as double));
+  final l = o.values.map((r) => [r[0], r2(r[1] as double), r[2]]).toList()
+    ..sort((a, b) => (b[1] as double).compareTo(a[1] as double));
   return l;
 }
 
@@ -1165,7 +1729,13 @@ M pnl(M db, String from, String to) {
   final opening = from.isNotEmpty ? n0(fin(scope(db, '', addDays(from, -1)))['stock']) : 0.0;
   final closing = n0(fin(scope(db, '', to))['stock']);
   final gross = r2(n0(f['sales']) + closing - opening - n0(f['purchase']) - n0(f['expD']) + n0(f['incD']));
-  return {...f, 'opening': opening, 'closing': closing, 'gross': gross, 'profit': r2(gross - n0(f['expI']) + n0(f['incI']))};
+  return {
+    ...f,
+    'opening': opening,
+    'closing': closing,
+    'gross': gross,
+    'profit': r2(gross - n0(f['expI']) + n0(f['incI'])),
+  };
 }
 
 // ───────────────────────── live field validation ─────────────────────────
@@ -1259,7 +1829,12 @@ String? addOb(M d, String acct, dynamic amt0, String side, [String? date]) {
   final a = _normAcct(acct);
   if (amt > 0) {
     final id = uid();
-    (d['vouchers'] as List).insert(0, {...V('Opening', side == 'Cr' ? 'Capital' : a, side == 'Cr' ? a : 'Capital', amt, 'Opening balance'), 'id': id, 'date': date ?? obDate(d), 'ob': a});
+    (d['vouchers'] as List).insert(0, {
+      ...V('Opening', side == 'Cr' ? 'Capital' : a, side == 'Cr' ? a : 'Capital', amt, 'Opening balance'),
+      'id': id,
+      'date': date ?? obDate(d),
+      'ob': a,
+    });
     return id;
   }
   return null;
@@ -1273,7 +1848,14 @@ void updateObEntry(M d, String voucherId, String acct, dynamic amt0, String side
   if (idx == -1) return;
   if (amt > 0) {
     final old = list[idx] as M;
-    list[idx] = {...old, 'date': date ?? (truthy(old['date']) ? old['date'] : obDate(d)), 'dr': side == 'Cr' ? 'Capital' : a, 'cr': side == 'Cr' ? a : 'Capital', 'amt': amt, 'ob': a};
+    list[idx] = {
+      ...old,
+      'date': date ?? (truthy(old['date']) ? old['date'] : obDate(d)),
+      'dr': side == 'Cr' ? 'Capital' : a,
+      'cr': side == 'Cr' ? a : 'Capital',
+      'amt': amt,
+      'ob': a,
+    };
   } else {
     list.removeAt(idx);
   }
@@ -1286,7 +1868,12 @@ void setOb(M d, String acct, dynamic amt0, String side, [String? date]) {
   final amt = r2(n0(amt0));
   if (amt > 0) {
     final id = existing != null ? existing['id'] : uid();
-    (d['vouchers'] as List).insert(0, {...V('Opening', side == 'Cr' ? 'Capital' : acct, side == 'Cr' ? acct : 'Capital', amt, 'Opening balance'), 'id': id, 'date': date ?? obDate(d), 'ob': acct});
+    (d['vouchers'] as List).insert(0, {
+      ...V('Opening', side == 'Cr' ? 'Capital' : acct, side == 'Cr' ? acct : 'Capital', amt, 'Opening balance'),
+      'id': id,
+      'date': date ?? obDate(d),
+      'ob': acct,
+    });
   }
 }
 
@@ -1298,15 +1885,29 @@ void setObStock(M d, dynamic pid, dynamic qty0, dynamic rate0, [String? date]) {
   final fd = date ?? obDate(d);
   if (qty != 0) {
     final amt = r2(qty * rate);
-    (d['purchases'] as List).insert(0, {'id': uid(), 'date': fd, 'pid': pid, 'qty': qty, 'amt': amt, 'adj': true, 'ob': true, 'rate': rate});
-    if (amt > 0) (d['vouchers'] as List).insert(0, {...V('Opening', 'Purchase', 'Capital', amt, 'Opening stock', str(prod(d, pid)['name'])), 'date': fd, 'ob': 'S:${str(pid)}'});
+    (d['purchases'] as List).insert(0, {
+      'id': uid(),
+      'date': fd,
+      'pid': pid,
+      'qty': qty,
+      'amt': amt,
+      'adj': true,
+      'ob': true,
+      'rate': rate,
+    });
+    if (amt > 0)
+      (d['vouchers'] as List).insert(0, {
+        ...V('Opening', 'Purchase', 'Capital', amt, 'Opening stock', str(prod(d, pid)['name'])),
+        'date': fd,
+        'ob': 'S:${str(pid)}',
+      });
   }
 }
 
 String _obKey(dynamic party, String bill) => 'P:${str(party)}#$bill';
 M getPartyOb(M db, dynamic party, String bill) {
   final k = _obKey(party, bill);
-  final v = vouchersOf(db).where((x) => x['ob'] == k).firstOrNull;
+  final v = _pidx(db).ob[k]; // round 27: from the one-pass index (was a full scan of every voucher per call)
   if (v == null) return {'amt': 0.0, 'side': '', 'bank': ''};
   final dr = v['dr'] == 'P:${str(party)}';
   return {'amt': n0(v['amt']), 'side': dr ? 'Dr' : 'Cr', 'bank': dr ? v['cr'] : v['dr']};
@@ -1317,10 +1918,20 @@ void setPartyOb(M d, dynamic party, String bill, dynamic amt0, String? side, [St
   final amt = r2(n0(amt0));
   final a = 'P:${str(party)}';
   final fd = date ?? obDate(d);
-  final opp = targetAccount != null && targetAccount.isNotEmpty && targetAccount != 'Capital' ? targetAccount : 'Capital';
+  final opp = targetAccount != null && targetAccount.isNotEmpty && targetAccount != 'Capital'
+      ? targetAccount
+      : 'Capital';
   if (amt > 0) {
     (d['vouchers'] as List).insert(0, {
-      ...V('Opening', side == 'Cr' ? opp : a, side == 'Cr' ? a : opp, amt, 'Opening balance${opp != 'Capital' ? ' (${side == 'Cr' ? 'received in ' : 'paid from '}${acc(d, opp)})' : ''}', '', bill),
+      ...V(
+        'Opening',
+        side == 'Cr' ? opp : a,
+        side == 'Cr' ? a : opp,
+        amt,
+        'Opening balance${opp != 'Capital' ? ' (${side == 'Cr' ? 'received in ' : 'paid from '}${acc(d, opp)})' : ''}',
+        '',
+        bill,
+      ),
       'date': fd,
       'ob': _obKey(party, bill),
       if (opp != 'Capital') 'cat': 'ob-via',
@@ -1336,8 +1947,17 @@ M supplierDues(M db, String sup) {
   final inv = <String, double>{}, ob = <String, double>{};
   for (final b in BILL_KEYS) {
     var left = math.max(0.0, r2(-bal(db, 'P:$sup', b)));
-    final open = purchaseInvoices(db).where((i) => !truthy(i['pend']) && eqId(i['sup'], sup) && str(i['bill']).ifEmpty('CASH') == b && n0(i['bal']) > 0.005).toList()
-      ..sort((x, y) => str(y['date']).compareTo(str(x['date'])));
+    final open =
+        purchaseInvoices(db)
+            .where(
+              (i) =>
+                  !truthy(i['pend']) &&
+                  eqId(i['sup'], sup) &&
+                  str(i['bill']).ifEmpty('CASH') == b &&
+                  n0(i['bal']) > 0.005,
+            )
+            .toList()
+          ..sort((x, y) => str(y['date']).compareTo(str(x['date'])));
     for (final i in open) {
       final d = r2(math.min(n0(i['bal']), left));
       inv[str(i['no'])] = d;
@@ -1353,7 +1973,19 @@ double obDue(M db, dynamic party, [String? bill]) {
   final o = getPartyOb(db, party, bill), p = partyById(db, party) ?? {};
   if (p['type'] == 'Supplier') {
     return o['side'] == 'Cr'
-        ? r2(n0(o['amt']) - sum(vouchersOf(db).where((v) => v['type'] == 'Payment' && v['against'] == 'OB' && v['bill'] == bill && v['dr'] == 'P:${str(party)}'), (v) => n0(v['amt'])))
+        ? r2(
+            n0(o['amt']) -
+                sum(
+                  vouchersOf(db).where(
+                    (v) =>
+                        v['type'] == 'Payment' &&
+                        v['against'] == 'OB' &&
+                        v['bill'] == bill &&
+                        v['dr'] == 'P:${str(party)}',
+                  ),
+                  (v) => n0(v['amt']),
+                ),
+          )
         : 0;
   }
   return o['side'] == 'Dr' ? math.max(0, r2(n0(o['amt']) - _pool(db, party, bill))) : 0;
@@ -1370,9 +2002,17 @@ String fmtD(dynamic d0) {
 }
 
 List<String> periodOf(String date, String k) {
-  if (k == 'month') return [date.substring(0, 7), '${MON[int.parse(date.substring(5, 7)) - 1]} ${date.substring(0, 4)}'];
+  if (k == 'month')
+    return [date.substring(0, 7), '${MON[int.parse(date.substring(5, 7)) - 1]} ${date.substring(0, 4)}'];
   if (k == 'week') {
-    final dow = (DateTime.utc(int.parse(date.substring(0, 4)), int.parse(date.substring(5, 7)), int.parse(date.substring(8, 10))).weekday + 6) % 7;
+    final dow =
+        (DateTime.utc(
+              int.parse(date.substring(0, 4)),
+              int.parse(date.substring(5, 7)),
+              int.parse(date.substring(8, 10)),
+            ).weekday +
+            6) %
+        7;
     final s = addDays(date, -dow), e = addDays(s, 6);
     return [s, '${fmtD(s)} – ${fmtD(e)}'];
   }

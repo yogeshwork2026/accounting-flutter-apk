@@ -321,9 +321,52 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CardGrid(
-          cols: 4,
-          children: [
+        // round 32: search and filters on top, then the four small cards in one row, then the list (no "Day Book" heading)
+        if (phone)
+          phoneSearchRow(
+            search: SearchIn(
+              v: q,
+              c: (v) => setState(() => q = v),
+              ph: 'No, party, account, note',
+            ),
+            buttons: [
+              sqBtn(
+                'Filter',
+                'Filters',
+                () => openModal(
+                  (ctx) => StatefulBuilder(
+                    builder: (ctx, ss) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ...filterParts((f) {
+                          setState(f);
+                          ss(() {});
+                        }, sheet: true),
+                        const SizedBox(height: 16),
+                        Btn.primary(
+                          'Done',
+                          icon: 'Check',
+                          onTap: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  title: 'Day Book filters',
+                ),
+              ),
+              sqBtn('Download', 'Export Excel', exportX),
+            ],
+          )
+        else
+          ...filterParts(setState),
+        if (!phone)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(padding: const EdgeInsets.only(top: 6), child: Btn('Export Excel', icon: 'Download', onTap: exportX)),
+          ),
+        const SizedBox(height: 10),
+        StatStrip([
             Stat(
               loading: busy && maps(data['rows']).isEmpty,
               ic: 'BookOpen',
@@ -354,15 +397,9 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
                   ? 'Pick a tab to see its total'
                   : 'Total in this tab ${money(asMap(data['summary'])['amount'] ?? 0)}',
             ),
-          ],
-        ),
+        ]),
         const SizedBox(height: 14),
         AppCard(
-          title: 'Day Book',
-          ic: 'BookOpen',
-          action: phone
-              ? null
-              : Btn('Export Excel', icon: 'Download', onTap: exportX),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -382,45 +419,6 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
                       .toList(),
                 ),
               ),
-              const SizedBox(height: 10),
-              if (phone)
-                phoneSearchRow(
-                  search: SearchIn(
-                    v: q,
-                    c: (v) => setState(() => q = v),
-                    ph: 'No, party, account, note',
-                  ),
-                  buttons: [
-                    sqBtn(
-                      'Filter',
-                      'Filters',
-                      () => openModal(
-                        (ctx) => StatefulBuilder(
-                          builder: (ctx, ss) => Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ...filterParts((f) {
-                                setState(f);
-                                ss(() {});
-                              }, sheet: true),
-                              const SizedBox(height: 16),
-                              Btn.primary(
-                                'Done',
-                                icon: 'Check',
-                                onTap: () => Navigator.of(ctx).pop(),
-                              ),
-                            ],
-                          ),
-                        ),
-                        title: 'Day Book filters',
-                      ),
-                    ),
-                    sqBtn('Download', 'Export Excel', exportX),
-                  ],
-                )
-              else
-                ...filterParts(setState),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 10,
