@@ -9,7 +9,7 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/widgets.dart';
 import 'parties.dart';
-import 'purchases.dart' show openPurchaseForm, devFillPurchase;
+import 'purchases.dart' show openPurchaseForm, devFillPurchase, openPurchaseView;
 import 'stock.dart';
 import 'dashboard.dart' show stockTilePage;
 import 'doc.dart';
@@ -421,6 +421,22 @@ void runDevAction(String a) {
     case 'stpcash': // print of an STP challan, cash part
       final c = challansOf(db).where((c) => stpOf(c) > 0).lastOrNull;
       if (c != null) openPrint(c, 'challan', part: 'cash');
+    case 'ppdf35': // round 35: the PDF of a purchase with 151 product lines (all on the PDF, over several pages)
+      final pi = purchaseInvoices(db).lastOrNull;
+      if (pi != null) {
+        final l0 = maps(pi['lines']).isNotEmpty ? maps(pi['lines']).first : <String, dynamic>{};
+        final ps = productsOf(db).take(151).toList();
+        openPurchaseView({
+          ...pi,
+          'src': 'script',
+          'lines': [for (var k = 0; k < 151; k++) {...l0, 'pid': ps[k % ps.length]['id'], 'qty': 10 + k % 7}],
+        });
+      }
+    case 'pform34': // round 34: New Debtor form – Company optional, Opening balance / Credit limit closed
+      openModal((ctx) => PartyForm(kind: 'Debtor', save: (_) {}), title: 'New Debtor', page: true, wide: true);
+    case 'gepick34': // round 34: General Entry › From party opens the party selection page
+      ctl.go('General Entry');
+      Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'From party (paid by)'));
     case 'party32': // round 32: New Challan › the customer selection page (Debtors and Creditors)
       openDoc('challan');
       Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'Select customer', prefer: 'Customer'));

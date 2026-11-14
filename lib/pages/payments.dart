@@ -12,7 +12,6 @@ import '../ui/widgets.dart';
 import 'details.dart';
 import 'common.dart';
 import 'party_picker.dart';
-import 'doc.dart' show partyOpts;
 import 'print.dart';
 
 const ACCT = [
@@ -765,15 +764,15 @@ class _PaymentFormState extends State<PaymentForm> {
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: against == 'ACC' ? 4 : 3, children: [
-        Pick(
+        PartyBox(
             l: 'Supplier',
             req: true,
-            remote: 'suppliers',
+            title: 'Select supplier',
+            prefer: 'Supplier',
             v: party,
             c: (v) => setState(() {
                   f = {...f, 'party': v, 'against': 'ACC', 'rows': <M>[{'m': '', 'amt': ''}]};
                 }),
-            o: partyOpts(db, 'Supplier'),
             hint: party.isNotEmpty ? 'Payable now ${money((-bal(db, 'P:$party')).clamp(0, double.infinity))}' : null),
         Fld(
             l: 'Against',

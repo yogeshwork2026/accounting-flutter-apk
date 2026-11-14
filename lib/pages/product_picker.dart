@@ -331,7 +331,7 @@ class ProductPickerState extends State<ProductPicker> {
           builder: (_, cons) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SearchIn(v: q, c: _search, ph: 'Search product, size, HSN or category', maxWidth: cons.maxWidth, height: 46),
+              SearchIn(v: q, c: _search, ph: 'Search product, size, HSN or category', maxWidth: cons.maxWidth),
               const SizedBox(height: 10),
               Select(
                 v: cat,
@@ -343,7 +343,6 @@ class ProductPickerState extends State<ProductPicker> {
                 blank: 'All categories',
                 ph: 'All categories · type to search',
                 width: cons.maxWidth,
-                height: 46,
                 listH: 420,
               ),
             ],

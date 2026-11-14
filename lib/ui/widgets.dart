@@ -14,6 +14,7 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/voice.dart';
 import 'icons.dart';
+import '../pages/party_picker.dart' show PartyFilterBox;
 import 'theme.dart';
 import 'voice_dialog.dart';
 
@@ -1338,7 +1339,7 @@ class Seg extends StatelessWidget {
                 builder: (h0) {
                   final on = v == x[0], dis = off.contains(x[0]), h = h0 && !dis;
                   return Container(
-                    height: 24,
+                    height: Z.hIn - 6, // round 34: the whole switch is as high as a search box
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
@@ -3391,16 +3392,41 @@ class _SearchInState extends State<SearchIn> {
             padding: const EdgeInsets.only(left: 6),
             child: Ic('Search', size: 14, color: C.mu),
           ),
-          suffix: micBtn((said) {
-            if (!mounted) return;
-            t?.cancel();
-            ctl.value = TextEditingValue(
-              text: said,
-              selection: TextSelection.collapsed(offset: said.length),
-            );
-            last = said;
-            widget.c(said);
-          }, prompt: 'Say what to search'),
+          // round 34: an X to clear the search shows while there is text
+          suffix: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: ctl,
+            builder: (_, tv, mic) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (tv.text.isNotEmpty)
+                  IconButton(
+                    key: const ValueKey('search-clear'),
+                    tooltip: 'Clear search',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () {
+                      t?.cancel();
+                      ctl.clear();
+                      last = '';
+                      widget.c('');
+                    },
+                    icon: Ic('X', size: 14, color: C.mu),
+                  ),
+                ?mic,
+              ],
+            ),
+            child: micBtn((said) {
+              if (!mounted) return;
+              t?.cancel();
+              ctl.value = TextEditingValue(
+                text: said,
+                selection: TextSelection.collapsed(offset: said.length),
+              );
+              last = said;
+              widget.c(said);
+            }, prompt: 'Say what to search'),
+          ),
         ),
       ),
     ),
@@ -3856,6 +3882,9 @@ class FormSec extends StatelessWidget {
   final List<Widget> children;
   final Widget? action;
   final List<int>? fullRow; // child indexes that take the full row
+  /// round 34: a section that opens / closes when its header is tapped ([folded] null = always open)
+  final bool? folded;
+  final VoidCallback? onToggle;
   const FormSec({
     super.key,
     this.ic,
@@ -3865,6 +3894,8 @@ class FormSec extends StatelessWidget {
     required this.children,
     this.action,
     this.fullRow,
+    this.folded,
+    this.onToggle,
   });
   @override
   Widget build(BuildContext context) {
@@ -3880,10 +3911,10 @@ class FormSec extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
+          _tapHead(Container(
             padding: EdgeInsets.fromLTRB(ph, 12, ph, 12),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: C.bdCard)),
+              border: folded == true ? null : Border(bottom: BorderSide(color: C.bdCard)),
             ),
             child: Row(
               children: [
@@ -3914,17 +3945,35 @@ class FormSec extends StatelessWidget {
                   ),
                 ),
                 if (action != null) action!,
+                if (folded != null) ...[
+                  const SizedBox(width: 8),
+                  AnimatedRotation(
+                    turns: folded! ? 0 : .5,
+                    duration: const Duration(milliseconds: 150),
+                    child: Ic('ChevronDown', size: 18, color: C.mu),
+                  ),
+                ],
               ],
             ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(ph, 10, ph, 12),
-            child: Grid(cols: cols, fullRow: fullRow, children: children),
-          ),
+          )),
+          if (folded != true)
+            Padding(
+              padding: EdgeInsets.fromLTRB(ph, 10, ph, 12),
+              child: Grid(cols: cols, fullRow: fullRow, children: children),
+            ),
         ],
       ),
     );
   }
+}
+
+extension on FormSec {
+  Widget _tapHead(Widget head) => folded == null
+      ? head
+      : Material(
+          type: MaterialType.transparency,
+          child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onToggle, child: head),
+        );
 }
 
 /// responsive grid of fields (fgrid c2 / c3): fewer columns on narrow screens
@@ -3942,7 +3991,7 @@ class Grid extends StatelessWidget {
       final cw = (w - gapX * (n - 1)) / n;
       // one column (phones): short inputs such as amounts, quantities, dates and codes take half the width, so two sit side by side
       bool short(Widget c) =>
-          c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12));
+          c is Fld && c.o == null && (c.t == 'number' || c.t == 'date' || (c.ml != null && c.ml! <= 12 && !c.l.toLowerCase().contains('mobile')));
       final half = (w - gapX) / 2;
       return Wrap(
         spacing: gapX,
@@ -4044,7 +4093,7 @@ class Pager extends StatelessWidget {
   Widget build(BuildContext context) {
     if (total == 0) return const SizedBox();
     // round 10: desktop lists also load more rows as you scroll (no page buttons), like the phone
-    if (scrollPaging || isPhone(context)) return _MoreOnScroll(page: page, pages: pages, total: total, onPage: onPage);
+    if (scrollPaging || isPhone(context)) return MoreOnScroll(page: page, pages: pages, total: total, onPage: onPage);
     final size = this.size ?? globalSize();
     final onSize = this.onSize ?? setGlobalSize;
     final P = math.max(1, pages);
@@ -4103,15 +4152,15 @@ class Pager extends StatelessWidget {
 
 /// phone: no page buttons. When the end of the list comes near the bottom of the screen the next page is loaded
 /// and added below (the page merges the rows, see more() in pages/common.dart).
-class _MoreOnScroll extends StatefulWidget {
+class MoreOnScroll extends StatefulWidget {
   final int page, pages, total;
   final void Function(int) onPage;
-  const _MoreOnScroll({required this.page, required this.pages, required this.total, required this.onPage});
+  const MoreOnScroll({required this.page, required this.pages, required this.total, required this.onPage});
   @override
-  State<_MoreOnScroll> createState() => _MoreOnScrollState();
+  State<MoreOnScroll> createState() => _MoreOnScrollState();
 }
 
-class _MoreOnScrollState extends State<_MoreOnScroll> {
+class _MoreOnScrollState extends State<MoreOnScroll> {
   ScrollPosition? pos;
   int asked = 0;
   bool get hasMore => widget.page < widget.pages;
@@ -4129,7 +4178,7 @@ class _MoreOnScrollState extends State<_MoreOnScroll> {
   }
 
   @override
-  void didUpdateWidget(_MoreOnScroll old) {
+  void didUpdateWidget(MoreOnScroll old) {
     super.didUpdateWidget(old);
     if (widget.page < asked) asked = 0; // the list started again (new filter)
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
@@ -4195,7 +4244,8 @@ class _FilterSheet extends StatefulWidget {
   final List<M>? parties;
   final List<Widget> Function(M f, void Function(M) set)? extra;
   final M? reset;
-  const _FilterSheet({required this.v, required this.c, this.parties, this.extra, this.reset});
+  final VoidCallback? onReset;
+  const _FilterSheet({required this.v, required this.c, this.parties, this.extra, this.reset, this.onReset});
   @override
   State<_FilterSheet> createState() => _FilterSheetState();
 }
@@ -4283,22 +4333,8 @@ class _FilterSheetState extends State<_FilterSheet> {
         if (widget.parties != null) ...[
           const SizedBox(height: 10),
           lbl('Party'),
-          Combo(
-            v: str(f['party']),
-            c: (x) => setState(() => f = {...f, 'party': x}),
-            o: widget.parties!
-                .map(
-                  (p) => [
-                    p['id'],
-                    p['name'],
-                    [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · '),
-                  ],
-                )
-                .toList(),
-            blank: 'All parties',
-            ph: 'All parties',
-            remote: 'parties',
-          ),
+          // round 34: the same party selection page as everywhere else
+          PartyFilterBox(v: str(f['party']), c: (x) => setState(() => f = {...f, 'party': x})),
         ],
         const SizedBox(height: 18),
         Row(
@@ -4309,9 +4345,13 @@ class _FilterSheetState extends State<_FilterSheet> {
                 icon: 'RotateCcw',
                 onTap: () {
                   final r = range('month');
-                  widget.c(
-                    widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''},
-                  );
+                  if (widget.onReset != null) {
+                    widget.onReset!();
+                  } else {
+                    widget.c(
+                      widget.reset ?? {...widget.v, 'from': r[0], 'to': r[1], if (widget.parties != null) 'party': ''},
+                    );
+                  }
                   Navigator.of(context).pop();
                 },
               ),
@@ -4334,12 +4374,68 @@ class _FilterSheetState extends State<_FilterSheet> {
   }
 }
 
-class FilterBar extends StatelessWidget {
+/// round 34: the blue dot shown on a filter icon while a filter is applied
+const filterDotColor = Color(0xFF2563EB);
+Widget filterDot() => Container(
+  width: 9,
+  height: 9,
+  decoration: BoxDecoration(color: filterDotColor, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)),
+);
+
+/// round 34: the filter icon with the blue dot while a filter is applied (desktop filter bars)
+Widget filterIcon(bool active) => Tooltip(
+  message: active ? 'Filters applied' : 'Filters',
+  child: SizedBox(
+    width: 22,
+    height: 22,
+    child: Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        Ic('Filter', size: 16, color: active ? filterDotColor : C.mu),
+        if (active) Positioned(right: -1, top: -1, child: filterDot()),
+      ],
+    ),
+  ),
+);
+
+/// round 34: remembers the page's first filter values as its defaults: a blue dot shows on the filter icon while the
+/// filters differ from them (or [extraActive] is set, e.g. a Tax / Cash switch), and Reset goes back to them
+class FilterBar extends StatefulWidget {
   final M v;
   final void Function(M) c;
   final List<M>? parties;
   final List<Widget> children;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const []});
+  final bool extraActive;
+  final VoidCallback? onResetExtra;
+  /// the values Reset goes back to (default: the first values the bar was shown with)
+  final M? defaults;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults});
+  @override
+  State<FilterBar> createState() => _FilterBarState();
+}
+
+class _FilterBarState extends State<FilterBar> {
+  late final M def = {for (final k in const ['from', 'to', 'party']) k: str((widget.defaults ?? widget.v)[k])};
+  bool get active => widget.extraActive || str(widget.v['from']) != def['from'] || str(widget.v['to']) != def['to'] || str(widget.v['party']) != def['party'];
+  void reset() {
+    widget.onResetExtra?.call();
+    widget.c({...widget.v, ...def});
+  }
+
+  @override
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, children: widget.children);
+}
+
+class _FilterBarView extends StatelessWidget {
+  final M v;
+  final void Function(M) c;
+  final List<M>? parties;
+  final List<Widget> children;
+  final bool active;
+  final VoidCallback reset;
+  final M def;
+  const _FilterBarView({required this.v, required this.c, this.parties, this.children = const [], required this.active, required this.reset, required this.def});
   @override
   Widget build(BuildContext context) {
     bool on(String k) {
@@ -4366,9 +4462,9 @@ class FilterBar extends StatelessWidget {
       final pn = pid.isEmpty || parties == null
           ? ''
           : str(parties!.where((p) => eqId(p['id'], pid)).firstOrNull?['name'] ?? '');
-      final n = pid.isEmpty ? 0 : 1;
+      final n = active ? 1 : 0;
       void open() => openModal(
-        (ctx) => _FilterSheet(v: v, c: c, parties: parties),
+        (ctx) => _FilterSheet(v: v, c: c, parties: parties, reset: def, onReset: reset),
         title: 'Filters',
       );
       final btns = <Widget>[];
@@ -4445,23 +4541,7 @@ class FilterBar extends StatelessWidget {
           style: ts(size: Z.fsSm, color: C.mu),
         ),
         const SizedBox(width: 6),
-        Combo(
-          v: str(v['party']),
-          c: (x) => c({...v, 'party': x}),
-          o: parties!
-              .map(
-                (p) => [
-                  p['id'],
-                  p['name'],
-                  [p['code'], p['mobile'], p['group'] ?? p['area']].where(truthy).map(str).join(' · '),
-                ],
-              )
-              .toList(),
-          blank: 'All parties',
-          ph: 'Search party by name, code or mobile',
-          width: w,
-          remote: 'parties',
-        ),
+        PartyFilterBox(v: str(v['party']), c: (x) => c({...v, 'party': x}), width: w),
       ],
     );
     // dates on the first row; party search with the page's buttons (Refresh, New Challan) on the second
@@ -4484,7 +4564,9 @@ class FilterBar extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    filterIcon(active),
                     seg,
+                    if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -4539,7 +4621,9 @@ class FilterBar extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
+                  filterIcon(active),
                   seg,
+                  if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -5251,8 +5335,8 @@ Widget sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Container(
-        width: 40,
-        height: 40,
+        width: Z.hIn,
+        height: Z.hIn,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           border: Border.all(color: primary ? C.ac : C.bdIn),
@@ -5262,21 +5346,8 @@ Widget sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false
           clipBehavior: Clip.none,
           children: [
             Ic(icon, size: 18, color: primary ? Colors.white : C.tx2),
-            if (badge > 0)
-              Positioned(
-                right: -7,
-                top: -7,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                  decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(8)),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '$badge',
-                    style: ts(size: 9.5, w: FontWeight.w700, color: Colors.white, height: 1.1),
-                  ),
-                ),
-              ),
+            // round 34: a small blue dot while a filter is applied (no number)
+            if (badge > 0) Positioned(right: -4, top: -4, child: filterDot()),
           ],
         ),
       ),

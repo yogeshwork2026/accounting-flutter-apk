@@ -178,10 +178,11 @@ class Tk {
 class Dz {
   final double fs, fsSm, fsXs, fsH, fsBig, hIn, hBtn, tdV, tdH, gap, pad;
   const Dz(this.fs, this.fsSm, this.fsXs, this.fsH, this.fsBig, this.hIn, this.hBtn, this.tdV, this.tdH, this.gap, this.pad);
-  static const compact = Dz(12.5, 11.5, 10.5, 20, 20, 32, 30, 8, 9, 12, 14);
-  static const comfortable = Dz(13.5, 12.5, 11.5, 20, 20, 38, 36, 11, 14, 18, 20);
+  // round 34: hIn = the ONE height of every search box, dropdown, date box and input (same everywhere)
+  static const compact = Dz(12.5, 11.5, 10.5, 20, 20, 36, 30, 8, 9, 12, 14);
+  static const comfortable = Dz(13.5, 12.5, 11.5, 20, 20, 40, 36, 11, 14, 18, 20);
   /// phones: slightly larger text and touch-sized inputs, with tighter gaps
-  static const phone = Dz(13.5, 12, 11, 18, 19, 40, 36, 8, 10, 10, 12);
+  static const phone = Dz(13.5, 12, 11, 18, 19, 44, 36, 8, 10, 10, 12);
 }
 
 /// app-wide appearance, swapped when the user toggles theme / density / font

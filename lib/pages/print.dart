@@ -638,157 +638,164 @@ Future<void> openVoucherPrint({
           pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
       pw.Widget lbl(String t) => pw.Text(t.toUpperCase(), style: s(7.5, true, grey));
       final pdf = pw.Document(theme: theme, title: name);
+      // round 35: MultiPage – a long item list (e.g. a purchase of 151 products) runs on to the next pages instead of
+      // not being drawn at all (one page could not hold it, so the whole table was dropped)
       pdf.addPage(
-        pw.Page(
+        pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(28),
-          build: (c) => pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-            children: [
-              pw.Container(
-                padding: const pw.EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-                color: hd,
-                child: pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.SizedBox(width: 120),
-                    pw.Text(title, style: s(12, true)),
-                    pw.SizedBox(
-                      width: 120,
-                      child: pw.Text(tag, textAlign: pw.TextAlign.right, style: s(7, false, grey)),
-                    ),
-                  ],
+          footer: (c) => c.pagesCount < 2
+              ? pw.SizedBox()
+              : pw.Container(
+                  alignment: pw.Alignment.centerRight,
+                  margin: const pw.EdgeInsets.only(top: 6),
+                  child: pw.Text('$name · Page ${c.pageNumber} of ${c.pagesCount}', style: s(7.5, false, grey)),
                 ),
-              ),
-              pw.SizedBox(height: 10),
-              pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
+          build: (c) => [
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+              color: hd,
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
-                  if (logo.isNotEmpty)
-                    pw.Container(
-                      height: 50,
-                      width: 100,
-                      margin: const pw.EdgeInsets.only(right: 10),
-                      child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain),
-                    ),
-                  pw.Expanded(
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text(company, style: s(15, true)),
-                        if (truthy(co['address'])) pw.Text(str(co['address']), style: s(8.5, false, grey)),
-                        pw.Text(
-                          [
-                            if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}',
-                            if (truthy(co['gst'])) 'GSTIN: ${co['gst']}',
-                          ].join(' · '),
-                          style: s(8.5, false, grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  pw.Table(
-                    columnWidths: const {0: pw.FixedColumnWidth(70), 1: pw.FixedColumnWidth(140)},
-                    children: [
-                      for (final r in meta)
-                        pw.TableRow(
-                          children: [
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.all(2),
-                              child: pw.Text(r[0], style: s(8.5, false, grey)),
-                            ),
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.all(2),
-                              child: pw.Text(r[1], style: s(9, true)),
-                            ),
-                          ],
-                        ),
-                    ],
+                  pw.SizedBox(width: 120),
+                  pw.Text(title, style: s(12, true)),
+                  pw.SizedBox(
+                    width: 120,
+                    child: pw.Text(tag, textAlign: pw.TextAlign.right, style: s(7, false, grey)),
                   ),
                 ],
               ),
-              pw.SizedBox(height: 10),
-              pw.Container(
-                padding: const pw.EdgeInsets.symmetric(vertical: 8),
-                decoration: const pw.BoxDecoration(
-                  border: pw.Border(
-                    top: pw.BorderSide(color: line),
-                    bottom: pw.BorderSide(color: line),
+            ),
+            pw.SizedBox(height: 10),
+            pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                if (logo.isNotEmpty)
+                  pw.Container(
+                    height: 50,
+                    width: 100,
+                    margin: const pw.EdgeInsets.only(right: 10),
+                    child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain),
+                  ),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(company, style: s(15, true)),
+                      if (truthy(co['address'])) pw.Text(str(co['address']), style: s(8.5, false, grey)),
+                      pw.Text(
+                        [
+                          if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}',
+                          if (truthy(co['gst'])) 'GSTIN: ${co['gst']}',
+                        ].join(' · '),
+                        style: s(8.5, false, grey),
+                      ),
+                    ],
                   ),
                 ),
-                child: pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Table(
+                  columnWidths: const {0: pw.FixedColumnWidth(70), 1: pw.FixedColumnWidth(140)},
                   children: [
-                    pw.Expanded(
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    for (final r in meta)
+                      pw.TableRow(
                         children: [
-                          lbl(partyLbl),
-                          for (var i = 0; i < partyLines.length; i++)
-                            if (partyLines[i].isNotEmpty) pw.Text(partyLines[i], style: s(i == 0 ? 10 : 9, i == 0)),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(2),
+                            child: pw.Text(r[0], style: s(8.5, false, grey)),
+                          ),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.all(2),
+                            child: pw.Text(r[1], style: s(9, true)),
+                          ),
                         ],
                       ),
-                    ),
-                    pw.Expanded(
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          lbl(sideLbl),
-                          for (var i = 0; i < sideLines.length; i++)
-                            if (sideLines[i].isNotEmpty)
-                              pw.Text(sideLines[i], style: s(9, i == 0 && sideLines.length > 1)),
-                        ],
-                      ),
-                    ),
                   ],
-                ),
-              ),
-              if (head != null) ...[
-                pw.SizedBox(height: 10),
-                pw.TableHelper.fromTextArray(
-                  headers: head,
-                  data: rows,
-                  border: pw.TableBorder.all(color: line, width: .5),
-                  headerStyle: s(8.5, true),
-                  headerDecoration: const pw.BoxDecoration(color: hd),
-                  cellStyle: s(8.5),
-                  cellAlignments: {for (var i = 2; i < head.length; i++) i: pw.Alignment.centerRight},
                 ),
               ],
-              pw.SizedBox(height: 10),
-              pw.Row(
+            ),
+            pw.SizedBox(height: 10),
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(vertical: 8),
+              decoration: const pw.BoxDecoration(
+                border: pw.Border(
+                  top: pw.BorderSide(color: line),
+                  bottom: pw.BorderSide(color: line),
+                ),
+              ),
+              child: pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   pw.Expanded(
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
-                        lbl('Amount in words'),
-                        pw.Text(inWords(amount), style: s(9, true)),
+                        lbl(partyLbl),
+                        for (var i = 0; i < partyLines.length; i++)
+                          if (partyLines[i].isNotEmpty) pw.Text(partyLines[i], style: s(i == 0 ? 10 : 9, i == 0)),
                       ],
                     ),
                   ),
-                  pw.SizedBox(width: 200, child: _kv(['Amount', money(amount)], s(11, true))),
-                ],
-              ),
-              pw.SizedBox(height: 46),
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: pw.CrossAxisAlignment.end,
-                children: [
-                  pw.Text(sign, style: s(8.5, false, grey)),
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.end,
-                    children: [
-                      pw.Text('For $company', style: s(9, true)),
-                      pw.SizedBox(height: 26),
-                      pw.Text('Authorised signatory', style: s(8.5, false, grey)),
-                    ],
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        lbl(sideLbl),
+                        for (var i = 0; i < sideLines.length; i++)
+                          if (sideLines[i].isNotEmpty)
+                            pw.Text(sideLines[i], style: s(9, i == 0 && sideLines.length > 1)),
+                      ],
+                    ),
                   ),
                 ],
               ),
+            ),
+            if (head != null) ...[
+              pw.SizedBox(height: 10),
+              pw.TableHelper.fromTextArray(
+                headers: head,
+                data: rows,
+                border: pw.TableBorder.all(color: line, width: .5),
+                headerStyle: s(8.5, true),
+                headerDecoration: const pw.BoxDecoration(color: hd),
+                cellStyle: s(8.5),
+                cellAlignments: {for (var i = 2; i < head.length; i++) i: pw.Alignment.centerRight},
+                headerCount: 1, // the column headings repeat on every page
+              ),
             ],
-          ),
+            pw.SizedBox(height: 10),
+            pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      lbl('Amount in words'),
+                      pw.Text(inWords(amount), style: s(9, true)),
+                    ],
+                  ),
+                ),
+                pw.SizedBox(width: 200, child: _kv(['Amount', money(amount)], s(11, true))),
+              ],
+            ),
+            pw.SizedBox(height: 46),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text(sign, style: s(8.5, false, grey)),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text('For $company', style: s(9, true)),
+                    pw.SizedBox(height: 26),
+                    pw.Text('Authorised signatory', style: s(8.5, false, grey)),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ),
       );
       return pdf.save();
@@ -826,7 +833,8 @@ const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash D
     final v = [g ? d : 0.0, g ? c : 0.0, g ? 0.0 : d, g ? 0.0 : c];
     if (merged.isNotEmpty && !truthy(x['cont'])) {
       final (p, pv) = merged.last;
-      final same = !truthy(p['cont']) &&
+      final same =
+          !truthy(p['cont']) &&
           (x['type'] == 'Sale' || x['type'] == 'Sale Return') &&
           p['type'] == x['type'] &&
           truthy(x['ref']) &&
@@ -1016,6 +1024,12 @@ class _ZoomPagesState extends State<_ZoomPages> {
   void initState() {
     super.initState();
     // dev-only screenshots: PLY_ZOOM=2.5 opens the preview zoomed in and moved sideways
+    // dev-only: PLY_PDFEND=1 scrolls to the last page
+    if (kDebugMode && Platform.environment['PLY_PDFEND'] != null) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted && vc.hasClients) vc.jumpTo(vc.position.maxScrollExtent);
+      });
+    }
     final dz = kDebugMode ? double.tryParse(Platform.environment['PLY_ZOOM'] ?? '') : null;
     if (dz != null) {
       Future.delayed(const Duration(milliseconds: 600), () {
@@ -1115,7 +1129,12 @@ class _ZoomPagesState extends State<_ZoomPages> {
             ScrollConfiguration(
               // a mouse or a pen can drag the paper too (desktop)
               behavior: ScrollConfiguration.of(ctx).copyWith(
-                dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.stylus, PointerDeviceKind.trackpad},
+                dragDevices: {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.trackpad,
+                },
               ),
               child: Listener(
                 onPointerDown: _down,
@@ -1159,7 +1178,10 @@ class _ZoomPagesState extends State<_ZoomPages> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-                      child: Text('${(z * 100).round()}%', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+                      child: Text(
+                        '${(z * 100).round()}%',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   for (final zz in const [
                     ['ZoomIn', 1.4],

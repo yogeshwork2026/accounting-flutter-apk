@@ -28,7 +28,7 @@ M partyErr(M f, M? db, bool sh) {
   )) {
     e['name'] = 'A ${type.toLowerCase()} with this name already exists';
   }
-  if (t('company').isEmpty && (sh || str(f['company']).isNotEmpty)) e['company'] = 'Company name is required';
+  // round 34: Company name is optional
   if (t('mobile').isEmpty) {
     if (sh || str(f['mobile']).isNotEmpty) e['mobile'] = 'Mobile no is required';
   } else {
@@ -141,6 +141,20 @@ class _PartyFormState extends State<PartyForm> {
   final bool canVia = true;
   late M f;
   late bool sh = widget.showErr;
+  // round 34: Opening balance and Credit limit start closed; an existing value opens them
+  late bool obOpen = n0(f['obG']) != 0 || n0(f['obC']) != 0;
+  late bool clOpen = str(f['creditLimit']).isNotEmpty || str(f['creditDays']).isNotEmpty;
+  String _obSummary() {
+    final g = n0(f['obG']), c = n0(f['obC']);
+    if (g == 0 && c == 0) return 'None · tap to add';
+    return [if (g != 0) 'GST ${money(g)} ${f['obGSide']}', if (c != 0) 'Cash ${money(c)} ${f['obCSide']}'].join(' · ');
+  }
+
+  String _clSummary() {
+    final l = str(f['creditLimit']), d = str(f['creditDays']);
+    if (l.isEmpty && d.isEmpty) return 'No limit · tap to set';
+    return [if (l.isNotEmpty) 'Limit ${money(n0(l))}', if (d.isNotEmpty) '$d days'].join(' · ');
+  }
 
   // round 10: no "Capital – no bank / cash change" choice any more; the bank / Cash must be picked. A party saved earlier
   // with a Capital opening balance keeps it (shown as its current choice) so its balances do not move.
@@ -286,11 +300,10 @@ class _PartyFormState extends State<PartyForm> {
               ),
               Fld(
                 l: 'Company name',
-                req: true,
                 e: er('company'),
                 v: f['company'],
                 c: (v) => s('company', v),
-                ph: 'Enter firm / company name',
+                ph: 'Optional · firm / company name',
               ),
               Fld(
                 l: 'Mobile no',
@@ -362,7 +375,10 @@ class _PartyFormState extends State<PartyForm> {
           FormSec(
             ic: 'Scale',
             t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
-            d: 'Pick the bank / Cash the money moved through (required when there is an opening balance)',
+            d: obOpen ? 'Pick the bank / Cash the money moved through (required when there is an opening balance)' : _obSummary(),
+            // round 34: closed until tapped (opens by itself when it has a value or an error)
+            folded: !(obOpen || e.keys.any((k) => k.startsWith('ob'))),
+            onToggle: () => setState(() => obOpen = !obOpen),
             cols: 3,
             children: [
               Fld(l: 'GST account (₹)', t: 'number', e: er('obG'), v: f['obG'], c: (v) => s('obG', v), ph: '0.00'),
@@ -423,7 +439,9 @@ class _PartyFormState extends State<PartyForm> {
             FormSec(
               ic: 'Wallet',
               t: 'Credit limit & payment terms',
-              d: 'Optional · leave empty for no limit',
+              d: clOpen ? 'Optional · leave empty for no limit' : _clSummary(),
+              folded: !(clOpen || e.containsKey('creditLimit') || e.containsKey('creditDays')),
+              onToggle: () => setState(() => clOpen = !clOpen),
               cols: 2,
               children: [
                 Fld(
@@ -601,12 +619,6 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       ],
     );
     final list = maps(data['rows']);
-    final title = kind == 'Debtor' || kind == 'Customer'
-        ? 'Debtors'
-        : isCred
-        ? 'Creditors'
-        : 'Parties';
-
     Widget cell(dynamic v, double w) {
       final s = str(v);
       if (s.isEmpty || s == '–') return Text('–', style: ts());
@@ -773,7 +785,6 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PartyKpis(db: db, kind: kind, group: gf),
           phoneSearchRow(
             search: SearchIn(
               v: q,
@@ -786,6 +797,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                 sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
             ],
           ),
+          // round 34: search on top → the 4 cards → tabs / filters → the list
+          PartyKpis(db: db, kind: kind, group: gf),
           // round 20: the Area / category dropdown became tabs, right under the search (swipe left / right to change)
           if (groups.isNotEmpty) catTabs,
           // round 17: City / Outer filter on the phone too
@@ -829,65 +842,64 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       );
     }
 
+    // round 34: search + filters on top → the 4 cards in one row → the list
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PartyKpis(db: db, kind: kind, group: gf),
-        AppCard(
-          title: title,
-          action: (full || !isCred)
-              ? Btn.primary(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SearchIn(
+                    v: q,
+                    c: (v) => setState(() => q = v),
+                    ph: 'Search name / code / contact / area / address',
+                    maxWidth: 340,
+                  ),
+                  Seg(
+                    v: lf,
+                    c: (v) => setState(() => lf = v),
+                    o: const [
+                      ['', 'All'],
+                      ['City', 'City'],
+                      ['Outer', 'Outer'],
+                    ],
+                  ),
+                  Seg(
+                    v: vw,
+                    c: (v) => setState(() => vw = v),
+                    o: const [
+                      ['list', 'List'],
+                      ['area', 'Area-wise'],
+                    ],
+                  ),
+                ],
+              ),
+              if (full || !isCred)
+                Btn.primary(
                   'New ${isCred ? 'supplier' : 'customer'}',
                   icon: 'UserPlus',
                   tip: 'Alt + N',
                   onTap: () => _edit(null),
-                )
-              : null,
+                ),
+            ],
+          ),
+        ),
+        PartyKpis(db: db, kind: kind, group: gf),
+        AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        SearchIn(
-                          v: q,
-                          c: (v) => setState(() => q = v),
-                          ph: 'Search name / code / contact / area / address',
-                          maxWidth: 300,
-                        ),
-                        Seg(
-                          v: lf,
-                          c: (v) => setState(() => lf = v),
-                          o: const [
-                            ['', 'All'],
-                            ['City', 'City'],
-                            ['Outer', 'Outer'],
-                          ],
-                        ),
-                      ],
-                    ),
-                    Seg(
-                      v: vw,
-                      c: (v) => setState(() => vw = v),
-                      o: const [
-                        ['list', 'List'],
-                        ['area', 'Area-wise'],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs under the search
+              if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs
               table,
               if (vw == 'list' && n0(data['pages']) > 1)
                 Pager(

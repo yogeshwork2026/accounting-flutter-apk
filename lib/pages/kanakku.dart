@@ -76,19 +76,20 @@ class PartyKpis extends StatelessWidget {
     final out = r2(sum(due, (x) => x.$2));
     final city = ps.where((x) => x.$1['loc'] == 'Outer').length;
     final over = sup ? 0 : ps.where((x) => n0(x.$1['creditLimit']) > 0 && x.$2 > n0(x.$1['creditLimit'])).length;
+    // round 34: one row of 4 small cards that moves left by itself when they don't all fit (same as Receipt / Day Book)
     return Padding(
-      padding: EdgeInsets.only(bottom: Z.gap + 2),
-      child: CardGrid(cols: 4, gap: 12, minW: 200, equal: true, children: [
-        KTile(strip: true, ic: 'FileText', tone: 'blue', k: sup ? 'Creditors' : 'Debtors', v: '${ps.length}', sub: city > 0 ? '${ps.length - city} city · $city outer' : 'Accounts'),
-        KTile(strip: true, ic: 'Clock', tone: 'amber', k: sup ? 'Total payable' : 'Total receivable', v: money(out), sub: '${due.length}${sup ? ' to pay' : ' with dues'}'),
-        KTile(strip: true, ic: 'Wallet', tone: 'green', k: sup ? 'Advance paid' : 'Advance received', v: money(-sum(adv, (x) => x.$2)), sub: '${adv.length} accounts'),
-        KTile(
-            strip: true,
-            ic: 'TrendingUp',
-            tone: over > 0 ? 'red' : 'teal',
-            k: sup ? 'Settled' : 'Over credit limit',
-            v: '${sup ? ps.length - due.length - adv.length : over}',
-            sub: sup ? 'Nothing due either way' : (over > 0 ? 'Need follow-up' : 'All within limit')),
+      padding: EdgeInsets.only(bottom: Z.gap),
+      child: StatStrip([
+        Stat(ic: 'FileText', k: sup ? 'Creditors' : 'Debtors', v: '${ps.length}', sub: city > 0 ? '${ps.length - city} city · $city outer' : 'Accounts'),
+        Stat(ic: 'Clock', k: sup ? 'Total payable' : 'Total receivable', v: money(out), tone: out > 0 ? 'bad' : null, sub: '${due.length}${sup ? ' to pay' : ' with dues'}'),
+        Stat(ic: 'Wallet', k: sup ? 'Advance paid' : 'Advance received', v: money(-sum(adv, (x) => x.$2)), tone: 'ok', sub: '${adv.length} accounts'),
+        Stat(
+          ic: 'TrendingUp',
+          k: sup ? 'Settled' : 'Over credit limit',
+          v: '${sup ? ps.length - due.length - adv.length : over}',
+          tone: !sup && over > 0 ? 'bad' : null,
+          sub: sup ? 'Nothing due either way' : (over > 0 ? 'Need follow-up' : 'All within limit'),
+        ),
       ]),
     );
   }

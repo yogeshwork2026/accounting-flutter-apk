@@ -9,6 +9,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
+import 'party_picker.dart' show PartyBox;
 
 bool _isDeposit(M v) => v['cr'] == 'Cheque' || v['dr'] == 'Cheque';
 String _err(Object e, String d) => e is ApiError ? e.message : d;
@@ -303,6 +304,12 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   String name(dynamic id) => str(maps(db['parties']).firstWhere((p) => p['id'] == id, orElse: () => {})['name']);
   bool get memo => init?['id'] != null && !truthy(init!['posted']);
 
+  String? _sideHint(dynamic id, String side) {
+    if (str(id).isEmpty) return null;
+    final a = n0(asMap(asMap(b[str(id)])[side])['t']);
+    return a > 0.005 ? (side == 'recv' ? 'To receive ' : 'To pay ') + money(a) : null;
+  }
+
   List<List<dynamic>> sideOpts(String side) {
     final l = maps(db['parties']).map((p) => {'p': p, 'a': n0(asMap(asMap(b[str(p['id'])])[side])['t'])}).toList()
       ..sort((x, y) {
@@ -371,7 +378,6 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         setS(() => b = m);
       } catch (_) {}
     });
-    final fromOpts = sideOpts('recv'), toOpts = sideOpts('pay').where((o) => o[0] != f['from']).toList();
     final a = after(f['from'], 'recv', -1), z = after(f['to'], 'pay', -1);
     final nf = str(f['from']).isNotEmpty ? name(f['from']) : 'the From party', nt = str(f['to']).isNotEmpty ? name(f['to']) : 'the To party';
     return CallbackShortcuts(
@@ -379,8 +385,9 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
           Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
-          Fld(l: 'From party (paid by)', req: true, v: f['from'], c: (v) => s('from', v), o: fromOpts, e: str(err['from']), ph: 'Search party…'),
-          Fld(l: 'To party (paid to)', req: true, v: f['to'], c: (v) => s('to', v), o: toOpts, e: str(err['to']), ph: 'Search party…'),
+          // round 34: the standard party selection page (Debtors + Creditors, search, type tag) instead of dropdowns
+          PartyBox(l: 'From party (paid by)', req: true, v: str(f['from']), c: (v) => s('from', v), title: 'From party (paid by)', e: str(err['from']).isEmpty ? null : str(err['from']), hint: _sideHint(f['from'], 'recv')),
+          PartyBox(l: 'To party (paid to)', req: true, v: str(f['to']), c: (v) => s('to', v), title: 'To party (paid to)', prefer: 'Supplier', e: str(err['to']).isEmpty ? null : str(err['to']), hint: _sideHint(f['to'], 'pay')),
           Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: (v) => s('amt', v), e: str(err['amt']), hint: n0(f['amt']) > 0 ? money(n0(f['amt'])) : null),
           Fld(l: 'Mode', ns: true, v: f['mode'], c: (v) => s('mode', v), o: GE_MODES.map((m) => [m, m]).toList()),
           Fld(l: 'Reference (cheque / UTR no)', v: f['ref'], c: (v) => s('ref', v), noCaps: true, noCheck: true),

@@ -27,9 +27,9 @@ Widget partyKindTag(M? p) {
 }
 
 /// [prefer] 'Customer' or 'Supplier': that type is listed first (both are always shown)
-Future<String?> pickPartyPage({String title = 'Select party', String current = '', String prefer = 'Customer', void Function()? onNew}) =>
+Future<String?> pickPartyPage({String title = 'Select party', String current = '', String prefer = 'Customer', void Function()? onNew, bool allowAll = false}) =>
     openModal<String>(
-      (ctx) => PartyPicker(current: current, prefer: prefer, onNew: onNew),
+      (ctx) => PartyPicker(current: current, prefer: prefer, onNew: onNew, allowAll: allowAll),
       title: title,
       page: true,
       maxWidth: 640,
@@ -120,7 +120,9 @@ class PartyBox extends StatelessWidget {
 class PartyPicker extends StatefulWidget {
   final String current, prefer;
   final void Function()? onNew;
-  const PartyPicker({super.key, this.current = '', this.prefer = 'Customer', this.onNew});
+  /// round 34: filters – an "All parties" row on top that returns '' (no party filter)
+  final bool allowAll;
+  const PartyPicker({super.key, this.current = '', this.prefer = 'Customer', this.onNew, this.allowAll = false});
   @override
   State<PartyPicker> createState() => _PartyPickerState();
 }
@@ -151,7 +153,7 @@ class _PartyPickerState extends State<PartyPicker> {
       children: [
         Row(
           children: [
-            Expanded(child: SearchIn(v: q, c: (v) => setState(() { q = v; show = 40; }), ph: 'Search name, code, mobile or area', maxWidth: 1000, ms: 150, height: 44)),
+            Expanded(child: SearchIn(v: q, c: (v) => setState(() { q = v; show = 40; }), ph: 'Search name, code, mobile or area', maxWidth: 1000, ms: 150)),
             if (widget.onNew != null) ...[
               const SizedBox(width: 8),
               Btn.primary('New', icon: 'UserPlus', onTap: () {
@@ -171,18 +173,48 @@ class _PartyPickerState extends State<PartyPicker> {
             ['Creditor', 'Creditors · $nC'],
           ],
         ),
+        if (widget.allowAll && q.trim().isEmpty) _allCard(),
         if (shown.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 30),
             child: Text('No party found', textAlign: TextAlign.center, style: ts(color: C.mu)),
           ),
         for (final p in shown) _card(p),
-        if (list.length > shown.length)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Center(child: Btn('Show more (${list.length - shown.length})', icon: 'ChevronDown', onTap: () => setState(() => show += 40))),
-          ),
+        // round 34: no "Show more" button – the next 40 load by themselves when you scroll to the end
+        if (list.length > 40)
+          MoreOnScroll(page: (show / 40).ceil(), pages: (list.length / 40).ceil(), total: list.length, onPage: (p) => setState(() => show = p * 40)),
       ],
+    );
+  }
+
+  Widget _allCard() {
+    final sel = widget.current.isEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: sel ? C.acSoft : C.card,
+        border: Border.all(color: sel ? C.ac : C.bdCard),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: C.sh,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.of(context).pop(''),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
+              children: [
+                CircleAvatar(radius: 18, backgroundColor: C.acSoft, child: Ic('Users', size: 16, color: C.acIc)),
+                const SizedBox(width: 10),
+                Expanded(child: Text('All parties', style: ts(w: FontWeight.w700))),
+                if (sel) Text('Selected', style: ts(size: Z.fsXs, color: C.acTx, w: FontWeight.w700)),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -240,5 +272,61 @@ class _PartyPickerState extends State<PartyPicker> {
         ),
       ),
     );
+  }
+}
+
+/// round 34: the party filter in filter bars (desktop bar and the phone filter sheet): the same selection page, one
+/// line high like a search box, with an X to clear it
+class PartyFilterBox extends StatelessWidget {
+  final String v;
+  final void Function(String) c;
+  final double? width;
+  const PartyFilterBox({super.key, required this.v, required this.c, this.width});
+  @override
+  Widget build(BuildContext context) {
+    final p = v.isEmpty ? null : partyById(store.db!, v);
+    Future<void> open() async {
+      final id = await pickPartyPage(title: 'Filter by party', current: v, allowAll: true);
+      if (id != null) c(id);
+    }
+
+    final box = Material(
+      color: C.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: p == null ? C.bdIn : C.ac)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: open,
+        child: Container(
+          height: Z.hIn,
+          padding: const EdgeInsets.only(left: 10, right: 4),
+          child: Row(
+            children: [
+              Ic('Users', size: 15, color: p == null ? C.mu : C.acIc),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  p == null ? 'All parties' : str(p['name']),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ts(size: Z.fsSm, w: p == null ? FontWeight.w400 : FontWeight.w600, color: p == null ? C.mu : C.tx),
+                ),
+              ),
+              if (p != null)
+                IconButton(
+                  tooltip: 'Clear party',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  onPressed: () => c(''),
+                  icon: Ic('X', size: 14, color: C.mu),
+                )
+              else
+                Padding(padding: const EdgeInsets.only(right: 6), child: Ic('ChevronRight', size: 15, color: C.mu)),
+            ],
+          ),
+        ),
+      ),
+    );
+    return width == null ? box : SizedBox(width: width, child: box);
   }
 }

@@ -354,6 +354,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
                   ),
                   title: 'Day Book filters',
                 ),
+                // round 34: blue dot while the period is not the default (this month)
+                badge: mode != 'browse' || year != t0.substring(0, 4) || month != t0.substring(5, 7) || day.isNotEmpty ? 1 : 0,
               ),
               sqBtn('Download', 'Export Excel', exportX),
             ],

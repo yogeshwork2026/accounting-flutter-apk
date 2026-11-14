@@ -65,16 +65,25 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   String _fk = '';
 
-  M? get nav => navOff ? null : widget.nav;
+  // round 34: a filter brought from the Dashboard goes INTO the normal filter bar (dates, party, bill type), so it
+  // shows like any other filter and can be changed or reset there – no separate text line
+  M? get nav => null;
+  M? _navSeen;
 
-  /// round 27: the date / party filter brought from the Dashboard card is shown above the list; Clear drops it
-  bool navOff = false;
 
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
     final me = ctl.me!;
     final admin = me['role'] == 'admin', ok = canDo(me, 'approve');
+    final wn = widget.nav;
+    if (wn != null && !identical(wn, _navSeen)) {
+      _navSeen = wn;
+      if (str(wn['from']).isNotEmpty || str(wn['to']).isNotEmpty || str(wn['party']).isNotEmpty || str(wn['bill']).isNotEmpty) {
+        fl = {'from': str(wn['from']), 'to': str(wn['to']), 'party': str(wn['party'])};
+        bf = str(wn['bill']);
+      }
+    }
     // round 32: the page's own filters (date range, customer, bill type) – not on the Dashboard's embedded list
     final party = widget.party ?? nav?['party'] ?? (truthy(fl['party']) ? fl['party'] : null),
         from = widget.from ?? nav?['from'] ?? (truthy(fl['from']) ? fl['from'] : null),
@@ -143,27 +152,18 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       _refetch();
     }
 
-    final fromNav =
-        widget.from == null &&
-        widget.to == null &&
-        widget.party == null &&
-        (str(nav?['from']).isNotEmpty || str(nav?['to']).isNotEmpty || str(nav?['party']).isNotEmpty);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (fromNav)
-          _FilterNote(
-            from: str(from),
-            to: str(to),
-            party: str(party).isEmpty ? '' : pname(db, party),
-            onClear: () => setState(() => navOff = true),
-          ),
         // round 32: filters on the Challans / Sales page – date range, customer and bill type
-        if (widget.newBtn && !fromNav)
+        if (widget.newBtn)
           FilterBar(
             v: fl,
             c: (v) => setState(() => fl = v),
             parties: partiesOf(db).toList(),
+            defaults: const {'from': '', 'to': '', 'party': ''},
+            extraActive: bf.isNotEmpty,
+            onResetExtra: () => setState(() => bf = ''),
             children: [
               Seg(
                 v: bf,
@@ -1303,50 +1303,4 @@ String rangeLabel(String from, String to) {
       ? fmtD(from)
       : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
   return preset == null ? dates : '$preset · $dates';
-}
-
-class _FilterNote extends StatelessWidget {
-  final String from, to, party;
-  final VoidCallback onClear;
-  const _FilterNote({required this.from, required this.to, required this.party, required this.onClear});
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-      decoration: BoxDecoration(
-        color: C.acSoft,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: C.ac.withValues(alpha: .25)),
-      ),
-      child: Row(
-        children: [
-          Ic('Filter', size: 15, color: C.ac),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Filter: ',
-                    style: ts(size: 12.5, w: FontWeight.w600, color: C.ac),
-                  ),
-                  TextSpan(
-                    text: rangeLabel(from, to),
-                    style: ts(size: 12.5, w: FontWeight.w600),
-                  ),
-                  if (party.isNotEmpty)
-                    TextSpan(
-                      text: '  ·  Party: $party',
-                      style: ts(size: 12.5, w: FontWeight.w600),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          Btn('Clear', icon: 'X', sm: true, onTap: onClear, tip: 'Show all challans'),
-        ],
-      ),
-    ),
-  );
 }
