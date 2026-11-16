@@ -12,7 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'print.dart' show shareTablePdf, LEDGER_PDF_HEAD, ledgerPdfCols;
+import 'print.dart' show shareTablePdf, LEDGER_PDF_HEAD, ledgerPdfCols, PrintSetup;
 import 'details.dart' show openTxn, openChallanNo;
 import 'parties.dart' show openPartyLedger;
 
@@ -574,12 +574,14 @@ class _SettingsPageState extends State<SettingsPage> {
             child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: const [
               ['profile', 'Company profile', 'Building'],
               ['banks', 'Bank, OD & UPI accounts', 'Landmark'],
-              ['godowns', 'Godowns', 'Package']
+              ['godowns', 'Godowns', 'Package'],
+              ['printing', 'Printing setup', 'Printer'],
             ])),
         const SizedBox(height: 12),
         if (tab == 'profile') const CompanyProfile(),
         if (tab == 'banks') const BankAccounts(),
         if (tab == 'godowns') const Godowns(),
+        if (tab == 'printing') const AppCard(title: 'Printing setup', ic: 'Printer', child: PrintSetup()),
       ]);
 }
 

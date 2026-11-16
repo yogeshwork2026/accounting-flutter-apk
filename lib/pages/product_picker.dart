@@ -61,6 +61,14 @@ class PickSel extends ChangeNotifier {
 /// + / − on this page keeps the form's quantity in step (un-ticking one takes it off the form)
 Future<List<(String, double)>?> pickProductsPage({bool stock = true, Map<String, double> pre = const {}}) {
   final sel = PickSel()..qty.addAll(pre);
+  // round 36: going back (back button, swipe, the X or Back) keeps what was ticked – the form gets the selection just as
+  // with Done / Add. Nothing changes on the form when nothing was changed here.
+  List<(String, double)>? kept(List<(String, double)>? r) {
+    if (r != null) return r;
+    final same = sel.qty.length == pre.length && sel.qty.entries.every((e) => pre[e.key] == e.value);
+    return same ? null : [for (final e in sel.qty.entries) (e.key, e.value)];
+  }
+
   return openModal<List<(String, double)>>(
     (ctx) => ProductPicker(stock: stock, sel: sel, pre: pre),
     title: 'Select products',
@@ -85,7 +93,7 @@ Future<List<(String, double)>?> pickProductsPage({bool stock = true, Map<String,
               ),
             Row(
               children: [
-                Expanded(child: Btn('Cancel', full: true, height: 44, onTap: () => Navigator.of(ctx).pop())),
+                Expanded(child: Btn('Back', icon: 'ArrowLeft', full: true, height: 44, tip: 'Go back – the ticked products are kept', onTap: () => Navigator.of(ctx).pop())),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Btn.primary(
@@ -106,7 +114,7 @@ Future<List<(String, double)>?> pickProductsPage({bool stock = true, Map<String,
         );
       },
     ),
-  );
+  ).then(kept);
 }
 
 /// round 28: the one product of a line, on the "Change product" page – the line's product opens ticked; untick it and
@@ -189,7 +197,7 @@ class ProductPicker extends StatefulWidget {
 }
 
 class ProductPickerState extends State<ProductPicker> {
-  static const pageSize = 10;
+  static const pageSize = 20; // round 36: 20 at a time (was 10)
   M get db => store.db!;
   String q = '', cat = '';
   final rows = <M>[];
@@ -363,7 +371,8 @@ class ProductPickerState extends State<ProductPicker> {
             ),
           )
         else
-          for (final p in rows) _card(p),
+          // round 36: drawn in blocks – a long list scrolls smoothly to the end
+          LazyRows(count: rows.length, item: (_, i) => _card(rows[i])),
         if (busy && rows.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),

@@ -169,6 +169,22 @@ void runDevAction(String a) {
     case 'ledgerscr28': // round 28: that party's ledger on screen
       final c = challansOf(db).where((c) => stpOf(c) > 0).last;
       openPartyLedger(c['party']);
+    case 'draft36': // round 36: picker Back keeps the products; the form left without saving comes back as a draft
+      openDoc('challan');
+      devDraft36();
+    case 'pickback36': // round 36: … only the picker part (the form after Back on the picker)
+      openDoc('challan');
+      devDraft36(reopen: false);
+    case 'setup36': // round 36: Account › Printing setup
+      openPrintSetup();
+    case 'print36': // round 36: the print preview with the paper dropdown (paper from Printing setup)
+      final c = challansOf(db).where((c) => c['bill'] == 'GST' && c['status'] == 'Approved').lastOrNull ?? challansOf(db).last;
+      openPrint(c, 'challan');
+    case 'deleted36': // round 36: Challans › Deleted
+      ctl.go('Challans', {'tab': 'deleted'});
+    case 'detail36': // round 36: Challan details – the invoice-style product list
+      final c = challansOf(db).where((c) => c['status'] == 'Approved' && maps(c['items']).length >= 3).lastOrNull ?? challansOf(db).last;
+      openChallanNo(str(c['no']), id: str(c['id']), party: str(c['party']));
     case 'newchallan':
       openDoc('challan');
     case 'multipick': // round 22: Add challan › product page with 3 products ticked (− qty +, Cancel / Add at the bottom)
@@ -377,7 +393,7 @@ void runDevAction(String a) {
         final rows = maps(r is Map ? r['rows'] : r)
             .where((x) => g.isEmpty || str(asMap(x['p'])['group']) == g)
             .toList();
-        sharePdfBytes('Debtors-Creditors', (co) => debtorsCreditorsPdfBytes(co, rows, group: g), share: false);
+        sharePdfBytes('Debtors-Creditors', (co, pp) => debtorsCreditorsPdfBytes(co, rows, group: g, paper: pp), share: false);
       });
     case 'partyledgerpdf': // the party ledger PDF (GST / Cash debit and credit columns)
       final p = partiesOf(db)

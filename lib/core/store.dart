@@ -28,6 +28,7 @@ class DataLayer {
   static M? _snapshot;
   static Future<void> _queue = Future.value();
   static void Function(Object e)? onError;
+  static void Function(String msg)? onNote; // round 36
 
   static Future<M> loadAll() async {
     try {
@@ -301,7 +302,7 @@ class DataLayer {
     return inv.values.toList();
   }
 
-  static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate}) async {
+  static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate, void Function(M row, String oldNo, String newNo)? onNoChange}) async {
     final old = {for (final r in prev) str(r['id']): jsonOf(body(r))};
     for (final r in cur) {
       final b = body(r), was = old[str(r['id'])];
@@ -312,6 +313,12 @@ class DataLayer {
         final code = str(b['code']).trim();
         final custom = codeRoute && code.isNotEmpty && !RegExp(r'^(PROD|CAT|SUBCAT)-\d+$', caseSensitive: false).hasMatch(code);
         final created = await route.create(codeRoute ? ({...b}..remove('code')) : b);
+        // round 36: the server gives the challan number – one taken meanwhile on another phone moves to the next free one
+        if (onNoChange != null && created is Map && truthy(created['no']) && truthy(r['no']) && str(created['no']) != str(r['no'])) {
+          final was = str(r['no']);
+          r['no'] = created['no'];
+          onNoChange(r, was, str(created['no']));
+        }
         if (created is Map && created['id'] != null && str(r['id']) != str(created['id'])) {
           final oldId = str(r['id']);
           r['id'] = created['id'];
@@ -324,7 +331,12 @@ class DataLayer {
         }
       } else if (jsonOf(b) != was) {
         if (skipUpdate != null && skipUpdate(b, asMap(_decode(was)))) continue;
-        await route.update(str(r['id']), b);
+        final saved = await route.update(str(r['id']), b);
+        if (onNoChange != null && saved is Map && truthy(saved['no']) && truthy(r['no']) && str(saved['no']) != str(r['no'])) {
+          final old = str(r['no']);
+          r['no'] = saved['no'];
+          onNoChange(r, old, str(saved['no']));
+        }
       }
     }
   }
@@ -373,7 +385,17 @@ class DataLayer {
     if (!same(data['challans'], prev['challans'])) {
       await _syncUpserts(Api.challans, maps(data['challans']), maps(prev['challans']), _challanBody,
           // only "paid" differs and this change did not move it: the server already has the right figure, skip the write
-          skipUpdate: (b, w) => jsonOf({...b, 'paid': 0}) == jsonOf({...w, 'paid': 0}) && paidBase[str(b['id'])] == jsonOf(b['paid']));
+          skipUpdate: (b, w) => jsonOf({...b, 'paid': 0}) == jsonOf({...w, 'paid': 0}) && paidBase[str(b['id'])] == jsonOf(b['paid']),
+          // round 36: the challan got another number from the server – its own sale entries (saved next) follow it
+          onNoChange: (c, oldNo, newNo) {
+            final p = 'P:${str(c['party']).toLowerCase()}';
+            for (final v in maps(data['vouchers'])) {
+              if (v['ref'] != oldNo || (str(v['dr']).toLowerCase() != p && str(v['cr']).toLowerCase() != p)) continue;
+              v['ref'] = newNo;
+              if (v['nar'] is String) v['nar'] = str(v['nar']).replaceAll(oldNo, newNo);
+            }
+            onNote?.call('Challan number $oldNo was just used on another device – this challan is saved as $newNo');
+          });
       await _syncDeletes(Api.challans, maps(data['challans']), maps(prev['challans']));
     }
     if (!same(data['vouchers'], prev['vouchers'])) {
@@ -448,6 +470,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> load({void Function()? onAuthFail}) async {
+    DataLayer.onNote = (m) => toast?.call(m);
     DataLayer.onError = (e) {
       toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
     };

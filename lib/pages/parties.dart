@@ -591,7 +591,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           'group': gf,
           'loc': lf,
           'page': page,
-          'pageSize': 10,
+          'pageSize': 30, // round 36: 30 at a time (was 10)
         });
         if (still('parties', key)) setS(() => data = more(data, listOf(r)));
       } finally {

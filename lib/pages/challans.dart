@@ -98,7 +98,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
     want('list', key, () async {
       setS(() => busy = true);
-      final status = tab == 'all'
+      final status = tab == 'all' || tab == 'deleted'
           ? null
           : tab == 'pending'
           ? 'Pending'
@@ -116,10 +116,11 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'to': to,
           'bill': billF,
           'direct': widget.sales ? 'true' : 'false',
+          if (tab == 'deleted') 'deleted': 'true', // round 36
         });
         if (still('list', key)) setS(() => data = more(data, listOf(d)));
         // round 31: the other tabs' first page is fetched quietly once, so switching tabs shows them at once
-        if (page == 1 && q.trim().isEmpty)
+        if (page == 1 && q.trim().isEmpty && tab != 'deleted')
           for (final st in const ['Pending', 'Approved', null])
             if (st != status)
               Api.challans.list({
@@ -142,6 +143,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final pendingCount = sm['pending'] ?? challansOf(db).where((c) => c['status'] == 'Pending').length;
     final approvedCount = sm['approved'] ?? challansOf(db).where((c) => c['status'] == 'Approved').length;
     final allCount = sm['all'] ?? challansOf(db).length;
+    final deletedCount = n0(sm['deleted']).toInt(); // round 36
+    final delTab = tab == 'deleted' && admin;
     final list = maps(data['rows']);
     final showPaid = tab == 'approved' || tab == 'all';
 
@@ -201,6 +204,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
                   ['pending', 'Pending approval ($pendingCount)', 'Clock'],
                   ['approved', 'Approved ($approvedCount)', 'CheckCircle'],
                   ['all', 'All ($allCount)', 'Receipt'],
+                  // round 36: challans the admin deleted – kept 7 days, can be restored as Pending
+                  if (admin) ['deleted', 'Deleted ($deletedCount)', 'Trash'],
                 ],
               ),
               if (!phone)
@@ -221,6 +226,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               child: Btn.primary('New $word', icon: 'Plus', onTap: newChallan),
             ),
           ),
+        if (delTab)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Deleted ${word}s stay here for 7 days, then they are removed for good. Restore puts one back in Pending approval – its stock and balances change again only when it is approved.',
+              style: ts(size: Z.fsXs, color: C.mu),
+            ),
+          ),
         if (tab == 'pending' && !ok)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -238,16 +251,16 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             'Date & time',
             'Party',
             'Bill',
-            'Made by',
+            delTab ? 'Deleted by' : 'Made by',
             'Total',
             if (showPaid) ...['Received', 'Due'],
-            if (admin) 'Profit',
+            if (admin && !delTab) 'Profit',
             'Status',
             '',
           ],
           // round 18: tapping anywhere on a challan / sale opens its Details page
           onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
-          rows: [for (var i = 0; i < list.length; i++) _row(db, list[i], i, admin, ok, showPaid)],
+          rows: [for (var i = 0; i < list.length; i++) delTab ? _delRow(db, list[i], i) : _row(db, list[i], i, admin, ok, showPaid)],
         ),
         Pager(
           page: n0(data['page']).toInt().clamp(1, 1 << 30),
@@ -383,7 +396,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           if (ok && c['status'] == 'Pending') ...[
             Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
             Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, false)),
-            Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+            // round 36: only the admin deletes
+            if (admin) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
           ],
           if (admin && c['status'] == 'Approved' && !truthy(c['ret'])) ...[
             Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this approved challan', onTap: () => _edit(c, true)),
@@ -423,6 +437,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             truthy(c['ret'])
                 ? Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c))
                 : Btn.bad('Cancel', icon: 'Ban', sm: true, onTap: () => _cancel(db, c)),
+          // round 36: the admin can delete an approved (or cancelled) challan too – it goes to the Deleted tab
+          if (admin && c['status'] != 'Pending' && !truthy(c['ret'])) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
         ],
       ),
     ];
@@ -464,29 +480,75 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     if (done == true) _refetch();
   }
 
+  /// round 36: the admin deletes a challan. A Pending / Approved one goes to the Deleted tab (7 days): the server takes
+  /// its sale entries out of the books in the same step and the book leaves it out, so its stock comes back and every
+  /// balance is updated at once – nothing is added to the stock by hand, so it can never count twice. A sale return is
+  /// removed for good, as before.
   Future<void> _del(M db, M c) async {
+    if (ctl.me?['role'] != 'admin') return notify('Only the admin can delete challans');
+    final ret = truthy(c['ret']), what = ret ? 'sale return' : truthy(c['direct']) ? 'sale' : 'challan';
+    if (!ret && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id'])))
+      return notify('This challan has a sale return. Delete the return first.');
+    final approved = c['status'] == 'Approved';
     if (!await askConfirm(
-      'Delete ${truthy(c['ret'])
-          ? 'sale return '
-          : truthy(c['direct'])
-          ? 'pending sale '
-          : 'pending challan '}${c['no']} of ${pname(db, c['party'])}?',
+      'Delete $what ${c['no']} of ${pname(db, c['party'])}?\n\n${ret ? 'The return and its entries are removed.' : [
+          if (approved) 'Its products go back into stock and its amount comes off the party\'s balance.',
+          if (approved && n0(c['paid']) > 0) 'Money received against it stays with the party as advance.',
+          'It stays in the Deleted tab for 7 days, where the admin can restore it (it comes back as Pending).',
+        ].join(' ')}',
+      title: 'Delete $what',
     ))
       return;
     try {
       if (truthy(c['id'])) await Api.challans.remove(str(c['id']));
-      store.up((d) {
-        d['challans'] = maps(d['challans']).where((h) => !eqId(h['id'], c['id'])).toList();
-        if (truthy(c['ret']))
-          d['vouchers'] = maps(d['vouchers'])
-              .where((v) => !(v['type'] == 'Sale Return' && v['ref'] == c['no']))
-              .toList();
-      });
-      notify('Done – ${c['no']} deleted');
+      await store.up(); // the book as the server has it now (stock, ledgers, reports)
+      notify(ret ? 'Done – ${c['no']} deleted' : 'Done – ${c['no']} moved to the Deleted tab');
       _refetch();
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not delete challan');
     }
+  }
+
+  /// round 36: put a deleted challan back – as Pending (it waits for approval again)
+  Future<void> _restore(M c) async {
+    if (ctl.me?['role'] != 'admin') return notify('Only the admin can restore challans');
+    if (!await askConfirm('Restore ${c['no']} of ${str(c['partyName']).ifEmpty(pname(store.db!, c['party']))}? It comes back in Pending approval.', title: 'Restore', danger: false)) return;
+    try {
+      final r = await Api.api('/challans/${c['id']}/restore', method: 'POST', body: const {});
+      await store.up();
+      final no = r is Map ? str(r['no']) : '';
+      notify(no.isNotEmpty && no != str(c['no']) ? 'Restored as $no (number ${c['no']} was used meanwhile) – it is in Pending approval' : 'Restored – ${c['no']} is in Pending approval');
+      _refetch();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not restore challan');
+    }
+  }
+
+  /// round 36: a row of the Deleted tab
+  List<dynamic> _delRow(M db, M c, int i) {
+    final at = DateTime.tryParse(str(c['deletedAt'])), purge = DateTime.tryParse(str(c['purgeOn']));
+    final left = purge == null ? 0 : (purge.difference(DateTime.now()).inHours / 24).ceil().clamp(0, 7);
+    final when = at == null ? '' : '${fmtD(at.toLocal().toIso8601String().substring(0, 10))} ${timeOf({'at': c['deletedAt']})}';
+    return [
+      sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? widget.pageSize).toInt()),
+      Text(str(c['no']), style: ts(w: FontWeight.w600)),
+      Text(fmtD(str(c['date']))),
+      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))),
+      billTag(billOf(c)),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(str(c['deletedBy']).ifEmpty('Admin'), style: ts(w: FontWeight.w600)),
+        if (when.isNotEmpty) Text(when, style: ts(size: Z.fsXs, color: C.mu)),
+      ]),
+      money(n0(c['total'])),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(truthy(c['deletedFrom']) ? 'Was ${c['deletedFrom']}' : 'Deleted', style: ts(w: FontWeight.w600, color: C.bad)),
+        Text(left <= 1 ? 'Removed within a day' : 'Removed in $left days', style: ts(size: Z.fsXs, color: C.mu)),
+      ]),
+      Wrap(spacing: 6, runSpacing: 4, children: [
+        detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
+        Btn.primary('Restore', icon: 'RotateCcw', sm: true, onTap: () => _restore(c)),
+      ]),
+    ];
   }
 
   Future<void> _cancel(M db, M c) async {
@@ -825,6 +887,7 @@ class _ApproveFormState extends State<ApproveForm> {
                 children: [
                   Fld(
                     l: 'Amount received (₹)',
+                    height: Z.hPay,
                     t: 'number',
                     req: true,
                     e: amtE,
@@ -837,6 +900,7 @@ class _ApproveFormState extends State<ApproveForm> {
                   ),
                   Fld(
                     l: 'Received in',
+                    height: Z.hPay,
                     req: true,
                     ns: true,
                     v: f['mode'],
@@ -1146,7 +1210,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
                       : Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Select(v: str(r['mode']), c: (v) => setR(i, 'mode', v), o: modes, ns: true, width: 170),
+                            Select(v: str(r['mode']), c: (v) => setR(i, 'mode', v), o: modes, ns: true, width: 170, height: Z.hPay),
                             if (r['mode'] == 'Cheque') ...[
                               const SizedBox(width: 6),
                               SizedBox(
@@ -1206,11 +1270,11 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
               children: [
                 SizedBox(
                   width: 160,
-                  child: Fld(l: 'New payment ${i + 1} (₹)', t: 'number', v: add[i]['amt'], c: (v) => setA(i, 'amt', v)),
+                  child: Fld(l: 'New payment ${i + 1} (₹)', height: Z.hPay, t: 'number', v: add[i]['amt'], c: (v) => setA(i, 'amt', v)),
                 ),
                 SizedBox(
                   width: 190,
-                  child: Fld(l: 'Received in', ns: true, v: add[i]['mode'], c: (v) => setA(i, 'mode', v), o: modes),
+                  child: Fld(l: 'Received in', height: Z.hPay, ns: true, v: add[i]['mode'], c: (v) => setA(i, 'mode', v), o: modes),
                 ),
                 if (add[i]['mode'] == 'Cheque')
                   SizedBox(

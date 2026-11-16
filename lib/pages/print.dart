@@ -15,13 +15,14 @@ import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/paper.dart';
 
 import '../ui/icons.dart';
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// company phone numbers as printed: "98270 12345 / 98270 67890" (round 3: second phone)
-String _phones(M co) =>
-    [co['phone'], co['phone2']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).join(' / ');
+String _phones(M co) => [co['phone'], co['phone2']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).join(' / ');
 
 const _KIND = {'quote': 'QUOTATION', 'GST': 'TAX CHALLAN', 'CASH': 'CASH CHALLAN'};
 pw.ThemeData? _theme;
@@ -70,19 +71,13 @@ class _PrintViewState extends State<_PrintView> {
   @override
   Widget build(BuildContext context) {
     if (!ready) return const Loader();
-    final preview = PdfPreview.builder(
-      key: ValueKey(part),
-      pagesBuilder: zoomPages,
-      dpi: 220, // sharp enough to read when zoomed in
-      build: (fmt) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part),
-      pdfFileName: '${widget.doc['no']}${part == 'cash' ? '-cash-part' : ''}.pdf',
-      canChangePageFormat: false,
-      canChangeOrientation: false,
-      canDebug: false,
-      initialPageFormat: PdfPageFormat.a4,
-    );
     // round 31: one paper for the whole challan – the GST bill and the cash part are both on it (no second print)
-    return SizedBox(height: MediaQuery.of(context).size.height - 140, child: preview);
+    // round 36: the paper size can be changed right here; Print opens the print dialog (with its own preview)
+    return PrintFrame(
+      key: ValueKey(part),
+      name: '${widget.doc['no']}${part == 'cash' ? '-cash-part' : ''}',
+      build: (pp) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part, paper: pp),
+    );
   }
 }
 
@@ -143,7 +138,8 @@ M coForBill(M co, String bill) {
   return out;
 }
 
-Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = ''}) async {
+Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '', Paper? paper}) async {
+  final pp = paper ?? Paper.saved;
   // round 21: the cash (STP) part of a Tax challan prints as its own Cash challan
   final cashPart = part == 'cash' && kind != 'quote' && stpOf(doc0) > 0;
   final doc = cashPart ? stpCashDoc(doc0) : doc0;
@@ -171,9 +167,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
       e[1] += base * n0(i['gst']) / 100;
     }
   }
-  final pb = kind != 'quote' && !ret && !cashPart && doc['status'] != 'Pending'
-      ? challanPayments(db, doc)
-      : {'rows': [], 'paid': 0};
+  final pb = kind != 'quote' && !ret && !cashPart && doc['status'] != 'Pending' ? challanPayments(db, doc) : {'rows': [], 'paid': 0};
   final showCo = kind == 'quote'
       ? ''
       : gst
@@ -223,8 +217,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   };
   final rows = <List<String>>[];
   for (var n = 0; n < items.length; n++) {
-    final i1 = items[n],
-        i0 = kk < 1 ? {...i1, 'rate': n0(i1['rate']) * kk, if (truthy(i1['sqr'])) 'sqr': n0(i1['sqr']) * kk} : i1;
+    final i1 = items[n], i0 = kk < 1 ? {...i1, 'rate': n0(i1['rate']) * kk, if (truthy(i1['sqr'])) 'sqr': n0(i1['sqr']) * kk} : i1;
     final i2 = ret ? {...i0, 'qty': -n0(i0['qty'])} : i0, p = prod(db, i2['pid']);
     final base = n0(i2['qty']) * n0(i2['rate']), tx = gst ? base * n0(i2['gst']) / 100 : 0;
     // inclusive: the printed rate carries the GST (the taxable column still shows the value before GST)
@@ -233,8 +226,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
     // round 8: a sq.ft product already shows its sq.ft in the quantity ("2 Pcs (37.5 Sq.Ft)"), so no second sq.ft line
     // round 11: a product kept in pieces / sheets shows no sq.ft, unless that line was priced per sq.ft (older challans)
     final sq = isSqUnit(p['unit']) || !truthy(i['sqr']) ? 0.0 : sqftOf(p, i);
-    final perU = n0(i['uq']) != 0 && truthy(i['uu']) ? n0(i['qty']) / n0(i['uq']) : 1.0,
-        uName = truthy(i['uu']) ? str(i['uu']) : str(p['unit']);
+    final perU = n0(i['uq']) != 0 && truthy(i['uu']) ? n0(i['qty']) / n0(i['uq']) : 1.0, uName = truthy(i['uu']) ? str(i['uu']) : str(p['unit']);
     rows.add([
       '${n + 1}',
       str(p['name']),
@@ -302,11 +294,73 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
     }
   }
 
+  // round 36: 80 mm / 58 mm thermal rolls print a compact receipt (one column, no wide table)
+  if (pp.roll) {
+    final iQty = cols.indexOf('Qty'), iRate = cols.indexOf(rateCol), iGst = cols.indexOf('GST %');
+    String one(String x) => x.replaceAll('\n', ' ');
+    return _rollPdf(
+      theme,
+      str(doc['no']),
+      pp,
+      (s) => [
+        if (showCo.isNotEmpty) ...[
+          pw.Center(
+            child: pw.Text(company, style: s(1.35, true), textAlign: pw.TextAlign.center),
+          ),
+          if (addr.isNotEmpty)
+            pw.Center(
+              child: pw.Text(addr, style: s(.9), textAlign: pw.TextAlign.center),
+            ),
+          if (_phones(co).isNotEmpty) pw.Center(child: pw.Text('Phone: ${_phones(co)}', style: s(.9))),
+          if (showCo == 'full' && truthy(co['gst'])) pw.Center(child: pw.Text('GSTIN: ${co['gst']}', style: s(.9))),
+          _rollRule(),
+        ],
+        pw.Center(
+          child: pw.Text(title, style: s(1.15, true), textAlign: pw.TextAlign.center),
+        ),
+        if (doc['status'] == 'Pending') pw.Center(child: pw.Text('PENDING APPROVAL', style: s(.85))),
+        pw.SizedBox(height: 3),
+        _rollKv(['No', str(doc['no'])], s(1, true)),
+        _rollKv(['Date', dmy(doc['date'])], s()),
+        if (truthy(doc['paperNo'])) _rollKv(['Paper challan', str(doc['paperNo'])], s()),
+        if (truthy(doc['vehicle'])) _rollKv(['Vehicle', str(doc['vehicle'])], s()),
+        _rollRule(),
+        pw.Text(str(party['name']), style: s(1.05, true)),
+        if (truthy(party['mobile'])) pw.Text(str(party['mobile']), style: s(.95)),
+        if ((gst || kind == 'quote') && truthy(party['gst'])) pw.Text('GSTIN: ${party['gst']}', style: s(.95)),
+        if (truthy(doc['nar'])) pw.Text('Note: ${str(doc['nar'])}', style: s(.9)),
+        _rollRule(),
+        for (final r in rows) ...[
+          pw.Text('${r[0]}. ${r[1]}', style: s(1, true)),
+          pw.Row(
+            children: [
+              pw.Expanded(
+                child: pw.Text([one(r[iQty]), if (iRate >= 0) '× ${one(r[iRate])}', if (iGst >= 0) '+ GST ${r[iGst]}'].join(' '), style: s(.92)),
+              ),
+              pw.SizedBox(width: 4),
+              pw.Text(r.last, style: s(1, true)),
+            ],
+          ),
+          pw.SizedBox(height: 2.5),
+        ],
+        _rollRule(),
+        for (final r in totRows) _rollKv(r, s()),
+        _rollKv(grand, s(1.25, true)),
+        for (final r in payRows) _rollKv(r, s(1, r[0] == 'Balance due')),
+        pw.SizedBox(height: 3),
+        pw.Text(inWords(cp > 0.004 ? gTotal : k.total.abs()), style: s(.85)),
+        if (truthy(co['terms'])) ...[pw.SizedBox(height: 4), pw.Text(str(co['terms']), style: s(.8))],
+        pw.SizedBox(height: 6),
+        pw.Center(child: pw.Text(showCo.isNotEmpty ? 'Thank you · $company' : 'Thank you', style: s(.85))),
+      ],
+    );
+  }
+
   final pdf = pw.Document(theme: theme, title: str(doc['no']));
   pdf.addPage(
     pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(28),
+      pageFormat: pp.fmt,
+      margin: pw.EdgeInsets.all(pp.margin),
       build: (ctx) => [
         pw.Container(
           padding: const pw.EdgeInsets.symmetric(vertical: 6, horizontal: 8),
@@ -459,10 +513,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       lbl('Supply'),
-                      pw.Text(
-                        'Place of supply: ${stateOf(party['gst']).ifEmpty(stateOf(co['gst'])).ifEmpty('—')}',
-                        style: s(),
-                      ),
+                      pw.Text('Place of supply: ${stateOf(party['gst']).ifEmpty(stateOf(co['gst'])).ifEmpty('—')}', style: s()),
                       pw.Text(truthy(doc['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)', style: s()),
                     ],
                   ),
@@ -518,11 +569,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                     lbl('Bank details'),
                     pw.Text(str(co['bank']), style: s()),
                   ],
-                  if (truthy(co['terms'])) ...[
-                    pw.SizedBox(height: 8),
-                    lbl('Terms & conditions'),
-                    pw.Text(str(co['terms']), style: s(8)),
-                  ],
+                  if (truthy(co['terms'])) ...[pw.SizedBox(height: 8), lbl('Terms & conditions'), pw.Text(str(co['terms']), style: s(8))],
                 ],
               ),
             ),
@@ -566,12 +613,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
             headerStyle: s(8, true),
             headerDecoration: const pw.BoxDecoration(color: head),
             cellStyle: s(8),
-            cellAlignments: {
-              1: pw.Alignment.centerRight,
-              2: pw.Alignment.centerRight,
-              3: pw.Alignment.centerRight,
-              4: pw.Alignment.centerRight,
-            },
+            cellAlignments: {1: pw.Alignment.centerRight, 2: pw.Alignment.centerRight, 3: pw.Alignment.centerRight, 4: pw.Alignment.centerRight},
           ),
         ],
         pw.SizedBox(height: 40),
@@ -628,7 +670,7 @@ Future<void> openVoucherPrint({
 }) => openModal(
   (ctx) => _PdfView(
     name: name,
-    build: (co0) async {
+    build: (co0, pp) async {
       final co = coForBill(co0, 'GST');
       final theme = await _pdfTheme();
       final logo = await _logo(co);
@@ -637,13 +679,57 @@ Future<void> openVoucherPrint({
       pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) =>
           pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
       pw.Widget lbl(String t) => pw.Text(t.toUpperCase(), style: s(7.5, true, grey));
+      // round 36: the compact receipt on a thermal roll
+      if (pp.roll) {
+        return _rollPdf(
+          theme,
+          name,
+          pp,
+          (s) => [
+            pw.Center(
+              child: pw.Text(company, style: s(1.35, true), textAlign: pw.TextAlign.center),
+            ),
+            if (truthy(co['address']))
+              pw.Center(
+                child: pw.Text(str(co['address']), style: s(.9), textAlign: pw.TextAlign.center),
+              ),
+            if (_phones(co).isNotEmpty) pw.Center(child: pw.Text('Phone: ${_phones(co)}', style: s(.9))),
+            _rollRule(),
+            pw.Center(child: pw.Text(title, style: s(1.15, true))),
+            pw.SizedBox(height: 3),
+            for (final r in meta) _rollKv(r, s()),
+            _rollRule(),
+            pw.Text(partyLbl.toUpperCase(), style: s(.8, true)),
+            for (var i = 0; i < partyLines.length; i++)
+              if (partyLines[i].isNotEmpty) pw.Text(partyLines[i], style: s(i == 0 ? 1.05 : .95, i == 0)),
+            pw.SizedBox(height: 3),
+            pw.Text(sideLbl.toUpperCase(), style: s(.8, true)),
+            for (final l in sideLines)
+              if (l.isNotEmpty) pw.Text(l, style: s(.95)),
+            if (head != null && rows.isNotEmpty) ...[
+              _rollRule(),
+              for (final r in rows) ...[
+                pw.Text(r.take(2).where((x) => x.isNotEmpty).join(' · '), style: s(.95, true)),
+                for (var i = 2; i < r.length && i < head.length; i++)
+                  if (r[i].isNotEmpty) _rollKv([head[i], r[i]], s(.9)),
+                pw.SizedBox(height: 2),
+              ],
+            ],
+            _rollRule(),
+            _rollKv(['Amount', money(amount)], s(1.25, true)),
+            pw.Text(inWords(amount), style: s(.85)),
+            pw.SizedBox(height: 18),
+            _rollKv([sign, 'For $company'], s(.85)),
+          ],
+        );
+      }
       final pdf = pw.Document(theme: theme, title: name);
       // round 35: MultiPage – a long item list (e.g. a purchase of 151 products) runs on to the next pages instead of
       // not being drawn at all (one page could not hold it, so the whole table was dropped)
       pdf.addPage(
         pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(28),
+          pageFormat: pp.fmt,
+          margin: pw.EdgeInsets.all(pp.margin),
           footer: (c) => c.pagesCount < 2
               ? pw.SizedBox()
               : pw.Container(
@@ -685,10 +771,7 @@ Future<void> openVoucherPrint({
                       pw.Text(company, style: s(15, true)),
                       if (truthy(co['address'])) pw.Text(str(co['address']), style: s(8.5, false, grey)),
                       pw.Text(
-                        [
-                          if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}',
-                          if (truthy(co['gst'])) 'GSTIN: ${co['gst']}',
-                        ].join(' · '),
+                        [if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}', if (truthy(co['gst'])) 'GSTIN: ${co['gst']}'].join(' · '),
                         style: s(8.5, false, grey),
                       ),
                     ],
@@ -742,8 +825,7 @@ Future<void> openVoucherPrint({
                       children: [
                         lbl(sideLbl),
                         for (var i = 0; i < sideLines.length; i++)
-                          if (sideLines[i].isNotEmpty)
-                            pw.Text(sideLines[i], style: s(9, i == 0 && sideLines.length > 1)),
+                          if (sideLines[i].isNotEmpty) pw.Text(sideLines[i], style: s(9, i == 0 && sideLines.length > 1)),
                       ],
                     ),
                   ),
@@ -811,11 +893,7 @@ const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash D
 
 /// the ledger rows for [LEDGER_PDF_HEAD]: each amount in the GST or the Cash column of its side, with the totals of the
 /// four columns. [balance] false leaves the Balance column empty (all accounts / day book).
-({List<List<String>> rows, List<String> totals}) ledgerPdfCols(
-  List<M> all, {
-  bool balance = true,
-  List<String>? first,
-}) {
+({List<List<String>> rows, List<String> totals}) ledgerPdfCols(List<M> all, {bool balance = true, List<String>? first}) {
   String crdr(double n) =>
       money(n.abs()) +
       (n > 0.005
@@ -865,8 +943,7 @@ const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash D
               str(x['type']),
               if (truthy(x['ref'])) str(x['ref']),
               // round 27: how a receipt / payment was made (Cash in hand, a bank, a cheque…)
-              if ((x['type'] == 'Receipt' || x['type'] == 'Payment') && str(x['details']).isNotEmpty)
-                str(x['details']).split(' · ').first,
+              if ((x['type'] == 'Receipt' || x['type'] == 'Payment') && str(x['details']).isNotEmpty) str(x['details']).split(' · ').first,
             ].join('\n'),
       for (final a in v) a.abs() > 0.005 ? money(a) : '',
       !balance || x['balance'] == null ? '' : crdr(n0(x['balance']).toDouble()),
@@ -883,14 +960,16 @@ Future<Uint8List> tablePdfBytes(
   List<List<String>> rows, {
   List<String>? foot,
   Set<int> right = const {},
+  Paper? paper,
 }) async {
+  final pp = (paper ?? Paper.saved).forReport; // a report on a roll paper prints on A4
   final theme = await _pdfTheme();
   const line = PdfColor.fromInt(0xFFCBD5E1);
   final pdf = pw.Document(theme: theme, title: name);
   pdf.addPage(
     pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(28),
+      pageFormat: pp.fmt,
+      margin: pw.EdgeInsets.all(pp.margin),
       build: (c) => [
         if (lines.isNotEmpty) pw.Text(lines[0], style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         for (final l in lines.skip(1)) pw.Text(l, style: const pw.TextStyle(fontSize: 9.5)),
@@ -921,7 +1000,8 @@ Future<void> openTablePdf(
 }) => openModal(
   (ctx) => _PdfView(
     name: name,
-    build: (co) => tablePdfBytes(name, lines, head, rows, foot: foot, right: right),
+    build: (co, pp) => tablePdfBytes(name, lines, head, rows, foot: foot, right: right, paper: pp),
+    report: true,
   ),
   title: name,
   page: true,
@@ -951,8 +1031,9 @@ Future<void> shareTablePdf(
 
 class _PdfView extends StatefulWidget {
   final String name;
-  final Future<Uint8List> Function(M co) build;
-  const _PdfView({required this.name, required this.build});
+  final Future<Uint8List> Function(M co, Paper paper) build;
+  final bool report;
+  const _PdfView({required this.name, required this.build, this.report = false});
   @override
   State<_PdfView> createState() => _PdfViewState();
 }
@@ -976,19 +1057,7 @@ class _PdfViewState extends State<_PdfView> {
   @override
   Widget build(BuildContext context) {
     if (!ready) return const Loader();
-    return SizedBox(
-      height: MediaQuery.of(context).size.height - 140,
-      child: PdfPreview.builder(
-        pagesBuilder: zoomPages,
-        dpi: 220, // sharp enough to read when zoomed in
-        build: (fmt) => widget.build(co),
-        pdfFileName: '${widget.name}.pdf',
-        canChangePageFormat: false,
-        canChangeOrientation: false,
-        canDebug: false,
-        initialPageFormat: PdfPageFormat.a4,
-      ),
-    );
+    return PrintFrame(name: widget.name, report: widget.report, build: (pp) => widget.build(co, pp));
   }
 }
 
@@ -1128,14 +1197,8 @@ class _ZoomPagesState extends State<_ZoomPages> {
           children: [
             ScrollConfiguration(
               // a mouse or a pen can drag the paper too (desktop)
-              behavior: ScrollConfiguration.of(ctx).copyWith(
-                dragDevices: {
-                  PointerDeviceKind.touch,
-                  PointerDeviceKind.mouse,
-                  PointerDeviceKind.stylus,
-                  PointerDeviceKind.trackpad,
-                },
-              ),
+              behavior: ScrollConfiguration.of(ctx)
+                  .copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.stylus, PointerDeviceKind.trackpad}),
               child: Listener(
                 onPointerDown: _down,
                 onPointerMove: _move,
@@ -1213,7 +1276,7 @@ class _ZoomPagesState extends State<_ZoomPages> {
 
 // ───────────────────────── round 21: Debtors & Creditors PDF ─────────────────────────
 /// share (Android: the share sheet) or open (desktop: the preview with Share / Save / Print) any PDF
-Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co) build, {bool share = true}) async {
+Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co, Paper paper) build, {bool share = true, bool report = true}) async {
   final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
   if (share && (Platform.isAndroid || Platform.isIOS)) {
     try {
@@ -1222,12 +1285,12 @@ Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co) build, 
         final r = await Api.settingsGet();
         if (r is Map) co = {...co, ...asMap(r['data'] ?? r)};
       } catch (_) {}
-      await Printing.sharePdf(bytes: await build(co), filename: '$file.pdf');
+      await Printing.sharePdf(bytes: await build(co, Paper.saved), filename: '$file.pdf');
       return;
     } catch (_) {}
   }
   await openModal(
-    (ctx) => _PdfView(name: file, build: build),
+    (ctx) => _PdfView(name: file, build: build, report: report),
     title: name,
     page: true,
     wide: true,
@@ -1237,7 +1300,8 @@ Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co) build, 
 /// The Debtors & Creditors statement (the same layout as the server's round 18 PDF): company head, receivable /
 /// payable / net cards, A. Debtors and B. Creditors (grouped by category when [group] is empty, with subtotals),
 /// C. category summary. [rows] are the report rows ({p, g, c, t, side}).
-Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = ''}) async {
+Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = '', Paper? paper}) async {
+  final pp = (paper ?? Paper.saved).forReport;
   final co = coForBill(co0, 'GST');
   final theme = await _pdfTheme();
   final logo = await _logo(co);
@@ -1251,8 +1315,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
       pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
   M pOf(M r) => r['p'] is Map ? asMap(r['p']) : r;
   String grp(M r) => str(pOf(r)['group'] ?? pOf(r)['area']).trim().ifEmpty('No category');
-  final recv = rows.where((r) => str(r['side']) != 'pay').toList(),
-      pay = rows.where((r) => str(r['side']) == 'pay').toList();
+  final recv = rows.where((r) => str(r['side']) != 'pay').toList(), pay = rows.where((r) => str(r['side']) == 'pay').toList();
   double t(List<M> l, String k) => r2(sum(l, (r) => n0(r[k])));
   final groups = {for (final r in rows) grp(r)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   final now = DateTime.now();
@@ -1283,8 +1346,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
     final bold = <int>{};
     var n = 0;
     for (final g in group.isEmpty ? groups : [group]) {
-      final part = list.where((r) => group.isNotEmpty || grp(r) == g).toList()
-        ..sort((a, b) => n0(b['t']).compareTo(n0(a['t'])));
+      final part = list.where((r) => group.isNotEmpty || grp(r) == g).toList()..sort((a, b) => n0(b['t']).compareTo(n0(a['t'])));
       if (part.isEmpty) continue;
       if (group.isEmpty) {
         bold.add(data.length);
@@ -1306,16 +1368,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
       }
       if (group.isEmpty) {
         bold.add(data.length);
-        data.add([
-          '',
-          '',
-          '$g total (${part.length})',
-          '',
-          '',
-          money(t(part, 'g')),
-          money(t(part, 'c')),
-          money(t(part, 't')),
-        ]);
+        data.add(['', '', '$g total (${part.length})', '', '', money(t(part, 'g')), money(t(part, 'c')), money(t(part, 't'))]);
       }
     }
     return [
@@ -1359,11 +1412,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
                   for (var j = 0; j < 8; j++)
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(3),
-                      child: pw.Text(
-                        data[i][j],
-                        textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left,
-                        style: s(8, bold.contains(i)),
-                      ),
+                      child: pw.Text(data[i][j], textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8, bold.contains(i))),
                     ),
                 ],
               ),
@@ -1395,8 +1444,8 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
   final pdf = pw.Document(theme: theme, title: 'Debtors & Creditors');
   pdf.addPage(
     pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.fromLTRB(26, 26, 26, 30),
+      pageFormat: pp.fmt,
+      margin: pw.EdgeInsets.fromLTRB(pp.margin - 2, pp.margin - 2, pp.margin - 2, pp.margin + 2),
       footer: (c) => pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
@@ -1463,26 +1512,11 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
           data: [
             for (final g in group.isEmpty ? groups : [group])
               () {
-                final a = recv.where((r) => group.isNotEmpty || grp(r) == g).toList(),
-                    b = pay.where((r) => group.isNotEmpty || grp(r) == g).toList();
+                final a = recv.where((r) => group.isNotEmpty || grp(r) == g).toList(), b = pay.where((r) => group.isNotEmpty || grp(r) == g).toList();
                 final net = r2(t(a, 't') - t(b, 't'));
-                return [
-                  g,
-                  '${a.length}',
-                  money(t(a, 't')),
-                  '${b.length}',
-                  money(t(b, 't')),
-                  '${money(net.abs())} ${net >= 0 ? 'Dr' : 'Cr'}',
-                ];
+                return [g, '${a.length}', money(t(a, 't')), '${b.length}', money(t(b, 't')), '${money(net.abs())} ${net >= 0 ? 'Dr' : 'Cr'}'];
               }(),
-            [
-              'Grand total',
-              '${recv.length}',
-              money(rt),
-              '${pay.length}',
-              money(pt),
-              '${money(r2(rt - pt).abs())} ${rt - pt >= 0 ? 'Dr' : 'Cr'}',
-            ],
+            ['Grand total', '${recv.length}', money(rt), '${pay.length}', money(pt), '${money(r2(rt - pt).abs())} ${rt - pt >= 0 ? 'Dr' : 'Cr'}'],
           ],
           border: pw.TableBorder.all(color: line, width: .5),
           headerStyle: s(8.5, true, PdfColors.white),
@@ -1500,4 +1534,299 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
     ),
   );
   return pdf.save();
+}
+
+// ───────────────────────── round 36: Printing setup, thermal rolls and the print toolbar ─────────────────────────
+
+/// the compact one-column receipt used on 80 mm / 58 mm rolls (and custom paper narrower than 100 mm). [body] gets a
+/// style maker s(scale, bold) – sizes are relative to the roll's base font size. A roll (endless paper) is one long
+/// page that ends with the content; a custom paper with a fixed height runs on to more pages.
+Future<Uint8List> _rollPdf(
+  pw.ThemeData theme,
+  String title,
+  Paper pp,
+  List<pw.Widget> Function(pw.TextStyle Function([double scale, bool bold]) s) body,
+) async {
+  final base = pp.fmt.width < 62 * PdfPageFormat.mm ? 7.0 : 8.0;
+  pw.TextStyle s([double scale = 1, bool bold = false]) =>
+      pw.TextStyle(fontSize: base * scale, fontWeight: bold ? pw.FontWeight.bold : null, lineSpacing: 0.6);
+  final kids = body(s);
+  final pdf = pw.Document(theme: theme, title: title);
+  final fmt = pp.fmt.copyWith(marginLeft: pp.margin, marginRight: pp.margin, marginTop: pp.margin, marginBottom: pp.margin);
+  if (fmt.height == double.infinity) {
+    pdf.addPage(
+      pw.Page(
+        pageFormat: fmt,
+        build: (c) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: kids),
+      ),
+    );
+  } else {
+    pdf.addPage(pw.MultiPage(pageFormat: fmt, crossAxisAlignment: pw.CrossAxisAlignment.stretch, build: (c) => kids));
+  }
+  return pdf.save();
+}
+
+pw.Widget _rollKv(List<String> r, pw.TextStyle st) => pw.Padding(
+  padding: const pw.EdgeInsets.symmetric(vertical: 1),
+  child: pw.Row(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    children: [
+      pw.Expanded(child: pw.Text(r[0], style: st)),
+      pw.SizedBox(width: 4),
+      pw.Text(r[1], style: st, textAlign: pw.TextAlign.right),
+    ],
+  ),
+);
+
+pw.Widget _rollRule() => pw.Padding(
+  padding: const pw.EdgeInsets.symmetric(vertical: 3),
+  child: pw.Divider(height: 1, thickness: .6, borderStyle: pw.BorderStyle.dashed),
+);
+
+/// the print preview with its toolbar: the paper size (this print only – the default is in Printing setup), Print
+/// (the system print dialog, which has its own preview and printer choice – no PDF is downloaded) and Share.
+class PrintFrame extends StatefulWidget {
+  final String name;
+  final bool report;
+  final Future<Uint8List> Function(Paper paper) build;
+  const PrintFrame({super.key, required this.name, required this.build, this.report = false});
+  @override
+  State<PrintFrame> createState() => _PrintFrameState();
+}
+
+class _PrintFrameState extends State<PrintFrame> {
+  late Paper pp = widget.report ? Paper.saved.forReport : Paper.saved;
+  bool busy = false;
+
+  String get file => widget.name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('print');
+
+  Future<void> _pick(String id) async {
+    if (id == 'custom') {
+      final c = await pickCustomPaper(pp.id == 'custom' ? pp : Paper.saved);
+      if (c != null && mounted) setState(() => pp = c);
+      return;
+    }
+    setState(() => pp = Paper(id));
+  }
+
+  Future<void> _print() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final bytes = await widget.build(pp);
+      // a roll has no fixed length: the printer gets the roll width and the PDF's own page length
+      final f = pp.fmt.height == double.infinity ? PdfPageFormat(pp.fmt.width, 297 * PdfPageFormat.mm) : pp.fmt;
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: file, format: f, dynamicLayout: false);
+    } catch (e) {
+      notify('Could not open printing: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _share() async {
+    try {
+      await Printing.sharePdf(bytes: await widget.build(pp), filename: '$file.pdf');
+    } catch (e) {
+      notify('Could not share: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ids = widget.report ? Paper.ids.where((i) => i != '80' && i != '58') : Paper.ids;
+    final opts = [
+      for (final i in ids) [i, i == 'custom' && pp.id == 'custom' ? pp.name : Paper.labels[i]!],
+    ];
+    final phone = isPhone(context);
+    final bar = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (!phone)
+          Text(
+            'Paper size',
+            style: ts(w: FontWeight.w600, color: C.mu),
+          ),
+        Select(v: pp.id, c: _pick, o: opts, ns: true, width: phone ? 190 : 230),
+        if (pp.id == 'custom') Btn('Change size', icon: 'Pencil', sm: true, onTap: () => _pick('custom')),
+        Btn.primary(
+          busy ? 'Opening…' : 'Print',
+          icon: 'Printer',
+          onTap: busy ? null : _print,
+          tip: 'Opens the print dialog with a preview of the paper',
+        ),
+        Btn('Share', icon: 'Share2', onTap: _share, tip: 'Send or save this as a PDF'),
+        if (widget.report && Paper.saved.roll)
+          Text(
+            'Reports print on A4 – their columns do not fit a roll',
+            style: ts(size: Z.fsXs, color: C.mu),
+          ),
+      ],
+    );
+    return SizedBox(
+      height: MediaQuery.of(context).size.height - 140,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: bar),
+          Expanded(
+            // a roll / small paper is shown at about its real width, not stretched to the whole screen
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: pp.roll ? (pp.fmt.width < 62 * PdfPageFormat.mm ? 300 : 400) : (pp.fmt.width < 450 ? 720 : double.infinity),
+                ),
+                child: PdfPreview.builder(
+                  key: ValueKey(pp),
+                  pagesBuilder: zoomPages,
+                  dpi: 220, // sharp enough to read when zoomed in
+                  build: (_) => widget.build(pp),
+                  pdfFileName: '$file.pdf',
+                  useActions: false, // Print and Share are the toolbar above
+                  canChangePageFormat: false,
+                  canChangeOrientation: false,
+                  canDebug: false,
+                  initialPageFormat: pp.fmt.height == double.infinity ? PdfPageFormat(pp.fmt.width, 297 * PdfPageFormat.mm) : pp.fmt,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// ask for a custom paper size (width × height in mm)
+Future<Paper?> pickCustomPaper(Paper init) {
+  final f = <String, String>{'w': init.id == 'custom' ? _mm(init.wMm) : '100', 'h': init.id == 'custom' ? _mm(init.hMm) : '150'};
+  return openModal<Paper>(
+    (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final w = double.tryParse(f['w']!) ?? 0, h = double.tryParse(f['h']!) ?? 0;
+        final err = Paper.valid(w, h);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Grid(
+              cols: 2,
+              children: [
+                Fld(l: 'Width (mm)', t: 'number', req: true, v: f['w'], c: (v) => set(() => f['w'] = v)),
+                Fld(l: 'Height (mm)', t: 'number', req: true, v: f['h'], c: (v) => set(() => f['h'] = v)),
+              ],
+            ),
+            Text(
+              err.isNotEmpty
+                  ? err
+                  : (w < 100 ? 'Narrower than 100 mm prints the compact receipt layout' : 'Prints the full layout on ${_mm(w)} × ${_mm(h)} mm'),
+              style: ts(size: Z.fsXs, color: err.isNotEmpty ? C.bad : C.mu),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
+                Btn.primary('Use this size', onTap: err.isNotEmpty ? null : () => Navigator.of(ctx).pop(Paper('custom', w, h))),
+              ],
+            ),
+          ],
+        );
+      },
+    ),
+    title: 'Custom paper size',
+    maxWidth: 420,
+  );
+}
+
+String _mm(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+/// Settings → Printing setup (Account menu): the paper this device prints on
+Future<void> openPrintSetup() => openModal((ctx) => const PrintSetup(), title: 'Printing setup', maxWidth: 480);
+
+class PrintSetup extends StatefulWidget {
+  const PrintSetup({super.key});
+  @override
+  State<PrintSetup> createState() => _PrintSetupState();
+}
+
+class _PrintSetupState extends State<PrintSetup> {
+  Paper p = Paper.saved;
+
+  Future<void> _set(Paper n) async {
+    await Paper.save(n);
+    if (!mounted) return;
+    setState(() => p = n);
+    notify('Saved: prints on ${n.name}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget opt(String id, String sub) {
+      final on = p.id == id;
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () async {
+          if (id == 'custom') {
+            final c = await pickCustomPaper(p);
+            if (c != null) await _set(c);
+          } else {
+            await _set(Paper(id));
+          }
+        },
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: on ? C.acSoft : null,
+            border: Border.all(color: on ? C.ac : C.bd),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Icon(on ? Icons.radio_button_checked : Icons.radio_button_off, size: 18, color: on ? C.ac : C.mu),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(id == 'custom' && on ? p.name : Paper.labels[id]!, style: ts(w: FontWeight.w700)),
+                    Text(
+                      sub,
+                      style: ts(size: Z.fsXs, color: C.mu),
+                    ),
+                  ],
+                ),
+              ),
+              if (id == 'custom' && on)
+                Text(
+                  'Change',
+                  style: ts(size: Z.fsSm, color: C.acTx, w: FontWeight.w600),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'The paper this device prints challans, quotations, receipts and reports on. Each print preview also has a paper dropdown to change it for one print.',
+          style: ts(color: C.mu),
+        ),
+        const SizedBox(height: 12),
+        opt('a4', 'Full page – the standard invoice layout'),
+        opt('a5', 'Half page – the same layout, a little smaller'),
+        opt('80', 'Thermal printer – a compact receipt; reports print on A4'),
+        opt('58', 'Small thermal printer – a compact receipt; reports print on A4'),
+        opt('custom', 'Your own width × height in mm'),
+      ],
+    );
+  }
 }

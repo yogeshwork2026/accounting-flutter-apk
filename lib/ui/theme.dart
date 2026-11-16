@@ -183,6 +183,8 @@ class Dz {
   static const comfortable = Dz(13.5, 12.5, 11.5, 20, 20, 40, 36, 11, 14, 18, 20);
   /// phones: slightly larger text and touch-sized inputs, with tighter gaps
   static const phone = Dz(13.5, 12, 11, 18, 19, 44, 36, 8, 10, 10, 12);
+  /// round 36: payment-method dropdowns (and the amount box beside them) are a little taller
+  double get hPay => hIn + 6;
 }
 
 /// app-wide appearance, swapped when the user toggles theme / density / font

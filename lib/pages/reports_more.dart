@@ -531,7 +531,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       }
       return true;
     }).toList();
-    const ps = 10;
+    const ps = 30; // round 36: 30 more each time the list nears its end (was 10)
     final pages = rows.isEmpty ? 1 : (rows.length / ps).ceil();
     final pg = page.clamp(1, pages);
     final shown = (scrollPaging || phoneLayout) ? rows.take(pg * ps).toList() : rows.skip((pg - 1) * ps).take(ps).toList();
@@ -597,7 +597,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     final name = 'Debtors-Creditors-${g.isEmpty ? 'All-categories' : g}-${dmy(today())}';
     await sharePdfBytes(
       name,
-      (co) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote),
+      (co, pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp),
       share: share,
     );
   }
@@ -860,7 +860,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               ),
             )
           else ...[
-            for (final r in list) _dcCard(r, all),
+            // round 36: drawn in blocks – the list scrolls smoothly to the last party
+            LazyRows(count: list.length, item: (_, i) => _dcCard(list[i], all)),
             if (busy)
               for (var i = 0; i < 2; i++) _dcSkel(i),
           ],

@@ -330,7 +330,7 @@ class _StockPageState extends State<StockPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('products-stocks', {'page': page, 'pageSize': 10, 'category': cf, 'search': q});
+        final r = await Api.report('products-stocks', {'page': page, 'pageSize': 30, 'category': cf, 'search': q}); // round 36: 30 at a time
         if (still('list', key)) {
           setS(() {
             data = more(data, listOf(r));
@@ -563,8 +563,11 @@ class _StockPageState extends State<StockPage> with Refetch {
         else if (list.isEmpty)
           Tbl(h: const ['Product'], rows: const [], empty: 'No products found')
         else
-          for (final p in list)
-            () {
+          // round 36: drawn in blocks – the list scrolls smoothly to the last product
+          LazyRows(
+            count: list.length,
+            item: (_, i) {
+              final p = list[i];
               final n = qty(p), v = itemVal(p);
               return PhoneCard(
                 code: str(p['code']),
@@ -603,7 +606,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                   if (full) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
                 ],
               );
-            }(),
+            },
+          ),
         if (n0(data['pages']) > 1) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
       ]);
     }

@@ -189,8 +189,8 @@ class _ReceiptFormState extends State<ReceiptForm> {
             o: ACCT.map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
             hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : 'Tax challans and cash challans are kept in separate accounts'),
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v)),
-        Fld(l: 'Amount (₹)', t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
-        Fld(l: 'Received in', req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
+        Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
+        Fld(l: 'Received in', height: Z.hPay, req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
         if (isAdv && remBal > 0.005)
           Fld(l: 'Receive remaining via', req: true, ns: true, v: remMode, c: (v) => set('partMode', v), o: _remModes(db, advPool, advInfo, 'Cheque (in hand)'), hint: 'Advance pays ${money(advUsed)} · Remaining ${money(remBal)}'),
         if (mode == 'Cheque' || (isAdv && remMode == 'Cheque')) Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => set('chq', v), ph: 'e.g. 004512'),
@@ -423,6 +423,14 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('receipt', r), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openRcptView(r)),
+                      if (asMap(r['v'])['dr'] == 'Cheque' && !truthy(asMap(r['v'])['dep']))
+                        Btn('Deposit', icon: 'Landmark', sm: true, tip: 'Deposit this cheque in a bank', onTap: () async {
+                          final v = vouchersOf(store.db!).where((x) => eqId(x['id'], asMap(r['v'])['id'])).firstOrNull;
+                          if (v == null) return notify('Reload the page and try again');
+                          if (banks(store.db!).isEmpty) return notify('Please add a bank account first in Settings');
+                          await openModal((ctx) => _Deposit(v: v), title: 'Deposit cheque ${str(v['chq'])}', maxWidth: 520);
+                          _refetch();
+                        }),
                       Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
                         await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
                         _refetch();
@@ -437,8 +445,8 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
           Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
         ]),
       ),
-      const SizedBox(height: 14),
-      const ChequesInHand(),
+      // round 36: no "Cheques in hand" list under the receipts any more – a cheque still in hand is deposited from its
+      // own row (Deposit button)
     ]);
   }
 }
@@ -488,9 +496,9 @@ class _EditRcptState extends State<_EditRcpt> {
       ]),
       Grid(cols: 2, children: [
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
-        Fld(l: 'Amount (₹)', t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
+        Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
         Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: ACCT),
-        Fld(l: 'Received in', ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
+        Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
         if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
       ]),
@@ -798,7 +806,7 @@ class _PaymentFormState extends State<PaymentForm> {
             Expanded(
               child: Grid(cols: 2, children: [
                 Fld(
-                    l: i > 0 ? 'Another payment method' : 'Payment method',
+                    l: i > 0 ? 'Another payment method' : 'Payment method', height: Z.hPay,
                     req: true,
                     ns: true,
                     v: rows[i]['m'],
@@ -815,6 +823,7 @@ class _PaymentFormState extends State<PaymentForm> {
                     ? Padding(padding: const EdgeInsets.only(top: 30), child: Text('Pick a method to enter the amount', style: ts(color: C.mu)))
                     : Fld(
                         l: 'Amount (₹)',
+                        height: Z.hPay,
                         req: true,
                         t: 'number',
                         v: fRows[i]['amt'] ?? '',
@@ -1042,12 +1051,13 @@ class _EditPayState extends State<_EditPay> {
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(
             l: 'Amount (₹)',
+            height: Z.hPay,
             t: 'number',
             req: true,
             e: vAmt(f['amt'], req: true).ifEmpty(lim != null && n0(f['amt']) > lim + 0.005 ? 'Cannot be more than ${money(lim)}' : ''),
             v: f['amt'],
             c: (x) => set('amt', x)),
-        Fld(l: 'Paid from', ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
+        Fld(l: 'Paid from', height: Z.hPay, ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
         Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
       ]),

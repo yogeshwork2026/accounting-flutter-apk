@@ -13,6 +13,8 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../pages/registry.dart';
+import '../pages/print.dart' show openPrintSetup;
+import '../core/paper.dart';
 import 'ctl.dart';
 
 const CREATE = [
@@ -682,6 +684,15 @@ class _ShellState extends State<Shell> {
                       _myGodown();
                     },
                   ),
+                  _DdItem(
+                    icon: 'Printer',
+                    text: 'Printing setup',
+                    trail: Text(Paper.saved.name.split(' (').first, style: ts(size: Z.fsXs, color: C.mu)),
+                    onTap: () {
+                      close();
+                      openPrintSetup();
+                    },
+                  ),
                   Container(height: 1, color: C.bd, margin: const EdgeInsets.symmetric(vertical: 4)),
                   _DdItem(
                     icon: 'LogOut',
@@ -932,7 +943,8 @@ class _ShellState extends State<Shell> {
     );
     final pageBody = Container(
       color: C.bg,
-      child: mob ? RefreshIndicator(color: C.ac, backgroundColor: C.card, onRefresh: () => ctl.refreshLive(force: true), child: scroll) : scroll,
+      // round 36: pull down from the top refreshes quietly in the background – no spinner over the page
+      child: mob ? SilentPull(onPull: _silentRefresh, child: scroll) : scroll,
     );
     // a nested navigator: full-page forms (Create, edit) open over the page but under the header and sidebar
     return HeroControllerScope.none(
@@ -1217,6 +1229,10 @@ class _ShellState extends State<Shell> {
                 item('Layers', 'My default godown', () {
                   close();
                   _myGodown();
+                }),
+                item('Printer', 'Printing setup', () {
+                  close();
+                  openPrintSetup();
                 }),
                 item('LogOut', 'Sign out', () {
                   close();
@@ -2001,4 +2017,58 @@ class _ServerBoxState extends State<ServerBox> {
         ),
     ],
   );
+}
+
+/// round 36: the data a pull-down asks for, loaded in the background. When the book did not change the page's own
+/// list is still loaded again (it may come from other users' changes), without any loader.
+bool _pulling = false;
+Future<void> _silentRefresh() async {
+  if (_pulling) return;
+  _pulling = true;
+  try {
+    final before = store.dataVersion;
+    await ctl.refreshLive(force: true);
+    if (store.dataVersion == before) store.emitDataChanged(true);
+  } catch (_) {
+  } finally {
+    _pulling = false;
+  }
+}
+
+/// round 36: pull-to-refresh without the spinner. Pulling the page down past its top by about 80 px (finger still on
+/// the screen) calls [onPull] once; the page itself does not move or show anything.
+class SilentPull extends StatefulWidget {
+  final Widget child;
+  final Future<void> Function() onPull;
+  const SilentPull({super.key, required this.child, required this.onPull});
+  @override
+  State<SilentPull> createState() => _SilentPullState();
+}
+
+class _SilentPullState extends State<SilentPull> {
+  double pulled = 0;
+  bool fired = false;
+
+  bool _on(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical || n.depth != 0) return false;
+    if (n is ScrollStartNotification) {
+      pulled = 0;
+      fired = false;
+    } else if (n is OverscrollNotification && n.dragDetails != null && n.overscroll < 0 && n.metrics.extentBefore == 0) {
+      pulled -= n.overscroll; // Android: the list stays at the top, the finger keeps pulling
+    } else if (n is ScrollUpdateNotification && n.dragDetails != null && n.metrics.pixels < 0) {
+      pulled = -n.metrics.pixels; // iOS-style bounce
+    } else if (n is ScrollEndNotification) {
+      pulled = 0;
+    }
+    if (!fired && pulled > 80) {
+      fired = true;
+      HapticFeedback.selectionClick();
+      widget.onPull();
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<ScrollNotification>(onNotification: _on, child: widget.child);
 }

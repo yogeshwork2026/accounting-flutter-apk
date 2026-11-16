@@ -1,11 +1,15 @@
 // Port of the Purchases page (pages.jsx: PurchaseForm, PurchaseView, Purchases).
 // Lines are entered without GST (qty and total value); a GST purchase adds GST per line. The admin's own entry is accepted at once;
 // other users' entries wait in "Pending approval" until the admin accepts, alters or rejects them.
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/ctl.dart';
 import '../core/api.dart';
+import '../core/drafts.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
@@ -188,7 +192,95 @@ class _PurchaseFormState extends State<PurchaseForm> {
         ],
       };
       lines = [blankLine(db)];
+      _draftRestore();
     }
+  }
+
+  // ── round 36: drafts of a New purchase invoice (see the challan form): kept when the form is left without saving,
+  // brought back when it opens again; removed on save or "Discard draft"
+  bool get _drafts => widget.init == null;
+  String get _dUser => str(ctl.me?['id'] ?? ctl.me?['username']);
+  static const _dKind = 'purchase';
+  bool _saved = false;
+  String _draftAgo = '', _draftLast = '';
+  Timer? _draftT;
+
+  bool get _hasContent =>
+      str(h['sup']).isNotEmpty || str(h['billNo']).trim().isNotEmpty || str(h['nar']).trim().isNotEmpty || lines.any((l) => truthy(l['pid'])) || pays.any((p) => str(p['amt']).trim().isNotEmpty);
+
+  M _draftData() => {'h': h, 'lines': lines, 'roAuto': roAuto};
+
+  String _dj(Object o) {
+    try {
+      return jsonEncode(o);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _draftWrite() {
+    _draftT?.cancel();
+    if (!_drafts || _saved) return;
+    if (!_hasContent) {
+      if (_draftLast.isNotEmpty) Drafts.clear(_dUser, _dKind);
+      _draftLast = '';
+      return;
+    }
+    final d = _draftData(), j = _dj(d);
+    if (j == _draftLast) return;
+    _draftLast = j;
+    Drafts.save(_dUser, _dKind, d);
+  }
+
+  void _draftSoon() {
+    if (!_drafts || _saved) return;
+    _draftT?.cancel();
+    _draftT = Timer(const Duration(milliseconds: 900), _draftWrite);
+  }
+
+  void _draftRestore() {
+    final g = _drafts ? Drafts.load(_dUser, _dKind) : null;
+    if (g == null || g['h'] is! Map) return;
+    final gh = Map<String, dynamic>.from(g['h'] as Map);
+    if (str(gh['sup']).isNotEmpty && partyById(db, gh['sup']) == null) gh['sup'] = '';
+    if (godowns(db).every((x) => !eqId(x['id'], gh['gd']))) gh['gd'] = myGd(db);
+    h = {...h, ...gh, 'pays': maps(gh['pays']).isEmpty ? h['pays'] : [for (final p in maps(gh['pays'])) {...p}]};
+    final ls = [
+      for (final l in maps(g['lines']))
+        if (!truthy(l['pid']) || prod(db, l['pid']).isNotEmpty) {...l},
+    ];
+    lines = ls.isEmpty ? [blankLine(db)] : ls;
+    if (g['roAuto'] is bool) roAuto = g['roAuto'] as bool;
+    _draftAgo = Drafts.ago(g['_at']);
+    _draftLast = _dj(_draftData());
+  }
+
+  void _draftDiscard() {
+    Drafts.clear(_dUser, _dKind);
+    setState(() {
+      h = {
+        'date': today(),
+        'sup': '',
+        'billNo': '',
+        'nar': '',
+        'bill': 'GST',
+        'round': '',
+        'gd': myGd(db),
+        'pays': <M>[
+          {'m': '', 'amt': ''},
+        ],
+      };
+      lines = [blankLine(db)];
+      roAuto = true;
+      _draftAgo = _draftLast = '';
+    });
+    notify('Draft discarded');
+  }
+
+  @override
+  void dispose() {
+    _draftWrite(); // leaving without saving keeps the draft
+    super.dispose();
   }
 
   List<M> get pays => maps(h['pays']);
@@ -457,6 +549,11 @@ class _PurchaseFormState extends State<PurchaseForm> {
         if (!pend) postPurchase(d, inv);
       });
       if (!saved) return; // the server's message is already on screen; the form stays open
+      if (_drafts) {
+        _saved = true;
+        _draftT?.cancel();
+        Drafts.clear(_dUser, _dKind);
+      }
       notify('Saved purchase invoice $no${pend ? ' – waiting for approval' : ''}');
       final c = sum(ps.where((r) => r['m'] == 'Cash'), (r) => n0(r['amt']));
       if (c > 0) {
@@ -481,6 +578,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       wide: true,
     );
 
+    _draftSoon();
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
@@ -491,6 +589,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_draftAgo.isNotEmpty) DraftBar(ago: _draftAgo, onDiscard: _draftDiscard),
             if (truthy(v0?['src']))
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
@@ -635,7 +734,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                             cols: 2,
                             children: [
                               Fld(
-                                l: i > 0 ? 'Another payment method' : 'Payment method',
+                                l: i > 0 ? 'Another payment method' : 'Payment method', height: Z.hPay,
                                 req: true,
                                 ns: true,
                                 v: rowsCalc[i]['m'],
@@ -670,6 +769,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                                     )
                                   : Fld(
                                       l: 'Amount (₹)',
+                                      height: Z.hPay,
                                       req: true,
                                       t: 'number',
                                       v: pays[i]['amt'] ?? '',

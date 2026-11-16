@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox, RenderTable, TableCellParentData;
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -1033,6 +1034,113 @@ class _TabFreshState extends State<_TabFresh> {
   }
 }
 
+
+// ───────── round 36: smooth scrolling of long lists ─────────
+// Every page scrolls as one column, so a list that keeps loading more rows (Products, Debtors, Creditors…) used to
+// build and lay out EVERY row again on each new page – near the bottom of a long list the app hung. Now the rows are
+// drawn in blocks: a block far above or below the screen is replaced by an empty box of the same height (no build,
+// no layout, no paint), so only the blocks around the screen cost anything, however long the list gets.
+
+/// reports the height of its child after each layout
+class _SizeTap extends SingleChildRenderObjectWidget {
+  final void Function(Size) onSize;
+  const _SizeTap({required this.onSize, required Widget child}) : super(child: child);
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSizeTap(onSize);
+  @override
+  void updateRenderObject(BuildContext context, _RenderSizeTap r) => r.onSize = onSize;
+}
+
+class _RenderSizeTap extends RenderProxyBox {
+  void Function(Size) onSize;
+  _RenderSizeTap(this.onSize);
+  Size? _last;
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (_last != size) {
+      _last = size;
+      final s = size;
+      WidgetsBinding.instance.addPostFrameCallback((_) => onSize(s));
+    }
+  }
+}
+
+/// one block of rows: built while near the screen, an empty box of its last height while far away
+class LazyChunk extends StatefulWidget {
+  final WidgetBuilder builder;
+  const LazyChunk({super.key, required this.builder});
+  @override
+  State<LazyChunk> createState() => _LazyChunkState();
+}
+
+class _LazyChunkState extends State<LazyChunk> {
+  double? h;
+  bool show = true;
+  ScrollPosition? pos;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final p = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+    if (p != pos) {
+      pos?.removeListener(_check);
+      pos = p;
+      pos?.addListener(_check);
+    }
+  }
+
+  void _check() {
+    if (!mounted || h == null) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return;
+    final y = box.localToGlobal(Offset.zero).dy, screen = MediaQuery.sizeOf(context).height;
+    // drawn while within one screen above or below what is visible
+    final near = y < screen * 2 && y + box.size.height > -screen;
+    if (near != show) setState(() => show = near);
+  }
+
+  @override
+  void dispose() {
+    pos?.removeListener(_check);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!show && h != null) return SizedBox(height: h);
+    return _SizeTap(
+      onSize: (s) {
+        h = s.height;
+        _check();
+      },
+      child: RepaintBoundary(child: widget.builder(context)),
+    );
+  }
+}
+
+/// a long list of rows inside the page's scroll, drawn in blocks of [chunk] (see [LazyChunk])
+class LazyRows extends StatelessWidget {
+  final int count, chunk;
+  final Widget Function(BuildContext context, int i) item;
+  const LazyRows({super.key, required this.count, required this.item, this.chunk = 12});
+  @override
+  Widget build(BuildContext context) {
+    if (count <= chunk * 2) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [for (var i = 0; i < count; i++) item(context, i)]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      for (var c = 0; c * chunk < count; c++)
+        LazyChunk(
+          key: ValueKey('lz$c'),
+          builder: (ctx) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            for (var i = c * chunk; i < math.min(count, (c + 1) * chunk); i++) item(ctx, i),
+          ]),
+        ),
+    ]);
+  }
+}
+
 class Tbl extends StatelessWidget {
   final List<dynamic> h;
   final List<List<dynamic>> rows;
@@ -1130,8 +1238,8 @@ class Tbl extends StatelessWidget {
               ),
             )
         else
-          for (var i = 0; i < rows.length; i++)
-            Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)),
+          // round 36: drawn in blocks, so a long list scrolls smoothly to the end
+          LazyRows(count: rows.length, item: (_, i) => Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i))),
         // round 7: while the next page loads, skeleton cards follow the rows already shown
         if (loading && rows.isNotEmpty && !skeleton)
           for (var i = 0; i < 2; i++)
@@ -1268,6 +1376,23 @@ class Tbl extends StatelessWidget {
     return LayoutBuilder(
       builder: (ctx, cons) {
         final avail = cons.maxWidth.isFinite ? cons.maxWidth : 800.0;
+        // round 36: a long list (more rows loaded while scrolling) – columns measured once, rows drawn in blocks
+        if (!skeleton && maxHeight == null && rows.length > _BigTable.minRows) {
+          return Container(
+            decoration: BoxDecoration(
+              color: C.card,
+              border: Border.all(color: C.bdCard),
+              borderRadius: BorderRadius.circular(8), boxShadow: C.sh),
+            clipBehavior: Clip.antiAlias,
+            child: _BigTable(
+              head: trows.first,
+              body: trows.sublist(1, foot != null ? trows.length - 1 : trows.length),
+              foot: foot != null ? trows.last : null,
+              minWidth: math.max(avail - 2, minWidth ?? 0),
+              sig: '${[for (final x in h) _hs(x)].join('|')}|${h.length}',
+            ),
+          );
+        }
         Widget table = Table(
           defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
@@ -1300,6 +1425,98 @@ class Tbl extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// round 36: the desktop table of a long list. The column widths are measured once on the first rows (laid out as a
+/// normal table), then every block of rows uses those fixed widths – so a block can be skipped while it is off screen
+/// and the columns still line up. Measured again when the window width or the columns change.
+class _BigTable extends StatefulWidget {
+  static const minRows = 40;
+  final TableRow head;
+  final List<TableRow> body;
+  final TableRow? foot;
+  final double minWidth;
+  final String sig;
+  const _BigTable({required this.head, required this.body, this.foot, required this.minWidth, required this.sig});
+  @override
+  State<_BigTable> createState() => _BigTableState();
+}
+
+class _BigTableState extends State<_BigTable> {
+  final _k = GlobalKey();
+  List<double>? widths;
+  String measuredFor = '';
+  int rowsWas = 0;
+
+  String get _key => '${widget.sig}|${widget.minWidth.round()}';
+
+  RenderTable? _find(RenderObject? r) {
+    if (r == null) return null;
+    if (r is RenderTable) return r;
+    RenderTable? out;
+    r.visitChildren((c) => out ??= _find(c));
+    return out;
+  }
+
+  void _measure() {
+    if (!mounted) return;
+    final rt = _find(_k.currentContext?.findRenderObject());
+    if (rt == null || !rt.hasSize || rt.columns == 0) return;
+    final lefts = <double>[];
+    for (var x = 0; x < rt.columns; x++) {
+      final cell = rt.column(x).firstOrNull;
+      if (cell == null || cell.parentData is! TableCellParentData) return;
+      lefts.add((cell.parentData as TableCellParentData).offset.dx);
+    }
+    final w = [for (var x = 0; x < lefts.length; x++) (x + 1 < lefts.length ? lefts[x + 1] : rt.size.width) - lefts[x]];
+    if (w.any((v) => !(v > 0))) return;
+    setState(() {
+      widths = w;
+      measuredFor = _key;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // a new list (filter / tab) or another width: measure again
+    if (widget.body.length < rowsWas || measuredFor != _key) widths = null;
+    rowsWas = widget.body.length;
+    final w = widths;
+    if (w == null || w.length != widget.head.children.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: widget.minWidth),
+          child: IntrinsicWidth(
+            child: Table(
+              key: _k,
+              defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              children: [widget.head, ...widget.body.take(_BigTable.minRows)],
+            ),
+          ),
+        ),
+      );
+    }
+    final cols = {for (var x = 0; x < w.length; x++) x: FixedColumnWidth(w[x])};
+    Widget t(List<TableRow> r) => Table(columnWidths: cols, defaultVerticalAlignment: TableCellVerticalAlignment.middle, children: r);
+    final total = w.fold<double>(0, (a, b) => a + b);
+    const chunk = 15;
+    final body = widget.body;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(
+        width: math.max(total, widget.minWidth),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          t([widget.head]),
+          for (var c = 0; c * chunk < body.length; c++)
+            LazyChunk(key: ValueKey('bt$c'), builder: (_) => t(body.sublist(c * chunk, math.min(body.length, (c + 1) * chunk)))),
+          if (widget.foot != null) t([widget.foot!]),
+        ]),
+      ),
     );
   }
 }
@@ -2050,6 +2267,8 @@ class Fld extends StatefulWidget {
   final TextStyle? inputStyle;
   final String? remote;
   final void Function()? onNew;
+  /// round 36: optional box height (payment-method rows use Z.hPay)
+  final double? height;
   const Fld({
     super.key,
     required this.l,
@@ -2074,6 +2293,7 @@ class Fld extends StatefulWidget {
     this.inputStyle,
     this.remote,
     this.onNew,
+    this.height,
   });
   @override
   State<Fld> createState() => _FldState();
@@ -2170,6 +2390,7 @@ class _FldState extends State<Fld> {
             autoFocus: widget.autoFocus,
             remote: widget.remote,
             onNew: widget.onNew,
+            height: widget.height,
           );
         } else {
           input = _input(e.isNotEmpty, good);
@@ -2305,7 +2526,7 @@ class _FldState extends State<Fld> {
               ),
       ),
     );
-    final box = multi ? field : SizedBox(height: Z.hIn, child: field);
+    final box = multi ? field : SizedBox(height: widget.height ?? Z.hIn, child: field);
     if (widget.dl != null && widget.dl!.isNotEmpty) {
       return RawAutocomplete<String>(
         textEditingController: ctl,
@@ -5551,3 +5772,28 @@ Widget ledgerBox(List<Widget> lines, {bool loading = false, String empty = 'No e
         )
       : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: lines),
 );
+
+/// round 36: "Draft restored" strip on top of a New Challan / New Purchase form that was left without saving
+class DraftBar extends StatelessWidget {
+  final String ago;
+  final VoidCallback onDiscard;
+  const DraftBar({super.key, required this.ago, required this.onDiscard});
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+    decoration: BoxDecoration(color: C.acSoft, border: Border.all(color: C.ac.withValues(alpha: .35)), borderRadius: BorderRadius.circular(10)),
+    child: Row(children: [
+      Icon(Icons.restore, size: 18, color: C.acTx),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          'Draft restored${ago.isEmpty ? '' : ' (saved $ago)'} – everything you entered last time is back. It is saved by itself until you save the form.',
+          style: ts(size: Z.fsSm, color: C.acTx, w: FontWeight.w600),
+        ),
+      ),
+      const SizedBox(width: 6),
+      Btn('Discard draft', icon: 'Trash', sm: true, onTap: onDiscard),
+    ]),
+  );
+}

@@ -1,11 +1,15 @@
 // Port of the Quotation / Challan form (pages.jsx: BillChoice, Totals, QtyRate, RateHints, Doc, Convert, Quotations).
 // The first thing asked is the bill type: Tax challan (pakka) or Cash challan (kachcha). It decides numbering, tax,
 // ledger accounts and reports. A line is entered as { pid, gd, uu, uq, rm, rv, gst } and stored in the product's base unit.
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/ctl.dart';
 import '../core/api.dart';
+import '../core/drafts.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
@@ -504,6 +508,36 @@ void devMultiPick({bool add = false}) {
   });
 }
 
+/// round 36 (dev): New challan → customer and 3 products ticked → Back on the picker (no Add) → the form is left
+/// without saving → opened again: the draft is back (customer, products, quantities, rates)
+void devDraft36({bool reopen = true}) {
+  Future.delayed(const Duration(milliseconds: 900), () {
+    final h = _devForm;
+    if (h == null || !h.mounted) return;
+    final cu = partiesOf(h.db).where((p) => p['type'] != 'Supplier' && dueStop(h.db, p['id']).isEmpty).first;
+    h.devSet('GST', str(cu['id']), true);
+  });
+  Future.delayed(const Duration(milliseconds: 1400), () => _devForm?.addProduct());
+  Future.delayed(const Duration(milliseconds: 3800), () {
+    final pk = devPicker;
+    if (pk == null) return;
+    final rows = pk.rows.where((r) => n0(r['stock']) > 5).take(3).toList();
+    final qs = [2.0, 3.0, 1.0];
+    for (var i = 0; i < rows.length; i++) {
+      pk.devSetQ(str(rows[i]['id']), qs[i]);
+    }
+    Future.delayed(const Duration(milliseconds: 700), () {
+      if (pk.mounted) Navigator.of(pk.context).maybePop(); // Back – no Done / Add
+    });
+  });
+  if (!reopen) return;
+  Future.delayed(const Duration(milliseconds: 6500), () {
+    final h = _devForm;
+    if (h != null && h.mounted) Navigator.of(h.context).maybePop(); // leave the form without saving
+  });
+  Future.delayed(const Duration(milliseconds: 8000), () => openDoc('challan'));
+}
+
 /// round 30 (dev): Tax challan picked, then the product selection page (no "Select all", bigger category box + search)
 void devPick30({bool tick = false}) {
   Future.delayed(const Duration(milliseconds: 900), () {
@@ -696,6 +730,95 @@ class _DocFormState extends State<DocForm> {
   /// round 14: a challan may be saved without rates – the admin is asked for them at approval
   bool get rateOptional => kind == 'challan' && init?['status'] != 'Approved';
 
+  // ── round 36: drafts. A new form (not an edit) left without saving keeps what was entered; opening it again brings
+  // it back. Written a second after each change and when the form closes; removed on save or "Discard draft".
+  bool get _drafts => init == null;
+  String get _dUser => str(ctl.me?['id'] ?? ctl.me?['username']);
+  String get _dKind => 'doc-$kind';
+  bool _saved = false;
+  String _draftAgo = '';
+  Timer? _draftT;
+  String _draftLast = '';
+
+  bool get _hasContent => party.isNotEmpty || items.any((l) => truthy(l['pid'])) || nar.trim().isNotEmpty || vehicle.trim().isNotEmpty || driver.trim().isNotEmpty || dlv.trim().isNotEmpty;
+
+  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
+
+  void _draftWrite() {
+    _draftT?.cancel();
+    if (!_drafts || _saved) return;
+    if (!_hasContent) {
+      if (_draftLast.isNotEmpty) Drafts.clear(_dUser, _dKind);
+      _draftLast = '';
+      return;
+    }
+    final d = _draftData(), j = _dj(d);
+    if (j == _draftLast) return;
+    _draftLast = j;
+    Drafts.save(_dUser, _dKind, d);
+  }
+
+  String _dj(Object o) {
+    try {
+      return jsonEncode(o);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void _draftSoon() {
+    if (!_drafts || _saved) return;
+    _draftT?.cancel();
+    _draftT = Timer(const Duration(milliseconds: 900), _draftWrite);
+  }
+
+  bool _draftRestore() {
+    final g = _drafts ? Drafts.load(_dUser, _dKind) : null;
+    if (g == null) return false;
+    final d = db;
+    date = str(g['date']).ifEmpty(today());
+    driver = str(g['driver']);
+    vehicle = str(g['vehicle']);
+    paper = str(g['paper']);
+    bill = str(g['bill']);
+    party = partyById(d, g['party']) != null ? str(g['party']) : '';
+    dlv = str(g['dlv']);
+    nar = str(g['nar']);
+    ov = g['ov'] is bool ? g['ov'] as bool : null;
+    if (g['inc'] is bool) inc = g['inc'] as bool;
+    // lines of products deleted since then are left out
+    final ls = [
+      for (final l in maps(g['items']))
+        if (!truthy(l['pid']) || prod(d, l['pid']).isNotEmpty) {...l},
+    ];
+    items = ls.isEmpty ? [blankLine(d)] : ls;
+    _draftAgo = Drafts.ago(g['_at']);
+    _draftLast = _dj(_draftData());
+    return true;
+  }
+
+  void _draftDiscard() {
+    Drafts.clear(_dUser, _dKind);
+    final d = db;
+    setState(() {
+      date = today();
+      driver = vehicle = paper = bill = party = dlv = nar = '';
+      ov = null;
+      inc = true;
+      items = [blankLine(d)];
+      _draftAgo = '';
+      _draftLast = '';
+    });
+    notify('Draft discarded');
+  }
+
+  @override
+  void dispose() {
+    _draftWrite(); // leaving without saving keeps the draft
+    if (identical(_devForm, this)) _devForm = null;
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -716,6 +839,7 @@ class _DocFormState extends State<DocForm> {
       for (final l in items)
         truthy(l['pid']) && sqPcs(prod(d, l['pid'])) && (l['uu'] != prod(d, l['pid'])['alt'] || l['rm'] != 's') ? relLine(d, relLine(d, l, 'uu', str(prod(d, l['pid'])['alt'])), 'rm', 's') : l,
     ];
+    _draftRestore();
   }
 
   double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
@@ -933,6 +1057,11 @@ class _DocFormState extends State<DocForm> {
       }
     });
     if (!saved) return; // refused by the server: its message is shown and the form stays open
+    if (_drafts) {
+      _saved = true;
+      _draftT?.cancel();
+      Drafts.clear(_dUser, _dKind);
+    }
     final noRate = kind == 'challan' ? ok.where((l) => !(n0(l['rate']) > 0)).length : 0;
     notify(
       'Saved ${kind == 'quote'
@@ -974,6 +1103,7 @@ class _DocFormState extends State<DocForm> {
     final stop = kc && init == null && party.isNotEmpty ? dueStop(d, party) : '';
     final red = kc && party.isNotEmpty && stop.isEmpty && dueRed(d, party) ? dueNote(d, party) : '';
     final profit = profitOf(d, {'items': ok});
+    _draftSoon();
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save, const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addProduct},
       child: Focus(
@@ -981,6 +1111,7 @@ class _DocFormState extends State<DocForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_draftAgo.isNotEmpty) DraftBar(ago: _draftAgo, onDiscard: _draftDiscard),
             if (okEdit) _hint('This challan is approved. Saving updates its stock, sale entries and the party balance. To change the money received on it, use Payments in the list.'),
             if (kind == 'sale') _hint('A direct sale entry – no challan is made. It waits for the admin to approve it; then stock, profit and the party balance update. It is listed under Sales.'),
             FormSec(

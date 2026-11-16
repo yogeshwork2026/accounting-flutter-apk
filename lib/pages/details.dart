@@ -34,19 +34,44 @@ Future<void> openDetail(String kind, M row) {
 
 /// round 21: open the Challan Details page of a challan / sale from its number (or id). Looks in the book first, then
 /// asks the server, so it works from the Sales Register, ledgers and reports.
-Future<void> openChallanNo(dynamic no, {dynamic id}) async {
+/// Round 36: the id wins; then the number is matched together with the party ([party]: the ledger's party) – two
+/// challans of different parties could carry the same number (made on two phones at the same moment), and the first
+/// one with that number used to open, i.e. another party's challan.
+Future<void> openChallanNo(dynamic no, {dynamic id, dynamic party}) async {
   final db = store.db!, n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
+  final pty = str(party).replaceFirst(RegExp(r'^P:', caseSensitive: false), '');
   M? c = id != null && str(id).isNotEmpty ? challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull : null;
-  c ??= n.isEmpty ? null : challansOf(db).where((x) => str(x['no']) == n).firstOrNull;
+  M? byNo(List<M> l) {
+    final same = l.where((x) => str(x['no']) == n).toList();
+    if (pty.isNotEmpty) return same.where((x) => eqId(x['party'], pty)).firstOrNull;
+    return same.firstOrNull;
+  }
+
+  c ??= n.isEmpty ? null : byNo(challansOf(db));
+  if (c == null && id != null && str(id).isNotEmpty) {
+    try {
+      final r = await Api.challans.get(str(id));
+      if (r is Map && r['id'] != null && r['deleted'] != true) c = asMap(r);
+    } catch (_) {}
+  }
   if (c == null && n.isNotEmpty) {
     try {
-      final r = await Api.challans.list({'search': n, 'page': 1, 'pageSize': 10});
-      final rows = maps(r is Map ? (r['rows'] ?? r['data']) : r);
-      c = rows.where((x) => str(x['no']) == n).firstOrNull;
+      final r = await Api.challans.list({'search': n, 'page': 1, 'pageSize': 10, if (pty.isNotEmpty) 'party': pty});
+      c = byNo(maps(r is Map ? (r['rows'] ?? r['data']) : r));
     } catch (_) {}
   }
   if (c == null) return notify(n.isEmpty ? 'This entry has no challan to open' : 'Challan $n was not found');
   await openDetail(truthy(c['direct']) ? 'sale' : 'challan', c);
+}
+
+/// round 36: the party of a ledger / day book entry (the P: side of a sale or sale return)
+String _partyOfEntry(M? v) {
+  if (v == null) return '';
+  for (final k in ['dr', 'cr']) {
+    final a = str(v[k]);
+    if (a.toUpperCase().startsWith('P:')) return a.substring(2);
+  }
+  return str(v['party']);
 }
 
 /// round 21: tapping a ledger / day book entry opens what made it – the challan (a sale opens the Sales Challan),
@@ -56,7 +81,7 @@ Future<void> openTxn(M row) async {
   final v = vouchersOf(db).where((x) => eqId(x['id'], row['id'])).firstOrNull;
   switch (type) {
     case 'Sale' || 'Sale Return':
-      return openChallanNo(ref, id: row['ch'] ?? v?['ch']);
+      return openChallanNo(ref, id: row['ch'] ?? v?['ch'], party: _partyOfEntry(v ?? row));
     case 'Receipt':
       if (v == null) break;
       return openDetail('receipt', rcptRow(v, allocations(db)));
@@ -68,7 +93,7 @@ Future<void> openTxn(M row) async {
       if (pi != null) return openPurchaseView(pi);
     default:
       // a challan number in the reference opens that challan (e.g. an STP or general entry against a challan)
-      if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref);
+      if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref, party: _partyOfEntry(v ?? row));
   }
   if (type == 'Opening') return notify('Opening balance – there is no challan behind this entry');
   notify('Nothing more to open for this ${type.isEmpty ? 'entry' : type.toLowerCase()}');
@@ -228,19 +253,24 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       _sec(
         'Products (${ls.length})',
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Tbl(h: ['S No', 'Product', 'Qty', 'Amount', if (gst) 'GST'], rows: [
-            for (var i = 0; i < ls.length; i++)
-              () {
-                final l = ls[i], pr = prod(db, l['pid']);
-                return [
-                  '${i + 1}',
-                  Text(str(pr['name']).ifEmpty('Product'), style: ts(w: FontWeight.w600)),
-                  '${numStr(n0(l['qty']))} ${str(pr['unit'])}',
-                  money(n0(l['amt'])),
-                  if (gst) '${money(n0(l['tax']))} (${numStr(n0(l['gst']))}%)',
-                ];
-              }(),
-          ]),
+          // round 36: invoice-style lines (rate = amount / quantity, before GST)
+          InvoiceLines(
+            rateHead: gst ? 'Rate (excl. GST)' : 'Rate',
+            lines: [
+              for (final l in ls)
+                () {
+                  final pr = prod(db, l['pid']), q = n0(l['qty']);
+                  return InvLine(
+                    name: str(pr['name']).ifEmpty('Product'),
+                    label: productLabel(db, pr, gst: gst ? n0(l['gst']) : null),
+                    qty: '${numStr(q)} ${str(pr['unit'])}',
+                    rate: q != 0 ? '${money(r2(n0(l['amt']) / q))}/${str(pr['unit']).ifEmpty('unit')}' : '',
+                    amount: money(n0(l['amt'])),
+                    extra: gst && n0(l['tax']) > 0 ? '+ GST ${money(n0(l['tax']))}' : '',
+                  );
+                }(),
+            ],
+          ),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,
@@ -287,7 +317,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       _head(
           str(c['no']),
           '${fmtD(c['date'])} · ${_who(c['party'])}${truthy(c['nar']) ? '\nNarration: ${c['nar']}' : ''}',
-          [billTag(b), statusTag(str(c['status'])), if (truthy(c['direct'])) toneTag('Without challan', 'info'), if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle')],
+          [billTag(b), if (truthy(c['deleted'])) toneTag('Deleted', 'bad', icon: 'Trash') else statusTag(str(c['status'])), if (truthy(c['direct'])) toneTag('Without challan', 'info'), if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle')],
           [
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
@@ -316,29 +346,28 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       _sec(
           'Products (${items.length})',
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Tbl(h: [
-              'S No',
-              'Product',
-              'Qty',
-              'Rate${gst ? (inc ? ' (incl.)' : ' (excl.)') : ''}',
-              if (gst) 'GST',
-              'Amount'
-            ], rows: [
-              for (var i = 0; i < items.length; i++)
-                () {
-                  final it = items[i], pr = prod(db, it['pid']), r = n0(it['rate']);
-                  final rate = inc ? r * (1 + n0(it['gst']) / 100) : r;
-                  final amt = n0(it['qty']) * r * (gst ? 1 + n0(it['gst']) / 100 : 1);
-                  return [
-                    '${i + 1}',
-                    Text(str(pr['name']).ifEmpty('Product'), style: ts(w: FontWeight.w600)),
-                    qtyText(pr, it),
-                    r > 0 ? '${money(rate)}/${str(pr['unit']).ifEmpty('unit')}' : Text('Rate pending', style: ts(color: C.warn, w: FontWeight.w600)),
-                    if (gst) '${numStr(n0(it['gst']))}%',
-                    money(amt),
-                  ];
-                }(),
-            ]),
+            // round 36: invoice-style lines – product, its label (category / code), quantity, rate and amount
+            InvoiceLines(
+              rateHead: 'Rate${gst ? (inc ? ' (incl. GST)' : ' (excl. GST)') : ''}',
+              lines: [
+                for (final it in items)
+                  () {
+                    final pr = prod(db, it['pid']), r = n0(it['rate']);
+                    final rate = inc ? r * (1 + n0(it['gst']) / 100) : r;
+                    final amt = n0(it['qty']) * r * (gst ? 1 + n0(it['gst']) / 100 : 1);
+                    return InvLine(
+                      name: str(pr['name']).ifEmpty('Product'),
+                      label: productLabel(db, pr, gst: gst ? n0(it['gst']) : null),
+                      qty: qtyText(pr, it),
+                      rate: r > 0 ? '${money(rate)}/${str(truthy(it['uu']) ? it['uu'] : pr['unit']).ifEmpty('unit')}' : '',
+                      ratePending: !(r > 0),
+                      amount: money(amt),
+                    );
+                  }(),
+                if (dlvOf(c) > 0 && !truthy(c['ret']))
+                  InvLine(name: 'Freight amount', label: dlvGstOf(c) > 0 && gst ? 'GST ${numStr(dlvGstOf(c))}%' : '', qty: '1', rate: money(dlvOf(c)), amount: money(dlvOf(c) * (gst ? 1 + dlvGstOf(c) / 100 : 1))),
+              ],
+            ),
             const SizedBox(height: 8),
             docTotals(k, b, truthy(c['inter']), inc),
           ]),
@@ -623,5 +652,115 @@ class _FoldCardState extends State<FoldCard> {
         ),
       ]),
     );
+  }
+}
+
+
+// ───────── round 36: invoice-style product lines (Challan Details and Purchase Details) ─────────
+class InvLine {
+  final String name, label, qty, rate, amount, extra;
+  final bool ratePending;
+  const InvLine({required this.name, this.label = '', required this.qty, required this.rate, required this.amount, this.extra = '', this.ratePending = false});
+}
+
+/// the small line under a product: its category (and sub-category), its code and, on a Tax bill, its GST %
+String productLabel(M db, M pr, {double? gst}) => [
+      if (truthy(pr['cid'])) catName(db, pr['cid']),
+      if (truthy(pr['code'])) str(pr['code']),
+      if (gst != null) 'GST ${numStr(gst)}%',
+    ].where((x) => x.trim().isNotEmpty).join(' · ');
+
+/// A clean invoice table: # · Product (name + label) · Qty · Rate · Amount. On a phone each product is one block:
+/// the name and amount on the first line, the label under it, then "qty × rate".
+class InvoiceLines extends StatelessWidget {
+  final List<InvLine> lines;
+  final String rateHead;
+  const InvoiceLines({super.key, required this.lines, this.rateHead = 'Rate'});
+
+  @override
+  Widget build(BuildContext context) {
+    final head = ts(size: 10.5, w: FontWeight.w700, color: C.mu, ls: .4);
+    Widget cell(Widget w, double width, [TextAlign a = TextAlign.right]) => SizedBox(width: width, child: Align(alignment: a == TextAlign.right ? Alignment.topRight : Alignment.topLeft, child: w));
+    return LayoutBuilder(builder: (_, cs) {
+      final wide = cs.maxWidth >= 560;
+      final rows = <Widget>[];
+      for (var i = 0; i < lines.length; i++) {
+        final l = lines[i];
+        final rateW = l.ratePending ? Text('Rate pending', style: ts(size: Z.fsSm, color: C.warn, w: FontWeight.w600)) : Text(l.rate, style: ts(size: Z.fsSm, color: C.tx2));
+        final nameCol = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(l.name, style: ts(w: FontWeight.w600)),
+          if (l.label.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(l.label, style: ts(size: Z.fsXs, color: C.mu))),
+        ]);
+        rows.add(Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: C.bd))),
+          child: wide
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 30, child: Text('${i + 1}', style: ts(color: C.mu))),
+                  Expanded(child: nameCol),
+                  cell(Text(l.qty, textAlign: TextAlign.right, style: ts()), 120),
+                  cell(rateW, 150),
+                  cell(
+                      Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+                        Text(l.amount, style: ts(w: FontWeight.w700)),
+                        if (l.extra.isNotEmpty) Text(l.extra, style: ts(size: Z.fsXs, color: C.mu)),
+                      ]),
+                      130),
+                ])
+              : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 24, child: Text('${i + 1}.', style: ts(color: C.mu, w: FontWeight.w600))),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: Text(l.name, style: ts(w: FontWeight.w600))),
+                        const SizedBox(width: 10),
+                        Text(l.amount, style: ts(w: FontWeight.w700)),
+                      ]),
+                      if (l.label.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(l.label, style: ts(size: Z.fsXs, color: C.mu))),
+                      const SizedBox(height: 4),
+                      Row(children: [
+                        Expanded(
+                          child: Text.rich(TextSpan(children: [
+                            TextSpan(text: 'Qty ', style: ts(size: Z.fsXs, color: C.mu)),
+                            TextSpan(text: l.qty, style: ts(size: Z.fsSm, w: FontWeight.w600)),
+                            if (!l.ratePending) ...[
+                              TextSpan(text: '  ×  ', style: ts(size: Z.fsSm, color: C.mu)),
+                              TextSpan(text: l.rate, style: ts(size: Z.fsSm, color: C.tx2)),
+                            ],
+                          ])),
+                        ),
+                        if (l.ratePending) Text('Rate pending', style: ts(size: Z.fsXs, color: C.warn, w: FontWeight.w600)),
+                        if (l.extra.isNotEmpty) Text(l.extra, style: ts(size: Z.fsXs, color: C.mu)),
+                      ]),
+                    ]),
+                  ),
+                ]),
+        ));
+      }
+      return Container(
+        decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(12)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            color: C.hd,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: wide
+                ? Row(children: [
+                    SizedBox(width: 30, child: Text('#', style: head)),
+                    Expanded(child: Text('PRODUCT', style: head)),
+                    cell(Text('QTY', style: head), 120),
+                    cell(Text(rateHead.toUpperCase(), style: head), 150),
+                    cell(Text('AMOUNT', style: head), 130),
+                  ])
+                : Row(children: [
+                    Expanded(child: Text('PRODUCT · QTY × ${rateHead.toUpperCase()}', style: head, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Text('AMOUNT', style: head),
+                  ]),
+          ),
+          if (lines.isEmpty) Padding(padding: const EdgeInsets.all(14), child: Text('No products', style: ts(color: C.mu))),
+          ...rows,
+        ]),
+      );
+    });
   }
 }
