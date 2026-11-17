@@ -74,7 +74,7 @@ class Api {
   }
 
   /// the plain HTTP call (also used to send the offline entries)
-  static Future<dynamic> rawApi(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params, Duration? timeout}) async {
+  static Future<dynamic> rawApi(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params, Duration? timeout, _Tag? tag}) async {
     // round 30: '_fix' keeps the page size as asked (dropdowns load exactly 10 at a time); it is not sent to the server
     final fix = params != null && params['_fix'] != null;
     if (fix) params = {...params}..remove('_fix');
@@ -85,7 +85,7 @@ class Api {
     final uri = Uri.parse(base + path + _qs(params));
     active.value++;
     try {
-      return await _send(uri, path, method, body, timeout);
+      return await _send(uri, path, method, body, timeout, tag);
     } finally {
       active.value--;
     }
@@ -94,17 +94,20 @@ class Api {
   /// requests in flight (reads too): drives the thin progress bar under the top bar
   static final active = ValueNotifier<int>(0);
 
-  static Future<dynamic> _send(Uri uri, String path, String method, dynamic body, [Duration? timeout]) async {
+  static Future<dynamic> _send(Uri uri, String path, String method, dynamic body, [Duration? timeout, _Tag? tag]) async {
     if (method != 'GET') trace('API $method $path');
-    if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] $method $uri');
+    if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] ${DateTime.now().toIso8601String().substring(11, 23)} $method $uri');
     // development only: PLY_SLOW=<ms> makes every reply late (to see the loading skeletons on a fast local server)
     if (kDebugMode && (int.tryParse(Platform.environment['PLY_SLOW'] ?? '') ?? 0) > 0) await Future.delayed(Duration(milliseconds: int.parse(Platform.environment['PLY_SLOW']!)));
     http.Response r;
     try {
       final req = http.Request(method, uri)..headers.addAll(_headers());
+      // round 39: ask "changed since this copy?" – the server answers 304 (nothing sent) when it did not
+      if (tag?.sent != null) req.headers['If-None-Match'] = tag!.sent!;
       if (body != null) req.body = jsonOf(body);
       final streamed = await req.send().timeout(timeout ?? const Duration(seconds: 45)); // round 25: the AI may take longer
       r = await http.Response.fromStream(streamed);
+      if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] done ${DateTime.now().toIso8601String().substring(11, 23)} $path ${r.bodyBytes.length}B');
     } on SocketException {
       throw _NetError();
     } on http.ClientException {
@@ -113,6 +116,15 @@ class Api {
       throw _NetError();
     } on HandshakeException {
       throw _NetError();
+    }
+    if (tag != null) {
+      tag.got = r.headers['etag'];
+      tag.rev = r.headers['x-book-rev'];
+      if (tag.rev != null) _noteRev(tag.rev!);
+    }
+    if (r.statusCode == 304 && tag?.sent != null) {
+      tag!.notModified = true;
+      return null;
     }
     if (r.statusCode == 401) {
       await setToken(null);
@@ -135,6 +147,18 @@ class Api {
     }
     if (method != 'GET' && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) {
       clearCache();
+      // round 40: the saved record goes straight into the app's copy of the book when this write was the only change
+      // since that copy (the server says so); then the whole book is not loaded again
+      final after = r.headers['x-book-rev'];
+      if (after != null) {
+        final info = WriteInfo(path, method, d is Map && d.containsKey('data') ? d['data'] : d, r.headers['x-book-rev-before'], after, int.tryParse(r.headers['x-book-writes'] ?? '') ?? -1, r.headers['x-book-clean'] == '1');
+        try {
+          if (onWrite?.call(info) == true) {
+            _rev = after; // our own change: known, not "another device changed something"
+            _revAt = DateTime.now();
+          }
+        } catch (_) {}
+      }
       changes.add('api-write');
     }
     if (d is Map && d['status'] != null && d.containsKey('data') && d['data'] != null) {
@@ -146,19 +170,28 @@ class Api {
     return d;
   }
 
-  /// authed call, always against the live server (round 3: no offline mode, no cached business data)
+  /// authed call, always against the live server (round 3: no offline mode, no cached business data on the device)
   static Future<dynamic> api(String path, {String method = 'GET', dynamic body, Map<String, dynamic>? params, Duration? timeout}) async {
     // round 31: a list / report already loaded (and nothing saved since) comes from memory: switching tabs back and
     // forth makes no new API call and shows no loader. The same request asked twice at once goes to the server once.
+    // round 39: a copy stays good for as long as the shop's data has not changed (the server's change number, /rev),
+    // not just 45 seconds. When it may have changed, the copy's tag is sent and the server answers 304 if it is still
+    // the same, so the list is neither worked out nor sent again.
     if (method == 'GET' && _cacheable(path)) {
       final key = path + _qs(params);
       final hit = _cache[key];
-      if (hit != null && DateTime.now().difference(hit.$1) < cacheTtl) return deepCopy(hit.$2);
+      if (hit != null && _showNow(hit)) return deepCopy(hit.data);
+      if (hit != null && await _stillGood(hit)) return deepCopy(hit.data);
       final gen = cacheGen;
       final run = _inflight[key] ??= () async {
         try {
-          final d = await _get(path, params, timeout);
-          if (gen == cacheGen) _cache[key] = (DateTime.now(), d);
+          final tag = _Tag(hit?.etag);
+          var d = await _get(path, params, timeout, tag);
+          if (tag.notModified && hit != null) {
+            d = hit.data;
+            hit.etag = tag.got ?? hit.etag;
+          }
+          if (gen == cacheGen) _cache[key] = _Hit(d, tag.got ?? (tag.notModified ? hit?.etag : null), tag.rev ?? _rev);
           return d;
         } finally {
           _inflight.remove(key);
@@ -178,20 +211,89 @@ class Api {
     }
   }
 
-  static Future<dynamic> _get(String path, Map<String, dynamic>? params, Duration? timeout) async {
+  static Future<dynamic> _get(String path, Map<String, dynamic>? params, Duration? timeout, [_Tag? tag]) async {
     try {
-      return await rawApi(path, params: params, timeout: timeout);
+      return await rawApi(path, params: params, timeout: timeout, tag: tag);
     } on _NetError {
       throw ApiError('Could not reach the server. Check the internet connection and try again.', offline: true);
     }
   }
 
-  /// round 31: GET answers kept in memory until anything is saved (or [cacheTtl] passes, for other users' changes)
+  // ── round 39: the shop's change number ──
+  /// the latest change number the server reported (null: not known yet, or an older server without /rev)
+  static String? _rev;
+  static DateTime _revAt = DateTime(2000);
+  static bool _revOk = true; // false: the server has no /rev (older backend) → copies expire after [cacheTtl] instead
+  static Future<String?>? _revRun;
+  /// how long a checked change number is trusted before asking /rev again (a write from this app clears the copies at once)
+  static const revFresh = Duration(seconds: 20);
+  static final revChanges = StreamController<String>.broadcast(); // another device changed the data
+  static String? get bookRev => _rev;
+  /// round 40: set by the store – puts a saved record into the book; true when it did (the book is then up to date)
+  static bool Function(WriteInfo w)? onWrite;
+
+  static void _noteRev(String r) {
+    final old = _rev;
+    _rev = r;
+    _revAt = DateTime.now();
+    if (old != null && old != r) revChanges.add(r);
+  }
+
+  /// asks the server for its change number (one call, shared by every list asking at the same moment)
+  static Future<String?> checkRev({bool force = false}) {
+    if (!_revOk || _token == null) return Future.value(null);
+    if (!force && _rev != null && DateTime.now().difference(_revAt) < revFresh) return Future.value(_rev);
+    return _revRun ??= () async {
+      try {
+        final uri = Uri.parse('$base/rev');
+        final r = await http.get(uri, headers: _headers()).timeout(const Duration(seconds: 10));
+        if (r.statusCode == 404) {
+          _revOk = false;
+          return null;
+        }
+        if (r.statusCode != 200) return null;
+        final d = jsonDecode(utf8.decode(r.bodyBytes));
+        final v = str(d is Map ? (d['data'] is Map ? d['data']['rev'] : d['rev']) : '');
+        if (v.isEmpty) return null;
+        _noteRev(v);
+        return v;
+      } catch (_) {
+        return null;
+      } finally {
+        _revRun = null;
+      }
+    }();
+  }
+
+  /// the next checkRev() asks the server (app back in front, pull to refresh)
+  static void staleRev() => _revAt = DateTime(2000);
+
+  /// round 40 (like Instagram): a copy made at the change number the app last heard of is shown at once, with no call
+  /// and no loader. When that number is older than [revFresh], /rev is asked in the background; if the data changed,
+  /// the book reloads and every open page refreshes by itself.
+  static bool _showNow(_Hit h) {
+    if (!_revOk || h.rev == null || _rev == null || h.rev != _rev) return false;
+    if (DateTime.now().difference(h.at) > maxAge) return false;
+    if (DateTime.now().difference(_revAt) >= revFresh) checkRev(); // not awaited
+    return true;
+  }
+
+  static Future<bool> _stillGood(_Hit h) async {
+    final age = DateTime.now().difference(h.at);
+    if (age > maxAge) return false;
+    if (!_revOk || h.rev == null) return age < cacheTtl;
+    final r = await checkRev();
+    return r != null && r == h.rev;
+  }
+
+  /// copies of GET answers, kept in memory only (round 3: no business data stored on the device), dropped when
+  /// anything is saved; [cacheTtl] only applies to an older server that cannot say whether data changed
   static const cacheTtl = Duration(seconds: 45);
+  static const maxAge = Duration(minutes: 30);
   static int cacheGen = 0;
-  static final _cache = <String, (DateTime, dynamic)>{};
+  static final _cache = <String, _Hit>{};
   static final _inflight = <String, Future<dynamic>>{};
-  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|reports/alerts|notifications|users/me)\b').hasMatch(path);
+  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|notifications|users/me|rev)\b').hasMatch(path);
   static void clearCache() {
     cacheGen++;
     _cache.clear();
@@ -247,6 +349,8 @@ class Api {
   }
 
   static Future<void> logout() async {
+    clearCache();
+    _rev = null;
     await setToken(null);
     await prefs.remove('me');
   }
@@ -308,6 +412,33 @@ class Crud {
 }
 
 class _NetError implements Exception {}
+
+/// round 39: one kept GET answer – its data, the server's tag for it, and the change number it belongs to
+/// round 40: what a write's answer said (see [Api.onWrite])
+class WriteInfo {
+  final String path, method;
+  final dynamic data;
+  final String? before, after;
+  final int writes;
+  final bool clean;
+  WriteInfo(this.path, this.method, this.data, this.before, this.after, this.writes, this.clean);
+}
+
+class _Hit {
+  final dynamic data;
+  String? etag;
+  final String? rev;
+  final DateTime at = DateTime.now();
+  _Hit(this.data, this.etag, this.rev);
+}
+
+/// the tag sent with a GET (If-None-Match) and what came back
+class _Tag {
+  final String? sent;
+  String? got, rev;
+  bool notModified = false;
+  _Tag(this.sent);
+}
 
 /// round 24: a short, clear message for a server reply that carried no message of its own
 String _plain(int code) => switch (code) {

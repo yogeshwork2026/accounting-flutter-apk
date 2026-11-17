@@ -27,9 +27,9 @@ Widget partyKindTag(M? p) {
 }
 
 /// [prefer] 'Customer' or 'Supplier': that type is listed first (both are always shown)
-Future<String?> pickPartyPage({String title = 'Select party', String current = '', String prefer = 'Customer', void Function()? onNew, bool allowAll = false}) =>
+Future<String?> pickPartyPage({String title = 'Select party', String current = '', String prefer = 'Customer', void Function()? onNew, bool allowAll = false, Set<String> exclude = const {}}) =>
     openModal<String>(
-      (ctx) => PartyPicker(current: current, prefer: prefer, onNew: onNew, allowAll: allowAll),
+      (ctx) => PartyPicker(current: current, prefer: prefer, onNew: onNew, allowAll: allowAll, exclude: exclude),
       title: title,
       page: true,
       maxWidth: 640,
@@ -42,6 +42,8 @@ class PartyBox extends StatelessWidget {
   final bool req;
   final String? e, hint;
   final void Function()? onNew;
+  /// round 41: parties that may not be picked here (General Entry: the From party is never a Paid To party)
+  final Set<String> exclude;
   const PartyBox({
     super.key,
     required this.l,
@@ -53,13 +55,14 @@ class PartyBox extends StatelessWidget {
     this.e,
     this.hint,
     this.onNew,
+    this.exclude = const {},
   });
 
   @override
   Widget build(BuildContext context) {
     final p = v.isEmpty ? null : partyById(store.db!, v);
     Future<void> open() async {
-      final id = await pickPartyPage(title: title, current: v, prefer: prefer, onNew: onNew);
+      final id = await pickPartyPage(title: title, current: v, prefer: prefer, onNew: onNew, exclude: exclude);
       if (id != null) c(id);
     }
 
@@ -122,7 +125,8 @@ class PartyPicker extends StatefulWidget {
   final void Function()? onNew;
   /// round 34: filters – an "All parties" row on top that returns '' (no party filter)
   final bool allowAll;
-  const PartyPicker({super.key, this.current = '', this.prefer = 'Customer', this.onNew, this.allowAll = false});
+  final Set<String> exclude;
+  const PartyPicker({super.key, this.current = '', this.prefer = 'Customer', this.onNew, this.allowAll = false, this.exclude = const {}});
   @override
   State<PartyPicker> createState() => _PartyPickerState();
 }
@@ -134,7 +138,7 @@ class _PartyPickerState extends State<PartyPicker> {
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
-    final all = partiesOf(db).where((p) => !truthy(p['inactive'])).toList();
+    final all = partiesOf(db).where((p) => !truthy(p['inactive']) && !widget.exclude.contains(str(p['id']))).toList();
     final want = widget.prefer == 'Supplier';
     var list = all.where((p) => tab.isEmpty || (tab == 'Creditor') == (p['type'] == 'Supplier')).toList();
     if (q.trim().isNotEmpty) {

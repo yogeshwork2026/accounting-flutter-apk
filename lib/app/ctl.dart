@@ -46,9 +46,11 @@ const GROUPS = [
   ['Overview', ['Dashboard', 'Day Book', 'AI Assistant']],
   ['Product Inventory', ['Categories', 'Products & Stocks']],
   ['Parties', ['Customers', 'Suppliers']],
-  ['Sales & Purchase', ['Quotations', 'Challans', 'Sales', 'Purchases']],
-  ['Payments', ['Customer Payments', 'Supplier Payments', 'Opening Balance']],
-  ['Accounts', ['Expenses', 'Incomes', 'Transfer', 'General Entry', 'Ledger', 'Receivables', 'Bank Details']],
+  // round 40: the order asked for (Sales & Purchase: Challans, Sales, Purchases, Receivables, Quotations;
+  // Payments: Receipt, Payment, Transfer, Opening Balance, Bank Details)
+  ['Sales & Purchase', ['Challans', 'Sales', 'Purchases', 'Receivables', 'Quotations']],
+  ['Payments', ['Customer Payments', 'Supplier Payments', 'Transfer', 'Opening Balance', 'Bank Details']],
+  ['Accounts', ['Expenses', 'Incomes', 'General Entry', 'Ledger']],
   ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
   ['Administration', ['Users', 'Activity Log', 'Settings']],
 ];
@@ -189,23 +191,25 @@ class AppCtl extends ChangeNotifier {
   /// (at most every 8 seconds), when the app comes back to the front, and by pull-to-refresh / Refresh.
   Future<void> refreshLive({bool force = false}) async {
     if (me == null || store.db == null) return;
-    // opening a page: the page loads its own list from the server at once; the full book (used by forms and
-    // pickers) is refreshed in the background at most once a minute, and only redraws when it really changed
-    if (!force && DateTime.now().difference(_lastLive).inSeconds < 60) {
-      refreshMe();
-      return;
-    }
+    // round 40: opening a page asks nothing new when the shop's change number was checked a moment ago (the
+    // 30-second check and the back-in-front check keep it current); the book, the alerts and the user's rights are
+    // loaded again only when something really changed, or when the user pulls to refresh
+    if (!force && DateTime.now().difference(_lastLive).inSeconds < 30) return;
     _lastLive = DateTime.now();
-    if (force) Api.clearCache();
-    await Future.wait([refreshMe(force: true), store.up()]);
-    fetchAlerts();
+    if (force) {
+      Api.clearCache();
+      Api.staleRev();
+    }
+    final before = Api.bookRev;
+    await Future.wait([refreshMe(force: force), store.up()]);
+    if (force || Api.bookRev != before) fetchAlerts();
   }
 
   /// fresh role / permissions / default godown from /auth/me; true when something changed
   Future<bool> refreshMe({bool force = false}) async {
     final cur = me;
     if (cur == null) return false;
-    if (!force && DateTime.now().difference(_lastMe).inSeconds < 5) return false;
+    if (!force && DateTime.now().difference(_lastMe).inSeconds < 120) return false; // round 40: rights rarely change
     _lastMe = DateTime.now();
     try {
       final u = await Api.me();

@@ -45,7 +45,9 @@ M partyErr(M f, M? db, bool sh) {
     if (g.isNotEmpty) {
       e['gst'] = g;
     } else {
-      final o = same.where((p) => p['gst'] == f['gst']).firstOrNull;
+      // round 36: compared without spaces and case (22abc… = 22ABC…); the server checks again against every party
+      String gk(dynamic x) => str(x).replaceAll(RegExp(r'\s+'), '').toUpperCase();
+      final o = same.where((p) => gk(p['gst']).isNotEmpty && gk(p['gst']) == gk(f['gst'])).firstOrNull;
       if (o != null) e['gst'] = 'This GSTIN is already used by ${o['name']}';
     }
   }
@@ -636,6 +638,11 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     if (vw == 'area' && !isPhone(context)) {
       final gs = {for (final p in list) str(p['group'])}.toList()..sort();
       table = Tbl(
+        // round 38: tap an area to see its parties
+        onRow: (i) => setState(() {
+          gf = gs[i];
+          vw = 'list';
+        }),
         h: const ['Area / category', 'City / Outer', 'Parties', 'GST due', 'Cash due', 'Balance', ''],
         rows: [
           for (final g in gs)
@@ -789,7 +796,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             search: SearchIn(
               v: q,
               c: (v) => setState(() => q = v),
-              ph: 'Search name / code / mobile / area',
+              ph: 'Search name / code / city / area',
               maxWidth: 1000,
             ),
             buttons: [
@@ -862,7 +869,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                   SearchIn(
                     v: q,
                     c: (v) => setState(() => q = v),
-                    ph: 'Search name / code / contact / area / address',
+                    ph: 'Search name / code / city / area / category',
                     maxWidth: 340,
                   ),
                   Seg(

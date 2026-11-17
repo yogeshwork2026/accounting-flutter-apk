@@ -19,6 +19,11 @@ import 'print.dart';
 import 'registry.dart';
 import '../core/api.dart';
 import 'assistant.dart';
+import 'payments.dart' show openEditRcpt, rcptRow;
+import 'transfers.dart' show GeneralEntryForm;
+import 'statement.dart' show openAccountStatement, openBottomForm;
+import 'books.dart' show addCategory, HeadEntryForm;
+import '../app/shell.dart' show openCreateMenu;
 import 'product_picker.dart' show devPicker;
 import 'admin_pages.dart' show devPerms;
 
@@ -30,6 +35,10 @@ void runDevAction(String a) {
   }
   final db = store.db!;
   switch (a) {
+    case 'expense41': // round 41: a new expense from the bottom – the Save row pinned at the bottom
+      Future.delayed(const Duration(seconds: 2), () => openBottomForm('New expense', (ctx, close) => HeadEntryForm(kind: 'Expense', onSaved: (_) => close(), onCancel: close)));
+    case 'bankst': // round 39: a bank's statement page
+      Future.delayed(const Duration(seconds: 2), () => openAccountStatement(str(banks(db).first['id'])));
     case 'cashledger':
       ctl.go('Ledger', {'acct': 'Cash'});
     case 'ledger':
@@ -92,6 +101,25 @@ void runDevAction(String a) {
     case 'excinc29':
       openDoc('challan');
       devRate29(str(Platform.environment['PLY_CODE']).ifEmpty('P-1115'), {'inc29': '', 'exc29': 'exc', 'cash29': 'cash', 'excinc29': 'exc-inc'}[a]!);
+    case 'addcat40': // round 40: Expenses › Categories › Add category (a form from the bottom)
+      Future.delayed(const Duration(seconds: 3), () => addCategory({}, 'Expense'));
+    case 'create40': // round 40: the Create menu (phone: the sheet)
+      Future.delayed(const Duration(seconds: 3), () => openCreateMenu());
+    case 'tour40': // round 40: go back and forth between pages (to count the API calls)
+      Future.delayed(const Duration(seconds: 4), () async {
+        for (final pg in ['Customer Payments', 'Expenses', 'Dashboard', 'Customer Payments', 'Expenses', 'Dashboard', 'Receivables', 'Dashboard', 'Receivables']) {
+          stderr.writeln('[page] $pg');
+          ctl.go(pg);
+          await Future.delayed(const Duration(milliseconds: 1500));
+        }
+      });
+    case 'save40': // round 40: save an expense through the API, then come back to the page (optimistic update)
+      Future.delayed(const Duration(seconds: 4), () async {
+        stderr.writeln('[save] expense');
+        await Api.vouchers.create({'date': today(), 'type': 'Expense', 'dr': 'Expense', 'cr': 'Cash', 'amt': 1, 'nar': 'round 40 test', 'cat': 'Salary'});
+        await store.up();
+        stderr.writeln('[save] done');
+      });
     case 'tabs31': // round 31: press every tab of the page, then go back and forth (to count API calls / see flicker)
       Future.delayed(const Duration(seconds: 3), () async {
         final t0 = TabsBar.dev.isEmpty ? null : TabsBar.dev.last;
@@ -180,6 +208,8 @@ void runDevAction(String a) {
     case 'print36': // round 36: the print preview with the paper dropdown (paper from Printing setup)
       final c = challansOf(db).where((c) => c['bill'] == 'GST' && c['status'] == 'Approved').lastOrNull ?? challansOf(db).last;
       openPrint(c, 'challan');
+    case 'approved36': // round 36: Challans › Approved (phone: the ⋮ menu has Delete at the end)
+      ctl.go('Challans', {'tab': 'approved'});
     case 'deleted36': // round 36: Challans › Deleted
       ctl.go('Challans', {'tab': 'deleted'});
     case 'detail36': // round 36: Challan details – the invoice-style product list
@@ -187,6 +217,46 @@ void runDevAction(String a) {
       openChallanNo(str(c['no']), id: str(c['id']), party: str(c['party']));
     case 'newchallan':
       openDoc('challan');
+    // ── round 38 ──
+    case 'disc38': // a new Tax challan with two products and a 10% discount
+      openDoc('challan');
+      Future.delayed(const Duration(milliseconds: 1500), devDiscount38);
+    case 'approve38': // the approval of a pending challan of a customer who has an advance (not adjusted)
+      final c = challansOf(db).where((h) => h['status'] == 'Pending' && advance(db, h['party'], billOf(h)) > 0.005).firstOrNull ??
+          challansOf(db).where((h) => h['status'] == 'Pending').firstOrNull;
+      if (c != null) openModal((ctx) => ApproveForm(c: c), title: 'Approve ${c['no']}');
+    case 'move38': // Edit receipt with another customer picked
+      final v = vouchersOf(db).where((v) => v['type'] == 'Receipt' && v['dr'] != v['cr'] && str(v['cr']).startsWith('P:')).last;
+      final to = partiesOf(db).where((p) => p['type'] != 'Supplier' && 'P:${p['id']}' != v['cr']).first;
+      openEditRcpt(rcptRow(v, allocations(db)), movTo: str(to['id']));
+    case 'ge38': // General entry: one party pays three parties
+      final ps = partiesOf(db).toList();
+      final sups = ps.where((p) => p['type'] == 'Supplier').take(3).toList();
+      ctl.go('General Entry', {});
+      Future.delayed(const Duration(milliseconds: 600), () => openModal(
+            (ctx) => AppCard(
+              title: 'New general entry',
+              ic: 'Repeat',
+              child: GeneralEntryForm(devLines: [
+                for (var i = 0; i < sups.length; i++) {'to': str(sups[i]['id']), 'amt': ['25000', '12000', '8000'][i]},
+              ]),
+            ),
+            title: 'General entry (party to party)',
+            page: true,
+            wide: true,
+          ));
+    case 'expense38': // an expense opened from the list
+      final v = vouchersOf(db).where((v) => v['type'] == 'Expense').last;
+      openDetail('entry', v);
+    case 'contra38': // a transfer (contra) opened from a ledger / day book
+      final v = vouchersOf(db).where((v) => v['type'] == 'Contra').lastOrNull;
+      if (v != null) openTxn({'type': 'Contra', 'id': v['id'], 'ref': v['ref']});
+    case 'gegroup38': // a general entry that paid several parties
+      final v = vouchersOf(db).where((v) => isGE(v) && RegExp(r'^GE-\d+-\d+$').hasMatch(str(v['ref']))).lastOrNull;
+      if (v != null) openTxn({'type': 'Journal', 'id': v['id'], 'ref': v['ref']});
+    case 'rcptdetail38': // a receipt's details (Edit / move button)
+      final v = vouchersOf(db).where((v) => v['type'] == 'Receipt' && v['dr'] != v['cr']).last;
+      openTxn({'type': 'Receipt', 'id': v['id'], 'ref': v['ref']});
     case 'multipick': // round 22: Add challan › product page with 3 products ticked (− qty +, Cancel / Add at the bottom)
       openDoc('challan');
       devMultiPick();
@@ -530,5 +600,14 @@ Future<void> _aiScript(List<String> steps) async {
     } else {
       c.send(st);
     }
+  }
+  // round 37: PLY_STAGE=1 + PLY_DOC=<photo>: the photo waits above the message box (not sent) for the screenshot
+  final doc = str(Platform.environment['PLY_DOC']);
+  if (str(Platform.environment['PLY_STAGE']) == '1' && doc.isNotEmpty) {
+    while (c.busy) {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+    final f = File(doc);
+    await c.devAttach(f.uri.pathSegments.last, await f.readAsBytes());
   }
 }

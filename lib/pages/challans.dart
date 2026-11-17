@@ -21,11 +21,7 @@ import 'print.dart';
 
 String timeOf(M c) {
   if (!truthy(c['at'])) return '';
-  final d = DateTime.tryParse(str(c['at']));
-  if (d == null) return '';
-  final l = d.toLocal();
-  final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
-  return '${pad(h, 2)}:${pad(l.minute, 2)} ${l.hour < 12 ? 'am' : 'pm'}';
+  return istTime(c['at']); // round 41: IST
 }
 
 String shortMsg(M db, M s) =>
@@ -64,6 +60,10 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   String _fk = '';
+  final Set<String> _gone = {}; // round 37: deleted here, hidden until the server list comes back
+  final Set<String> _back = {}; // round 37: restored here, left out of the Deleted tab at once
+  String _shownView = ''; // round 37: the tab / filters whose rows are on screen
+  int _shownPage = 0, _shownDv = -1, _shownReload = -1;
 
   // round 34: a filter brought from the Dashboard goes INTO the normal filter bar (dates, party, bill type), so it
   // shows like any other filter and can be changed or reset there – no separate text line
@@ -96,8 +96,15 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     }
     page = keepPage(page);
     final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
+    // the page number is left out: a list that loads more rows as it scrolls goes back to page 1 after a change,
+    // and that is still a refresh of the same rows
+    final view = jsonOf([tab, q, party, from, to, billF]);
     want('list', key, () async {
-      setS(() => busy = true);
+      // round 37: a refresh after an action (approve, cancel, delete, restore, a save anywhere) keeps the rows on screen
+      // and swaps them when the new ones arrive – no skeleton, no flicker. Only a new tab / page / filter shows the loader.
+      final dv = store.dataVersion, rl = reload;
+      final refresh = view == _shownView && (page == _shownPage || dv != _shownDv || rl != _shownReload);
+      if (!refresh) setS(() => busy = true);
       final status = tab == 'all' || tab == 'deleted'
           ? null
           : tab == 'pending'
@@ -118,9 +125,16 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'direct': widget.sales ? 'true' : 'false',
           if (tab == 'deleted') 'deleted': 'true', // round 36
         });
-        if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        if (still('list', key)) setS(() {
+          data = more(data, listOf(d));
+          _shownView = view;
+          _shownPage = page;
+          _shownDv = dv;
+          _shownReload = rl;
+        });
         // round 31: the other tabs' first page is fetched quietly once, so switching tabs shows them at once
-        if (page == 1 && q.trim().isEmpty && tab != 'deleted')
+        // (round 37: not again after every action – that was 3 more calls each time)
+        if (!refresh && page == 1 && q.trim().isEmpty && tab != 'deleted')
           for (final st in const ['Pending', 'Approved', null])
             if (st != status)
               Api.challans.list({
@@ -145,7 +159,16 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final allCount = sm['all'] ?? challansOf(db).length;
     final deletedCount = n0(sm['deleted']).toInt(); // round 36
     final delTab = tab == 'deleted' && admin;
-    final list = maps(data['rows']);
+    // round 37: a challan just approved / cancelled / deleted here leaves its tab at once (the book on this device
+    // already has the change); the server list that follows replaces the rows without a loader
+    final localSt = {for (final c in challansOf(db)) str(c['id']): str(c['status'])};
+    final list = maps(data['rows']).where((r) {
+      if (tab == 'deleted') return !_back.contains(str(r['id']));
+      if (tab != 'pending' && tab != 'approved') return true;
+      final st = localSt[str(r['id'])];
+      if (st == null) return !_gone.contains(str(r['id']));
+      return tab == 'pending' ? st == 'Pending' : st != 'Cancelled';
+    }).toList();
     final showPaid = tab == 'approved' || tab == 'all';
 
     final phone = isPhone(context);
@@ -393,7 +416,12 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             onTap: () =>
                 openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'),
           ),
-          if (ok && c['status'] == 'Pending') ...[
+          // round 41: a sale of a manager saved with the View / Edit / Delete table follows its Sales ticks
+          if (!admin && truthy(c['direct']) && asList(ctl.me?['perms']).contains(MOD_OWN)) ...[
+            if (ok && c['status'] == 'Pending') Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
+            if (canMod(ctl.me, 'sales', 'e') && !truthy(c['ret'])) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, c['status'] == 'Approved')),
+            if (canMod(ctl.me, 'sales', 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+          ] else if (ok && c['status'] == 'Pending') ...[
             Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
             Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, false)),
             // round 36: only the admin deletes
@@ -454,9 +482,13 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     _refetch();
   }
 
+  /// round 37: after an action the store already says "data changed" once, which reloads this list once. Only when
+  /// nothing changed in the store (the action did not touch the book) is the list asked again here.
   void _refetch() async {
+    final v = store.dataVersion;
     await DataLayer.whenSaved();
-    setS(() => reload++);
+    await Future<void>.delayed(Duration.zero);
+    if (store.dataVersion == v) setS(() => reload++);
     ctl.fetchAlerts();
   }
 
@@ -500,10 +532,16 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     ))
       return;
     try {
-      if (truthy(c['id'])) await Api.challans.remove(str(c['id']));
-      await store.up(); // the book as the server has it now (stock, ledgers, reports)
+      // round 37: one delete call, then one reload of the book; every page refreshes once from that
+      await store.action(() async {
+        if (truthy(c['id'])) await Api.challans.remove(str(c['id']));
+      });
+      setS(() {
+        _gone.add(str(c['id']));
+        _back.remove(str(c['id']));
+      });
       notify(ret ? 'Done – ${c['no']} deleted' : 'Done – ${c['no']} moved to the Deleted tab');
-      _refetch();
+      ctl.fetchAlerts();
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not delete challan');
     }
@@ -514,11 +552,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     if (ctl.me?['role'] != 'admin') return notify('Only the admin can restore challans');
     if (!await askConfirm('Restore ${c['no']} of ${str(c['partyName']).ifEmpty(pname(store.db!, c['party']))}? It comes back in Pending approval.', title: 'Restore', danger: false)) return;
     try {
-      final r = await Api.api('/challans/${c['id']}/restore', method: 'POST', body: const {});
-      await store.up();
+      final r = await store.action(() => Api.api('/challans/${c['id']}/restore', method: 'POST', body: const {}));
+      setS(() {
+        _back.add(str(c['id']));
+        _gone.remove(str(c['id']));
+      });
       final no = r is Map ? str(r['no']) : '';
       notify(no.isNotEmpty && no != str(c['no']) ? 'Restored as $no (number ${c['no']} was used meanwhile) – it is in Pending approval' : 'Restored – ${c['no']} is in Pending approval');
-      _refetch();
+      ctl.fetchAlerts();
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not restore challan');
     }
@@ -528,7 +569,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   List<dynamic> _delRow(M db, M c, int i) {
     final at = DateTime.tryParse(str(c['deletedAt'])), purge = DateTime.tryParse(str(c['purgeOn']));
     final left = purge == null ? 0 : (purge.difference(DateTime.now()).inHours / 24).ceil().clamp(0, 7);
-    final when = at == null ? '' : '${fmtD(at.toLocal().toIso8601String().substring(0, 10))} ${timeOf({'at': c['deletedAt']})}';
+    final when = at == null ? '' : '${fmtD(istYmd(c['deletedAt']))} ${timeOf({'at': c['deletedAt']})}';
     return [
       sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? widget.pageSize).toInt()),
       Text(str(c['no']), style: ts(w: FontWeight.w600)),
@@ -589,6 +630,7 @@ class _ApproveFormState extends State<ApproveForm> {
   late double tot0, left0, used0;
   late final double advBefore, cashAdv;
   String how = 'keep';
+  String? advTxt;
   late M f;
   bool _amtTouched = false;
 
@@ -682,6 +724,16 @@ class _ApproveFormState extends State<ApproveForm> {
               ? 'Cannot be more than the remaining ${money(left)}'
               : '')
         : '';
+    // round 38: the advance is never used by itself – only when "Adjust from advance" is picked here
+    final advMax = r2(math.min(advBefore, left));
+    final adjAmt = r2(num0(advTxt ?? numStr(advMax)).toDouble());
+    final adjE = how == 'adjust'
+        ? (!(adjAmt > 0)
+              ? 'Enter the amount to adjust'
+              : adjAmt > advMax + 0.005
+              ? 'Cannot be more than ${money(advMax)}'
+              : '')
+        : '';
     final stpE = gstTxt.trim().isEmpty
         ? ''
         : !(gstAmt > 0)
@@ -692,17 +744,19 @@ class _ApproveFormState extends State<ApproveForm> {
     final fc = filled, items = maps(fc['items']);
     // what the GST bill and the cash part come to (the same split the challan stores as STP)
     final split = calc({...fc, if (stp > 0) 'stp': stp});
+    final remain = how == 'adjust' && adjE.isEmpty ? r2(left - adjAmt) : left;
     void go() {
       if (ratesMissing)
         return notify(
           'Enter the rate for ${noRate.where((i) => !(num0(rateTxt[i]) > 0)).length == 1 ? 'the product' : 'every product'} without a rate before approving this challan',
         );
       if (stpE.isNotEmpty) return notify(stpE);
+      if (how == 'adjust' && adjE.isNotEmpty) return notify(adjE);
       if (how == 'collect') {
         if (amtE.isNotEmpty) return notify(amtE);
         if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
       }
-      var rno = '';
+      var rno = '', ano = '';
       store.up((d) {
         if (noRate.isNotEmpty) {
           final h = challansOf(d).firstWhere((x) => eqId(x['id'], c['id']));
@@ -725,9 +779,18 @@ class _ApproveFormState extends State<ApproveForm> {
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
           });
         }
+        // round 38: an "Advance adjustment" entry (no money moves) uses that much of the party's advance on this challan
+        if (how == 'adjust' && adjAmt > 0) {
+          ano = nextNo(maps(d['vouchers']).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
+          final dt = today().compareTo(str(c['date'])) >= 0 ? today() : str(c['date']);
+          (d['vouchers'] as List).add({
+            ...V('Receipt', 'P:${c['party']}', 'P:${c['party']}', adjAmt, 'Advance adjusted on ${c['no']}', ano, b),
+            'date': dt,
+          });
+        }
       });
       notify(
-        '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${used > 0.005 ? ' · ${money(used)} adjusted from $acct advance' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
+        '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${ano.isNotEmpty ? ' · ${money(adjAmt)} adjusted from $acct advance ($ano)' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
         'ok',
       );
       Navigator.of(context).pop(true);
@@ -849,18 +912,19 @@ class _ApproveFormState extends State<ApproveForm> {
             ['Cash account (rest)', money(stp)],
           ],
           [
-            '$acct advance / credit available',
+            '$acct advance with the party',
             Text(
               money(advBefore),
               style: ts(w: FontWeight.w600, color: C.ok),
             ),
           ],
-          ['Adjusted from advance', money(used)],
+          if (used > 0.005) ['Already received (same day)', money(used)],
+          if (how == 'adjust' && adjE.isEmpty) ['Adjusted from advance', money(adjAmt)],
           [
             'Remaining receivable',
             Text(
-              money(left),
-              style: ts(size: 14, w: FontWeight.w600, color: left > 0.005 ? C.bad : C.ok),
+              money(remain),
+              style: ts(size: 14, w: FontWeight.w600, color: remain > 0.005 ? C.bad : C.ok),
             ),
             true,
           ],
@@ -872,12 +936,28 @@ class _ApproveFormState extends State<ApproveForm> {
             child: Seg(
               v: how,
               c: (v) => setState(() => how = v),
-              o: const [
-                ['keep', 'Keep as outstanding'],
-                ['collect', 'Collect payment now'],
+              o: [
+                const ['keep', 'Keep as outstanding'],
+                const ['collect', 'Collect payment now'],
+                if (advMax > 0.005) const ['adjust', 'Adjust from advance'],
               ],
             ),
           ),
+          if (how == 'adjust')
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Fld(
+                l: 'Amount to adjust from advance (₹)',
+                height: Z.hPay,
+                t: 'number',
+                req: true,
+                e: adjE,
+                v: advTxt ?? numStr(advMax),
+                c: (v) => setState(() => advTxt = v),
+                width: 260,
+                hint: 'Advance ${money(advBefore)} · up to ${money(advMax)}',
+              ),
+            ),
           if (how == 'collect')
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -925,7 +1005,9 @@ class _ApproveFormState extends State<ApproveForm> {
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               how == 'keep'
-                  ? '${money(left)} stays as outstanding receivable in the $acct account.'
+                  ? '${money(left)} stays as outstanding receivable in the $acct account.${advBefore > 0.005 ? ' The advance of ${money(advBefore)} is not adjusted.' : ''}'
+                  : how == 'adjust'
+                  ? (adjAmt < left - 0.005 && adjAmt > 0 ? '${money(r2(left - adjAmt))} will stay outstanding.' : '')
                   : amt < left - 0.005 && amt > 0
                   ? '${money(r2(left - amt))} will stay outstanding.'
                   : '',
@@ -934,7 +1016,7 @@ class _ApproveFormState extends State<ApproveForm> {
           ),
         ] else
           Text(
-            '✓ Fully covered by the $acct advance — nothing to collect.',
+            '✓ Already fully received — nothing to collect.',
             style: ts(size: Z.fsXs, color: C.ok),
           ),
         const SizedBox(height: 12),
@@ -1084,7 +1166,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
           v['type'] == 'Receipt' &&
           v['cr'] == 'P:${c['party']}' &&
           v['bill'] == b &&
-          (al[str(v['id'])] ?? []).any((z) => z['c'] is Map && eqId(z['c']['id'], c['id'])),
+          (al[str(v['id'])] ?? []).any((z) => z['c'] is Map && z['adj'] == null && eqId(z['c']['id'], c['id'])),
     );
     rows = mine
         .map(

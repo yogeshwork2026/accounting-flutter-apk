@@ -22,7 +22,7 @@ import 'product_picker.dart' show pickProductsPage, pickReplacePage;
 import '../ui/icons.dart';
 import 'parties.dart' show PartyForm, saveParty;
 import 'print.dart';
-import 'details.dart' show openDetail;
+import 'details.dart';
 
 String payKind(dynamic m) {
   final s = str(m);
@@ -1272,7 +1272,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     final sups = partiesOf(db).where((p) => p['type'] == 'Supplier').toList();
     final list = maps(data['rows']);
     final tot = sum(list, (v) => n0(v['total'])),
-        payable = sum(sups, (p) => (-bal(db, 'P:${p['id']}')).clamp(0, double.infinity));
+        payable = sum(sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity));
     final all = purchaseInvoices(db);
     // tab counts from the server, worked out with the same filters as the list (older servers: counted from the book)
     final sm = asMap(data['summary']);
@@ -1284,6 +1284,19 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
         ? n0(sm['ok']).toInt()
         : all.length - all.where((v) => truthy(v['pend']) || truthy(v['rej'])).length;
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    // round 38: the cards open the invoices behind them (same tab, dates, supplier and search as the list)
+    List<M> shownAll() => all.where((v) {
+          final st = truthy(v['rej']) ? 'rejected' : (truthy(v['pend']) ? 'pend' : 'ok');
+          if (tab != 'all' && st != tab) return false;
+          if (truthy(fl['from']) && str(v['date']).compareTo(str(fl['from'])) < 0) return false;
+          if (truthy(fl['to']) && str(v['date']).compareTo(str(fl['to'])) > 0) return false;
+          if (truthy(fl['party']) && !eqId(v['sup'], fl['party'])) return false;
+          if (q.isNotEmpty) {
+            final h = '${v['no']} ${v['billNo']} ${pname(db, v['sup'])}'.toLowerCase();
+            if (!h.contains(q.toLowerCase())) return false;
+          }
+          return true;
+        }).toList().reversed.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1293,7 +1306,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
           parties: sups,
           children: [
             Btn(
-              'Export Excel',
+              'Export PDF',
               icon: 'Download',
               onTap: () => csv(
                 'purchases',
@@ -1365,6 +1378,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
               k: 'Purchase invoices',
               v: '${n0(data['total']).toInt()}',
               sub: 'In this list',
+              on: () => openPurchaseList('Purchase invoices', shownAll()),
             ),
             Stat(
               loading: busy && maps(data['rows']).isEmpty,
@@ -1372,6 +1386,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
               k: 'Total purchased',
               v: money(tot),
               sub: 'GST ${money(sum(list, (v) => n0(v['tax'])))}',
+              on: () => openPurchaseList('Total purchased', shownAll()),
             ),
             Stat(
               loading: busy && maps(data['rows']).isEmpty,
@@ -1379,6 +1394,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
               k: 'Waiting for approval',
               v: '$pendCount',
               tone: pendCount > 0 ? 'bad' : null,
+              on: () => setState(() => tab = 'pend'),
             ),
             Stat(
               loading: busy && maps(data['rows']).isEmpty,
@@ -1387,6 +1403,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
               v: money(payable),
               tone: payable > 0 ? 'bad' : null,
               sub: 'Current balance, all dates',
+              on: () => openPartyList('Payable to suppliers', sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity).toDouble(), col: 'Payable'),
             ),
         ]),
         const SizedBox(height: 14),

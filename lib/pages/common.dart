@@ -13,6 +13,8 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'print.dart' show tablePdfBytes;
+import 'statement.dart' show savePdf;
 
 class PageArgs {
   final M? nav;
@@ -130,9 +132,55 @@ class CardGrid extends StatelessWidget {
       });
 }
 
-/// Export to Excel (round 4: a real .xlsx file instead of CSV). Android: the system "Save as" screen opens so
-/// the file can go to Downloads / Drive / WhatsApp; desktop: saved to the Downloads folder.
+/// Export (round 39: a PDF instead of an Excel file – the same name as before, so every Export button makes a PDF).
+/// The heading row and the rows become one table; numbers are shown in Indian style and put on the right.
+/// Android / iOS: the share / "Save to" sheet opens with the PDF; desktop: it is saved in the Downloads folder.
 Future<void> csv(String name, List<dynamic> head, List<List<dynamic>> rows) async {
+  try {
+    final h = head.map(str).toList();
+    final w = h.length;
+    // a column is "numbers" when every filled value in it is a number
+    final numCol = <int>{
+      for (var c = 0; c < w; c++)
+        if (rows.any((r) => c < r.length && r[c] is num) && rows.every((r) => c >= r.length || r[c] == null || r[c] is num || str(r[c]).isEmpty)) c,
+    };
+    String cell(dynamic v, int c) {
+      // money columns (by their heading) in Indian style with paise; counts and quantities as plain numbers
+      if (v is num && _moneyHead.hasMatch(h[c])) return inGroup(v.toDouble());
+      if (v is num) return v == v.roundToDouble() ? '${v.toInt()}' : '${r2(v)}';
+      final t = str(v);
+      return RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(t) ? dmy(t) : t;
+    }
+
+    final body = [
+      for (final r in rows) [for (var c = 0; c < w; c++) c < r.length ? cell(r[c], c) : ''],
+    ];
+    final co = str(firstSettings(store.db)?['name']).ifEmpty('Plywood Accounts');
+    final title = name.replaceAll(RegExp(r'[-_]+'), ' ').trim();
+    final pretty = title.isEmpty ? 'Export' : title[0].toUpperCase() + title.substring(1);
+    await savePdf(name, () => tablePdfBytes(pretty, [co, pretty, '${rows.length} row${rows.length == 1 ? '' : 's'} · ${fmtD(today())}'], h, body, right: numCol));
+  } catch (e) {
+    notify('Could not make the PDF: $e');
+  }
+}
+
+final _moneyHead = RegExp(r'amount|amt|total|balance|debit|credit|value|price|rate|gst|taxable|paid|due|profit|cost|₹|cash|receiv|payab|outstanding|inflow|outflow|sale|purchase|expense|income|opening|closing|0-30|31-60|60\+|days due|avg', caseSensitive: false);
+
+/// round 39: write an exported file to the Downloads folder (desktop) and say where it went
+Future<void> saveExportFile(String file, List<int> bytes, String what) async {
+  try {
+    Directory? dir = await getDownloadsDirectory();
+    dir ??= await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}${Platform.pathSeparator}$file');
+    await f.writeAsBytes(bytes);
+    Toasts.push('$what saved: ${f.path}', 'ok');
+  } catch (e) {
+    notify('Could not save the $what: $e');
+  }
+}
+
+/// the old Excel export, kept for reports that need a spreadsheet (not used by any button since round 39)
+Future<void> xlsx(String name, List<dynamic> head, List<List<dynamic>> rows) async {
   try {
     final bytes = xlsxBytes(name, head, rows);
     final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
@@ -142,11 +190,7 @@ Future<void> csv(String name, List<dynamic> head, List<List<dynamic>> rows) asyn
       if (uri != null) Toasts.push('Excel file saved: $file', 'ok');
       return;
     }
-    Directory? dir = await getDownloadsDirectory();
-    dir ??= await getApplicationDocumentsDirectory();
-    final f = File('${dir.path}${Platform.pathSeparator}$file');
-    await f.writeAsBytes(bytes);
-    Toasts.push('Excel file saved: ${f.path}', 'ok');
+    await saveExportFile(file, bytes, 'Excel file');
   } catch (e) {
     notify('Could not save the Excel file: $e');
   }

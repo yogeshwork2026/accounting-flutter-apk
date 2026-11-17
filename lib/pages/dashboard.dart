@@ -7,7 +7,6 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/widgets.dart';
-import 'challans.dart';
 import 'common.dart';
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
@@ -59,7 +58,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final key = jsonOf([from, to, party]);
     want('dash', key, () async {
       await DataLayer.whenSaved();
-      final x = await Api.report('dashboard', {'from': from, 'to': to, 'party': party, '_': DateTime.now().millisecondsSinceEpoch});
+      final x = await Api.report('dashboard', {'from': from, 'to': to, 'party': party});
       if (still('dash', key) && x is Map) setS(() => d = Map<String, dynamic>.from(x));
     });
 
@@ -140,10 +139,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         ]),
       ]);
     }
-    children.addAll([
-      const SizedBox(height: 14),
-      AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(defaultTab: 'all', pageSize: 10, from: from, to: to, party: party, newBtn: false)),
-    ]);
+    // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 }

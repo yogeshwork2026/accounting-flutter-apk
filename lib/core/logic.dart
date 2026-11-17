@@ -29,11 +29,12 @@ const GD_VIEW = [
   ['stock', 'Stock'],
   ['bank', 'Cash & Bank'],
   ['quote', 'Quotation'],
+  ['daybook', 'Day Book'], // round 38
 ];
 const GD_DEFAULTS = {
   'godown_manager': {
     'create': ['challan', 'receipt', 'sale', 'purchase', 'payment', 'general', 'quote'],
-    'view': ['debtors', 'creditors', 'stock', 'bank', 'quote'],
+    'view': ['debtors', 'creditors', 'stock', 'bank', 'quote', 'daybook'], // round 38: Day Book
   },
   'godown_worker': {
     'create': ['challan', 'quote'],
@@ -46,6 +47,7 @@ const GD_PAGES = {
   'stock': ['Categories', 'Products & Stocks'],
   'bank': ['Bank Details'],
   'quote': ['Quotations'],
+  'daybook': ['Day Book'],
 };
 const GD_CREATE_PAGES = {
   'challan': ['Challans'],
@@ -152,6 +154,27 @@ List<String> pagesOf(M u, [M? db]) {
 
 bool canDo(M? u, String k) => u?['role'] == 'admin' || asList(u?['perms']).map(str).contains(k);
 
+/// round 41: View / Edit / Delete per module (Users → Permissions table). [key, label, page that gives View]
+const MOD_OWN = 'mod:own';
+const MODULES = [
+  ['payment', 'Payment', 'Supplier Payments'],
+  ['purchase', 'Purchase', 'Purchases'],
+  ['sales', 'Sales', 'Sales'],
+  ['receipt', 'Receipt', 'Customer Payments'],
+  ['expense', 'Expense', 'Expenses'],
+  ['income', 'Income', 'Incomes'],
+  ['transfer', 'Transfer', 'Transfer'],
+  ['general', 'General Entry', 'General Entry'],
+];
+/// may this user edit (act 'e') or delete (act 'd') an entry of the module? A manager saved before round 41 keeps the
+/// old rule (having the page is enough), so nothing changes for them until the admin saves the new table.
+bool canMod(M? u, String key, String act) {
+  if (u == null || u['role'] == 'admin') return true;
+  if (isGodown(u)) return false;
+  final pm = asList(u['perms']).map(str);
+  return !pm.contains(MOD_OWN) || pm.contains('$act:$key');
+}
+
 const BILLS = {'GST': 'Tax Challan', 'CASH': 'Cash Challan'};
 const BILL_KEYS = ['GST', 'CASH'];
 const GST_RATES = [0, 5, 12, 18, 28];
@@ -254,11 +277,35 @@ String numRaw(dynamic n) {
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String ymd(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
-String today() => ymd(DateTime.now());
-String now() {
-  final d = DateTime.now();
-  return '${ymd(d)}T${_two(d.hour)}:${_two(d.minute)}:${_two(d.second)}';
+// round 41: every date and time in the app is India time (IST, UTC+5:30), whatever time zone the phone or PC is set to
+const istOffset = Duration(hours: 5, minutes: 30);
+/// now in IST (the fields year … minute are the IST clock)
+DateTime istNow() => DateTime.now().toUtc().add(istOffset);
+/// a time from the server in IST. A time without a zone ("2026-11-17T05:30:00", how the server sends challan times) is UTC.
+DateTime? istOf(dynamic at) {
+  final s = str(at).trim();
+  if (s.isEmpty) return null;
+  final z = s.length > 10 && !RegExp(r'([zZ]|[+-]\d\d:?\d\d)$').hasMatch(s) ? '${s.replaceFirst(' ', 'T')}Z' : s;
+  final d = DateTime.tryParse(z);
+  if (d == null) return null;
+  return s.length <= 10 ? d : d.toUtc().add(istOffset);
 }
+/// "2026-11-17" of a server time, in IST
+String istYmd(dynamic at) {
+  final d = istOf(at);
+  return d == null ? str(at) : ymd(d);
+}
+/// "04:05 pm" of a server time, in IST
+String istTime(dynamic at) {
+  final d = istOf(at);
+  if (d == null || str(at).trim().length <= 10) return '';
+  final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  return '${_two(h)}:${_two(d.minute)} ${d.hour < 12 ? 'am' : 'pm'}';
+}
+String today() => ymd(istNow());
+/// the moment now, sent to the server (round 41: in UTC with the zone, so the server and every screen read it the same way;
+/// before it was the device's own clock without a zone, which the server took as UTC → times off by 5½ hours)
+String now() => DateTime.now().toUtc().toIso8601String();
 
 final _rnd = math.Random.secure();
 String uid([String? _]) {
@@ -370,6 +417,9 @@ class Calc {
 
   /// round 21: the automatic round off (9.3 → 9, 9.6 → 10) added to the total of a new challan / sale
   final double ro;
+
+  /// round 38: the discount given on the products (₹, on the rates as typed: incl. GST when the rates include it)
+  final double disc;
   const Calc(
     this.taxable,
     this.cgst,
@@ -381,6 +431,7 @@ class Calc {
     this.k = 1,
     this.dlv = 0,
     this.ro = 0,
+    this.disc = 0,
   ]);
 }
 
@@ -397,9 +448,30 @@ double dlvGstOf(M c) => billOf(c) == 'GST' ? n0(c['dlvGst']).toDouble() : 0;
 /// the GST % for delivery: the highest GST % of the products (delivery goes with the goods)
 double dlvRateFor(Iterable<M> items) => items.fold<double>(0, (a, i) => math.max(a, n0(i['gst']).toDouble()));
 
-/// the lines the totals are worked out on: the products plus the delivery charge as one more line
+/// round 38: discount on a challan / sale – a % ('discPct') or a ₹ amount ('disc') off the products (not the freight).
+/// The ₹ amount is on the rates as they were typed (incl. GST when the rates include it). Every product line is
+/// reduced by the same share, so the taxable value and the GST of each line come down together.
+double discBase(M c) {
+  final g = billOf(c) == 'GST' && truthy(c['inc']);
+  return r2(sum(maps(c['items']), (i) => n0(i['qty']) * n0(i['rate']) * (g ? 1 + n0(i['gst']) / 100 : 1)).abs());
+}
+
+double discF(M c) {
+  if (truthy(c['ret'])) return 0;
+  final p = n0(c['discPct']), a = n0(c['disc']);
+  if (p > 0) return math.min(100, p) / 100;
+  final b = discBase(c);
+  return a > 0 && b > 0 ? math.min(1, a / b).toDouble() : 0;
+}
+
+double discAmt(M c) => r2(discBase(c) * discF(c));
+
+/// the lines the totals are worked out on: the products (less the discount) plus the delivery charge as one more line
 List<M> calcItems(M c) => [
-  ...maps(c['items']),
+  if (discF(c) > 0)
+    for (final i in maps(c['items'])) {...i, 'rate': n0(i['rate']) * (1 - discF(c))}
+  else
+    ...maps(c['items']),
   if (dlvOf(c) > 0) {'qty': 1, 'rate': dlvOf(c), 'gst': dlvGstOf(c), 'dlv': true},
 ];
 
@@ -410,11 +482,11 @@ double stpOf(M c) => billOf(c) == 'GST' && !truthy(c['ret']) ? n0(c['stp']) : 0;
 double billAmt(M c, String bill) => billOf(c) == bill ? total(c) : (bill == 'CASH' ? calc(c).stp : 0);
 
 Calc calc(M c) {
-  final items = calcItems(c), dl = dlvOf(c);
+  final items = calcItems(c), dl = dlvOf(c), ds = discAmt(c);
   final taxable = r2(sum(items, (i) => n0(i['qty']) * n0(i['rate'])));
   if (billOf(c) != 'GST') {
     final ro = roOn(c) ? roundOffOf(taxable) : 0.0;
-    return Calc(taxable, 0, 0, 0, 0, r2(taxable + ro), 0, 1, dl, ro);
+    return Calc(taxable, 0, 0, 0, 0, r2(taxable + ro), 0, 1, dl, ro, ds);
   }
   double cgst = 0, sgst = 0, igst = 0;
   if (truthy(c['inc'])) {
@@ -446,11 +518,11 @@ Calc calc(M c) {
       ro = roOn(c) ? roundOffOf(full0) : 0.0,
       full = r2(full0 + ro),
       st = math.min(stpOf(c), full);
-  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl, ro);
+  if (!(st > 0) || !(full > 0)) return Calc(taxable, cgst, sgst, igst, tax, full, 0, 1, dl, ro, ds);
   // the tax challan is for (total − STP), with GST worked out on that amount
   final k = (full - st) / full, tot = r2(full - st);
   final c2 = r2(cgst * k), s2 = r2(sgst * k), i2 = r2(igst * k), t2 = r2(c2 + s2 + i2), ro2 = r2(ro * k);
-  return Calc(r2(tot - t2 - ro2), c2, s2, i2, t2, tot, r2(st), k, r2(dl * k), ro2);
+  return Calc(r2(tot - t2 - ro2), c2, s2, i2, t2, tot, r2(st), k, r2(dl * k), ro2, ds);
 }
 
 double total(M c) => calc(c).total;
@@ -687,6 +759,8 @@ double bal(M db, String a, [String? bill]) {
 
 M V(String type, dynamic dr, dynamic cr, dynamic amt, [String? nar, String? ref, String? bill]) => {
   'id': uid(),
+  // round 38: when it was entered (the server keeps its own time; this one is used until the book is read again)
+  'createdAt': DateTime.now().toUtc().toIso8601String(),
   'date': today(),
   'type': type,
   'dr': dr,
@@ -717,12 +791,6 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
           ? V(type, 'Sales-Cash', p, k.stp, 'STP of ${c['no']} cancelled', str(c['no']), 'CASH')
           : V(type, p, 'Sales-Cash', k.stp, 'STP (cash part) of ${c['no']}', str(c['no']), 'CASH'),
   ].whereType<M>().toList();
-}
-
-int _byDate(M a, M b) {
-  final d = str(a['date']).compareTo(str(b['date']));
-  if (d != 0) return d;
-  return str(a['no'] ?? a['ref']).compareTo(str(b['no'] ?? b['ref']));
 }
 
 bool isGE(M v) => v['type'] == 'Journal' && v['cat'] == 'General entry';
@@ -768,31 +836,135 @@ List<M> _billsOf(M db, dynamic party, String bill) => (_pidx(db).chOf[str(party)
     .toList();
 List<M> _retsOf(M db, dynamic party, String bill) =>
     (_pidx(db).chOf[str(party)] ?? const <M>[]).where((c) => live(c) && truthy(c['ret']) && billOf(c) == bill).toList();
-double _pool(M db, dynamic party, String bill) {
-  final o = getPartyOb(db, party, bill);
-  return r2(
-    sum(_rcptsOf(db, party, bill), (v) => n0(v['amt'])) -
-        sum(_retsOf(db, party, bill), total) +
-        (o['side'] == 'Cr' ? n0(o['amt']) : 0),
-  );
+/// round 38: the allocation of one party's account (GST or Cash). Money received never adjusts against a challan
+/// dated after it: an earlier receipt (an advance), an opening Cr balance or a general entry credit stays with the
+/// party as advance, and the new challan stays due. Money clears only the dues already there on its date (oldest
+/// first, same day included). An advance is used on a challan only when the user says so: an "Advance adjustment"
+/// receipt (dr = cr = the party), which takes that much from the oldest unused advance and clears the open dues.
+/// A challan counts as due from the later of its date and its approval date. On the approval day the approval time
+/// (okAt) is compared with the time each receipt was entered (createdAt): money entered before the approval is an
+/// advance too. Without a time a due counts from the start of its day and money from the end of it (as before).
+class PartyAlloc {
+  final Map<String, List<M>> out = {};
+  double due = 0, adv = 0, obDue = 0;
 }
 
-double _debt(M db, dynamic party, String bill) {
-  final o = getPartyOb(db, party, bill);
-  return r2(
-    (o['side'] == 'Dr' ? n0(o['amt']) : 0) +
-        sum(_geDr(db, party, bill), (v) => n0(v['amt'])) +
-        sum(_billsOf(db, party, bill), (c) => billAmt(c, bill)),
-  );
+PartyAlloc partyAlloc(M db, dynamic party, String bill) => allocCore(
+  party,
+  bill,
+  getPartyOb(db, party, bill),
+  _rcptsOf(db, party, bill),
+  _retsOf(db, party, bill),
+  _geDr(db, party, bill),
+  _billsOf(db, party, bill),
+);
+
+String _ts(dynamic x) {
+  final s = str(x);
+  if (s.length < 19) return '';
+  return s.length >= 23 ? s.substring(0, 23) : s;
 }
 
-double outstanding(M db, dynamic party, String bill) =>
-    math.max(0, r2(_debt(db, party, bill) - _pool(db, party, bill)));
+PartyAlloc allocCore(dynamic party, String bill, M o, List<M> rcpts, List<M> rets, List<M> ge, List<M> bills) {
+  final res = PartyAlloc();
+  // events: [date, time, rank, key, item]; rank 0 = a due, 1 = money in, 2 = an advance adjustment
+  final ev = <List<dynamic>>[];
+  if (o['side'] == 'Dr' && n0(o['amt']) != 0) {
+    ev.add(['', '', 0, '', {'t': {'ob': true}, 'left': n0(o['amt']), 'ob': true}]);
+  }
+  if (o['side'] == 'Cr' && n0(o['amt']) != 0) {
+    ev.add(['', '', 1, '', {'id': 'OB:${str(party)}#$bill', 'ref': 'Opening balance', 'left': n0(o['amt'])}]);
+  }
+  for (final v in ge) {
+    ev.add([str(v['date']), _ts(v['createdAt']), 0, str(v['ref']), {'t': {'ge': v['id']}, 'left': n0(v['amt'])}]);
+  }
+  for (final c in bills) {
+    // a challan is due from the day it was approved (a receipt made while it waited for approval is an advance)
+    final d0 = str(c['date']), ok = str(c['okOn']), dd = ok.compareTo(d0) > 0 ? ok : d0;
+    ev.add([
+      dd,
+      ok.isNotEmpty && dd == ok ? _ts(c['okAt']) : '',
+      0,
+      str(c['no']),
+      {'t': billOf(c) == bill ? {'c': c} : {'c': c, 'stp': true}, 'left': billAmt(c, bill)},
+    ]);
+  }
+  for (final v in rcpts) {
+    final memo = v['type'] == 'Receipt' && v['dr'] == v['cr'];
+    ev.add([
+      str(v['date']),
+      _ts(v['createdAt']).ifEmpty('~'),
+      memo ? 2 : 1,
+      str(v['ref']),
+      {'id': str(v['id']), 'ref': str(v['ref']), 'date': v['date'], 'left': n0(v['amt']), 'memo': memo},
+    ]);
+  }
+  for (final c in rets) {
+    ev.add([str(c['date']), '~', 1, str(c['no']), {'id': 'RET:${c['id']}', 'ref': c['no'], 'left': -total(c)}]);
+  }
+  ev.sort((a, b) {
+    var k = (a[0] as String).compareTo(b[0] as String);
+    if (k != 0) return k;
+    k = (a[1] as String).compareTo(b[1] as String);
+    if (k != 0) return k;
+    k = (a[2] as int) - (b[2] as int);
+    return k != 0 ? k : (a[3] as String).compareTo(b[3] as String);
+  });
+  final open = <M>[], pool = <M>[];
+  // [cr] pays the open dues, oldest first, up to [cap]; returns what it paid
+  double pay(M cr, double cap, [M? memo]) {
+    var paid = 0.0;
+    while (open.isNotEmpty && cap - paid > 0.005 && (cr['left'] as double) > 0.005) {
+      final d = open.first;
+      final a = r2(math.min(math.min(cr['left'] as double, d['left'] as double), cap - paid));
+      if (a > 0) {
+        (res.out[cr['id'] as String] ??= []).add({...(d['t'] as M), 'amt': a, if (memo != null) 'adj': memo['ref']});
+        if (memo != null) {
+          final t = d['t'] as M;
+          (res.out[memo['id'] as String] ??= []).add({
+            'adjOf': cr['ref'],
+            'what': t['c'] != null ? str((t['c'] as M)['no']) : t['ob'] == true ? 'Opening' : 'General entry',
+            'amt': a,
+          });
+        }
+      }
+      cr['left'] = r2((cr['left'] as double) - a);
+      d['left'] = r2((d['left'] as double) - a);
+      paid = r2(paid + a);
+      if ((d['left'] as double) <= 0.005) open.removeAt(0);
+    }
+    return paid;
+  }
+
+  for (final e in ev) {
+    final x = e[4] as M;
+    if (e[2] == 0) {
+      if ((x['left'] as double) > 0.005) open.add(x);
+    } else if (x['memo'] == true) {
+      var want = x['left'] as double;
+      for (final p in pool) {
+        if (want <= 0.005 || open.isEmpty) break;
+        want = r2(want - pay(p, want, x));
+      }
+      pool.removeWhere((p) => (p['left'] as double) <= 0.005);
+    } else {
+      if (!((x['left'] as double) > 0.005)) continue;
+      pay(x, double.infinity);
+      if ((x['left'] as double) > 0.005) pool.add(x);
+    }
+  }
+  res.due = r2(sum(open, (d) => d['left'] as double));
+  res.obDue = r2(sum(open.where((d) => d['ob'] == true), (d) => d['left'] as double));
+  res.adv = r2(sum(pool, (p) => p['left'] as double));
+  return res;
+}
+
+double outstanding(M db, dynamic party, String bill) => partyAlloc(db, party, bill).due;
 double advance(M db, dynamic party, [String? bill]) => bill != null && bill.isNotEmpty
-    ? math.max(0, r2(_pool(db, party, bill) - _debt(db, party, bill)))
+    ? partyAlloc(db, party, bill).adv
     : r2(sum(BILL_KEYS, (b) => advance(db, party, b)));
 
-/// receipt id → [{ob:true, amt} | {c: challan, amt} | {ge: id, amt}]
+/// receipt id → [{ob:true, amt} | {c: challan, amt, adj?} | {ge: id, amt} | {adjOf, what, amt} (on an adjustment)]
 Map<String, List<M>> allocations(M db) {
   final out = <String, List<M>>{};
   final parties = <String>{
@@ -803,51 +975,7 @@ Map<String, List<M>> allocations(M db) {
   };
   for (final party in parties) {
     for (final bill in BILL_KEYS) {
-      final o = getPartyOb(db, party, bill);
-      final cr = <M>[
-        if (o['side'] == 'Cr' && n0(o['amt']) != 0) {'id': 'OB:$party#$bill', 'left': n0(o['amt'])},
-        ...([
-          ..._rcptsOf(
-            db,
-            party,
-            bill,
-          ).map((v) => <String, dynamic>{'id': str(v['id']), 'date': v['date'], 'ref': v['ref'], 'left': n0(v['amt'])}),
-          ..._retsOf(
-            db,
-            party,
-            bill,
-          ).map((c) => <String, dynamic>{'id': 'RET:${c['id']}', 'date': c['date'], 'ref': c['no'], 'left': -total(c)}),
-        ]..sort(_byDate)),
-      ];
-      final bs = _billsOf(db, party, bill)..sort(_byDate);
-      final dr = <M>[
-        if (o['side'] == 'Dr' && n0(o['amt']) != 0)
-          {
-            't': {'ob': true},
-            'left': n0(o['amt']),
-          },
-        ..._geDr(db, party, bill).map(
-          (v) => {
-            't': {'ge': v['id']},
-            'left': n0(v['amt']),
-          },
-        ),
-        ...bs.map(
-          (c) => {
-            't': billOf(c) == bill ? {'c': c} : {'c': c, 'stp': true},
-            'left': billAmt(c, bill),
-          },
-        ),
-      ];
-      var i = 0, j = 0;
-      while (i < cr.length && j < dr.length) {
-        final a = r2(math.min(cr[i]['left'] as double, dr[j]['left'] as double));
-        if (a > 0) (out[cr[i]['id'] as String] ??= []).add({...(dr[j]['t'] as M), 'amt': a});
-        cr[i]['left'] = r2((cr[i]['left'] as double) - a);
-        dr[j]['left'] = r2((dr[j]['left'] as double) - a);
-        if ((cr[i]['left'] as double) <= 0.005) i++;
-        if ((dr[j]['left'] as double) <= 0.005) j++;
-      }
+      partyAlloc(db, party, bill).out.forEach((k, l) => (out[k] ??= []).addAll(l));
     }
   }
   return out;
@@ -865,6 +993,16 @@ M challanPayments(M db, M doc) {
       // round 31: money against the cash (STP) part is shown on the same challan, marked "cash part"
       final cp = x['stp'] == true ? ' (cash part)' : '';
       final id = rid;
+      // round 38: an advance used on this challan by an "Advance adjustment" entry
+      if (x['adj'] != null) {
+        final src = id.startsWith('OB:')
+            ? 'opening balance'
+            : id.startsWith('RET:')
+            ? 'sale return'
+            : str(vouchersOf(db).where((z) => str(z['id']) == id).firstOrNull?['ref']).ifEmpty('advance');
+        rows.add({'kind': 'adv', 'label': 'Advance adjusted · $src (by ${x['adj']})$cp', 'amt': x['amt']});
+        continue;
+      }
       if (id.startsWith('OB:')) {
         rows.add({'kind': 'adv', 'label': 'Advance adjusted · opening balance$cp', 'amt': x['amt']});
         continue;
@@ -964,6 +1102,7 @@ void approveChallan(M d, dynamic id, String by, {double stp = 0}) {
   c['status'] = 'Approved';
   c['okBy'] = by;
   c['okOn'] = today();
+  c['okAt'] = DateTime.now().toUtc().toIso8601String(); // round 38: money entered before this moment is an advance
   for (final i in maps(c['items'])) {
     i['cost'] = r4(avg(d, i['pid']));
   }
@@ -975,7 +1114,7 @@ void approveChallan(M d, dynamic id, String by, {double stp = 0}) {
 double profitOf(M db, M c) => r2(
   sum(
     maps(c['items']),
-    (i) => n0(i['qty']) * (n0(i['rate']) - (i['cost'] != null ? n0(i['cost']) : avg(db, i['pid']))),
+    (i) => n0(i['qty']) * (n0(i['rate']) * (1 - discF(c)) - (i['cost'] != null ? n0(i['cost']) : avg(db, i['pid']))),
   ),
 );
 Map<int, double> returnedQty(M db, M c) {
@@ -1010,7 +1149,8 @@ M makeReturn(M d, M c, List<List<num>> lines, String date, String by) {
       final n = l[0].toInt(), q = l[1].toDouble();
       final i = items[n];
       // a challan with STP: the goods come back at the tax-challan rate (the STP part stays in the Cash account)
-      final kk = calc(c).k;
+      // round 38: a discounted challan takes the goods back at the discounted rate
+      final kk = calc(c).k * (1 - discF(c));
       return {
         'pid': i['pid'],
         'gd': i['gd'],
@@ -1521,7 +1661,7 @@ M billSummary(M db, String bill) {
     'billed': sum(cl, total),
     'paid': sum(cl, (c) => n0(c['paid'])),
     'due': sum(cl, due),
-    'gross': sum(cl, (c) => sum(maps(c['items']), (i) => n0(i['qty']) * (n0(i['rate']) - avg(db, i['pid'])))),
+    'gross': sum(cl, (c) => sum(maps(c['items']), (i) => n0(i['qty']) * (n0(i['rate']) * (1 - discF(c)) - avg(db, i['pid'])))),
   };
 }
 
@@ -1988,7 +2128,7 @@ double obDue(M db, dynamic party, [String? bill]) {
           )
         : 0;
   }
-  return o['side'] == 'Dr' ? math.max(0, r2(n0(o['amt']) - _pool(db, party, bill))) : 0;
+  return o['side'] == 'Dr' ? partyAlloc(db, party, bill).obDue : 0;
 }
 
 String tryOn(M db, String? Function(M) fn) => fn(deepCopy(db) as M) ?? '';
@@ -2104,3 +2244,50 @@ String dmy(dynamic d0) {
   if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)) return d;
   return '${d.substring(8, 10)}-${d.substring(5, 7)}-${d.substring(0, 4)}';
 }
+
+// ───────────────────────── round 36: per-party book (speed) ─────────────────────────
+/// The book cut down to one party: its own entries (where it is Dr or Cr, opening balances included) and its own
+/// challans. bal / outstanding / advance on it give the same answers as on the whole book, without going through every
+/// entry for every party (1,500 parties × 18,000 entries took seconds on each key press of a search). Built once per
+/// book (the store replaces the book on every change, so a new book gets a new index).
+M partyBook(M db, dynamic party) {
+  final ix = _partyIx(db);
+  final k = str(party).toLowerCase();
+  return ix.books.putIfAbsent(k, () => {...db, 'vouchers': ix.vs[k] ?? <M>[], 'challans': ix.cs[k] ?? <M>[]});
+}
+
+class _PartyIx {
+  final Object? v, c;
+  final int nv, nc;
+  final Map<String, List<M>> vs = {}, cs = {};
+  final Map<String, M> books = {};
+  _PartyIx(this.v, this.c, this.nv, this.nc);
+}
+
+final _partyIxs = <_PartyIx>[];
+_PartyIx _partyIx(M db) {
+  final v = db['vouchers'], c = db['challans'];
+  final nv = asList(v).length, nc = asList(c).length;
+  for (final x in _partyIxs) {
+    if (identical(x.v, v) && identical(x.c, c) && x.nv == nv && x.nc == nc) return x;
+  }
+  final ix = _PartyIx(v, c, nv, nc);
+  void put(String acc, M e) {
+    if (!acc.startsWith('p:')) return;
+    (ix.vs[acc.substring(2)] ??= <M>[]).add(e);
+  }
+  for (final e in vouchersOf(db)) {
+    final dr = str(e['dr']).toLowerCase(), cr = str(e['cr']).toLowerCase();
+    put(dr, e);
+    if (cr != dr) put(cr, e);
+  }
+  for (final h in challansOf(db)) {
+    (ix.cs[str(h['party']).toLowerCase()] ??= <M>[]).add(h);
+  }
+  _partyIxs.insert(0, ix);
+  if (_partyIxs.length > 3) _partyIxs.removeLast();
+  return ix;
+}
+
+/// round 36: a party's balance from its own entries (same as bal(db, 'P:id'))
+double partyBal(M db, dynamic party, [String? bill]) => bal(partyBook(db, party), 'P:$party', bill);

@@ -8,7 +8,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'print.dart';
+import 'details.dart' show openTxn;
+import 'statement.dart' show downloadTablePdf;
 
 String _err(Object e, String d) => e is ApiError ? e.message : d;
 
@@ -201,12 +202,12 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           rows.add([...l, ...List.filled((head.length - l.length).clamp(0, 9), '')].take(head.length).toList());
         }
       }
-      openTablePdf('${name.toLowerCase().replaceAll(RegExp(r'\W+'), '-')}-$period', [co, name, 'Period: $period'], head, rows, right: {for (var i = 1; i < head.length; i++) i});
+      downloadTablePdf('${name.toLowerCase().replaceAll(RegExp(r'\W+'), '-')}-$period', [co, name, 'Period: $period'], head, rows, right: {for (var i = 1; i < head.length; i++) i});
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilterBar(v: fl, c: (v) => setState(() => fl = v), children: [
-        Btn('Export Excel', icon: 'Download', onTap: exp),
+        Btn('Export PDF', icon: 'Download', onTap: exp),
         Btn.primary('Print', icon: 'Printer', onTap: pdf),
       ]),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: tabs)),
@@ -298,7 +299,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
             if (f['pw']!.length < 6) return notify('Password must be at least 6 characters');
             if (users.any((u) => u['username'] == un)) return notify('Username exists');
             try {
-              final u = await Api.users.create({'name': f['name']!.trim(), 'username': un, 'email': f['email']!.trim(), 'role': f['role'], 'password': f['pw'], 'perms': [], 'extra': [], if (f['gd']!.isNotEmpty) 'defaultGodown': f['gd']});
+              final u = await Api.users.create({'name': f['name']!.trim(), 'username': un, 'email': f['email']!.trim(), 'role': f['role'], 'password': f['pw'], 'perms': f['role'] == 'manager' ? [MOD_OWN] : [], 'extra': f['role'] == 'manager' ? [for (final m in MODULES) if (!TABS['manager']!.contains(m[2])) m[2]] : [], if (f['gd']!.isNotEmpty) 'defaultGodown': f['gd']});
               store.up((d) => (d['users'] as List).add(u));
               if (ctx.mounted) Navigator.of(ctx).pop();
               setState(() => reload++);
@@ -386,21 +387,64 @@ class _UsersPageState extends State<UsersPage> with Refetch {
   }
 
   void perms(M u) {
-    final extra = asList(u['extra']).map(str).toList(), pm = asList(u['perms']).map(str).toList();
-    final ep = extraPages;
+    final extra = asList(u['extra']).map(str).toList(), all = asList(u['perms']).map(str).toList();
+    final own = all.contains(MOD_OWN);
+    // round 41: the View / Edit / Delete table. pm keeps the other actions (approve, stock, parties) as before.
+    final pm = all.where((k) => k != MOD_OWN && !RegExp(r'^[ed]:').hasMatch(k)).toList();
+    final always = TABS['manager']!;
+    final modPages = MODULES.map((m) => m[2]).toSet();
+    final ep = extraPages.where((t) => !modPages.contains(t)).toList();
+    final view = <String>{for (final m in MODULES) if (always.contains(m[2]) || extra.contains(m[2])) m[0]};
+    // a manager saved before round 41: having the page meant edit and delete too, so the table shows that
+    final edit = <String>{for (final m in MODULES) if (own ? all.contains('e:${m[0]}') : view.contains(m[0]) && m[0] != 'sales' || m[0] == 'sales' && all.contains('approve')) m[0]};
+    final del = <String>{for (final m in MODULES) if (own ? all.contains('d:${m[0]}') : view.contains(m[0]) && m[0] != 'sales' || m[0] == 'sales' && all.contains('approve')) m[0]};
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text('A manager always has Challans, Quotations, Products & Stocks (view), Customers and Debtors & Creditors. Tick what else this manager may do.', style: ts(size: Z.fsXs, color: C.mu)),
+              Text('A manager always has Challans, Sales (view), Quotations, Products & Stocks (view), Customers and Debtors & Creditors. Tick what else this manager may do.', style: ts(size: Z.fsXs, color: C.mu)),
+              if (!own) Padding(padding: const EdgeInsets.only(top: 6), child: Text('This shows what ${u['name']} can do now. Saving switches to these View / Edit / Delete ticks.', style: ts(size: Z.fsXs, color: C.warn))),
               const SizedBox(height: 10),
               Row(children: [
-                const Expanded(child: Sec('Extra pages')),
-                LinkBtn('Select all', onTap: () => ss(() => extra
-                  ..clear()
-                  ..addAll(ep))),
+                const Expanded(child: Sec('Modules')),
+                LinkBtn('Select all', onTap: () => ss(() {
+                      for (final m in MODULES) {
+                        view.add(m[0]);
+                        edit.add(m[0]);
+                        del.add(m[0]);
+                      }
+                    })),
                 Text(' · ', style: ts(color: C.mu)),
-                LinkBtn('Clear', onTap: () => ss(extra.clear)),
+                LinkBtn('View only', onTap: () => ss(() {
+                      view.addAll(MODULES.map((m) => m[0]));
+                      edit.clear();
+                      del.clear();
+                    })),
               ]),
-              _checks(ep.map((t) => [t, _PAGE_LABELS[t] ?? t]).toList(), extra, (k, v) => ss(() => v ? extra.add(k) : extra.remove(k))),
+              PermTable(
+                rows: [for (final m in MODULES) [m[0], m[1]]],
+                view: view,
+                edit: edit,
+                del: del,
+                locked: {for (final m in MODULES) if (always.contains(m[2])) m[0]},
+                onChange: (k, col, v) => ss(() {
+                  final set = col == 'view' ? view : col == 'edit' ? edit : del;
+                  v ? set.add(k) : set.remove(k);
+                  if (v && col != 'view') view.add(k); // edit / delete needs view
+                  if (!v && col == 'view') {
+                    edit.remove(k);
+                    del.remove(k);
+                  }
+                }),
+              ),
+              if (ep.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Row(children: [
+                  const Expanded(child: Sec('Other pages')),
+                  LinkBtn('Select all', onTap: () => ss(() => extra.addAll(ep.where((t) => !extra.contains(t))))),
+                  Text(' · ', style: ts(color: C.mu)),
+                  LinkBtn('Clear', onTap: () => ss(() => extra.removeWhere(ep.contains))),
+                ]),
+                _checks(ep.map((t) => [t, _PAGE_LABELS[t] ?? t]).toList(), extra, (k, v) => ss(() => v ? extra.add(k) : extra.remove(k))),
+              ],
               const SizedBox(height: 12),
               Row(children: [
                 const Expanded(child: Sec('Extra actions')),
@@ -433,6 +477,18 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
                 const SizedBox(width: 8),
                 Btn.primary('Save permissions', icon: 'Save', onTap: () async {
+                  final ex = [
+                    ...extra.where((t) => !modPages.contains(t)),
+                    for (final m in MODULES)
+                      if (view.contains(m[0]) && !always.contains(m[2])) m[2],
+                  ];
+                  final p = [...pm, MOD_OWN, for (final k in edit) 'e:$k', for (final k in del) 'd:$k'];
+                  extra
+                    ..clear()
+                    ..addAll(ex);
+                  pm
+                    ..clear()
+                    ..addAll(p);
                   try {
                     await Api.users.update(str(u['id']), {'perms': pm, 'extra': extra});
                     store.up((d) {
@@ -615,6 +671,8 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
           Tbl(
             loading: busy,
             empty: 'No entries',
+            // round 38: tap an entry to open its details
+            onRow: (i) => openTxn(rows[i]),
             h: const ['S No', 'Date', 'Type', 'Bill', 'Debit', 'Credit', 'Amount', 'Narration'],
             rows: [
               for (var i = 0; i < rows.length; i++)
@@ -634,5 +692,54 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
         ]),
       ),
     ]);
+  }
+}
+
+/// round 41: Module | View | Edit | Delete, a checkbox in each cell
+class PermTable extends StatelessWidget {
+  final List<List<String>> rows;
+  final Set<String> view, edit, del, locked;
+  final void Function(String key, String col, bool v) onChange;
+  const PermTable({super.key, required this.rows, required this.view, required this.edit, required this.del, this.locked = const {}, required this.onChange});
+  @override
+  Widget build(BuildContext context) {
+    Widget head(String t, {bool left = false}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Text(t, textAlign: left ? TextAlign.left : TextAlign.center, style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
+        );
+    Widget box(String k, String col, Set<String> set) {
+      final lock = col == 'view' && locked.contains(k);
+      return Center(
+        child: Tooltip(
+          message: lock ? 'A manager always sees this page' : '',
+          child: Checkbox(
+            value: lock || set.contains(k),
+            onChanged: lock ? null : (v) => onChange(k, col, v == true),
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
+      clipBehavior: Clip.antiAlias,
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(2.2), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1), 3: FlexColumnWidth(1)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        border: TableBorder(horizontalInside: BorderSide(color: C.bd)),
+        children: [
+          TableRow(decoration: BoxDecoration(color: C.bg), children: [head('Module', left: true), head('View'), head('Edit'), head('Delete')]),
+          for (final r in rows)
+            TableRow(children: [
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: Text(r[1], style: ts(w: FontWeight.w600))),
+              box(r[0], 'view', view),
+              box(r[0], 'edit', edit),
+              box(r[0], 'delete', del),
+            ]),
+        ],
+      ),
+    );
   }
 }

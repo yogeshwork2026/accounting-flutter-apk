@@ -10,6 +10,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
+import 'details.dart';
 
 M headEntry(M f, String kind) => kind == 'Income'
     ? {...V('Income', f['mode'], 'Income', f['amt'], str(f['nar']).trim()), 'date': f['date'], 'cat': f['cat']}
@@ -171,6 +172,8 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
     final sm = asMap(data['summary']);
     final tot = sm['totalAmount'] != null ? n0(sm['totalAmount']) : sum(rows, (v) => n0(v['amt']));
     final directAmt = sum(rows.where((r) => head(r['cat']) == 'Direct'), (r) => n0(r['amt'])), indirectAmt = sum(rows.where((r) => head(r['cat']) == 'Indirect'), (r) => n0(r['amt']));
+    // round 38: the cards and the category rows open the matching entries
+    void listOf_(String t, [bool Function(M v)? keep]) => openFilteredVouchers(t, kind, fl, 'ALL', q, extra: {if (cf.isNotEmpty) 'category': cf}, keep: keep);
     final byCat = <String, List<double>>{};
     for (final v in rows) {
       final c = str(v['cat']).ifEmpty('Uncategorized');
@@ -247,15 +250,16 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
               k: 'Total ${word}s',
               v: money(tot),
               tone: kind == 'Income' ? 'ok' : (tot > 0 ? 'bad' : null),
-              sub: truthy(fl['from']) || truthy(fl['to']) ? 'In selected period' : 'All time'),
-          Stat(ic: 'Receipt', k: 'Entries', v: '${n0(data['total']).toInt()}'),
-          Stat(ic: 'Percent', k: 'Direct', v: money(directAmt), sub: 'Part of gross profit'),
-          Stat(ic: 'Banknote', k: 'Indirect', v: money(indirectAmt), sub: 'After gross profit'),
+              sub: truthy(fl['from']) || truthy(fl['to']) ? 'In selected period' : 'All time',
+              on: () => listOf_('All ${word}s')),
+          Stat(ic: 'Receipt', k: 'Entries', v: '${n0(data['total']).toInt()}', on: () => listOf_('${kind == 'Income' ? 'Income' : 'Expense'} entries')),
+          Stat(ic: 'Percent', k: 'Direct', v: money(directAmt), sub: 'Part of gross profit', on: () => listOf_('Direct ${word}s', (v) => head(v['cat']) == 'Direct')),
+          Stat(ic: 'Banknote', k: 'Indirect', v: money(indirectAmt), sub: 'After gross profit', on: () => listOf_('Indirect ${word}s', (v) => head(v['cat']) == 'Indirect')),
         ]),
         const SizedBox(height: 14),
         AppCard(
           title: kind == 'Income' ? 'Income register' : 'Expense register',
-          action: Btn('Export Excel',
+          action: Btn('Export PDF',
               icon: 'Download',
               onTap: () => csv('${word}s-${str(fl['from']).ifEmpty('all')}-${str(fl['to']).ifEmpty('all')}', ['Date', 'Category', 'Head', 'Description', from, 'Amount'],
                   rows.map((v) => [v['date'], str(v['cat']).ifEmpty('–'), head(v['cat']), v['nar'], acc(db, kind == 'Income' ? v['dr'] : v['cr']), v['amt']]).toList())),
@@ -268,6 +272,8 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
             Tbl(
               loading: busy,
               empty: 'No ${word}s recorded',
+              // round 38: tap an entry to open its details
+              onRow: (i) => openDetail('entry', {...rows[i], 'type': kind}),
               h: ['S No', 'Date', 'Category', 'Head', 'Description', from, 'Amount', ''],
               rows: [
                 for (var i = 0; i < rows.length; i++)
@@ -303,6 +309,10 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
                 ]
             ],
             foot: ['Total', '', '${sum(byCat.values, (v) => v[0]).toInt()}', money(tot), ''],
+            onRow: (i) {
+              final c = byCat.keys.elementAt(i);
+              listOf_('$c · ${word}s', (v) => str(v['cat']).ifEmpty('Uncategorized') == c);
+            },
           ),
         ),
       ],

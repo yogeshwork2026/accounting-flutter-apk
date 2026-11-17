@@ -245,7 +245,7 @@ class DataLayer {
         'ob': normKey(v['ob']),
       };
   static M _challanBody(M c) => {
-        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'dlv', 'dlvGst', 'nar', 'ro', 'items']) k: c[k],
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'okAt', 'from', 'driver', 'vehicle', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'dlv', 'dlvGst', 'disc', 'discPct', 'nar', 'ro', 'items']) k: c[k],
       };
   static M _quoteBody(M q) => {
         for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'inc', 'items']) k: q[k],
@@ -302,7 +302,7 @@ class DataLayer {
     return inv.values.toList();
   }
 
-  static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate, void Function(M row, String oldNo, String newNo)? onNoChange}) async {
+  static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate, void Function(M row, String oldNo, String newNo)? onNoChange, List<String> noKeys = const ['no']}) async {
     final old = {for (final r in prev) str(r['id']): jsonOf(body(r))};
     for (final r in cur) {
       final b = body(r), was = old[str(r['id'])];
@@ -314,10 +314,13 @@ class DataLayer {
         final custom = codeRoute && code.isNotEmpty && !RegExp(r'^(PROD|CAT|SUBCAT)-\d+$', caseSensitive: false).hasMatch(code);
         final created = await route.create(codeRoute ? ({...b}..remove('code')) : b);
         // round 36: the server gives the challan number – one taken meanwhile on another phone moves to the next free one
-        if (onNoChange != null && created is Map && truthy(created['no']) && truthy(r['no']) && str(created['no']) != str(r['no'])) {
-          final was = str(r['no']);
-          r['no'] = created['no'];
-          onNoChange(r, was, str(created['no']));
+        // round 38: the same for quotations, purchase invoices, receipts (ref) and payments (vno)
+        for (final k in noKeys) {
+          if (onNoChange != null && created is Map && truthy(created[k]) && truthy(r[k]) && str(created[k]) != str(r[k])) {
+            final was = str(r[k]);
+            r[k] = created[k];
+            onNoChange(r, was, str(created[k]));
+          }
         }
         if (created is Map && created['id'] != null && str(r['id']) != str(created['id'])) {
           final oldId = str(r['id']);
@@ -332,10 +335,12 @@ class DataLayer {
       } else if (jsonOf(b) != was) {
         if (skipUpdate != null && skipUpdate(b, asMap(_decode(was)))) continue;
         final saved = await route.update(str(r['id']), b);
-        if (onNoChange != null && saved is Map && truthy(saved['no']) && truthy(r['no']) && str(saved['no']) != str(r['no'])) {
-          final old = str(r['no']);
-          r['no'] = saved['no'];
-          onNoChange(r, old, str(saved['no']));
+        for (final k in noKeys) {
+          if (onNoChange != null && saved is Map && truthy(saved[k]) && truthy(r[k]) && str(saved[k]) != str(r[k])) {
+            final old = str(r[k]);
+            r[k] = saved[k];
+            onNoChange(r, old, str(saved[k]));
+          }
         }
       }
     }
@@ -398,21 +403,41 @@ class DataLayer {
           });
       await _syncDeletes(Api.challans, maps(data['challans']), maps(prev['challans']));
     }
+    // round 38: purchase invoices are saved before the entries, so an invoice that gets another number from the server
+    // (its number was just used on another device) takes its own new entries with it
+    if (!same(data['purchases'], prev['purchases'])) {
+      final ci = _extractInvoices(data['purchases']), pi = _extractInvoices(prev['purchases']);
+      final oldV = {for (final v in maps(prev['vouchers'])) str(v['id'])};
+      await _syncUpserts(Api.purchases, ci, pi, (i) => i, onNoChange: (inv, oldNo, newNo) {
+        for (final p in maps(data['purchases'])) {
+          if (str(p['inv']) == str(inv['id']) || (!truthy(p['inv']) && 'L_${p['id']}' == str(inv['id']))) p['invNo'] = newNo;
+        }
+        for (final v in maps(data['vouchers'])) {
+          if (oldV.contains(str(v['id'])) || v['ref'] != oldNo) continue;
+          v['ref'] = newNo;
+          if (v['nar'] is String) v['nar'] = str(v['nar']).replaceAll(oldNo, newNo);
+        }
+        onNote?.call('Purchase invoice number $oldNo was just used on another device – this invoice is saved as $newNo');
+      });
+      await _syncDeletes(Api.purchases, ci, pi);
+    }
     if (!same(data['vouchers'], prev['vouchers'])) {
       bool managedOb(M v) => str(v['ob']).startsWith('P:') || str(v['ob']).startsWith('S:');
       final cv = maps(data['vouchers']).where((v) => !managedOb(v)).toList();
       final pv = maps(prev['vouchers']).where((v) => !managedOb(v)).toList();
-      await _syncUpserts(Api.vouchers, cv, pv, _voucherBody);
+      // round 36: removed entries go first – an edited challan's old sale entries are gone before its new ones are
+      // posted (the server keeps one set of sale entries per challan)
       await _syncDeletes(Api.vouchers, cv, pv);
+      // round 38: a receipt / payment number just used on another device: the server gives the next free one
+      await _syncUpserts(Api.vouchers, cv, pv, _voucherBody, noKeys: const ['ref', 'vno'], onNoChange: (v, oldNo, newNo) {
+        if (v['type'] == 'Receipt' || v['type'] == 'Payment') onNote?.call('${v['type']} number $oldNo was just used on another device – this entry is saved as $newNo');
+      });
     }
     if (!same(data['quotes'], prev['quotes'])) {
-      await _syncUpserts(Api.quotations, maps(data['quotes']), maps(prev['quotes']), _quoteBody);
+      await _syncUpserts(Api.quotations, maps(data['quotes']), maps(prev['quotes']), _quoteBody, onNoChange: (q, oldNo, newNo) {
+        onNote?.call('Quotation number $oldNo was just used on another device – this quotation is saved as $newNo');
+      });
       await _syncDeletes(Api.quotations, maps(data['quotes']), maps(prev['quotes']));
-    }
-    if (!same(data['purchases'], prev['purchases'])) {
-      final ci = _extractInvoices(data['purchases']), pi = _extractInvoices(prev['purchases']);
-      await _syncUpserts(Api.purchases, ci, pi, (i) => i);
-      await _syncDeletes(Api.purchases, ci, pi);
     }
     await _syncDeletes(Api.parties, maps(data['parties']), maps(prev['parties']));
     await _syncDeletes(Api.products, maps(data['products']), maps(prev['products']));
@@ -452,7 +477,102 @@ class AppStore extends ChangeNotifier {
   void Function(String msg)? toast;
 
   AppStore() {
-    _sub = Api.changes.stream.listen((_) => emitDataChanged());
+    // round 37: a write made by up() / action() below is reported ONCE when it ends, not once per API call
+    _sub = Api.changes.stream.listen((_) {
+      if (_quiet == 0) emitDataChanged();
+    });
+    // round 39: the server says the shop's data changed (another phone or PC saved something): load the book again
+    // a moment later, and the open page refreshes with it
+    Api.onWrite = _applyWrite;
+    _revSub = Api.revChanges.stream.listen((r) {
+      if (db == null || r == _loadedRev) return;
+      _revT?.cancel();
+      _revT = Timer(const Duration(milliseconds: 1200), () => up());
+    });
+  }
+
+  StreamSubscription? _revSub;
+  Timer? _revT;
+
+  /// round 40 (optimistic update): a receipt, payment, expense, income, transfer or a new pending challan that the
+  /// server saved – and that was the only change since the book was loaded – goes straight into the book from the
+  /// server's answer. The screen shows it at once and the whole book is not loaded again. Anything else (an approval,
+  /// a purchase, a change made on another phone…) still reloads the book, so balances stay exact.
+  bool _applyWrite(WriteInfo w) {
+    if (db == null || !w.clean || w.before == null || w.after == null || w.before != _loadedRev) return false;
+    final m = RegExp(r'^/(vouchers|challans)(?:/([^/?]+))?$').firstMatch(w.path.split('?').first);
+    if (m == null) return false;
+    final table = m.group(1)!, id = m.group(2);
+    final data = w.data is Map ? Map<String, dynamic>.from(w.data as Map) : null;
+    M? row;
+    if (data != null) {
+      row = {for (final e in data.entries) if (e.value != null) e.key: e.value};
+      if (table == 'challans') {
+        for (final k in const ['partyName', 'taxable', 'tax', 'total', 'due', 'profit']) {
+          row.remove(k);
+        }
+      }
+    }
+    if (table == 'vouchers') {
+      if (w.writes != 1) return false;
+      if (w.method == 'DELETE') {
+        if (id == null) return false;
+      } else if (row == null || row['id'] == null || row['type'] == null) {
+        return false;
+      }
+    } else {
+      // challans: only a new challan waiting for approval (no stock, no ledger entries yet)
+      if (w.method != 'POST' || id != null || row == null || row['id'] == null || str(row['status']) != 'Pending' || w.writes < 1 || w.writes > 2) return false;
+    }
+    void patch(M book) {
+      final list = maps(book[table]).toList();
+      final key = w.method == 'DELETE' ? id : str(row!['id']);
+      final i = list.indexWhere((x) => str(x['id']) == key);
+      if (w.method == 'DELETE') {
+        if (i >= 0) list.removeAt(i);
+      } else if (i >= 0) {
+        list[i] = deepCopy(row) as M;
+      } else {
+        list.add(deepCopy(row) as M);
+      }
+      book[table] = list;
+    }
+
+    final next = deepCopy(db) as M;
+    patch(next);
+    if (_raw != null) {
+      final r = deepCopy(_raw) as M;
+      patch(r);
+      _raw = r;
+    }
+    db = next;
+    _settled = false;
+    _loadedRev = w.after;
+    trace('write applied to the book: ${w.method} ${w.path}');
+    notifyListeners();
+    return true;
+  }
+  /// round 39: the server's change number when the book was last loaded (null: unknown / older server)
+  String? _loadedRev;
+
+  int _quiet = 0; // > 0 while up(fn) / action() is writing: the per-call "something changed" pings are ignored
+
+  /// round 37: run one server action (delete, restore…) and then bring the book up to date with ONE reload and ONE
+  /// "data changed" for every page (before: a ping for the call, one for the reload and one from the page itself,
+  /// each refetching the lists and showing loaders)
+  Future<T> action<T>(Future<T> Function() f) async {
+    _quiet++;
+    try {
+      final r = await f();
+      _quiet--;
+      final v = dataVersion;
+      await up();
+      if (dataVersion == v) emitDataChanged(true); // the server list changed even if /data looks the same
+      return r;
+    } catch (e) {
+      _quiet--;
+      rethrow;
+    }
   }
 
   void emitDataChanged([bool now = false]) {
@@ -475,6 +595,7 @@ class AppStore extends ChangeNotifier {
       toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
     };
     try {
+      _loadedRev = await Api.checkRev(force: true);
       final d = await DataLayer.loadAll();
       trace('load: got db');
       _raw = d;
@@ -518,10 +639,15 @@ class AppStore extends ChangeNotifier {
       db = c;
       _settled = true;
       notifyListeners();
-      await DataLayer.saveTables(c, onOfflineRevert: (rev) {
-        db = rev;
-        notifyListeners();
-      });
+      _quiet++;
+      try {
+        await DataLayer.saveTables(c, onOfflineRevert: (rev) {
+          db = rev;
+          notifyListeners();
+        });
+      } finally {
+        _quiet--;
+      }
       if (DataLayer.lastFailed) {
         // the server refused (permission, validation…): show what the server really has, not the unsaved change
         try {
@@ -536,7 +662,12 @@ class AppStore extends ChangeNotifier {
     // refresh the live book from the server (after direct module writes)
     try {
       await DataLayer.whenSaved();
+      // round 39: nothing changed on the server since the book was loaded → nothing to load (one tiny call instead of
+      // the whole book)
+      final r0 = await Api.checkRev(force: true);
+      if (r0 != null && r0 == _loadedRev && db != null) return;
       final d = await DataLayer.loadAll();
+      _loadedRev = r0;
       // nothing changed on the server: keep the screen as it is (no second round of page reloads)
       if (db != null && jsonOf(d) == jsonOf(_raw)) return;
       _raw = d;
@@ -556,6 +687,7 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _sub?.cancel();
+    _revSub?.cancel();
     super.dispose();
   }
 }

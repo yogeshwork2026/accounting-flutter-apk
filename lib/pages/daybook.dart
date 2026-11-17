@@ -357,7 +357,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
                 // round 34: blue dot while the period is not the default (this month)
                 badge: mode != 'browse' || year != t0.substring(0, 4) || month != t0.substring(5, 7) || day.isNotEmpty ? 1 : 0,
               ),
-              sqBtn('Download', 'Export Excel', exportX),
+              sqBtn('Download', 'Export PDF', exportX),
             ],
           )
         else
@@ -365,7 +365,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
         if (!phone)
           Align(
             alignment: Alignment.centerRight,
-            child: Padding(padding: const EdgeInsets.only(top: 6), child: Btn('Export Excel', icon: 'Download', onTap: exportX)),
+            child: Padding(padding: const EdgeInsets.only(top: 6), child: Btn('Export PDF', icon: 'Download', onTap: exportX)),
           ),
         const SizedBox(height: 10),
         StatStrip([
@@ -373,6 +373,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               loading: busy && maps(data['rows']).isEmpty,
               ic: 'BookOpen',
               k: 'Entries',
+              on: () => setState(() => tab = 'all'),
               v: '${n0(counts['all']).toInt()}',
               sub: label,
             ),
@@ -380,6 +381,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               loading: busy && maps(data['rows']).isEmpty,
               ic: 'ArrowDownLeft',
               k: 'Receipts',
+              on: () => setState(() => tab = 'receipt'),
               v: '${n0(counts['receipt']).toInt()}',
               sub: 'Payments ${n0(counts['payment']).toInt()}',
             ),
@@ -387,6 +389,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               loading: busy && maps(data['rows']).isEmpty,
               ic: 'Receipt',
               k: 'Sales',
+              on: () => setState(() => tab = 'sales'),
               v: '${n0(counts['sales']).toInt()}',
               sub: 'Purchases ${n0(counts['purchase']).toInt()}',
             ),
@@ -394,6 +397,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               loading: busy && maps(data['rows']).isEmpty,
               ic: 'Repeat',
               k: 'General entries',
+              on: () => setState(() => tab = 'general'),
               v: '${n0(counts['general']).toInt()}',
               sub: tab == 'all'
                   ? 'Pick a tab to see its total'

@@ -85,9 +85,13 @@ class _PrintViewState extends State<_PrintView> {
 /// (amount with GST × cash part / challan total), so the lines add up to the cash part.
 M stpCashDoc(M doc) {
   final full = calc({...doc, 'stp': 0}), cashPart = calc(doc).stp;
-  final f = full.total > 0 ? cashPart / full.total : 0.0, g = billOf(doc) == 'GST';
+  // round 38: the cash part is printed at the discounted rates (no second discount on it)
+  final f = (full.total > 0 ? cashPart / full.total : 0.0) * (1 - discF(doc)), g = billOf(doc) == 'GST';
+  final dl = full.total > 0 ? cashPart / full.total : 0.0;
   return {
     ...doc,
+    'disc': 0,
+    'discPct': 0,
     'bill': 'CASH',
     'stp': 0,
     'inc': false,
@@ -102,7 +106,7 @@ M stpCashDoc(M doc) {
           if (truthy(i['sqr'])) 'sqr': n0(i['sqr']) * (g ? 1 + n0(i['gst']) / 100 : 1) * f,
         },
     ],
-    if (dlvOf(doc) > 0) 'dlv': dlvOf(doc) * (1 + dlvGstOf(doc) / 100) * f,
+    if (dlvOf(doc) > 0) 'dlv': dlvOf(doc) * (1 + dlvGstOf(doc) / 100) * dl,
     'dlvGst': 0,
   };
 }
@@ -161,7 +165,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   if (gst) {
     for (final i in items) {
       final h = str(prod(db, i['pid'])['hsn']).ifEmpty('—');
-      final base = (ret ? -n0(i['qty']) : n0(i['qty'])) * n0(i['rate']) * kk;
+      final base = (ret ? -n0(i['qty']) : n0(i['qty'])) * n0(i['rate']) * kk * (1 - discF(doc));
       final e = hsn.putIfAbsent(h, () => [0, 0]);
       e[0] += base;
       e[1] += base * n0(i['gst']) / 100;
@@ -262,6 +266,8 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   }
   final totRows = <List<String>>[
     if (gst) ['GST on rates', inc ? 'Inclusive' : 'Exclusive'],
+    // round 38: discount on the products (the lines above are before it)
+    if (k0.disc > 0.004) ['Discount${n0(doc['discPct']) > 0 ? ' (${numStr(n0(doc['discPct']))}%)' : ''}', '- ${money(r2(k0.disc * kk))}'],
     [gst ? 'Taxable value' : 'Sub total', money(k.taxable)],
     if (gst && k.cgst > 0) ...[
       ['CGST', money(k.cgst)],
@@ -1318,7 +1324,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
   final recv = rows.where((r) => str(r['side']) != 'pay').toList(), pay = rows.where((r) => str(r['side']) == 'pay').toList();
   double t(List<M> l, String k) => r2(sum(l, (r) => n0(r[k])));
   final groups = {for (final r in rows) grp(r)}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-  final now = DateTime.now();
+  final now = istNow();
   final stamp = '${dmy(today())} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   final addr = [co['address'], co['city'], co['state'], co['pincode']].where(truthy).map(str).join(', ');
 

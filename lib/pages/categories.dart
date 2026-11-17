@@ -197,7 +197,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     if (isPhone(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search category or code', maxWidth: 1000), buttons: [
-          sqBtn('Download', 'Export Excel', exportX),
+          sqBtn('Download', 'Export PDF', exportX),
           if (can)
             sqBtn('Plus', 'Add category', () => openModal((ctx) => _AddCatForm(tops: tops, addNew: addNewWith, addSub: addSubWith), title: 'Add category / sub-category'), primary: true),
         ]),
@@ -308,7 +308,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
       ],
       AppCard(
         title: 'Categories & Sub-Category (${active.length})',
-        action: Btn('Export Excel', icon: 'Download', onTap: exportX),
+        action: Btn('Export PDF', icon: 'Download', onTap: exportX),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 10),

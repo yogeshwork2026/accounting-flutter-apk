@@ -18,6 +18,7 @@ import '../core/paper.dart';
 import 'ctl.dart';
 
 const CREATE = [
+  ['challan', 'Create Challan'], // round 40
   ['sale', 'Sale (without challan)'],
   ['purchase', 'Purchase'],
   ['receipt', 'Receipt'],
@@ -49,7 +50,7 @@ List<List<String>> createList(M? u) {
   final pages = pagesOf(u, store.db);
   bool has(List<String> l) => l.any(pages.contains);
   return [
-    ['challan', 'Challan'],
+    ['challan', 'Create Challan'],
     ['quote', 'Quotation'],
     ['sale', 'Sale (without challan)'],
     if (has(['Purchases'])) ['purchase', 'Purchase'],
@@ -73,6 +74,10 @@ void openCreate(String k) {
   f();
 }
 
+/// round 40 (dev / tests): opens the phone's Create sheet
+VoidCallback? _createMenu;
+void openCreateMenu() => _createMenu?.call();
+
 class Shell extends StatefulWidget {
   const Shell({super.key});
   @override
@@ -88,6 +93,7 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_key);
+    _createMenu = _createSheet;
     ctl.addListener(_r);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
   }
@@ -119,12 +125,21 @@ class _ShellState extends State<Shell> {
     if (mounted) setState(() {});
   }
 
-  /// phone back: the previous page, else home
+  /// round 39: the pages on the phone's bottom bar (back from any of them goes to the Dashboard)
+  static const barPages = ['Dashboard', 'Challans', 'Customer Payments', 'Supplier Payments', 'Transfer'];
+
+  /// phone back: from a bottom-bar page → the Dashboard; from any other page → the previous page, else home
   void _back() {
     _goingBack = true;
     try {
       final home = ctl.home();
       final nav = ctl.nav;
+      // round 39: back on a bottom-bar page always lands on the Dashboard (not on the tab picked before it)
+      if (barPages.contains(ctl.cur())) {
+        _hist.clear();
+        ctl.go(home);
+        return;
+      }
       // round 11: back goes to the page really seen before (with its filters), so Categories → Products → back lands
       // on Categories once, and the next back on the Dashboard (it used to show Categories twice / jump around)
       while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {
@@ -454,7 +469,7 @@ class _ShellState extends State<Shell> {
           if (cl.isNotEmpty) ...[
             _Drop(
               width: 290,
-              button: (open) => Btn.primary(mob ? '' : 'Create', icon: 'Plus', height: 34, tip: 'Entries without a challan', onTap: open),
+              button: (open) => Btn.primary(mob ? '' : 'Create', icon: 'Plus', height: 34, tip: 'Create a challan or another entry', onTap: open),
               panel: (close) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -491,7 +506,7 @@ class _ShellState extends State<Shell> {
                   Ic('Calendar', size: 13, color: C.mu),
                   const SizedBox(width: 6),
                   Text(
-                    DateFormat('EEE, d MMM, y').format(DateTime.now()),
+                    DateFormat('EEE, d MMM, y').format(istNow()),
                     style: ts(size: Z.fsSm, color: C.mu),
                   ),
                 ],
@@ -944,7 +959,9 @@ class _ShellState extends State<Shell> {
     final pageBody = Container(
       color: C.bg,
       // round 36: pull down from the top refreshes quietly in the background – no spinner over the page
-      child: mob ? SilentPull(onPull: _silentRefresh, child: scroll) : scroll,
+      child: Stack(children: [
+        Positioned.fill(child: mob ? SilentPull(onPull: _silentRefresh, child: scroll) : scroll),
+      ]),
     );
     // a nested navigator: full-page forms (Create, edit) open over the page but under the header and sidebar
     return HeroControllerScope.none(
@@ -1342,14 +1359,15 @@ class _ShellState extends State<Shell> {
         ('Dashboard', 'Home', 'Home', 'Home'),
         ('Challans', 'ReceiptText', 'ReceiptText', 'Challans'),
         ('Customer Payments', 'ArrowDownLeft', 'ArrowDownLeft', 'Receipt'),
-        ('Day Book', 'BookOpen', 'BookOpen', 'Day Book'),
+        // round 39: Payment instead of Day Book, Transfer instead of Purchase
+        ('Supplier Payments', 'ArrowUpRight', 'ArrowUpRight', 'Payment'),
         ('Products & Stocks', 'Package', 'Package', 'Stock'),
       ])
         if (tabs.contains(t.$1)) t,
     ].take(4).toList();
     final idx = items.indexWhere((x) => x.$1 == cur);
-    final canPur = tabs.contains('Purchases');
-    final offBar = idx < 0 && canPur && cur != 'Purchases'; // a page not on the bar: nothing lit
+    final canPur = tabs.contains('Transfer');
+    final offBar = idx < 0 && canPur && cur != 'Transfer'; // a page not on the bar: nothing lit
     return NavigationBar(
       height: 64,
       backgroundColor: C.card,
@@ -1365,7 +1383,7 @@ class _ShellState extends State<Shell> {
       onDestinationSelected: (i) {
         if (i == items.length) {
           if (canPur) {
-            ctl.go('Purchases');
+            ctl.go('Transfer');
           } else {
             setState(() => menuOpen = true);
           }
@@ -1382,9 +1400,9 @@ class _ShellState extends State<Shell> {
           ),
         canPur
             ? NavigationDestination(
-                icon: Ic('ShoppingCart', size: 22, color: C.tx2),
-                selectedIcon: offBar ? Ic('ShoppingCart', size: 22, color: C.tx2) : Ic('ShoppingCart', size: 22, color: C.acTx, stroke: 2),
-                label: 'Purchase',
+                icon: Ic('ArrowLeftRight', size: 22, color: C.tx2),
+                selectedIcon: offBar ? Ic('ArrowLeftRight', size: 22, color: C.tx2) : Ic('ArrowLeftRight', size: 22, color: C.acTx, stroke: 2),
+                label: 'Transfer',
               )
             : NavigationDestination(
                 icon: Ic('LayoutGrid', size: 22, color: C.tx2),
@@ -1627,7 +1645,7 @@ class _SyncBadge extends StatelessWidget {
                 for (final i in l)
                   [
                     str(i['label']).isEmpty ? str(i['path']) : str(i['label']),
-                    fmtD(str(i['at']).length >= 10 ? str(i['at']).substring(0, 10) : i['at']),
+                    fmtD(istYmd(i['at'])),
                     i['status'] == 'failed' ? Tag('Failed: ${i['error'] ?? ''}', fg: C.bad, bg: C.badBg, border: C.badBd) : const Tag('Waiting'),
                     Row(
                       mainAxisSize: MainAxisSize.min,

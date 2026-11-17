@@ -17,6 +17,7 @@ import 'transfers.dart';
 import 'reports_more.dart';
 import 'extra_pages.dart';
 import 'bank_details.dart';
+import 'books.dart';
 import 'admin_pages.dart';
 import 'assistant.dart';
 import '../ui/widgets.dart';
@@ -44,10 +45,11 @@ final Map<String, PageBuilder> _views = {
   'Customer Payments': (a) => CustomerPaymentsPage(a),
   'Supplier Payments': (a) => SupplierPaymentsPage(a),
   'Opening Balance': (a) => OpeningBalancePage(a),
-  'Expenses': (a) => ExpensesPage(a),
-  'Incomes': (a) => ExpensesPage(a, defaultKind: 'Income'),
-  'Transfer': (a) => TransfersPage(a),
-  'General Entry': (a) => GeneralEntryPage(a),
+  // round 39: one design for Expense, Income, Transfer and General Entry (Transactions / Categories)
+  'Expenses': (a) => BookPage(a, kind: 'Expense'),
+  'Incomes': (a) => BookPage(a, kind: 'Income'),
+  'Transfer': (a) => BookPage(a, kind: 'Transfer'),
+  'General Entry': (a) => BookPage(a, kind: 'General'),
   'Vouchers': (a) => VouchersPage(a),
   'Challan Report': (a) => ChallanReportPage(a),
   'GST Summary': (a) => GstSummaryPage(a),

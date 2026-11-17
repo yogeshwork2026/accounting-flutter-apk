@@ -10,7 +10,7 @@ import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
 import 'parties.dart' show openPartyLedger, groupsOf;
-import 'details.dart' show openChallanNo, openTxn, openDetail;
+import 'details.dart';
 import 'print.dart';
 
 String _coName(M db) => str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
@@ -178,15 +178,29 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs),
+        // round 40: Export PDF and Print sit in the Daily / Weekly / Monthly row
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Seg(v: per, c: (v) => setState(() => per = v), o: _PER),
+                ),
+              ),
+              const SizedBox(width: 8),
+              sqBtn('Download', 'Export PDF', exp),
+              const SizedBox(width: 8),
+              sqBtn('Printer', 'Print', pdf, primary: true),
+            ],
+          ),
+        ),
         Wrap(
           spacing: 10,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Seg(v: per, c: (v) => setState(() => per = v), o: _PER),
-            ),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Seg(
@@ -199,10 +213,8 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
                 ],
               ),
             ),
-            SizedBox(
-              width: 170,
-              child: Fld(l: 'Status', ns: true, v: st, c: (v) => setState(() => st = v), o: _ST),
-            ),
+            // round 40: the status box is as high as the search bar (no label above it)
+            Combo(width: 190, ns: true, v: st, c: (v) => setState(() => st = v), o: _ST),
             Btn(
               allOpen ? 'Collapse all' : 'Expand all',
               icon: allOpen ? 'ChevronDown' : 'ChevronRight',
@@ -214,20 +226,16 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
                 }
               }),
             ),
-            Btn('Export Excel', icon: 'Download', onTap: exp),
-            Btn.primary('Print', icon: 'Printer', onTap: pdf),
           ],
         ),
         const SizedBox(height: 12),
-        CardGrid(
-          cols: 4,
-          children: [
-            Stat(ic: 'Receipt', k: 'Challans', v: '$listCount', sub: '${G.length} $unit'),
-            Stat(ic: 'Package', k: 'Quantity sold', v: '${r2(T('qty'))}', sub: 'All units'),
-            Stat(ic: 'IndianRupee', k: 'Billed (incl. tax)', v: money(T('tot')), sub: 'Received ${money(T('paid'))}'),
-            Stat(ic: 'Clock', k: 'Due', v: money(T('due')), tone: T('due') > 0 ? 'bad' : null, sub: 'On these challans'),
-          ],
-        ),
+        // round 40: the cards in one row that scrolls sideways
+        StatStrip([
+          Stat(ic: 'Receipt', k: 'Challans', v: '$listCount', sub: '${G.length} $unit', on: () => reportChallans('Challans · $period', [for (final g in G) ...maps(g['cs'])])),
+          Stat(ic: 'Package', k: 'Quantity sold', v: '${r2(T('qty'))}', sub: 'All units', on: () => reportChallans('Challans · $period', [for (final g in G) ...maps(g['cs'])])),
+          Stat(ic: 'IndianRupee', k: 'Billed (incl. tax)', v: money(T('tot')), sub: 'Received ${money(T('paid'))}', on: () => reportChallans('Challans · $period', [for (final g in G) ...maps(g['cs'])])),
+          Stat(ic: 'Clock', k: 'Due', v: money(T('due')), tone: T('due') > 0 ? 'bad' : null, sub: 'On these challans', on: () => reportChallans('Challans with dues · $period', [for (final g in G) ...maps(g['cs']).where((c) => n0(c['due']) > 0.005)])),
+        ]),
         const SizedBox(height: 14),
         AppCard(
           title: '$perL summary',
@@ -283,6 +291,19 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
     );
   }
 }
+
+/// round 38: a report card opens its challans, each one tappable to its Challan Details
+Future<void> reportChallans(String title, List<M> cs) => openListPage(
+  title,
+  sub: '${cs.length} challan${cs.length == 1 ? '' : 's'} · tap one to open it',
+  h: const ['No', 'Date', 'Customer', 'Bill', 'Qty', 'Total', 'Received', 'Due'],
+  rows: [
+    for (final c in cs) [str(c['no']), fmtD(c['date']), str(c['party']), billTag(str(c['bill'])), '${c['qty']}', money(c['total']), money(c['paid']), money(c['due'])],
+  ],
+  taps: [for (final c in cs) () => openChallanNo(c['no'], id: c['id'])],
+  foot: ['', '', '', '', 'Total', money(sum(cs, (c) => n0(c['total']))), money(sum(cs, (c) => n0(c['paid']))), money(sum(cs, (c) => n0(c['due'])))],
+  empty: 'No challans',
+);
 
 // ───────────────────────── Opening balance (Cash & Bank) ─────────────────────────
 class OpeningBalancePage extends StatefulWidget {
@@ -385,6 +406,28 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
     );
   }
 
+  /// round 38: the opening cards open the balances behind them; a party opens its ledger, an account its ledger page
+  void obList(String t, List<M> l, String side) {
+    String other(M v) => v['dr'] == 'Capital' ? str(v['cr']) : str(v['dr']);
+    openListPage(
+      t,
+      sub: '${l.length} balance${l.length == 1 ? '' : 's'} · tap one to open its ledger',
+      h: const ['Account', 'Date', 'Dr / Cr', 'Amount'],
+      rows: [for (final v in l) [acc(db, other(v)), fmtD(v['date']), v['cr'] == 'Capital' ? 'Dr' : 'Cr', money(v['amt'])]],
+      taps: [
+        for (final v in l)
+          () {
+            final a = other(v);
+            if (a.startsWith('P:')) return openPartyLedger(a.substring(2));
+            ctl.go('Ledger', {'acct': a});
+          },
+      ],
+      foot: ['', '', 'Total', money(sum(l, (v) => n0(v['amt'])))],
+      empty: 'No opening balances',
+      closeFirst: true,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     want('ob', '$reload', () async {
@@ -419,10 +462,10 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
         CardGrid(
           cols: 4,
           children: [
-            Stat(ic: 'Scale', k: 'Opening debit total', v: money(dr), sub: 'Cash, bank, receivables, stock'),
-            Stat(ic: 'Scale', k: 'Opening credit total', v: money(cr), sub: 'Payables, overdraft'),
-            Stat(ic: 'Landmark', k: 'Opening capital (difference)', v: money(diff), tone: diff < 0 ? 'bad' : 'ok', sub: 'Posted to Capital account'),
-            Stat(ic: 'Calendar', k: 'As on', v: fmtD(date)),
+            Stat(ic: 'Scale', k: 'Opening debit total', v: money(dr), sub: 'Cash, bank, receivables, stock', on: () => obList('Opening debit balances', ops.where((v) => v['cr'] == 'Capital').toList(), 'dr')),
+            Stat(ic: 'Scale', k: 'Opening credit total', v: money(cr), sub: 'Payables, overdraft', on: () => obList('Opening credit balances', ops.where((v) => v['dr'] == 'Capital').toList(), 'cr')),
+            Stat(ic: 'Landmark', k: 'Opening capital (difference)', v: money(diff), tone: diff < 0 ? 'bad' : 'ok', sub: 'Posted to Capital account', on: () => ctl.go('Ledger', {'acct': 'Capital'})),
+            Stat(ic: 'Calendar', k: 'As on', v: fmtD(date), on: () => obList('All opening balances', ops, '')),
           ],
         ),
         const SizedBox(height: 14),
@@ -983,10 +1026,25 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           ),
         const SizedBox(height: 4),
         StatStrip([
-          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll),
-          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll),
-          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll),
-          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} entries', loading: busyAll),
+          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll, on: () => setState(() {
+                tab = 'recv';
+                vw = 'list';
+                page = 1;
+              })),
+          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll, on: () => setState(() {
+                tab = 'pay';
+                vw = 'list';
+                page = 1;
+              })),
+          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll, on: () => setState(() {
+                tab = 'all';
+                vw = 'list';
+                page = 1;
+              })),
+          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} entries', loading: busyAll, on: () => setState(() {
+                gf = '';
+                vw = 'cat';
+              })),
         ]),
         const SizedBox(height: 14),
         AppCard(
@@ -1009,7 +1067,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       ),
                     Btn(gf.isEmpty ? 'PDF – all categories' : 'PDF – $gf', icon: 'Printer', onTap: () => _pdf(gf, share: false)),
                     Btn(gf.isEmpty ? 'Share – all categories' : 'Share – $gf', icon: 'Share2', onTap: () => _pdf(gf)),
-                    if (!catView) Btn('Export Excel', icon: 'Download', onTap: () => _export(list, tv)),
+                    if (!catView) Btn('Export PDF', icon: 'Download', onTap: () => _export(list, tv)),
                   ],
                 ),
           child: Column(
@@ -1345,6 +1403,23 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
     final detail = [for (final r in rows.where((r) => openM.contains(str(r['l'])))) detailOf(r)];
     final phone = phoneLayout;
 
+    // round 38: the GST cards open the orders and invoices behind them
+    void gstList(String title, bool Function(M t) keep) {
+      final tx = [for (final r in rows) ...maps(r['txns']).where(keep)];
+      openListPage(
+        title,
+        sub: '${tx.length} record${tx.length == 1 ? '' : 's'} · tap one to open it',
+        h: const ['Date', 'Order / Bill No', 'Type', 'Party', 'Taxable', 'Total GST'],
+        rows: [for (final t in tx) [fmtD(t['date']), str(t['no']), str(t['type']), str(t['party']).ifEmpty('–'), money(t['taxable']), money(t['tax'])]],
+        taps: [
+          for (final t in tx)
+            () => str(t['type']).startsWith('Sale') ? openChallanNo(t['no'], id: t['id']) : openTxn({'type': t['type'], 'ref': t['no'], 'id': t['id']}),
+        ],
+        foot: ['', '', '', 'Total', money(sum(tx, (t) => n0(t['taxable']))), money(sum(tx, (t) => n0(t['tax'])))],
+        empty: 'No GST records',
+      );
+    }
+
     void pdf() => openTablePdf(
       'gst-summary-$y',
       [_coName(db), 'GST summary · FY $y'],
@@ -1359,43 +1434,38 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.end,
-          children: [
-            SizedBox(
-              width: 200,
-              child: Fld(l: 'Financial year', ns: true, v: y, c: (v) => setState(() => y = v), o: fys.map((f) => [f, 'FY $f']).toList()),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Btn(
-                'Export Excel',
-                icon: 'Download',
-                onTap: () => csv(
-                  'gst-summary-$y',
-                  ['Month', 'Output CGST', 'Output SGST', 'Output IGST', 'Input CGST', 'Input SGST', 'Input IGST', 'Collected', 'Paid', 'Net payable'],
-                  [
-                    for (final r in rows) [r['l'], ...asList(r['o']).map((x) => r2(n0(x))), ...asList(r['i']).map((x) => r2(n0(x))), r['out'], r['inp'], r2(n0(r['out']) - n0(r['inp']))],
-                  ],
+        // round 40: row 1 the year, Export PDF and Print; row 2 the cards in one row that scrolls; then the list
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
+                    child: Combo(ns: true, v: y, c: (v) => setState(() => y = v), o: fys.map((f) => [f, 'FY $f']).toList(), ph: 'Financial year'),
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Btn.primary('Print', icon: 'Printer', onTap: pdf),
-            ),
-          ],
+              const SizedBox(width: 8),
+              sqBtn('Download', 'Export PDF', () => csv(
+                    'gst-summary-$y',
+                    ['Month', 'Output CGST', 'Output SGST', 'Output IGST', 'Input CGST', 'Input SGST', 'Input IGST', 'Collected', 'Paid', 'Net payable'],
+                    [
+                      for (final r in rows) [r['l'], ...asList(r['o']).map((x) => r2(n0(x))), ...asList(r['i']).map((x) => r2(n0(x))), r['out'], r['inp'], r2(n0(r['out']) - n0(r['inp']))],
+                    ],
+                  )),
+              const SizedBox(width: 8),
+              sqBtn('Printer', 'Print', pdf, primary: true),
+            ],
+          ),
         ),
-        CardGrid(
-          cols: 3,
-          children: [
-            Stat(ic: 'IndianRupee', k: 'GST collected on sales', v: money(T('out')), sub: 'FY $y'),
-            Stat(ic: 'Receipt', k: 'GST paid on purchases', v: money(T('inp')), sub: 'Input tax credit'),
-            Stat(ic: 'Scale', k: 'Net GST payable', v: money(net), tone: net > 0 ? 'bad' : 'ok', sub: net < 0 ? 'Credit carried forward' : 'Collected − paid'),
-          ],
-        ),
+        StatStrip([
+          Stat(ic: 'IndianRupee', k: 'GST collected on sales', v: money(T('out')), sub: 'FY $y', on: () => gstList('GST collected on sales · FY $y', (t) => str(t['type']).startsWith('Sale'))),
+          Stat(ic: 'Receipt', k: 'GST paid on purchases', v: money(T('inp')), sub: 'Input tax credit', on: () => gstList('GST paid on purchases · FY $y', (t) => !str(t['type']).startsWith('Sale'))),
+          Stat(ic: 'Scale', k: 'Net GST payable', v: money(net), tone: net > 0 ? 'bad' : 'ok', sub: net < 0 ? 'Credit carried forward' : 'Collected − paid', on: () => gstList('All GST orders & invoices · FY $y', (t) => true)),
+        ]),
         const SizedBox(height: 14),
         AppCard(
           title: 'Month-wise GST',

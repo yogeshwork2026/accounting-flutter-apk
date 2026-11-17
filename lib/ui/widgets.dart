@@ -2524,9 +2524,9 @@ class _FldState extends State<Fld> {
                 dis: widget.dis,
                 fit: (x) => voiceText(x, label: widget.l, type: widget.t),
               ),
-      ),
+      ).copyWith(constraints: multi ? null : BoxConstraints.tightFor(height: widget.height ?? Z.hIn)), // round 40: same height everywhere
     );
-    final box = multi ? field : SizedBox(height: widget.height ?? Z.hIn, child: field);
+    final box = multi ? field : SizedBox(height: widget.height ?? Z.hIn, child: stdDensity(context, field));
     if (widget.dl != null && widget.dl!.isNotEmpty) {
       return RawAutocomplete<String>(
         textEditingController: ctl,
@@ -2604,6 +2604,13 @@ Widget? micBtn(
   );
 }
 
+/// round 40: inputs keep the standard density on desktop too. Flutter makes text boxes 8 px lower on Windows / Linux
+/// / Mac ("compact" density), so the search bar and dropdowns were lower than the date boxes and square buttons.
+Widget stdDensity(BuildContext context, Widget child) => Theme(data: Theme.of(context).copyWith(visualDensity: VisualDensity.standard), child: child);
+
+/// round 40: the top / bottom padding of a one-line input so that its border is Z.hIn high
+double inputPadV() => ((Z.hIn - Z.fs * 1.21 - 2) / 2).clamp(4, 20).toDouble();
+
 InputDecoration inputDeco({
   String? ph,
   bool err = false,
@@ -2623,7 +2630,9 @@ InputDecoration inputDeco({
     hintStyle: ts(color: C.ph),
     filled: true,
     fillColor: dis ? C.mutedBg : C.card,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+    // round 40: the padding makes a one-line box exactly Z.hIn high (the same as the search bar, the date box and the
+    // square buttons); it used to hug the text and looked smaller on phones
+    contentPadding: EdgeInsets.symmetric(horizontal: 11, vertical: inputPadV()),
     enabledBorder: b(
       err
           ? C.bad
@@ -2668,7 +2677,7 @@ class DateBox extends StatelessWidget {
         : () async {
             final first = DateTime.tryParse(min ?? '') ?? DateTime(2000),
                 last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
-            var init = DateTime.tryParse(v) ?? DateTime.now();
+            var init = DateTime.tryParse(v) ?? DateTime.parse(today());
             if (init.isBefore(first)) init = first;
             if (init.isAfter(last)) init = last;
             final r = await showDatePicker(
@@ -3021,7 +3030,7 @@ class _ComboState extends State<Combo> {
         child: SizedBox(
           width: widget.width,
           height: widget.height ?? Z.hIn,
-          child: Focus(
+          child: stdDensity(context, Focus(
             onKeyEvent: _key,
             child: GestureDetector(
               onTap: () => open ? null : _show(),
@@ -3062,12 +3071,12 @@ class _ComboState extends State<Combo> {
                         child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu),
                       ),
                     ).copyWith(
-                      contentPadding: const EdgeInsets.fromLTRB(11, 0, 4, 0),
+                      contentPadding: widget.height != null ? const EdgeInsets.fromLTRB(11, 0, 4, 0) : EdgeInsets.fromLTRB(11, inputPadV(), 4, inputPadV()),
                       constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn),
                     ),
               ),
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -3308,18 +3317,9 @@ class _PickSheetState extends State<_PickSheet> {
                     padding: const EdgeInsets.all(12),
                     child: Ic('Search', size: 18, color: C.mu),
                   ),
+                  // round 39: no microphone in the search of a pick list
                   suffixIcon: q.text.isEmpty
-                      ? micBtn(
-                          (said) {
-                            if (!mounted) return;
-                            q.text = said;
-                            lim = 40;
-                            if (widget.remote != null) _fetch(1);
-                            setState(() {});
-                          },
-                          prompt: 'Say what to search',
-                          size: 20,
-                        )
+                      ? null
                       : IconButton(
                           icon: Ic('X', color: C.mu, size: 20),
                           onPressed: () {
@@ -3592,9 +3592,10 @@ class _SearchInState extends State<SearchIn> {
     constraints: BoxConstraints(maxWidth: isPhone(context) ? double.infinity : widget.maxWidth),
     child: SizedBox(
       height: widget.height ?? Z.hIn,
-      child: TextField(
+      child: stdDensity(context, TextField(
         controller: ctl,
         style: ts(),
+        textAlignVertical: TextAlignVertical.center,
         onChanged: (v) {
           t?.cancel();
           t = Timer(Duration(milliseconds: widget.ms), () {
@@ -3637,19 +3638,11 @@ class _SearchInState extends State<SearchIn> {
                 ?mic,
               ],
             ),
-            child: micBtn((said) {
-              if (!mounted) return;
-              t?.cancel();
-              ctl.value = TextEditingValue(
-                text: said,
-                selection: TextSelection.collapsed(offset: said.length),
-              );
-              last = said;
-              widget.c(said);
-            }, prompt: 'Say what to search'),
+            // round 39: no microphone in the search box of a list (it was not needed there); form fields keep theirs
+            child: null,
           ),
-        ),
-      ),
+        ).copyWith(constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn)), // round 40: as high as the buttons
+      )),
     ),
   );
 }
@@ -3732,7 +3725,7 @@ class ModalSheet extends StatelessWidget {
   final Widget? foot;
   const ModalSheet({super.key, this.title, required this.child, this.foot});
   @override
-  Widget build(BuildContext context) => FormScope(
+  Widget build(BuildContext context) => FootHost(build: (_, bar) => FormScope(
     id: context,
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -3763,9 +3756,10 @@ class ModalSheet extends StatelessWidget {
           child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 20), child: child),
         ),
         if (foot != null) _FootBar(safe: false, child: foot!),
+        bar,
       ],
     ),
-  );
+  ));
 }
 
 void closeModal<R>(BuildContext ctx, [R? result]) => Navigator.of(ctx).pop(result);
@@ -3789,7 +3783,7 @@ class ModalBox extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 880 : 520)),
-        child: Padding(
+        child: FootHost(build: (_, bar) => Padding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
           child: FormScope(
             id: context,
@@ -3822,10 +3816,11 @@ class ModalBox extends StatelessWidget {
                   ),
                 Flexible(child: SingleChildScrollView(child: child)),
                 if (foot != null) Padding(padding: const EdgeInsets.only(top: 12), child: foot!),
+                Padding(padding: const EdgeInsets.only(top: 8), child: bar),
               ],
             ),
           ),
-        ),
+        )),
       ),
     );
   }
@@ -3843,7 +3838,7 @@ class ModalPage extends StatelessWidget {
     final ic = iconFor(title)[0];
     if (isPhone(context)) {
       // phone: a native full-screen page with a back arrow and the title
-      return Scaffold(
+      return FootHost(safe: true, build: (_, bar) => Scaffold(
         backgroundColor: C.bg,
         appBar: AppBar(
           backgroundColor: C.card,
@@ -3870,10 +3865,10 @@ class ModalPage extends StatelessWidget {
             child: child,
           ),
         ),
-        bottomNavigationBar: foot == null ? null : _FootBar(child: foot!),
-      );
+        bottomNavigationBar: foot == null ? bar : _FootBar(child: foot!),
+      ));
     }
-    return Scaffold(
+    return FootHost(build: (_, bar) => Scaffold(
       backgroundColor: C.bg,
       body: FormScope(
         id: context,
@@ -3930,12 +3925,13 @@ class ModalPage extends StatelessWidget {
                       ),
                     ),
                   ),
+                bar,
               ],
             ),
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -4631,7 +4627,10 @@ class FilterBar extends StatefulWidget {
   final VoidCallback? onResetExtra;
   /// the values Reset goes back to (default: the first values the bar was shown with)
   final M? defaults;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults});
+  /// round 40: a widget (e.g. All / GST / Cash) shown first; on a phone it takes the place of the period line and the
+  /// period is picked from the filter icon
+  final Widget? lead;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead});
   @override
   State<FilterBar> createState() => _FilterBarState();
 }
@@ -4645,20 +4644,24 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, children: widget.children);
 }
 
 class _FilterBarView extends StatelessWidget {
   final M v;
   final void Function(M) c;
   final List<M>? parties;
-  final List<Widget> children;
   final bool active;
   final VoidCallback reset;
   final M def;
-  const _FilterBarView({required this.v, required this.c, this.parties, this.children = const [], required this.active, required this.reset, required this.def});
+  final Widget? lead;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead}) : _children = children;
+  final List<Widget> _children;
+  List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
+  static bool _phone = false;
   @override
   Widget build(BuildContext context) {
+    _phone = isPhone(context);
     bool on(String k) {
       final r = range(k);
       return v['from'] == r[0] && v['to'] == r[1];
@@ -4703,6 +4706,9 @@ class _FilterBarView extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child: Row(
           children: [
+            if (lead != null)
+              Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: lead!))
+            else
             Expanded(
               child: Material(
                 color: C.card,
@@ -4711,7 +4717,7 @@ class _FilterBarView extends StatelessWidget {
                   borderRadius: BorderRadius.circular(10),
                   onTap: open,
                   child: Container(
-                    height: 40,
+                    height: Z.hIn, // round 40: as high as the search box
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
                       border: Border.all(color: C.bdIn),
@@ -5051,9 +5057,13 @@ Future<void> _actionSheet(String title, List<_Act> acts) => showModalBottomSheet
   backgroundColor: C.card,
   barrierColor: C.overlay,
   shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+  // round 36: the sheet grows with its actions (up to 90% of the screen) and scrolls, so the last ones (Delete) are
+  // never cut off below the screen
+  isScrollControlled: true,
+  constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(rootCtx).height * .9),
   builder: (ctx) => SafeArea(
     top: false,
-    child: Padding(
+    child: SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -5795,5 +5805,66 @@ class DraftBar extends StatelessWidget {
       const SizedBox(width: 6),
       Btn('Discard draft', icon: 'Trash', sm: true, onTap: onDiscard),
     ]),
+  );
+}
+
+/// round 40: the second row of a list page, as on the Challans page: the search box, then any extra square buttons,
+/// then the New (+) button
+Widget searchNewRow(Widget search, {VoidCallback? onNew, String tip = 'New', List<Widget> extra = const []}) =>
+    phoneSearchRow(search: search, buttons: [...extra, if (onNew != null) sqBtn('Plus', tip, onNew, primary: true)]);
+
+// ---------------------------------------------------------------------------------------------------------------
+// round 41: the Save / Cancel row of a pop-up form is pinned under the form, so it is always in sight (no scrolling
+// down to find it). A form wraps its button row in PinnedFoot; a pop-up (sheet, dialog, full page) that holds a
+// FootHost shows that row in a bar at its bottom. Outside a pop-up the row stays where it is.
+class _FootSlot extends InheritedWidget {
+  final ValueNotifier<Widget?> n;
+  const _FootSlot({required this.n, required super.child});
+  @override
+  bool updateShouldNotify(_FootSlot old) => old.n != n;
+}
+
+class PinnedFoot extends StatelessWidget {
+  final Widget child;
+  const PinnedFoot({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    final s = context.getInheritedWidgetOfExactType<_FootSlot>();
+    if (s == null) return child;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) s.n.value = child;
+    });
+    return const SizedBox.shrink();
+  }
+}
+
+/// holds the pinned row of the form inside it; `build` gets the bar to place under the scrolling part (empty when
+/// the form has no PinnedFoot)
+class FootHost extends StatefulWidget {
+  final Widget Function(BuildContext ctx, Widget bar) build;
+  final bool safe;
+  const FootHost({super.key, required this.build, this.safe = false});
+  @override
+  State<FootHost> createState() => _FootHostState();
+}
+
+class _FootHostState extends State<FootHost> {
+  final n = ValueNotifier<Widget?>(null);
+  @override
+  void dispose() {
+    n.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _FootSlot(
+    n: n,
+    child: widget.build(
+      context,
+      ValueListenableBuilder<Widget?>(
+        valueListenable: n,
+        builder: (_, w, __) => w == null ? const SizedBox.shrink() : _FootBar(safe: widget.safe, child: w),
+      ),
+    ),
   );
 }

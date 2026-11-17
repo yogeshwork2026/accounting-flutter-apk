@@ -40,12 +40,8 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
   bool busy = true /* skeleton until the first load */;
   String _fk = '';
 
-  String _time(dynamic at) {
-    final d = DateTime.tryParse(str(at))?.toLocal();
-    if (d == null) return '';
-    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    return '${pad(h, 2)}:${pad(d.minute, 2)} ${d.hour < 12 ? 'am' : 'pm'}';
-  }
+  // round 41: date and time in IST (before: the date was the UTC date and the time the device's own time zone)
+  String _time(dynamic at) => istTime(at);
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +94,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
                             Row(children: [
                               Ic('Clock', size: 12, color: C.mu),
                               const SizedBox(width: 5),
-                              Text(fmtD(str(l['at']).length >= 10 ? str(l['at']).substring(0, 10) : l['at']), style: ts(size: 12, w: FontWeight.w600, color: C.tx2)),
+                              Text(fmtD(istYmd(l['at'])), style: ts(size: 12, w: FontWeight.w600, color: C.tx2)),
                               Text('  ${_time(l['at'])}', style: ts(size: 12, color: C.mu)),
                             ]),
                             Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 8)),
@@ -115,7 +111,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
             for (final l in rows)
               [
                 Text.rich(TextSpan(children: [
-                  TextSpan(text: fmtD(str(l['at']).length >= 10 ? str(l['at']).substring(0, 10) : l['at']), style: ts(w: FontWeight.w600)),
+                  TextSpan(text: fmtD(istYmd(l['at'])), style: ts(w: FontWeight.w600)),
                   TextSpan(text: '  ${_time(l['at'])}', style: ts(size: 12, color: C.mu)),
                 ])),
                 Who(str(l['by'])),

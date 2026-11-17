@@ -43,13 +43,23 @@ List<M> rcptRows(M db) {
   return l;
 }
 
-String _alName(M x) => truthy(x['ob']) ? 'Opening' : truthy(x['ge']) ? 'General entry' : str(asMap(x['c'])['no']);
+String _alName(M x) => x['adjOf'] != null
+    ? '${str(x['what'])} (advance ${str(x['adjOf'])})'
+    : truthy(x['ob'])
+    ? 'Opening'
+    : truthy(x['ge'])
+    ? 'General entry'
+    : '${str(asMap(x['c'])['no'])}${x['adj'] != null ? ' (adjusted by ${x['adj']})' : ''}';
+
+/// round 38: an "Advance adjustment" entry (dr = cr = the party) moves no money: it only uses an advance on dues
+bool isAdvAdj(M v) => v['type'] == 'Receipt' && v['dr'] == v['cr'] && str(v['dr']).startsWith('P:');
 
 String clearedText(M r) {
   final al = maps(r['al']);
   final t = al.map((x) => '${_alName(x)} ${money(x['amt'])}').toList();
   final left = r2(n0(r['amt']) - sum(al, (x) => n0(x['amt'])));
-  return [...t, if (left > 0.005) 'Advance ${money(left)}'].join(' · ').ifEmpty('–');
+  final memo = isAdvAdj(asMap(r['v']));
+  return [...t, if (left > 0.005) memo ? 'Not used ${money(left)}' : 'Advance ${money(left)}'].join(' · ').ifEmpty('–');
 }
 
 M? _preview(M db, M v) {
@@ -209,10 +219,10 @@ class _ReceiptFormState extends State<ReceiptForm> {
           ])),
         ),
       const SizedBox(height: 10),
-      Wrap(spacing: 8, runSpacing: 8, children: [
+      PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, children: [
         if (out > 0.005) Btn('Fill full outstanding', icon: 'Wand', onTap: () => set('amt', numStr(out))),
         Btn.primary('Save receipt', icon: 'Save', onTap: save),
-      ]),
+      ])),
     ]);
   }
 }
@@ -245,6 +255,7 @@ class ChequesInHand extends StatelessWidget {
             ]
         ],
         foot: ['', '', '', 'Total', money(sum(list, (v) => n0(v['amt']))), ''],
+        onRow: (i) => openTxn(list[i]),
       ),
     );
   }
@@ -365,39 +376,41 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     final advAll = sum(custs, (p) => advance(db, p['id'])), outAll = sum(custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // round 5: on phone the new receipt opens in a bottom sheet from the + button next to the filter
-      if (!phoneLayout) ...[AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: _refetch)), const SizedBox(height: 14)],
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, children: [
-        Btn('Export Excel',
-            icon: 'Download',
-            onTap: () => csv('receipts', ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', 'Note'],
-                list.map((r) => [r['date'], r['no'], pname(db, r['party']), BILLS[r['bill']] ?? r['bill'], clearedText(r), modeText(db, asMap(r['v'])), r['amt'], r['note']]).toList())),
-        if (phoneLayout)
-          Btn.primary('New receipt',
-              icon: 'Plus',
-              onTap: () => openModal(
-                  (ctx) => ReceiptForm(done: () {
-                        _refetch();
-                        Navigator.of(ctx).pop();
-                      }),
-                  title: 'New receipt')),
-      ]),
-      // round 32: search and filters on top, then the four small cards in one row, then the list (no heading)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
-            ['ALL', 'All'],
-            ...ACCT
-          ]),
-          SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: phoneLayout ? 1000 : 360),
+      // round 40: row 1 the filters (All / GST / Cash, period and customer), row 2 search + New, as on the Challans page
+      FilterBar(
+        v: fl,
+        c: (v) => setState(() => fl = v),
+        parties: custs,
+        extraActive: gf != 'ALL',
+        onResetExtra: () => setState(() => gf = 'ALL'),
+        lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+          ['ALL', 'All'],
+          ['GST', 'GST'],
+          ['CASH', 'Cash'],
         ]),
+        children: [
+          Btn('Export PDF',
+              icon: 'Download',
+              onTap: () => csv('receipts', ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', 'Note'],
+                  list.map((r) => [r['date'], r['no'], pname(db, r['party']), BILLS[r['bill']] ?? r['bill'], clearedText(r), modeText(db, asMap(r['v'])), r['amt'], r['note']]).toList())),
+        ],
+      ),
+      searchNewRow(
+        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
+        tip: 'New receipt',
+        onNew: () => openModal(
+            (ctx) => ReceiptForm(done: () {
+                  _refetch();
+                  Navigator.of(ctx).pop();
+                }),
+            title: 'New receipt',
+            maxWidth: 760),
       ),
       StatStrip([
-        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque'),
-        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
-        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used'),
-        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates'),
+        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque', on: () => openFilteredVouchers('Receipts in period', 'Receipt', fl, gf, q)),
+        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter', on: () => openFilteredVouchers('Receipts matching the filter', 'Receipt', fl, gf, q)),
+        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used', on: () => openPartyList('Advance with us', custs, (p) => advance(db, p['id']), col: 'Advance')),
+        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates', on: () => openPartyList('Customer outstanding', custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)), col: 'Outstanding')),
       ]),
       const SizedBox(height: 14),
       AppCard(
@@ -431,11 +444,12 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                           await openModal((ctx) => _Deposit(v: v), title: 'Deposit cheque ${str(v['chq'])}', maxWidth: 520);
                           _refetch();
                         }),
-                      Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
-                        await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
-                        _refetch();
-                      }),
-                      Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(r)),
+                      if (canMod(ctl.me, 'receipt', 'e'))
+                        Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                          await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
+                          _refetch();
+                        }),
+                      if (canMod(ctl.me, 'receipt', 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(r)),
                     ]),
                   ];
                 }(),
@@ -451,9 +465,53 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
   }
 }
 
+/// round 39: delete a receipt (from its details page)
+Future<bool> deleteReceipt(M r) async {
+  final v = asMap(r['v']).isNotEmpty ? asMap(r['v']) : r;
+  if (!await askConfirm('Delete receipt ${r['no'] ?? v['ref']} of ${money(r['amt'] ?? v['amt'])}? The challans it cleared will show as due again.${truthy(v['dep']) ? ' Its bank deposit entry is removed too.' : ''}')) return false;
+  try {
+    final id = str(r['id'] ?? v['id']);
+    if (id.isNotEmpty) await Api.vouchers.remove(id);
+    if (truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
+    store.up();
+    notify('Done – receipt ${r['no'] ?? v['ref']} deleted', 'ok');
+    return true;
+  } catch (e) {
+    notify(e is ApiError ? e.message : 'Could not delete receipt');
+    return false;
+  }
+}
+
+/// round 39: deposit a cheque received (from the receipt's details page)
+Future<void> openDeposit(M v) async {
+  if (banks(store.db!).isEmpty) return notify('Please add a bank account first in Settings');
+  await openModal((ctx) => _Deposit(v: v), title: 'Deposit cheque ${str(v['chq'])}', maxWidth: 520);
+}
+
+/// round 39: delete a payment (from its details page)
+Future<bool> deletePayment(M v) async {
+  if (!await askConfirm('Delete payment ${v['vno']} of ${money(v['amt'])}?${v['against'] == 'INV' ? ' Invoice ${v['ref']} will show this amount as due again.' : ''}')) return false;
+  try {
+    if (truthy(v['id'])) await Api.vouchers.remove(str(v['id']));
+    store.up();
+    notify('Done – payment ${v['vno']} deleted', 'ok');
+    return true;
+  } catch (e) {
+    notify(e is ApiError ? e.message : 'Could not delete payment');
+    return false;
+  }
+}
+
+/// round 39: edit a payment (from its details page)
+Future<void> openEditPay(M v) => openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
+
+/// round 38: edit a receipt (also move it to another customer) – from the Receipt page and the receipt's details
+Future<void> openEditRcpt(M r, {String? movTo}) => openModal((ctx) => _EditRcpt(r: r, movTo: movTo), title: 'Edit receipt ${r['no']}', maxWidth: 620);
+
 class _EditRcpt extends StatefulWidget {
   final M r;
-  const _EditRcpt({required this.r});
+  final String? movTo; // development only: the customer picked on open (screenshots)
+  const _EditRcpt({required this.r, this.movTo});
   @override
   State<_EditRcpt> createState() => _EditRcptState();
 }
@@ -462,19 +520,29 @@ class _EditRcptState extends State<_EditRcpt> {
   M get db => store.db!;
   M get r => widget.r;
   M get v => asMap(r['v']);
-  late M f = {'date': r['date'], 'bill': str(r['bill']), 'amt': numStr(r['amt']), 'mode': str(r['mode']), 'chq': str(v['chq']), 'note': str(r['note'])};
+  late M f = {'party': widget.movTo ?? str(r['party']), 'date': r['date'], 'bill': str(r['bill']), 'amt': numStr(r['amt']), 'mode': str(r['mode']), 'chq': str(v['chq']), 'note': str(r['note'])};
   void set(String k, String x) => setState(() => f[k] = x);
   @override
   Widget build(BuildContext context) {
     final dep = truthy(v['dep']);
-    void save() {
+    // round 38: the receipt can be moved to another customer – it comes off the old party's account and goes to the new one
+    final memo = isAdvAdj(v);
+    final oldP = str(r['party']), newP = str(f['party']);
+    final moved = newP.isNotEmpty && !eqId(newP, oldP);
+    Future<void> save() async {
       final a = r2(n0(f['amt']));
+      if (newP.isEmpty) return notify('Select the customer');
       if (!(a > 0)) return notify('Enter a valid amount');
       if (str(f['date']).isEmpty) return notify('Select the date');
       if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      if (moved &&
+          !await askConfirm(
+              'Move ${r['no']} (${money(a)}) from ${pname(db, oldP)} to ${pname(db, newP)}?\n\n${pname(db, oldP)}\'s account goes up by ${money(a)} and ${pname(db, newP)}\'s comes down by ${money(a)}. The challans it cleared are worked out again for both.',
+              title: 'Move receipt',
+              danger: false)) return;
       store.up((d) => d['vouchers'] = vouchersOf(d).map((z) {
             if (z['id'] == r['id']) {
-              final n = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'dr': f['mode'], 'nar': f['note'], 'bill': f['bill']};
+              final n = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'dr': memo ? 'P:$newP' : f['mode'], 'cr': 'P:$newP', 'nar': f['note'], 'bill': f['bill']};
               if (str(f['chq']).trim().isNotEmpty) {
                 n['chq'] = str(f['chq']).trim();
               } else {
@@ -485,26 +553,34 @@ class _EditRcptState extends State<_EditRcpt> {
             if (dep && z['id'] == v['dep']) return {...z, 'amt': a};
             return z;
           }).toList());
-      notify('Saved changes to ${r['no']}');
-      Navigator.of(context).pop();
+      notify(moved ? 'Moved ${r['no']} from ${pname(db, oldP)} to ${pname(db, newP)}' : 'Saved changes to ${r['no']}', 'ok');
+      if (context.mounted) Navigator.of(context).pop();
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Totals([
-        ['Customer', pname(db, r['party'])],
+        ['Customer now', pname(db, r['party'])],
         ['Cleared now', clearedText(r)],
       ]),
       Grid(cols: 2, children: [
+        PartyBox(
+            l: 'Customer',
+            req: true,
+            v: newP,
+            c: (x) => set('party', x),
+            title: 'Move receipt to',
+            prefer: 'Customer',
+            hint: moved ? 'Moves to ${pname(db, newP)} – both accounts change on save' : 'Pick another customer to move this receipt'),
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
         Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: ACCT),
-        Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
+        if (!memo) Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
         if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
       ]),
       _hintT('Challan balances are worked out again automatically after saving.'),
       const SizedBox(height: 10),
-      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save changes', icon: 'Save', onTap: save)),
+      PinnedFoot(child: Align(alignment: Alignment.centerLeft, child: Btn.primary(moved ? 'Move receipt' : 'Save changes', icon: moved ? 'ArrowLeftRight' : 'Save', onTap: save))),
     ]);
   }
 }
@@ -532,7 +608,9 @@ Future<void> openRcptView(M r) {
     head: al.isNotEmpty || left > 0.005 ? ['Cleared', 'Date', 'Bill total', 'From this receipt', 'Balance due now'] : null,
     rows: [
       for (final a in al)
-        truthy(a['ge'])
+        a['adjOf'] != null
+            ? ['${str(a['what'])} (advance ${str(a['adjOf'])})', '–', '–', money(a['amt']), '–']
+            : truthy(a['ge'])
             ? ['General entry', '–', '–', money(a['amt']), '–']
             : truthy(a['ob'])
                 ? ['Opening balance', '–', '–', money(a['amt']), money(obDue(db, r['party'], str(r['bill'])))]
@@ -850,13 +928,13 @@ class _PaymentFormState extends State<PaymentForm> {
         Fld(l: 'Note', req: true, v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UTR no, remarks'),
       ]),
       const SizedBox(height: 10),
-      Wrap(spacing: 8, runSpacing: 8, children: [
+      PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, children: [
         if (lim != null)
           Btn('Fill full due', icon: 'Wand', onTap: () => setState(() {
                 if (fRows.length == 1 && str(fRows[0]['m']).isNotEmpty) f['rows'] = [{...fRows[0], 'amt': numStr(lim), 'auto': false}];
               })),
         Btn.primary('Save payment', icon: 'Save', onTap: save),
-      ]),
+      ])),
     ]);
   }
 }
@@ -871,7 +949,7 @@ class SupplierPaymentsPage extends StatefulWidget {
 
 class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetch {
   late M fl = _flInit(widget.a.nav);
-  String q = '', gf = 'ALL', _fk = '';
+  String q = '', _fk = '';
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
@@ -896,7 +974,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
-    final fk = jsonOf([fl, gf, q]);
+    final fk = jsonOf([fl, q]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
@@ -913,7 +991,6 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
           if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
-          if (gf != 'ALL' && gf != 'ADV') 'bill': gf,
           if (q.isNotEmpty) 'search': q,
         });
         if (still('list', key)) setS(() => data = more(data, listOf(d)));
@@ -924,47 +1001,36 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     final sups = partiesOf(db).where((p) => p['type'] == 'Supplier').toList();
     final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
     final list = maps(data['rows']);
-    final payable = sum(sups, (p) => (-bal(db, 'P:${p['id']}')).clamp(0, double.infinity));
+    final payable = sum(sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!phoneLayout) ...[AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: _refetch)), const SizedBox(height: 14)],
-      CardGrid(cols: 4, children: [
-        Stat(ic: 'IndianRupee', k: 'Paid in period', v: money(sum(list, (v) => n0(v['amt']))), sub: 'Cash + bank + cheque'),
-        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter'),
-        Stat(ic: 'Clock', k: 'Unpaid purchase invoices', v: '${PI.where((i) => n0(i['bal']) > 0.005).length}', sub: '${money(sum(PI, (i) => n0(i['bal']).clamp(0, double.infinity)))} due'),
-        Stat(ic: 'Wallet', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates'),
-      ]),
-      const SizedBox(height: 14),
+      // round 40: row 1 the filters, row 2 search + New, then the cards in one row that scrolls, then the list
       FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, children: [
-        Btn('Export Excel',
+        Btn('Export PDF',
             icon: 'Download',
             onTap: () => csv('supplier-payments', ['Date', 'Voucher', 'Supplier', 'Against', 'Mode', 'Cheque no', 'Amount', 'Note'],
                 list.map((v) => [v['date'], v['vno'], pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''), supAgainst(v), acc(db, v['cr']), str(v['chq']), v['amt'], v['nar']]).toList())),
-        if (phoneLayout)
-          Btn.primary('New payment',
-              icon: 'Plus',
-              onTap: () => openModal(
-                  (ctx) => PaymentForm(done: () {
-                        _refetch();
-                        Navigator.of(ctx).pop();
-                      }),
-                  title: 'New payment')),
       ]),
+      searchNewRow(
+        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 1000),
+        tip: 'New payment',
+        onNew: () => openModal(
+            (ctx) => PaymentForm(done: () {
+                  _refetch();
+                  Navigator.of(ctx).pop();
+                }),
+            title: 'New payment',
+            maxWidth: 760),
+      ),
+      StatStrip([
+        Stat(ic: 'IndianRupee', k: 'Paid in period', v: money(sum(list, (v) => n0(v['amt']))), sub: 'Cash + bank + cheque', on: () => openFilteredVouchers('Payments in period', 'Payment', fl, 'ALL', q)),
+        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter', on: () => openFilteredVouchers('Payments matching the filter', 'Payment', fl, 'ALL', q)),
+        Stat(ic: 'Clock', k: 'Unpaid purchase invoices', v: '${PI.where((i) => n0(i['bal']) > 0.005).length}', sub: '${money(sum(PI, (i) => n0(i['bal']).clamp(0, double.infinity)))} due', on: () => openPurchaseList('Unpaid purchase invoices', PI.where((i) => n0(i['bal']) > 0.005).toList())),
+        Stat(ic: 'Wallet', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates', on: () => openPartyList('Payable to suppliers', sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity).toDouble(), col: 'Payable')),
+      ]),
+      const SizedBox(height: 14),
       AppCard(
-        title: 'Payment entries',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
-                ['ALL', 'All'],
-                ['INV', 'Against invoice'],
-                ['ADV', 'On account'],
-                ['OB', 'Opening balance']
-              ]),
-              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 320),
-            ]),
-          ),
           Tbl(
             loading: busy,
             empty: 'No payments found',
@@ -987,11 +1053,12 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('payment', v), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openPayView(v)),
-                      Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
-                        await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
-                        _refetch();
-                      }),
-                      Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(v)),
+                      if (canMod(ctl.me, 'payment', 'e'))
+                        Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                          await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
+                          _refetch();
+                        }),
+                      if (canMod(ctl.me, 'payment', 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(v)),
                     ]),
                   ];
                 }(),
@@ -1062,7 +1129,7 @@ class _EditPayState extends State<_EditPay> {
         Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),
       ]),
       const SizedBox(height: 10),
-      Align(alignment: Alignment.centerLeft, child: Btn.primary('Save changes', icon: 'Save', onTap: save)),
+      PinnedFoot(child: Align(alignment: Alignment.centerLeft, child: Btn.primary('Save changes', icon: 'Save', onTap: save))),
     ]);
   }
 }

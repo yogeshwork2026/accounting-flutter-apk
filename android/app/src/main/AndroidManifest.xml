@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- talks to the accounts server -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- round 40: Export PDF saves into Downloads; only Android 9 and older need this (newer phones need no permission) -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <application
         android:label="Plywood Accounts"
         android:usesCleartextTraffic="true"

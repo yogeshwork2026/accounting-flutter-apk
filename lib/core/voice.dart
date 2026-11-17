@@ -157,3 +157,37 @@ String voiceDigits(String said) {
   }
   return out;
 }
+
+/// round 37: a whole spoken sentence for the AI chat – the number words inside it become digits, the rest stays as
+/// said: "challan for Sanjay five pieces locks" → "… 5 pieces …", "mobile nine eight seven six five four three two one
+/// zero" → "mobile 9876543210", "two thousand five hundred cash" → "2500 cash". Words that are also normal Hindi words
+/// ("do", "sat", "che") are left alone unless they come with "sau / hazaar".
+String voiceSentence(String said) {
+  const amb = {'do', 'sat', 'che', 'tin', 'bis', 'saath', 'oh', 'aat', 'pach', 'char'};
+  bool isNum(String w) => _ones.containsKey(w) || _hiOnes.containsKey(w) || _hiScales.containsKey(w) || const {'hundred', 'thousand', 'lakh', 'lac', 'lakhs', 'crore', 'double', 'triple', 'and'}.contains(w) || _halves.containsKey(w);
+  final words = said.trim().split(RegExp(r'\s+'));
+  final out = <String>[];
+  var k = 0;
+  while (k < words.length) {
+    final w = words[k].toLowerCase().replaceAll(RegExp(r'[,.!?]$'), '');
+    if (!isNum(w) || w == 'and' || (amb.contains(w) && !(k + 1 < words.length && _hiScales.containsKey(words[k + 1].toLowerCase())))) {
+      out.add(words[k]);
+      k++;
+      continue;
+    }
+    var j = k;
+    final run = <String>[];
+    while (j < words.length) {
+      final x = words[j].toLowerCase().replaceAll(RegExp(r'[,.!?]$'), '');
+      if (!isNum(x)) break;
+      if (x == 'and' && (j + 1 >= words.length || !isNum(words[j + 1].toLowerCase()))) break;
+      run.add(x);
+      j++;
+    }
+    final singles = run.where((x) => (_ones[x] ?? 99) < 10 || x == 'double' || x == 'triple').length;
+    final v = singles >= 3 && singles == run.length ? voiceDigits(run.join(' ')) : voiceNumber(run.join(' '));
+    out.add(v.isEmpty ? run.join(' ') : v);
+    k = j;
+  }
+  return out.join(' ');
+}

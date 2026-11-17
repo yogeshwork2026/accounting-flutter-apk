@@ -1,4 +1,5 @@
 // Plywood Accounts – pure Flutter client (Windows / Linux desktop and Android) for the same backend as the React web app.
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -73,6 +74,13 @@ Future<void> main() async {
     ctl.tab = Platform.environment['PLY_PAGE'] ?? '';
     final open = Platform.environment['PLY_OPEN'];
     if (open != null) devOpen = open;
+    // round 38: PLY_LOGIN=<user>:<password> signs in as that user first (screenshots of another role)
+    final lg = Platform.environment['PLY_LOGIN'];
+    if (lg != null && lg.contains(':')) {
+      try {
+        ctl.me = await Api.login(lg.substring(0, lg.indexOf(':')), lg.substring(lg.indexOf(':') + 1));
+      } catch (_) {}
+    }
   }
   if (ctl.me != null) {
     store.load(onAuthFail: ctl.logout);
@@ -80,7 +88,15 @@ Future<void> main() async {
     ctl.refreshMe(); // permissions may have changed since the last sign-in
   }
   // back in front (phone unlocked, window focused) → latest data from the server
-  AppLifecycleListener(onResume: () => ctl.refreshLive());
+  AppLifecycleListener(onResume: () {
+    Api.staleRev(); // round 39: back in front → ask whether anything changed meanwhile
+    ctl.refreshLive();
+  });
+  // round 39: every 30 seconds, one tiny call asks whether another device changed the shop's data; only then is
+  // anything loaded again (the open page refreshes by itself)
+  Timer.periodic(const Duration(seconds: 30), (_) {
+    if (ctl.me != null && store.db != null && WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) Api.checkRev(force: true);
+  });
   runApp(const PlywoodApp());
 }
 

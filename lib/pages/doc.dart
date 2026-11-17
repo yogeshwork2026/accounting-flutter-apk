@@ -222,6 +222,8 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
       // round 11: say how the rates were typed
       if (bill == 'GST') ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
       // round 16: the delivery charge is part of the taxable value (GST is worked out on it too)
+      // round 38: the discount given on the products (the taxable value below is after it)
+      if (k.disc > 0.004) ['Discount${bill == 'GST' && inc ? ' (on rates incl. GST)' : ''}', '− ${money(k.disc)}'],
       if (k.dlv > 0) ...[
         ['Products', money(r2(k.taxable - k.dlv))],
         ['Freight amount', money(k.dlv)],
@@ -612,6 +614,25 @@ void devReopenSheet() {
   Future.delayed(const Duration(milliseconds: 1200), () => _devForm?.addProduct());
 }
 
+/// round 38 (dev): a Tax challan with two products and a 10% discount
+void devDiscount38() {
+  final h = _devForm;
+  if (h == null || !h.mounted) return;
+  final d = h.db, cu = partiesOf(d).where((p) => p['type'] != 'Supplier' && dueStop(d, p['id']).isEmpty).first;
+  final ps = productsOf(d).where((p) => stockQtyFast(d, p['id']) > 20 && n0(p['gst']) > 0).take(2).toList();
+  h.devSet('GST', str(cu['id']), null);
+  for (var k = 0; k < ps.length; k++) {
+    if (k > 0) h.addLine();
+    h.pick(k, str(ps[k]['id']));
+    h.setL(k, 'uq', '${k + 2}');
+  }
+  // ignore: invalid_use_of_protected_member
+  h.setState(() {
+    h.disc = '10';
+    h.discMode = '%';
+  });
+}
+
 /// development only (round 16): a Tax challan with two products and a delivery charge of 500 (desktop form)
 void devDelivery({bool save = false}) {
   final h = _devForm;
@@ -715,6 +736,15 @@ class _DocFormState extends State<DocForm> {
   /// what the delivery charge adds to the saved challan: its amount and the GST % on it (the highest GST % of the products)
   M dlvFields(List<M> ok) => kc && n0(dlv) > 0 ? {'dlv': r2(n0(dlv)), 'dlvGst': bill == 'GST' ? dlvRateFor(ok) : 0} : {};
 
+  // round 38: optional discount on the products, as a % or a ₹ amount (on the rates as typed)
+  late String disc = n0(init?['discPct']) > 0
+      ? numStr(n0(init!['discPct']))
+      : n0(init?['disc']) > 0
+      ? numStr(n0(init!['disc']))
+      : '';
+  late String discMode = n0(init?['discPct']) > 0 ? '%' : '₹';
+  M discFields() => kc && n0(disc) > 0 ? (discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}) : {};
+
   /// round 21: new challans and sales are rounded to whole rupees; a challan made before round 21 keeps its exact total
   bool get roundOn => kc && (init == null || truthy(init!['ro']));
   bool? ov;
@@ -740,9 +770,9 @@ class _DocFormState extends State<DocForm> {
   Timer? _draftT;
   String _draftLast = '';
 
-  bool get _hasContent => party.isNotEmpty || items.any((l) => truthy(l['pid'])) || nar.trim().isNotEmpty || vehicle.trim().isNotEmpty || driver.trim().isNotEmpty || dlv.trim().isNotEmpty;
+  bool get _hasContent => party.isNotEmpty || items.any((l) => truthy(l['pid'])) || nar.trim().isNotEmpty || vehicle.trim().isNotEmpty || driver.trim().isNotEmpty || dlv.trim().isNotEmpty || disc.trim().isNotEmpty;
 
-  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
+  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'disc': disc, 'discMode': discMode, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
 
   void _draftWrite() {
     _draftT?.cancel();
@@ -783,6 +813,8 @@ class _DocFormState extends State<DocForm> {
     bill = str(g['bill']);
     party = partyById(d, g['party']) != null ? str(g['party']) : '';
     dlv = str(g['dlv']);
+    disc = str(g['disc']);
+    discMode = str(g['discMode']) == '%' ? '%' : '₹';
     nar = str(g['nar']);
     ov = g['ov'] is bool ? g['ov'] as bool : null;
     if (g['inc'] is bool) inc = g['inc'] as bool;
@@ -802,7 +834,7 @@ class _DocFormState extends State<DocForm> {
     final d = db;
     setState(() {
       date = today();
-      driver = vehicle = paper = bill = party = dlv = nar = '';
+      driver = vehicle = paper = bill = party = dlv = disc = nar = '';
       ov = null;
       inc = true;
       items = [blankLine(d)];
@@ -977,7 +1009,10 @@ class _DocFormState extends State<DocForm> {
     // round 24: no stock check – a challan / sale may take the stock below zero
     if (!hasProducts) dlv = '';
     if (dlv.trim().isNotEmpty && !(double.tryParse(dlv.trim()) != null && n0(dlv) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
-    final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok), if (roundOn) 'ro': true});
+    if (!hasProducts) disc = '';
+    final dE = discErr(ok, gst);
+    if (dE.isNotEmpty) return notify(dE);
+    final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
     // round 21: 45 days of pending payment stops new challans for this customer (not Personal); only the admin may go on
     final stop = kc && init == null ? dueStop(d, party) : '';
     if (stop.isNotEmpty) {
@@ -1022,6 +1057,9 @@ class _DocFormState extends State<DocForm> {
         c.remove('dlv');
         c.remove('dlvGst');
         c.addAll(dlvFields(ok));
+        c.remove('disc');
+        c.remove('discPct');
+        c.addAll(discFields());
         c['nar'] = nar.trim(); // round 21: challans have a narration too
         if (wasOk) {
           d['vouchers'] = vouchersOf(d).where((v) => !(v['type'] == 'Sale' && v['ref'] == oldNo && v['dr'] == 'P:$oldParty')).toList();
@@ -1051,6 +1089,7 @@ class _DocFormState extends State<DocForm> {
           if (nar.trim().isNotEmpty) 'nar': nar.trim(), // round 21: narration on challans and sales
           'ro': true, // round 21: automatic round off
           ...dlvFields(ok),
+          ...discFields(),
         };
         no = str(c['no']);
         (d['challans'] as List).add(c);
@@ -1097,12 +1136,12 @@ class _DocFormState extends State<DocForm> {
   @override
   Widget build(BuildContext context) {
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
-    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), if (roundOn) 'ro': true});
+    final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
     final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
     // round 21: 30 days due → the name is red; 45 days → no new challan (the admin is only warned)
     final stop = kc && init == null && party.isNotEmpty ? dueStop(d, party) : '';
     final red = kc && party.isNotEmpty && stop.isEmpty && dueRed(d, party) ? dueNote(d, party) : '';
-    final profit = profitOf(d, {'items': ok});
+    final profit = profitOf(d, {'bill': bill, if (incOn) 'inc': true, 'items': ok, ...discFields()});
     _draftSoon();
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save, const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addProduct},
@@ -1223,6 +1262,7 @@ class _DocFormState extends State<DocForm> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (kc) _delivery(ok, gst),
+                        if (kc) _discount(ok, gst),
                         if (gst)
                           gstIncChoice(
                             inc,
@@ -1323,6 +1363,69 @@ class _DocFormState extends State<DocForm> {
             ph: hasProducts ? '0.00' : 'Add a product first',
             hint: hasProducts ? hint : 'Add at least one product before entering the freight amount',
             noCheck: true,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// round 38: what is wrong with the discount typed, or ''
+  String discErr(List<M> ok, bool gst) {
+    if (disc.trim().isEmpty) return '';
+    final v = double.tryParse(disc.trim());
+    if (v == null || v < 0) return 'Enter a valid discount, or leave it empty';
+    if (discMode == '%' && v > 100) return 'Discount cannot be more than 100%';
+    final b = discBase({'bill': bill, if (gst && incOn) 'inc': true, 'items': ok});
+    if (discMode == '₹' && v > b + 0.005) return 'Discount cannot be more than the products total ${money(b)}';
+    return '';
+  }
+
+  /// round 38: optional Discount on the products – % or ₹ – shown in the totals and on the printed challan
+  Widget _discount(List<M> ok, bool gst) {
+    final c = {'bill': bill, if (gst && incOn) 'inc': true, 'items': ok, ...discFields()};
+    final b = discBase(c), a = discAmt(c), e = discErr(ok, gst);
+    final hint = !hasProducts
+        ? 'Add at least one product before entering a discount'
+        : e.isNotEmpty
+        ? null
+        : a > 0
+        ? 'Discount ${money(a)} on products ${money(b)}${gst ? ' · GST is worked out on the amount after discount' : ''}'
+        : 'Optional · off the products (not the freight)${gst && incOn ? ', on the rates incl. GST' : ''}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Fld(
+                  l: discMode == '%' ? 'Discount (%)' : 'Discount (₹)',
+                  t: 'number',
+                  v: hasProducts ? disc : '',
+                  dis: !hasProducts,
+                  e: e,
+                  c: (v) => setState(() => disc = v),
+                  ph: hasProducts ? '0' : 'Add a product first',
+                  hint: hint,
+                  noCheck: true,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: Seg(
+                  v: discMode,
+                  c: (v) => setState(() => discMode = v),
+                  o: const [
+                    ['₹', '₹'],
+                    ['%', '%'],
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

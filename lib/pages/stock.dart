@@ -525,7 +525,7 @@ class _StockPageState extends State<StockPage> with Refetch {
       M fullP(M p) => productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search product, size, HSN or category', maxWidth: 1000), buttons: [
-          sqBtn('Download', 'Export Excel', exportX),
+          sqBtn('Download', 'Export PDF', exportX),
           if (full && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
           if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
         ]),
@@ -625,7 +625,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                 icon: 'ShoppingCart',
                 onTap: purchaseForm),
           Btn('Share stock', icon: 'Share2', tip: 'Share the stock of the listed products as a PDF', onTap: shareList),
-          Btn('Export Excel',
+          Btn('Export PDF',
               icon: 'Download',
               onTap: () => csv('products', [
                     'Category',
@@ -672,6 +672,8 @@ class _StockPageState extends State<StockPage> with Refetch {
           Tbl(
             loading: skel,
             empty: 'No products found',
+            // round 38: tap a product to open its details
+            onRow: (i) => openDetail('product', list[i]),
             h: h,
             rows: [
               for (var i = 0; i < list.length; i++)

@@ -6,6 +6,8 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
+import 'details.dart' show openPartyList, openVoucherList, openTxn;
+import 'parties.dart' show openPartyLedger;
 
 const _BILL_TYPES = ['Sale', 'Purchase', 'Sale Return', 'Purchase Return', 'Opening'];
 
@@ -14,9 +16,17 @@ class KTile extends StatelessWidget with TwoUp {
   final String? sub;
   final String tone;
   final bool strip;
-  const KTile({super.key, required this.ic, required this.k, required this.v, this.sub, this.tone = 'blue', this.strip = false});
+  /// round 38: a tap opens the entries behind the tile
+  final VoidCallback? on;
+  const KTile({super.key, required this.ic, required this.k, required this.v, this.sub, this.tone = 'blue', this.strip = false, this.on});
   @override
   Widget build(BuildContext context) {
+    final w = _body(context);
+    if (on == null) return w;
+    return MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: on, child: w));
+  }
+
+  Widget _body(BuildContext context) {
     final (bg, fg) = switch (tone) {
       'green' => (C.okBg, C.ok),
       'amber' => (C.warnBg, C.warn),
@@ -71,7 +81,7 @@ class PartyKpis extends StatelessWidget {
     final ps = partiesOf(db)
         .where((p) => sup ? p['type'] == 'Supplier' : p['type'] != 'Supplier')
         .where((p) => group.isEmpty || str(p['group']).ifEmpty(str(p['area'])).trim() == group)
-        .map((p) => (p, r2((sup ? -1 : 1) * bal(db, 'P:${p['id']}')))).toList();
+        .map((p) => (p, r2((sup ? -1 : 1) * partyBal(db, p['id'])))).toList(); // round 36: from each party's own entries (fast)
     final due = ps.where((x) => x.$2 > 0.005).toList(), adv = ps.where((x) => x.$2 < -0.005).toList();
     final out = r2(sum(due, (x) => x.$2));
     final city = ps.where((x) => x.$1['loc'] == 'Outer').length;
@@ -80,15 +90,18 @@ class PartyKpis extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: Z.gap),
       child: StatStrip([
-        Stat(ic: 'FileText', k: sup ? 'Creditors' : 'Debtors', v: '${ps.length}', sub: city > 0 ? '${ps.length - city} city · $city outer' : 'Accounts'),
-        Stat(ic: 'Clock', k: sup ? 'Total payable' : 'Total receivable', v: money(out), tone: out > 0 ? 'bad' : null, sub: '${due.length}${sup ? ' to pay' : ' with dues'}'),
-        Stat(ic: 'Wallet', k: sup ? 'Advance paid' : 'Advance received', v: money(-sum(adv, (x) => x.$2)), tone: 'ok', sub: '${adv.length} accounts'),
+        Stat(ic: 'FileText', k: sup ? 'Creditors' : 'Debtors', v: '${ps.length}', sub: city > 0 ? '${ps.length - city} city · $city outer' : 'Accounts', on: () => openPartyList(sup ? 'Creditors' : 'Debtors', [for (final x in ps) x.$1], (p) => ps.firstWhere((x) => x.$1 == p).$2, col: 'Balance', all: true)),
+        Stat(ic: 'Clock', k: sup ? 'Total payable' : 'Total receivable', v: money(out), tone: out > 0 ? 'bad' : null, sub: '${due.length}${sup ? ' to pay' : ' with dues'}', on: () => openPartyList(sup ? 'Total payable' : 'Total receivable', [for (final x in due) x.$1], (p) => due.firstWhere((x) => x.$1 == p).$2, col: sup ? 'Payable' : 'Receivable')),
+        Stat(ic: 'Wallet', k: sup ? 'Advance paid' : 'Advance received', v: money(-sum(adv, (x) => x.$2)), tone: 'ok', sub: '${adv.length} accounts', on: () => openPartyList(sup ? 'Advance paid' : 'Advance received', [for (final x in adv) x.$1], (p) => -adv.firstWhere((x) => x.$1 == p).$2, col: 'Advance')),
         Stat(
           ic: 'TrendingUp',
           k: sup ? 'Settled' : 'Over credit limit',
           v: '${sup ? ps.length - due.length - adv.length : over}',
           tone: !sup && over > 0 ? 'bad' : null,
           sub: sup ? 'Nothing due either way' : (over > 0 ? 'Need follow-up' : 'All within limit'),
+          on: () => sup
+              ? openPartyList('Settled creditors', [for (final x in ps.where((x) => x.$2.abs() <= 0.005)) x.$1], (p) => 0, col: 'Balance', all: true)
+              : openPartyList('Over credit limit', [for (final x in ps.where((x) => n0(x.$1['creditLimit']) > 0 && x.$2 > n0(x.$1['creditLimit']))) x.$1], (p) => ps.firstWhere((x) => x.$1 == p).$2, col: 'Receivable', all: true),
         ),
       ]),
     );
@@ -167,15 +180,16 @@ class PartyOverview extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         CardGrid(cols: 4, gap: 12, minW: 190, equal: true, children: [
-          KTile(ic: 'FileText', tone: 'blue', k: sup ? 'Total purchases' : 'Total sales', v: money(tBilled), sub: '${vs.where(billed).length} bills'),
-          KTile(ic: 'Wallet', tone: 'green', k: sup ? 'Total paid' : 'Total received', v: money(tSettled), sub: '${vs.where(settled).length} entries'),
-          KTile(ic: 'Clock', tone: due > 0.005 ? 'amber' : 'teal', k: 'Outstanding', v: money(due > 0 ? due : 0), sub: due < -0.005 ? 'Advance ${money(-due)}' : 'GST + Cash accounts'),
+          KTile(ic: 'FileText', tone: 'blue', k: sup ? 'Total purchases' : 'Total sales', v: money(tBilled), sub: '${vs.where(billed).length} bills', on: () => openVoucherList('${str(p['name'])} · ${sup ? 'purchases' : 'sales'}', vs.where(billed).toList())),
+          KTile(ic: 'Wallet', tone: 'green', k: sup ? 'Total paid' : 'Total received', v: money(tSettled), sub: '${vs.where(settled).length} entries', on: () => openVoucherList('${str(p['name'])} · ${sup ? 'paid' : 'received'}', vs.where(settled).toList())),
+          KTile(ic: 'Clock', tone: due > 0.005 ? 'amber' : 'teal', k: 'Outstanding', v: money(due > 0 ? due : 0), sub: due < -0.005 ? 'Advance ${money(-due)}' : 'GST + Cash accounts', on: () => openPartyLedger(id)),
           KTile(
               ic: 'TrendingUp',
               tone: 'purple',
               k: cl != 0 ? 'Credit limit' : 'Collection',
               v: cl != 0 ? money(cl) : (tBilled != 0 ? '${(tSettled / tBilled * 100).clamp(0, 100).round()}%' : '–'),
-              sub: cl != 0 ? (due > cl ? 'Crossed' : 'Within limit') : (sup ? 'Paid of billed' : 'Received of billed')),
+              sub: cl != 0 ? (due > cl ? 'Crossed' : 'Within limit') : (sup ? 'Paid of billed' : 'Received of billed'),
+              on: () => openPartyLedger(id)),
         ]),
         const SizedBox(height: 12),
         Container(
@@ -198,7 +212,8 @@ class PartyOverview extends StatelessWidget {
     final dr = v['dr'] == a;
     final other = str(dr ? v['cr'] : v['dr']);
     final showOther = v['type'] != 'Opening' && other.isNotEmpty && !other.startsWith('P:') && !RegExp(r'^(Sales|Purchase)').hasMatch(other);
-    return Container(
+    // round 38: a recent transaction opens its details
+    return InkWell(onTap: () => openTxn(v), child: Container(
       padding: const EdgeInsets.symmetric(vertical: 7),
       decoration: BoxDecoration(border: lastRow ? null : Border(bottom: BorderSide(color: C.bd))),
       child: Row(children: [
@@ -211,6 +226,6 @@ class PartyOverview extends StatelessWidget {
         ])),
         Text('${money(v['amt'])} ${dr ? 'Dr' : 'Cr'}', style: ts(w: FontWeight.w600, color: dr ? C.acTx : C.ok)),
       ]),
-    );
+    ));
   }
 }
