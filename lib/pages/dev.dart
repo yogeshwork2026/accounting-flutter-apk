@@ -12,6 +12,7 @@ import '../ui/widgets.dart';
 import 'parties.dart';
 import 'purchases.dart' show openPurchaseForm, devFillPurchase, devPurchaseFreight, openPurchaseView, askPurchaseCash;
 import 'stock.dart';
+import 'pending_actions.dart' show openPendingEdit;
 import 'dashboard.dart' show stockTilePage;
 import 'doc.dart';
 import 'details.dart';
@@ -132,6 +133,18 @@ void runDevAction(String a) {
     case 'pur50inc' || 'pur50exc': // round 50: a new purchase, no supplier bill no., Inclusive / Exclusive GST
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call(a == 'pur50inc'));
+    case 'pa54stock' || 'pa54dealer': // round 54: tapping a Pending Actions row opens its Edit page
+      final tab = a == 'pa54stock' ? 'stock' : 'dealers';
+      ctl.go('Pending Actions', {'back': 'Dashboard', 'tab': tab});
+      Future.delayed(const Duration(seconds: 3), () async {
+        final r = await Api.report('pending-actions', {'tab': tab});
+        final l = maps(tab == 'stock' ? r['negativeStock'] : r['incompleteDealers']);
+        if (l.isNotEmpty) {
+          openPendingEdit(tab, l.first);
+        } else if (tab == 'stock' && productsOf(store.db!).isNotEmpty) {
+          openPendingEdit(tab, {'id': productsOf(store.db!).first['id'], 'qty': -5});
+        }
+      });
     case 'pur53frt': // round 53: a new GST purchase with ₹250 freight
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () {

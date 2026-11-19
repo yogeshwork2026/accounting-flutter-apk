@@ -73,6 +73,9 @@ double _txnNet(M db, dynamic id) {
   return buy - sold;
 }
 
+/// round 54: the Edit product page on its own (from Pending Actions / the Dashboard's Negative stock card)
+void openProductEdit(M p, {VoidCallback? done}) => openModal((ctx) => ProductForm(init: p, done: done ?? () {}), title: 'Edit product: ${p['name']}', page: true, wide: true);
+
 class ProductForm extends StatefulWidget {
   final M? init;
   final VoidCallback done;

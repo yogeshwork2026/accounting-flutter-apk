@@ -510,6 +510,33 @@ class _PartyFormState extends State<PartyForm> {
   }
 }
 
+/// round 54: the Edit party page on its own (from Pending Actions / the Dashboard's Incomplete dealers card) – saved
+/// the same way as on the Debtors / Creditors page
+void openPartyEdit(M p, {VoidCallback? done}) {
+  void save(M f) {
+    final t = deepCopy(store.db) as M;
+    final r = saveParty(t, f);
+    if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
+      return notify('Opening balance cannot be less than what is already paid against it');
+    store.up((d) => saveParty(d, f));
+    Navigator.of(rootCtx).pop();
+    () async {
+      await DataLayer.whenSaved();
+      ctl.fetchAlerts();
+      done?.call();
+    }();
+    notify('Saved ${str(f['type']).toLowerCase()} ${f['name']}');
+  }
+
+  final sup = p['type'] == 'Supplier';
+  openModal(
+    (ctx) => PartyForm(init: p, kind: sup ? 'Creditor' : 'Debtor', save: save),
+    title: 'Edit ${sup ? 'Supplier' : 'Customer'}: ${p['name']}',
+    page: true,
+    wide: true,
+  );
+}
+
 class PartiesPage extends StatefulWidget {
   final PageArgs a;
   final String kind;

@@ -8,6 +8,7 @@ import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
+import 'pending_actions.dart' show openPendingEdit;
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
 /// manager, a godown user with the Stock right); Products & Stocks only for a login without it
@@ -62,14 +63,27 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       if (still('dash', key) && x is Map) setS(() => d = Map<String, dynamic>.from(x));
     });
 
-    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc}) => Stat(
+    // round 54: Negative stock / Incomplete dealers – one item opens its Edit page straight away; several open the list,
+    // where a tap opens that item's Edit page
+    Future<void> pendingEdit(String tab, int n) async {
+      void list() => ctl.go('Pending Actions', {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, 'tab': tab});
+      if (n != 1) return list();
+      try {
+        final r = await Api.report('pending-actions', {'tab': tab});
+        final l = r is Map ? maps(tab == 'stock' ? r['negativeStock'] : r['incompleteDealers']) : const <M>[];
+        if (l.length == 1) return openPendingEdit(tab, l.first, done: () { if (mounted) refresh(); });
+      } catch (_) {}
+      list();
+    }
+
+    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) => Stat(
           k: k,
           v: v,
           ic: ic,
           sub: sub,
           tone: tone,
           pc: pc,
-          on: page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra}),
+          on: on ?? (page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra})),
         );
 
     final children = <Widget>[
@@ -157,9 +171,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           const Sec('Pending Actions'),
           CardGrid(cols: 4, equal: true, children: [
             tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
-                ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', extra: {'tab': 'stock'}),
+                ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
-                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone or email', page: 'Pending Actions', extra: {'tab': 'dealers'}),
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone or email', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
             if (n0(cn['approvals']) > 0)
               tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: 'bad', sub: 'Managers\' changes – they count after approval', page: 'Approvals'),
           ]),

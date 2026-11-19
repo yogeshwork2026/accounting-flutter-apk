@@ -11,6 +11,24 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'details.dart' show openDetail;
+import 'parties.dart' show openPartyEdit;
+import 'stock.dart' show openProductEdit;
+
+/// round 54: open the Edit page of one Pending Actions row – Edit product for Negative stock, Edit party for an
+/// Incomplete dealer. A user without the edit right gets the details page as before.
+void openPendingEdit(String tab, M r, {VoidCallback? done}) {
+  final db = store.db!, me = ctl.me;
+  if (tab == 'stock') {
+    final p = productsOf(db).where((x) => eqId(x['id'], r['id'])).firstOrNull;
+    if (p != null && me != null && can(me, 'product', 'e')) return openProductEdit({...p, 'stock': r['qty']}, done: done);
+    openDetail('product', {...?p, ...r, 'stock': r['qty']});
+  } else {
+    final p = partiesOf(db).where((x) => eqId(x['id'], r['id'])).firstOrNull;
+    final sup = str((p ?? r)['type']) == 'Supplier';
+    if (p != null && me != null && can(me, sup ? 'supplier' : 'customer', 'e')) return openPartyEdit(p, done: done);
+    openDetail(sup ? 'creditor' : 'debtor', p ?? r);
+  }
+}
 
 class PendingActionsPage extends StatefulWidget {
   final PageArgs a;
@@ -49,19 +67,14 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     }
   }
 
-  void _open(M r) {
-    if (tab == 'stock') {
-      final p = productsOf(store.db!).where((x) => eqId(x['id'], r['id'])).firstOrNull;
-      openDetail('product', {...?p, ...r, 'stock': r['qty']});
-    } else {
-      final p = partiesOf(store.db!).where((x) => eqId(x['id'], r['id'])).firstOrNull ?? r;
-      openDetail(str(r['type']) == 'Supplier' ? 'creditor' : 'debtor', p);
-    }
-  }
+  int reload = 0;
+
+  // round 54: a tap opens the Edit product / Edit party page straight away (the details page only without edit rights)
+  void _open(M r) => openPendingEdit(tab, r, done: () => setS(() => reload++));
 
   @override
   Widget build(BuildContext context) {
-    final key = tab;
+    final key = '$tab|$reload';
     want('pa', key, () async {
       setS(() => busy = true);
       try {
