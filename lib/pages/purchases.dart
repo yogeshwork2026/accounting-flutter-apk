@@ -158,6 +158,7 @@ class PurchaseForm extends StatefulWidget {
 
 /// development only: fill the open purchase form (screenshots)
 void Function([bool? inc])? devFillPurchase;
+void Function(String)? devPurchaseFreight; // round 53
 
 class _PurchaseFormState extends State<PurchaseForm> {
   M get db => store.db!;
@@ -181,6 +182,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'bill': str(v['bill']),
         'inc': truthy(v['inc']), // round 50
         'round': n0(v['round']) != 0 ? numStr(v['round']) : '',
+        'dlv': n0(v['dlv']) > 0 ? numStr(n0(v['dlv'])) : '', // round 53: Freight amount
         'gd': gdOf(db, maps(v['lines']).first),
         'pays': r.isNotEmpty
             ? (n0(v['bal']) > 0.005 || v['mode'] == 'Credit'
@@ -213,6 +215,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'bill': 'GST',
         'inc': false, // round 50: Exclusive GST unless Inclusive is picked
         'round': '',
+        'dlv': '', // round 53: Freight amount
         'gd': myGd(db),
         'pays': <M>[
           {'m': '', 'amt': ''},
@@ -349,6 +352,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       ln(0, 'totRate', '1234.56');
       if (ps.length > 1) ln(1, 'totRate', '900');
     };
+    devPurchaseFreight = (v) => setState(() => h = {...h, 'dlv': v});
   }
 
   void ln(int i, String k, String v) => setState(
@@ -403,10 +407,15 @@ class _PurchaseFormState extends State<PurchaseForm> {
         };
       },
     ).toList();
+    // round 53: Freight amount (as on a challan) – part of the taxable value; on a GST bill GST is added on it at the
+    // highest GST % of the products
+    final hasProd = lines.any((l) => truthy(l['pid']));
+    final dlvA = hasProd ? r2(math.max(0, n0(h['dlv']))) : 0.0, dlvG = gstBill ? dlvRateFor(ok) : 0.0;
+    final dlvTax = r2(dlvA * dlvG / 100);
     final gross = r2(sum(ok, (l) => n0(l['amt']))),
-        tax = r2(sum(ok, (l) => n0(l['tax']))),
-        round = roAuto ? roundOffOf(r2(gross + tax)) : r2(n0(h['round'])),
-        tot = r2(gross + tax + round);
+        tax = r2(sum(ok, (l) => n0(l['tax'])) + dlvTax),
+        round = roAuto ? roundOffOf(r2(gross + dlvA + tax)) : r2(n0(h['round'])),
+        tot = r2(gross + dlvA + tax + round);
     // round 42: no payment while making a purchase – every purchase is on credit and is paid later on the Payment page
     final paidSoFar = v0 != null ? r2(n0(v0!['paid'])) : 0.0;
     final outstandingAmt = r2(math.max(0, tot - paidSoFar));
@@ -437,6 +446,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
         if (gstBill && double.tryParse(str(l['gst'])) == null) return notify('Enter GST % for line ${i + 1}');
       }
       if (round.abs() >= 100) return notify('Round off should be less than ₹100');
+      final dlvT = str(h['dlv']).trim();
+      if (dlvT.isNotEmpty && !(double.tryParse(dlvT) != null && n0(dlvT) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
       final admin = me?['role'] == 'admin';
       final bn = str(h['billNo']).trim();
       // the purchase on credit: no payment rows, nothing paid now (the Payment page pays it later)
@@ -451,7 +462,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'bill': bill,
         'inter': inter,
         'inc': gstBill && inc, // round 50
+        if (gstBill && v0 != null && n0(v0!['stp']) > 0) 'stp': r2(math.min(n0(v0!['stp']), tot)), // round 52: an edit keeps the cash part
         'round': round,
+        'dlv': dlvA, // round 53
+        'dlvGst': dlvG,
         'part': 0,
         'partMode': 'Cash',
         'part2': 0,
@@ -475,7 +489,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
           'bill': bill,
           'inter': inter,
           'inc': gstBill && inc, // round 50
+          'stp': gstBill && n0(v0!['stp']) > 0 ? r2(math.min(n0(v0!['stp']), tot)) : 0, // round 52
           'round': round,
+          'dlv': dlvA, // round 53
+          'dlvGst': dlvG,
           'mode': 'Credit',
           'pays': null,
           'part': 0,
@@ -669,6 +686,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
                   ),
               ],
             ),
+            // round 53: Freight amount – under the products, as on a challan
+            _freight(dlvA, dlvG, gstBill, hasProd),
             // round 50/51: Inclusive / Exclusive GST (as on a Tax challan) – under the products, above the Totals
             if (gstBill)
               Padding(
@@ -706,7 +725,12 @@ class _PurchaseFormState extends State<PurchaseForm> {
                     child: Totals([
                       // round 44: the total quantity of the products on this purchase (admin and manager)
                       if (totalQtyText(db, ok).isNotEmpty) totalQtyRow(totalQtyText(db, ok)), // round 45: bold
-                      ['Gross value (without GST)', money(gross)],
+                      // round 53: products and freight, as on a challan
+                      if (dlvA > 0) ...[
+                        ['Products', money(gross)],
+                        ['Freight amount', money(dlvA)],
+                      ],
+                      ['Gross value (without GST)', money(r2(gross + dlvA))],
                       if (gstBill)
                         ...(inter
                             ? [
@@ -760,6 +784,42 @@ class _PurchaseFormState extends State<PurchaseForm> {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// round 53: the optional Freight amount – the same box as on a challan (only after a product is added; on a GST
+  /// bill GST is added on it at the highest GST % of the products)
+  Widget _freight(double a, double g, bool gst, bool hasProd) {
+    final hint = a > 0
+        ? gst
+              ? '${money(a)} + ${numStr(g)}% GST ${money(r2(a * g / 100))} = ${money(r2(a * (1 + g / 100)))} · GST at the highest rate of the products'
+              : 'Added to the purchase total'
+        : gst
+        ? 'Optional · GST is added on it (at the highest GST % of the products)'
+        : 'Optional · added to the purchase total';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: C.bd)),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
+            child: Fld(
+              l: 'Freight amount (₹)',
+              t: 'number',
+              v: hasProd ? str(h['dlv']) : '',
+              dis: !hasProd,
+              c: (v) => setState(() => h = {...h, 'dlv': v}),
+              ph: hasProd ? '0.00' : 'Add a product first',
+              hint: hasProd ? hint : 'Add at least one product before entering the freight amount',
+              noCheck: true,
+            ),
+          ),
         ),
       ),
     );
@@ -976,6 +1036,10 @@ Future<void> openPurchaseView(M v) {
       if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
       ['Bill', gst ? 'GST' : 'Cash'],
       if (gst) ['Rates', truthy(full['inc']) ? 'Inclusive of GST' : 'Exclusive of GST'], // round 50
+      if (purchaseCashPart(full) > 0) ...[
+        ['GST amount', money(r2(n0(full['total']) - purchaseCashPart(full)))],
+        ['Cash amount', money(purchaseCashPart(full))],
+      ], // round 52
       if (truthy(full['nar'])) ['Narration', str(full['nar'])],
     ],
     partyLbl: 'Supplier',
@@ -1029,6 +1093,17 @@ Future<void> openPurchaseView(M v) {
           '',
           '',
           if (gst) ...['', ''],
+        ],
+      // round 53: the freight amount (with its GST on a GST bill)
+      if (n0(full['dlv']) > 0)
+        [
+          '',
+          'Freight amount',
+          '',
+          '',
+          '',
+          money(full['dlv']),
+          if (gst) ...['${numStr(n0(full['dlvGst']))}%', money(purchaseDlvTax(full))],
         ],
       [
         '',
@@ -1249,7 +1324,14 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   }
 
   Future<void> accept(M v) async {
-    final ok = await store.save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name'])));
+    // round 52: a GST purchase asks for the cash part; Cash + GST always add up to the purchase total
+    double? stp;
+    final inv = purchaseInvoices(store.db!).where((x) => x['key'] == (v['key'] ?? v['id']) || (truthy(v['no']) && x['no'] == v['no'])).firstOrNull ?? v;
+    if (str(inv['bill']) == 'GST' && truthy(inv['sup'])) {
+      stp = await askPurchaseCash(inv);
+      if (stp == null) return;
+    }
+    final ok = await store.save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name']), stp: stp));
     if (ok) notify('Saved – purchase ${v['no']} accepted. Stock and supplier balance updated');
     _refetch();
   }
@@ -1542,3 +1624,63 @@ extension _DeletedTab on _PurchasesPageState {
 
 // keep gdName referenced for godown labels in views
 String purchaseGodown(M db, M v) => gdName(db, v['gd']);
+
+
+/// round 52: Approve purchase – the Cash amount; the GST amount is the rest of the total and changes as you type.
+/// Answers the cash amount (0 = all GST), or null when cancelled.
+Future<double?> askPurchaseCash(M v) {
+  final tot = r2(n0(v['total']));
+  final ctl0 = TextEditingController(text: n0(v['stp']) > 0 ? numStr(n0(v['stp'])) : '');
+  return showDialog<double>(
+    context: rootCtx,
+    barrierColor: C.overlay,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, ss) {
+      final cash = r2(n0(ctl0.text)), over = cash > tot + 0.005, gst = r2(math.max(0, tot - cash));
+      Widget row(String k, String v, {bool b = false, Color? c}) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(children: [
+              Expanded(child: Text(k, style: ts(color: C.mu, w: b ? FontWeight.w700 : FontWeight.w500))),
+              Text(v, style: ts(w: FontWeight.w700, color: c, size: b ? 15 : null)),
+            ]),
+          );
+      return ModalBox(
+        title: 'Approve purchase ${str(v['no'])}',
+        maxWidth: 440,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 6),
+          row('Total purchase amount', money(tot), b: true),
+          const SizedBox(height: 8),
+          Fld(
+            l: 'Cash amount (₹)',
+            t: 'number',
+            v: ctl0.text,
+            c: (x) => ss(() => ctl0.text = x),
+            ph: '0',
+            autoFocus: true,
+            e: over ? 'Cash cannot be more than the total ${money(tot)}' : null,
+            hint: 'The part of this purchase in the Cash account',
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+            child: Column(children: [
+              row('Cash', money(over ? 0 : cash)),
+              row('GST', money(over ? tot : gst)),
+              const Divider(height: 12),
+              row('Total', money(tot), b: true),
+            ]),
+          ),
+          const SizedBox(height: 6),
+          Text('The supplier\'s GST account gets the GST amount (with its GST worked out on that part) and the Cash account gets the cash amount.', style: ts(size: 12, color: C.mu)),
+          const SizedBox(height: 14),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Btn('Cancel', onTap: () => Navigator.of(ctx).pop(null)),
+            const SizedBox(width: 10),
+            Btn.primary('Approve', icon: 'Check', onTap: over ? null : () => Navigator.of(ctx).pop(cash)),
+          ]),
+        ]),
+      );
+    }),
+  );
+}

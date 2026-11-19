@@ -851,13 +851,18 @@ class _PaymentFormState extends State<PaymentForm> {
             });
           }
         } else {
+          // round 52: an invoice approved with a cash part – the payment clears its GST part first, then its cash part
+          // (each in its own account of the supplier)
+          final parts = pi != null ? invPayParts(db, pi, r2(n0(r['amtN'])), [...vs]) : [(pi != null ? str(pi['bill']) : (obB.isNotEmpty ? obB : str(f['bill'])), r2(n0(r['amtN'])))];
+          for (final (bl, amt) in parts) {
           vs.add({
-            ...V('Payment', 'P:$party', r['m'], r['amtN'], base + (rows.length > 1 ? ' (${acc(db, r['m'])})' : ''), ref, pi != null ? str(pi['bill']) : (obB.isNotEmpty ? obB : str(f['bill']))),
+            ...V('Payment', 'P:$party', r['m'], amt, base + (rows.length > 1 ? ' (${acc(db, r['m'])})' : '') + (parts.length > 1 ? ' · ${bl == 'GST' ? 'GST' : 'cash'} part' : ''), ref, bl),
             'date': f['date'],
             'against': ag,
             'vno': vno(),
             if (r['k'] == 'cheque' && str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
           });
+          }
         }
       }
       for (final v in vs.where((v) => v['dr'] != v['cr'])) {
@@ -1239,3 +1244,5 @@ Future<void> openPayView(M v) {
     sign: "Receiver's signature",
   );
 }
+
+

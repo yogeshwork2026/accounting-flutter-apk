@@ -1358,6 +1358,9 @@ List<M> splitAdvanceUsage(M db, dynamic partyId, dynamic amt, [String preferredB
 
 double lineTax(M l) => r2(n0(l['amt']) * n0(l['gst']) / 100);
 
+/// round 53: the GST on a purchase's freight amount (GST bill only)
+double purchaseDlvTax(M v) => r2(math.max(0, n0(v['dlv'])) * n0(v['dlvGst']) / 100);
+
 List<M> purchaseInvoices(M db) {
   final m = <String, M>{};
   final ps = purchasesOf(db);
@@ -1378,7 +1381,11 @@ List<M> purchaseInvoices(M db) {
         'bill': truthy(p['bill']) ? str(p['bill']) : 'CASH',
         'inter': truthy(p['inter']),
         'inc': truthy(p['inc']), // round 50: rates typed incl. GST
+        'stp': n0(p['stp']), // round 52: the cash part set when the purchase was approved (rest is the GST bill)
         'round': n0(p['round']),
+        // round 53: Freight amount (before GST) and the GST % on it (the highest GST % of the products, GST bill only)
+        'dlv': math.max(0, n0(p['dlv'])).toDouble(),
+        'dlvGst': truthy(p['bill']) && str(p['bill']) == 'GST' ? n0(p['dlvGst']) : 0.0,
         'part': n0(p['part']),
         'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
         'part2': n0(p['part2']),
@@ -1400,8 +1407,10 @@ List<M> purchaseInvoices(M db) {
   final vs = vouchersOf(db);
   return m.values.map((v) {
     final lines = v['lines'] as List<M>;
-    final taxable = r2(sum(lines, (l) => n0(l['amt']))),
-        tax = r2(sum(lines, (l) => n0(l['tax']))),
+    // round 53: the freight is part of the taxable value, with GST on it on a GST bill (as on a challan)
+    final dlv = n0(v['dlv']), dlvTax = purchaseDlvTax(v);
+    final taxable = r2(sum(lines, (l) => n0(l['amt'])) + dlv),
+        tax = r2(sum(lines, (l) => n0(l['tax'])) + dlvTax),
         tot = r2(taxable + tax + n0(v['round']));
     final mode = str(v['mode']);
     final isAdv = mode.startsWith('Advance');
@@ -1490,12 +1499,26 @@ void _postPurchasePay(M d, M v, String? mode, dynamic amt0, String nar) {
       mode == 'Credit' ||
       mode.startsWith('Advance'))
     return;
-  (d['vouchers'] as List).add({
-    ...V('Payment', 'P:${v['sup']}', mode, amt, nar, str(v['no']), str(v['bill'])),
-    'date': v['date'],
-    'against': 'INV',
-    'vno': nextNo(vouchersOf(d).where((x) => x['type'] == 'Payment').toList(), 'PAY-', 'vno'),
-  });
+  final parts = invPayParts(d, v, amt);
+  for (final (bl, a) in parts) {
+    (d['vouchers'] as List).add({
+      ...V('Payment', 'P:${v['sup']}', mode, a, nar + (parts.length > 1 ? ' · ${bl == 'GST' ? 'GST' : 'cash'} part' : ''), str(v['no']), bl),
+      'date': v['date'],
+      'against': 'INV',
+      'vno': nextNo(vouchersOf(d).where((x) => x['type'] == 'Payment').toList(), 'PAY-', 'vno'),
+    });
+  }
+}
+
+/// round 52: a payment against a purchase with a cash part goes to its GST part first, the rest to the cash part
+List<(String, double)> invPayParts(M db, M pi, double amt, [List<M> more = const []]) {
+  final cp = purchaseCashPart(pi);
+  if (!(cp > 0)) return [(str(pi['bill']), amt)];
+  final sup = 'P:${pi['sup']}';
+  double paid(String bill) => r2(sum([...vouchersOf(db), ...more].where((v) => v['type'] == 'Payment' && str(v['ref']) == str(pi['no']) && v['dr'] == sup && str(v['bill']) == bill), (v) => n0(v['amt'])));
+  final gDue = r2(math.max(0, n0(pi['total']) - cp - paid('GST')));
+  final g = r2(math.min(amt, gDue)), c = r2(amt - g);
+  return [if (g > 0.005) ('GST', g), if (c > 0.005) ('CASH', c)];
 }
 
 void postPurchase(M d, String key) {
@@ -1594,7 +1617,16 @@ void postPurchase(M d, String key) {
     book(isSplit || isCred ? 'Cash' : (mode.isNotEmpty ? mode : 'Cash'), tot, nar, b);
     return;
   }
-  book('P:$sup', tot, nar, b);
+  // round 52: a GST purchase approved with a cash part – the GST bill is (total − cash) with its GST worked out on that
+  // part, and the cash part is a Cash account purchase (no GST); the supplier's GST and Cash balances get each part
+  final cp = purchaseCashPart(v);
+  if (cp > 0.005) {
+    final g = r2(tot - cp);
+    _purchaseBillPoster(d, {...v, 'total': g, 'tax': r2(tot != 0 ? n0(v['tax']) * g / tot : 0)})('P:$sup', g, nar, 'GST');
+    (d['vouchers'] as List).add({...V('Purchase', 'Purchase', 'P:$sup', cp, 'Purchase invoice · cash part$bn', str(v['no']), 'CASH'), 'date': v['date']});
+  } else {
+    book('P:$sup', tot, nar, b);
+  }
   if (isSplit) {
     _postPurchasePay(
       d,
@@ -1617,11 +1649,17 @@ void postPurchase(M d, String key) {
   }
 }
 
-void acceptPurchase(M d, String key, String by) {
+/// round 52: the cash part of a GST purchase (0 on a Cash bill or without a supplier), never more than its total
+double purchaseCashPart(M v) =>
+    str(v['bill']) == 'GST' && truthy(v['sup']) ? r2(math.max(0, math.min(n0(v['stp']), n0(v['total'])))) : 0;
+
+/// round 52: [stp] – the cash part entered when approving (the rest of the total is the GST bill)
+void acceptPurchase(M d, String key, String by, {double? stp}) {
   for (final p in purchasesOf(d)) {
     if ((truthy(p['inv']) ? str(p['inv']) : 'L${p['id']}') == key) {
       p.remove('pend');
       p['okBy'] = by;
+      if (stp != null) p['stp'] = r2(math.max(0, stp));
     }
   }
   postPurchase(d, key);
