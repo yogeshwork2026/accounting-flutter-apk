@@ -125,9 +125,8 @@ void main() {
     final cs = [{'no': 'GST-2026-27-0007'}, {'no': 'GST-2026-27-0012'}, {'no': 'CASH-2026-27-0040'}];
     expect(nextNo(cs, 'GST-2026-27-'), 'GST-2026-27-0013');
     expect(nextNo([{'ref': 'RCP-0009'}, {'ref': 'RCP-0010'}], 'RCP-', 'ref'), 'RCP-0011');
-    expect(GD_DEFAULTS['godown_manager']!['view'], contains('daybook'));
-    expect(GD_PAGES['daybook'], ['Day Book']);
-    expect(pagesOf({'role': 'godown_manager'}, {'settings': [{}]}), contains('Day Book'));
-    expect(pagesOf({'role': 'godown_worker'}, {'settings': [{}]}), isNot(contains('Day Book')));
+    // round 45: the Day Book page follows the Day Book View tick
+    expect(pagesOf({'role': 'manager', 'perms': ['r45', 'v.daybook']}, {'settings': [{}]}), contains('Day Book'));
+    expect(pagesOf({'role': 'manager', 'perms': ['r45', 'v.challan']}, {'settings': [{}]}), isNot(contains('Day Book')));
   });
 }

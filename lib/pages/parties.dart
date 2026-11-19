@@ -1,5 +1,7 @@
 // Port of Parties / PartyForm / saveParty / PartyLedger (pages.jsx): Debtors and Creditors lists from /reports/parties,
 // add / edit with GST & Cash opening balances, delete, and the party ledger from /reports/ledger.
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +9,7 @@ import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/paper.dart';
 import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
@@ -15,6 +18,7 @@ import 'details.dart';
 import 'common.dart';
 import 'print.dart';
 import 'kanakku.dart';
+import 'ledger_tail.dart';
 
 M partyErr(M f, M? db, bool sh) {
   final e = <String, dynamic>{};
@@ -576,11 +580,16 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
   Widget build(BuildContext context) {
     final db = store.db!;
     final me = ctl.me!;
-    final full = canDo(me, 'parties');
+    // round 45: Customer / Supplier ticks – Add, Edit and Delete each on its own
+    final pm = isCred ? 'supplier' : 'customer';
+    final pa = can(me, pm, 'a'), pe = can(me, pm, 'e'), pd = can(me, pm, 'd');
     final fk = jsonOf([q, gf, lf, kind]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
@@ -755,32 +764,28 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                       : lim.isNotEmpty
                       ? cell(lim, 90)
                       : '–',
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+                // round 48: the ⋮ menu has Details, Ledger, Print / PDF, Share, Edit and Delete on the phone and the
+                // computer; the computer also shows Ledger and Share next to it
+                () {
+                  final acts = <Widget>[
                     detailBtn(p['type'] == 'Supplier' ? 'creditor' : 'debtor', p), // round 14
-                    const SizedBox(width: 4),
-                    Btn(
-                      'Ledger',
-                      icon: 'BookMarked',
-                      sm: true,
-                      tip: 'View party ledger',
-                      onTap: () => openPartyLedger(p['id']),
-                    ),
-                    if (full) ...[
+                    Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
+                    Btn('Print / PDF', icon: 'Printer', sm: true, tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(p['id'])),
+                    Btn('Share', icon: 'Share2', sm: true, tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(p['id'], share: true)),
+                    if (pe) Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit party', onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p)),
+                    if (pd) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
+                  ];
+                  if (isPhone(context)) return Wrap(spacing: 4, children: acts);
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      acts[1],
                       const SizedBox(width: 4),
-                      Btn(
-                        'Edit',
-                        icon: 'Pencil',
-                        sm: true,
-                        tip: 'Edit party',
-                        onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p),
-                      ),
-                      const SizedBox(width: 4),
-                      Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
+                      acts[3],
+                      moreBtn(str(p['name']), acts),
                     ],
-                  ],
-                ),
+                  );
+                }(),
               ];
             }(),
         ],
@@ -800,7 +805,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
               maxWidth: 1000,
             ),
             buttons: [
-              if (full || !isCred)
+              if (pa)
                 sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
             ],
           ),
@@ -891,7 +896,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                   ),
                 ],
               ),
-              if (full || !isCred)
+              if (pa)
                 Btn.primary(
                   'New ${isCred ? 'supplier' : 'customer'}',
                   icon: 'UserPlus',
@@ -924,6 +929,67 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
 }
 
 // phone: a full screen that scrolls (and loads more) as one page
+/// round 48: a party's complete ledger as a PDF – the party's details on top (name, code, type, mobile, GST no.,
+/// address, category, balances), then every entry (GST and Cash) in date order. [share] sends it straight to the
+/// share sheet; otherwise the print preview opens. The Share of Debtors, Creditors and Debtors & Creditors uses it.
+Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
+  final db = store.db!;
+  List<M> all;
+  M r;
+  try {
+    final x = await Api.report('ledger', {'account': 'P:$id', 'bill': '', 'pageSize': 'all', 'order': 'asc'});
+    if (x is! Map || x['rows'] is! List) throw ApiError('Could not load the full ledger. Please try again.');
+    r = asMap(x);
+    all = maps(x['rows']);
+  } catch (e) {
+    return notify(e is ApiError ? e.message : 'Could not load the full ledger. Please try again.');
+  }
+  final p = partyById(db, id) ?? {'name': r['name']};
+  final pb = asMap(r['partyBalances']);
+  String crdr(dynamic v) {
+    final n = n0(v);
+    return '${inGroup(n.abs())}${n > 0.005 ? ' Dr' : n < -0.005 ? ' Cr' : ''}';
+  }
+
+  final gstB = n0(pb['gst']), cashB = n0(pb['cash']), totB = pb.containsKey('total') ? n0(pb['total']) : n0(r['closing']);
+  final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+  final nG = all.where((x) => str(x['bill']) == 'GST').length, nC = all.length - nG;
+  final addr = [p['address'], p['city'], p['state'], p['pincode']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).toSet().join(', ');
+  final cols = ledgerPdfCols(all);
+  final type = str(p['type']);
+  final name = 'ledger-${str(p['name']).ifEmpty('party')}';
+  final lines = [
+    co,
+    'Party ledger: ${str(p['name'])}',
+    'GST and Cash accounts · $nG GST + $nC Cash entries · made ${fmtD(today())}',
+  ];
+  final info = <(String, String)>[
+    if (str(p['code']).isNotEmpty) ('Code', str(p['code']).toUpperCase()),
+    if (type.isNotEmpty) ('Type', type == 'Supplier' ? 'Creditor (Supplier)' : type == 'Customer' ? 'Debtor (Customer)' : type),
+    if (str(p['company']).isNotEmpty) ('Company', str(p['company'])),
+    if (str(p['mobile']).isNotEmpty) ('Mobile', str(p['mobile'])),
+    if (str(p['gst']).isNotEmpty) ('GST No.', str(p['gst']).toUpperCase()),
+    if (str(p['group'] ?? p['area']).isNotEmpty) ('Area / category', str(p['group'] ?? p['area'])),
+    if (addr.isNotEmpty) ('Address', addr),
+    ('GST balance', crdr(gstB)),
+    ('Cash balance', crdr(cashB)),
+    ('Total balance', crdr(totB)),
+  ];
+  Future<Uint8List> bytes([Paper? pp]) => tablePdfBytes(
+    name,
+    lines,
+    LEDGER_PDF_HEAD,
+    cols.rows,
+    foot: ['', 'Total / closing', ...cols.totals, crdr(totB)],
+    right: const {2, 3, 4, 5, 6},
+    infoTitle: str(p['name']),
+    info: info,
+    paper: pp,
+  );
+  if (share) return sendPdf(name, bytes);
+  await sharePdfBytes(name, (_, pp) => bytes(pp), share: false);
+}
+
 void openPartyLedger(dynamic id) => openModal(
   (ctx) => PartyLedger(id: id),
   title: 'Ledger: ${pname(store.db!, id)}',
@@ -941,10 +1007,15 @@ class PartyLedger extends StatefulWidget {
 
 class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String f = 'ALL';
-  dynamic page = 1; // round 10: oldest first, more rows load while scrolling (phone and desktop)
-  dynamic pageSize = 20;
-  bool loading = true, sized = false;
-  M? data;
+  // round 45: the latest 10 entries first, scrolling up loads the 10 before them (phone and desktop)
+  final t = TailRows();
+  bool loading = true;
+  M? get data => t.loaded ? t.meta : null;
+  M get _params => {'account': 'P:${widget.id}', 'bill': f == 'ALL' ? '' : f, 'order': 'asc'};
+  Future<void> _older() async {
+    await t.older(_params, forKey: t.key);
+    setS(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -969,11 +1040,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(phone ? 14 : 12),
-            onTap: () => setState(() {
-              f = k;
-              page = 1;
-              data = null;
-            }),
+            onTap: () => setState(() => f = k),
             child: Padding(
               padding: phone
                   ? const EdgeInsets.fromLTRB(10, 10, 10, 10)
@@ -1065,9 +1132,10 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           ),
         ),
         // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
+        // round 46: the latest entry at the top, older ones below (they load as you scroll down)
         ledgerBox(
           [
-            for (final row in rows)
+            for (final row in rows.reversed)
               ledgerLine(
                 date: row['date'],
                 type: str(row['type']),
@@ -1086,12 +1154,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           loading: loading && data == null,
           empty: 'No ledger entries',
         ),
-        Pager(
-          page: n0(data?['page'] ?? 1).toInt(),
-          pages: n0(data?['pages'] ?? 1).toInt(),
-          total: n0(data?['total']).toInt(),
-          onPage: (p) => setState(() => page = p),
-        ),
+        OlderLoader(t: t, onOlder: _older),
       ],
     );
   }
@@ -1104,68 +1167,24 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     double totB,
     String Function(double) crdr, {
     bool share = false,
-  }) async {
-    final db = store.db!;
-    final a = 'P:${widget.id}';
-    // round 27: the printed / shared ledger always has every entry – GST and Cash – whichever balance card is
-    // picked on screen, and never only the rows loaded so far (a failed download is reported instead)
-    List<M> all;
-    try {
-      final r = await Api.report('ledger', {'account': a, 'bill': '', 'pageSize': 'all', 'order': 'asc'});
-      if (r is! Map || r['rows'] is! List) throw ApiError('Could not load the full ledger. Please try again.');
-      all = maps(r['rows']);
-    } catch (e) {
-      return notify(e is ApiError ? e.message : 'Could not load the full ledger. Please try again.');
-    }
-    final p = partyById(db, widget.id) ?? {};
-    final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
-    final nG = all.where((x) => str(x['bill']) == 'GST').length, nC = all.length - nG;
-    // round 21: dates as DD-MM-YYYY; the amount sits in its own GST or Cash Debit / Credit column
-    final cols = ledgerPdfCols(all);
-    await (share ? shareTablePdf : openTablePdf)(
-      'ledger-${str(p['name']).ifEmpty('party')}',
-      [
-        co,
-        'Ledger: ${str(p['name'])}${truthy(p['mobile']) ? ' · ${p['mobile']}' : ''}',
-        'GST and Cash accounts · $nG GST + $nC Cash entries · GST ${crdr(gstB)} · Cash ${crdr(cashB)} · Total ${crdr(totB)}',
-      ],
-      LEDGER_PDF_HEAD,
-      cols.rows,
-      foot: ['', 'Total / closing', ...cols.totals, crdr(totB)],
-      right: const {2, 3, 4, 5, 6},
-    );
-  }
+  }) => partyLedgerPdf(widget.id, share: share);
 
   Widget _build() {
     final db = store.db!;
     final a = 'P:${widget.id}';
-    // round 15: the desktop ledger shows every transaction at once (the phone keeps loading as you scroll)
-    if (!sized) {
-      sized = true;
-      if (!isPhone(context)) pageSize = 'all';
+    final key = jsonOf([a, f]);
+    if (t.key != key) {
+      t
+        ..key = key
+        ..rows = []
+        ..loaded = false
+        ..hasMore = false;
     }
-    final p0 = keepPage(page);
-    if (p0 != page) {
-      page = p0;
-      data = null;
-    }
-    final key = jsonOf([f, page, pageSize]);
+    // after a change anywhere the same number of latest entries is loaded again (the view stays where it was)
     want('ledger', key, () async {
       setS(() => loading = true);
       try {
-        final r = await Api.report('ledger', {
-          'account': a,
-          'bill': f == 'ALL' ? '' : f,
-          'page': page,
-          'pageSize': pageSize,
-          'order': 'asc',
-        });
-        if (r is Map) {
-          setS(() {
-            data = more(data ?? {}, Map<String, dynamic>.from(r), pageSize is int ? pageSize as int : null);
-            if (page == 'last') page = n0(r['page'] ?? r['pages'] ?? 1).toInt();
-          });
-        }
+        await t.latest(_params, n: math.max(LEDGER_STEP, t.rows.length), forKey: key);
       } finally {
         setS(() => loading = false);
       }
@@ -1181,7 +1200,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     final gstB = pb['gst'] != null ? n0(pb['gst']) : bal(db, a, 'GST');
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);
-    final rows = maps(data?['rows']);
+    final rows = t.rows;
     if (isPhone(context)) return _phone(rows, gstB, cashB, totB, crdr);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1212,14 +1231,15 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             ],
           ),
         ),
+        // round 46: the latest entry is the first row; older ones load under the table as you scroll down
         Tbl(
           loading: loading && data == null,
           empty: 'No ledger entries',
           h: const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'],
           numCols: const {4, 5, 6},
-          onRow: (i) => openTxn(rows[i]), // round 21: tap an entry to open its challan / receipt / voucher
+          onRow: (i) => openTxn(rows[rows.length - 1 - i]), // round 21: tap an entry to open its challan / receipt / voucher
           rows: [
-            for (final row in rows)
+            for (final row in rows.reversed)
               () {
                 final d = n0(row['debit']), c = n0(row['credit']), r = n0(row['balance']);
                 final isPay = row['type'] == 'Receipt' || row['type'] == 'Payment';
@@ -1266,44 +1286,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
               }(),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            runSpacing: 8,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('Rows per page:', style: ts(size: 12, color: C.mu)),
-                  const SizedBox(width: 6),
-                  Seg(
-                    v: str(pageSize),
-                    c: (v) => setState(() {
-                      pageSize = v == 'all' ? 'all' : int.parse(v);
-                      page = 1;
-                      data = null;
-                    }),
-                    o: const [
-                      ['10', '10'],
-                      ['20', '20'],
-                      ['50', '50'],
-                      ['all', 'All'],
-                    ],
-                  ),
-                ],
-              ),
-              Pager(
-                page: page is int ? page : n0(data?['page'] ?? 1).toInt(),
-                pages: n0(data?['pages'] ?? 1).toInt(),
-                total: n0(data?['total']).toInt(),
-                onPage: (p) => setState(() => page = p),
-                noLen: true,
-              ),
-            ],
-          ),
-        ),
+        OlderLoader(t: t, onOlder: _older),
       ],
     );
   }

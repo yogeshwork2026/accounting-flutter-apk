@@ -317,13 +317,18 @@ class _StockPageState extends State<StockPage> with Refetch {
     final db = store.db!;
     final me = ctl.me!;
     // round 28: full = "Products & Stock: full" (edit, delete, transfer too); tax = full or "add, view and adjust only"
-    final full = canDo(me, 'stock');
-    final tax = full || canDo(me, 'stock_add');
+    // round 45: each button follows its own tick of Product (Add / Edit / Delete); moving stock needs Edit and Delete
+    final pa = can(me, 'product', 'a'), pe = can(me, 'product', 'e'), pd = can(me, 'product', 'd');
+    final full = pe && pd;
+    final tax = pa || pe;
     final G = godowns(db);
     final fk = jsonOf([cf, q]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
@@ -526,8 +531,8 @@ class _StockPageState extends State<StockPage> with Refetch {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search product, size, HSN or category', maxWidth: 1000), buttons: [
           sqBtn('Download', 'Export PDF', exportX),
-          if (full && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
-          if (tax) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
+          if (can(me, 'purchase', 'a') && purchaseForm != null) sqBtn('ShoppingCart', 'New purchase entry', purchaseForm),
+          if (pa) sqBtn('Plus', 'Add product', () => editProduct(null), primary: true),
         ]),
         // round 16: a Category dropdown on the phone too – the list shows only that category's products and stock
         Padding(
@@ -586,8 +591,8 @@ class _StockPageState extends State<StockPage> with Refetch {
                 onTap: () => openDetail('product', fullP(p)), // round 18: tap the card for its Details page
                 actions: [
                   Btn('Details', icon: 'Eye', onTap: () => openDetail('product', fullP(p))), // round 14
-                  if (full) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(fullP(p))),
-                  if (tax)
+                  if (pe) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(fullP(p))),
+                  if (pe)
                     Btn('Adjust stock / price',
                         icon: 'Sliders',
                         onTap: () => openModal(
@@ -603,7 +608,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                             title: 'Adjust ${p['name']}')),
                   Btn('Share stock', icon: 'Share2', onTap: () => shareOne(p)),
                   if (full && G.length > 1) Btn('Transfer', icon: 'ArrowRight', onTap: () => transfer(p)),
-                  if (full) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
+                  if (pd) Btn.bad('Delete', icon: 'Trash', onTap: () => del(p)),
                 ],
               );
             },
@@ -615,12 +620,12 @@ class _StockPageState extends State<StockPage> with Refetch {
       AppCard(
         title: 'Products & stock',
         action: Wrap(spacing: 8, runSpacing: 6, children: [
-          if (tax)
+          if (pa)
             Btn.primary('Add product', icon: 'Plus', onTap: () {
               setState(() => adj = null);
               editProduct(null);
             }),
-          if (full)
+          if (can(me, 'purchase', 'a'))
             Btn('New purchase entry',
                 icon: 'ShoppingCart',
                 onTap: purchaseForm),
@@ -715,17 +720,17 @@ class _StockPageState extends State<StockPage> with Refetch {
                             ])
                           : Row(mainAxisSize: MainAxisSize.min, children: [
                               detailBtn('product', {...p, 'stock': n}), // round 14
-                              if (full) ...[
+                              if (pe) ...[
                                 const SizedBox(width: 4),
                                 Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
                                   setState(() => adj = null);
                                   editProduct(productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull != null ? {...productsOf(db).firstWhere((x) => eqId(x['id'], p['id'])), 'stock': p['stock'], 'avgCost': p['avgCost']} : p);
                                 }),
                               ],
-                              const SizedBox(width: 4),
-                              Btn('Adjust', icon: 'Sliders', sm: true, onTap: () => setState(() => adj = {'id': p['id'], 'sell': p['sell'] != null && p['sell'] != '' ? str(p['sell']) : '', 'qty': numStr(n)})),
+                              if (pe) const SizedBox(width: 4),
+                              if (pe) Btn('Adjust', icon: 'Sliders', sm: true, onTap: () => setState(() => adj = {'id': p['id'], 'sell': p['sell'] != null && p['sell'] != '' ? str(p['sell']) : '', 'qty': numStr(n)})),
                               if (full && G.length > 1) ...[const SizedBox(width: 4), Btn('Transfer', icon: 'ArrowRight', sm: true, onTap: () => transfer(p))],
-                              if (full) ...[const SizedBox(width: 4), Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p))],
+                              if (pd) ...[const SizedBox(width: 4), Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(p))],
                               const SizedBox(width: 4),
                               Btn('', icon: 'Share2', sm: true, tip: 'Share stock as PDF', onTap: () => shareOne(p)),
                             ]),

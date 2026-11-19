@@ -1,5 +1,6 @@
 // Port of extra.jsx: Ledger, Receivables (unpaid party-wise), Sales Register, and Settings
 // (Company profile with logo, Bank / OD / UPI accounts, Godowns).
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -18,6 +19,7 @@ import 'print.dart' show shareTablePdf, LEDGER_PDF_HEAD, ledgerPdfCols, PrintSet
 import 'details.dart';
 import 'parties.dart' show openPartyLedger;
 import 'statement.dart' show StatementView, StatementViewState;
+import 'ledger_tail.dart';
 
 const _BILL_FILTER = [
   ['ALL', 'All'],
@@ -60,10 +62,25 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
   M? get nav => widget.a.nav;
   late String a = str(nav?['acct']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
   String bf = 'ALL', _fk = '';
-  dynamic page = 1;
-  int? lastN; // the page number 'last' turned out to be
+  // round 45: the latest 10 entries first; scrolling up loads the 10 before them (no page numbers, so no repeated or
+  // missing rows when entries are added elsewhere)
+  final tl = TailRows();
   bool busy = true /* skeleton until the first load */;
-  M d = {'opening': 0, 'rows': [], 'closing': 0, 'debit': 0, 'credit': 0, 'total': 0, 'page': 1, 'pages': 1};
+  M get d => tl.loaded ? {...tl.meta, 'rows': tl.rows} : {'opening': 0, 'rows': [], 'closing': 0, 'debit': 0, 'credit': 0, 'total': 0};
+  Future<void> _older() async {
+    await tl.older(_q, forKey: tl.key);
+    setS(() {});
+  }
+
+  /// Opening: every entry of the period (from the first); Closing: back to the latest 10
+  Future<void> _reload(dynamic n) async {
+    setS(() => busy = true);
+    try {
+      await tl.latest(_q, n: n, forKey: tl.key);
+    } finally {
+      setS(() => busy = false);
+    }
+  }
 
   M get _q => {'account': a, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to};
 
@@ -150,35 +167,32 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final fk = jsonOf([a, from, to, bf]);
     if (fk != _fk) {
       _fk = fk;
-      page = 1;
-      lastN = null;
+      tl
+        ..key = fk
+        ..rows = []
+        ..loaded = false
+        ..hasMore = false;
     }
-    page = keepPage(page);
     final isAll = a == 'ALL', badRange = from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0;
-    final key = jsonOf([fk, page == lastN ? 'last' : page]);
     if (!badRange) {
-      want('led', key, () async {
+      // after a change anywhere the same number of latest entries is loaded again (the view stays where it was)
+      want('led', fk, () async {
         setS(() => busy = true);
         try {
-          final x = await Api.report('ledger', {..._q, 'page': page, 'pageSize': 20});
-          if (still('led', key) && x is Map) {
-            setS(() {
-              d = more(d, Map<String, dynamic>.from(x), 20);
-              if (page == 'last') {
-                page = lastN = n0(x['page'] ?? x['pages'] ?? 1).toInt();
-              }
-            });
-          }
+          await tl.latest(_q, n: math.max(LEDGER_STEP, tl.rows.length), forKey: fk);
         } finally {
           if (mounted) setS(() => busy = false);
         }
       });
     }
-    final rows = badRange ? <M>[] : maps(d['rows']);
-    final pg = page is int ? page as int : n0(d['page'] ?? 1).toInt().clamp(1, 1 << 30);
+    final rows = badRange ? <M>[] : tl.rows;
+    const pg = 1;
+    // the opening row belongs above the first entry of the period – shown once every earlier entry is loaded
+    final atStart = !tl.hasMore;
+    final shown = latestFirst(rows, groups: isAll); // round 46: latest first
     final opening = n0(d['opening']), debit = n0(d['debit']), credit = n0(d['credit']), closing = n0(d['closing']);
     final phone = isPhone(context);
-    if (phone) return _phoneLedger(A, rows, pg, isAll, badRange, opening, debit, credit, closing);
+    if (phone) return _phoneLedger(A, rows, pg, isAll, badRange, opening, debit, credit, closing, atStart);
 
     return AppCard(
       title: 'Account ledger',
@@ -224,27 +238,27 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
           CardGrid(
             cols: isAll ? 3 : 4,
             children: [
-              if (!isAll) Stat(k: 'Opening', v: crdr(opening), on: () => setState(() => page = 1)),
+              if (!isAll) Stat(k: 'Opening', v: crdr(opening), on: () => _reload('all')),
               Stat(k: 'Debit total', v: money(debit), on: () => ledgerList('debit')),
               Stat(k: 'Credit total', v: money(credit), on: () => ledgerList('credit')),
               if (isAll) Stat(k: 'Difference', v: money(r2(debit - credit)), tone: r2(debit - credit).abs() > 0.005 ? 'bad' : 'ok', on: () => ledgerList('debit')),
-              if (!isAll) Stat(k: 'Closing', v: crdr(closing), tone: 'ok', on: () => setState(() => page = 'last')),
+              if (!isAll) Stat(k: 'Closing', v: crdr(closing), tone: 'ok', on: () => _reload(LEDGER_STEP)),
             ],
           ),
           const SizedBox(height: 12),
           Tbl(
-            loading: busy,
+            loading: busy && rows.isEmpty,
             empty: 'No entries',
             // round 21: tap an entry to open its challan / receipt / voucher (the opening row is not an entry)
+            // round 46: the latest entry is the first row; the opening balance is the last row (once the start is loaded)
             onRow: (i) {
-              final j = !isAll && (opening != 0 || from.isNotEmpty) ? i - 1 : i;
-              if (j >= 0 && j < rows.length) openTxn(rows[j]);
+              if (i >= 0 && i < shown.length) openTxn(shown[i].$1);
             },
             h: isAll ? const ['S No', 'Date', 'Type', 'Bill', 'Particulars', 'Debit', 'Credit'] : const ['S No', 'Date', 'Type', 'Bill', 'Details', 'Debit', 'Credit', 'Balance'],
             rows: isAll
                 ? [
-                    for (var i = 0; i < rows.length; i++)
-                      truthy(rows[i]['cont'])
+                    for (final (r, gi) in shown)
+                      truthy(r['cont'])
                           ? [
                               '',
                               '',
@@ -252,23 +266,47 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                               '',
                               Padding(
                                 padding: const EdgeInsets.only(left: 22),
-                                child: Text(str(rows[i]['details']), style: ts(color: C.mu)),
+                                child: Text(str(r['details']), style: ts(color: C.mu)),
                               ),
                               '',
-                              money(rows[i]['credit']),
+                              money(r['credit']),
                             ]
                           : [
-                              sno(i ~/ 2, pg, 10),
-                              str(rows[i]['date']),
-                              str(rows[i]['type']),
-                              truthy(rows[i]['bill']) ? billTag(str(rows[i]['bill'])) : '',
-                              cut(str(rows[i]['details']), 320),
-                              money(rows[i]['debit']),
+                              sno(tl.before ~/ 2 + gi, pg, 10),
+                              str(r['date']),
+                              str(r['type']),
+                              truthy(r['bill']) ? billTag(str(r['bill'])) : '',
+                              cut(str(r['details']), 320),
+                              money(r['debit']),
                               '',
                             ],
                   ]
                 : [
-                    if ((opening != 0 || from.isNotEmpty) && true)
+                    for (final (r, gi) in shown)
+                      [
+                        sno(tl.before + gi, pg, 20),
+                        str(r['date']),
+                        str(r['type']),
+                        truthy(r['bill']) ? billTag(str(r['bill'])) : '',
+                        cut(str(r['details']), 320),
+                        n0(r['debit']) != 0
+                            ? Text(
+                                money(r['debit']),
+                                style: ts(w: FontWeight.w600, color: kDr),
+                              )
+                            : '',
+                        n0(r['credit']) != 0
+                            ? Text(
+                                money(r['credit']),
+                                style: ts(w: FontWeight.w600, color: kCr),
+                              )
+                            : '',
+                        Text(
+                          crdr(n0(r['balance'])),
+                          style: ts(w: FontWeight.w600, color: n0(r['balance']) < -0.005 ? kCr : kDr),
+                        ),
+                      ],
+                    if ((opening != 0 || from.isNotEmpty) && atStart)
                       [
                         '',
                         from,
@@ -285,34 +323,10 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                         opening < 0 ? money(-opening) : '',
                         crdr(opening),
                       ],
-                    for (var i = 0; i < rows.length; i++)
-                      [
-                        sno(i, pg, 20),
-                        str(rows[i]['date']),
-                        str(rows[i]['type']),
-                        truthy(rows[i]['bill']) ? billTag(str(rows[i]['bill'])) : '',
-                        cut(str(rows[i]['details']), 320),
-                        n0(rows[i]['debit']) != 0
-                            ? Text(
-                                money(rows[i]['debit']),
-                                style: ts(w: FontWeight.w600, color: kDr),
-                              )
-                            : '',
-                        n0(rows[i]['credit']) != 0
-                            ? Text(
-                                money(rows[i]['credit']),
-                                style: ts(w: FontWeight.w600, color: kCr),
-                              )
-                            : '',
-                        Text(
-                          crdr(n0(rows[i]['balance'])),
-                          style: ts(w: FontWeight.w600, color: n0(rows[i]['balance']) < -0.005 ? kCr : kDr),
-                        ),
-                      ],
                   ],
             foot: isAll ? null : ['', '', '', '', 'Total (this period)', money(debit), money(credit), crdr(closing)],
           ),
-          Pager(page: pg, pages: n0(d['pages'] ?? 1).toInt(), total: n0(d['total'] ?? rows.length).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+          OlderLoader(t: tl, onOlder: _older),
         ],
       ),
     );
@@ -320,7 +334,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
 
   /// round 5 (phone): ledger in an accounting layout – account picker, filters in a bottom sheet, an Opening / Debit / Credit / Closing strip,
   /// then one line per entry with the debit in blue, the credit in red and the running Dr / Cr balance
-  Widget _phoneLedger(List<List<dynamic>> A, List<M> rows, int pg, bool isAll, bool badRange, double opening, double debit, double credit, double closing) {
+  Widget _phoneLedger(List<List<dynamic>> A, List<M> rows, int pg, bool isAll, bool badRange, double opening, double debit, double credit, double closing, bool atStart) {
     final nf = (from != _fromDefault ? 1 : 0) + (to.isNotEmpty ? 1 : 0) + (bf != 'ALL' ? 1 : 0);
     void filters() {
       var f = from, t = to, b = bf;
@@ -441,13 +455,13 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     );
     Widget band(String l, double v, {bool strong = false}) => ledgerBand(l, v, strong: strong);
 
+    // round 46: the closing balance and the latest entry at the top; older entries below; the opening balance last
     final list = <Widget>[];
-    if (!isAll && (opening != 0 || from.isNotEmpty) && true) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
-    for (var i = 0; i < rows.length; i++) {
-      list.add(truthy(rows[i]['cont']) ? cont(rows[i]) : entry(rows[i], i));
+    if (!isAll && rows.isNotEmpty) list.add(band('Closing balance', closing, strong: true));
+    for (final (r, gi) in latestFirst(rows, groups: isAll)) {
+      list.add(truthy(r['cont']) ? cont(r) : entry(r, gi));
     }
-    final pages = n0(d['pages'] ?? 1).toInt();
-    if (!isAll && rows.isNotEmpty && pg >= pages) list.add(band('Closing balance', closing, strong: true));
+    if (!isAll && atStart && (opening != 0 || from.isNotEmpty)) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -493,7 +507,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
               Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 9)),
               if (!isAll) ...[
                 Row(
-                  children: [sumCell('Opening', crdr(opening), balC(opening), () => setState(() => page = 1)), sumCell('Closing', crdr(closing), balC(closing), () => setState(() => page = 'last'))],
+                  children: [sumCell('Opening', crdr(opening), balC(opening), () => _reload('all')), sumCell('Closing', crdr(closing), balC(closing), () => _reload(LEDGER_STEP))],
                 ),
                 const SizedBox(height: 10),
               ],
@@ -509,7 +523,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         ),
         const SizedBox(height: 12),
         ledgerBox(list, loading: busy && rows.isEmpty, empty: 'No entries for this account and period'),
-        Pager(page: pg, pages: pages, total: n0(d['total'] ?? rows.length).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
+        OlderLoader(t: tl, onOlder: _older),
       ],
     );
   }
@@ -587,8 +601,6 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
           }(),
       ],
     );
-    final tot = sum(rows, (r) => n0(r['t']));
-    final loading = busy && data.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -629,13 +641,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
           SearchIn(v: q, c: (v) => setState(() => q = v), ph: view == 'bills' ? 'Search party / bill no' : 'Search party / mobile / area', maxWidth: 1000),
           extra: [sqBtn('Download', 'Export PDF', view == 'bills' ? () => _bills.currentState?.exportPdf() : exportParty)],
         ),
-        StatStrip([
-          Stat(ic: 'Clock', k: 'Total to receive', v: money(tot), tone: tot > 0 ? 'bad' : null, loading: loading, sub: '${rows.length} parties', on: () => setState(() => view = 'party')),
-          Stat(ic: 'Calendar', k: '0–30 days', v: money(sum(rows, (r) => ag(r)[0])), loading: loading),
-          Stat(ic: 'Calendar', k: '31–60 days', v: money(sum(rows, (r) => ag(r)[1])), loading: loading),
-          Stat(ic: 'AlertTriangle', k: '60+ days', v: money(sum(rows, (r) => ag(r)[2])), tone: sum(rows, (r) => ag(r)[2]) > 0 ? 'bad' : null, loading: loading),
-        ]),
-        const SizedBox(height: 14),
+        // round 46: no cards on Receivables (removed on request)
         if (view == 'bills')
           AppCard(
             child: StatementView(

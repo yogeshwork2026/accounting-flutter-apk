@@ -94,7 +94,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
   Future<void> delEntry(dynamic id) async {
     if (!await askConfirm('Delete this $word entry?')) return;
     try {
-      await Api.vouchers.remove(str(id));
+      await Api.vouchers.trash(str(id));
       setState(() => reload++);
       store.up();
       notify('Deleted $word entry', 'ok');
@@ -146,6 +146,9 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([fk, page, reload]);

@@ -211,6 +211,7 @@ class _LoginScreenState extends State<LoginScreen> {
           _field('Password', p, 'Lock', '••••••••', ep, pw: true),
           const SizedBox(height: 6),
           Btn.primary(busy ? 'Signing in…' : 'Sign in', icon: 'LogIn', full: true, onTap: busy ? null : _submit),
+          // round 46: no separate Super Admin link – the Super Admin signs in here too and gets the Super Admin screen
           Container(
             margin: const EdgeInsets.only(top: 16),
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),

@@ -42,7 +42,8 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     final db = store.db!;
     // round 23: every role may open this page (view); adding / editing / deleting stays with the admin and a manager
     // who has "Add / edit products" – the same rule the server uses
-    final can = ctl.me?['role'] == 'admin' || (!isGodown(ctl.me) && canDo(ctl.me, 'stock'));
+    // round 45: the Add / Edit / Delete ticks of Categories, each on its own
+    final ca = can(ctl.me, 'category', 'a'), ce = can(ctl.me, 'category', 'e'), cd = can(ctl.me, 'category', 'd');
     want('cats', '$reload', () async {
       setS(() => busy = true);
       try {
@@ -198,7 +199,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search category or code', maxWidth: 1000), buttons: [
           sqBtn('Download', 'Export PDF', exportX),
-          if (can)
+          if (ca)
             sqBtn('Plus', 'Add category', () => openModal((ctx) => _AddCatForm(tops: tops, addNew: addNewWith, addSub: addSubWith), title: 'Add category / sub-category'), primary: true),
         ]),
         Padding(
@@ -226,8 +227,8 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
               actions: [
                 Btn('View products', icon: 'Package', onTap: () => openProducts(c)),
                 Btn('Share stock', icon: 'Share2', onTap: () => shareCat(c)),
-                if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, list.indexOf(c))})),
-                if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
+                if (ce) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, list.indexOf(c))})),
+                if (cd) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
               ],
               subs: [
                 for (final k in list.where((k) => eqId(k['parent'], c['id'])))
@@ -240,8 +241,8 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                     actions: [
                       Btn('View products', icon: 'Package', onTap: () => openProducts(k)),
                       Btn('Share stock', icon: 'Share2', onTap: () => shareCat(k)),
-                      if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...k, 'code': codeOf(k, list.indexOf(k))})),
-                      if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(k)),
+                      if (ce) Btn('Edit', icon: 'Pencil', onTap: () => edit({...k, 'code': codeOf(k, list.indexOf(k))})),
+                      if (cd) Btn.bad('Delete', icon: 'Trash', onTap: () => del(k)),
                     ],
                   ),
               ],
@@ -263,8 +264,8 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                 actions: [
                   Btn('View products', icon: 'Package', onTap: () => openProducts(c)),
                   Btn('Share stock', icon: 'Share2', onTap: () => shareCat(c)),
-                  if (can) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, i)})),
-                  if (can) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
+                  if (ce) Btn('Edit', icon: 'Pencil', onTap: () => edit({...c, 'code': codeOf(c, i)})),
+                  if (cd) Btn.bad('Delete', icon: 'Trash', onTap: () => del(c)),
                 ],
               );
             }(),
@@ -272,7 +273,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (can) ...[
+      if (ca) ...[
         AppCard(
           title: 'Add category / sub-category',
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -356,9 +357,11 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                             Btn('Products', icon: 'Package', sm: true, tip: 'Open Products & Stocks with this category', onTap: () => openProducts(c)),
                             const SizedBox(width: 6),
                             Btn('', icon: 'Share2', sm: true, tip: 'Share this category\'s stock as a PDF', onTap: () => shareCat(c)),
-                            if (can) ...[
+                            if (ce) ...[
                             const SizedBox(width: 6),
                             Btn('Edit', icon: 'Pencil', sm: true, onTap: () => edit({...c, 'code': codeOf(c, i)})),
+                            ],
+                            if (cd) ...[
                             const SizedBox(width: 6),
                             Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(c)),
                             ],

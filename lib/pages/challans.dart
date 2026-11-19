@@ -17,7 +17,9 @@ import '../ui/widgets.dart';
 import 'details.dart';
 import 'common.dart';
 import 'doc.dart' show openDoc;
+import 'entry_tabs.dart' show PendingRequests;
 import 'print.dart';
+import 'list_tools.dart';
 
 String timeOf(M c) {
   if (!truthy(c['at'])) return '';
@@ -75,7 +77,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   Widget build(BuildContext context) {
     final db = store.db!;
     final me = ctl.me!;
-    final admin = me['role'] == 'admin', ok = canDo(me, 'approve');
+    final admin = me['role'] == 'admin', ok = admin; // round 45: approving is the Admin's
     final wn = widget.nav;
     if (wn != null && !identical(wn, _navSeen)) {
       _navSeen = wn;
@@ -93,6 +95,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
@@ -181,7 +186,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // round 32: filters on the Challans / Sales page – date range, customer and bill type
+        // round 47: row 1 Filter · All / Tax / Cash · Share; row 2 Search · PDF · New; row 3 the tabs (the same on every
+        // list page). The period and the customer are picked from the filter icon.
         if (widget.newBtn)
           FilterBar(
             v: fl,
@@ -190,65 +196,40 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             defaults: const {'from': '', 'to': '', 'party': ''},
             extraActive: bf.isNotEmpty,
             onResetExtra: () => setState(() => bf = ''),
-            children: [
-              Seg(
-                v: bf,
-                c: (v) => setState(() => bf = v),
-                o: const [
-                  ['', 'All bills'],
-                  ['GST', 'Tax'],
-                  ['CASH', 'Cash'],
-                ],
-              ),
-            ],
+            filterFirst: true,
+            lead: Seg(
+              v: bf,
+              c: (v) => setState(() => bf = v),
+              o: const [
+                ['', 'All'],
+                ['GST', 'Tax'],
+                ['CASH', 'Cash'],
+              ],
+            ),
+            children: [shareBtn(() => _pdf(share: true))],
           ),
-        // round 5 phone: search and the New challan button at the top
-        if (phone)
+        if (widget.newBtn || phone)
           phoneSearchRow(
             search: SearchIn(
               v: q,
               c: (v) => setState(() => q = v),
-              ph: 'Search number / party / vehicle',
+              ph: 'Search number / party / made by / vehicle',
               maxWidth: 1000,
             ),
-            buttons: [if (widget.newBtn) sqBtn('Plus', 'New $word', newChallan, primary: true)],
+            buttons: [if (widget.newBtn) ...[pdfSq(_pdf), sqBtn('Plus', 'New $word', newChallan, primary: true)]],
           ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TabsBar(
-                v: tab,
-                c: (v) => setState(() => tab = v),
-                o: [
-                  ['pending', 'Pending approval ($pendingCount)', 'Clock'],
-                  ['approved', 'Approved ($approvedCount)', 'CheckCircle'],
-                  ['all', 'All ($allCount)', 'Receipt'],
-                  // round 36: challans the admin deleted – kept 7 days, can be restored as Pending
-                  if (admin) ['deleted', 'Deleted ($deletedCount)', 'Trash'],
-                ],
-              ),
-              if (!phone)
-                SearchIn(
-                  v: q,
-                  c: (v) => setState(() => q = v),
-                  ph: 'Search number / party / made by / vehicle',
-                  maxWidth: 280,
-                ),
-            ],
-          ),
+        TabsBar(
+          v: tab,
+          c: (v) => setState(() => tab = v),
+          o: [
+            ['pending', '${phone ? 'Pending' : 'Pending approval'} ($pendingCount)', 'Clock'],
+            ['approved', 'Approved ($approvedCount)', 'CheckCircle'],
+            ['all', 'All ($allCount)', 'Receipt'],
+            // round 36: challans the admin deleted – kept 7 days, can be restored as Pending
+            if (admin) ['deleted', 'Deleted ($deletedCount)', 'Trash'],
+          ],
         ),
-        if (widget.newBtn && !phone)
-          Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Btn.primary('New $word', icon: 'Plus', onTap: newChallan),
-            ),
-          ),
+        const SizedBox(height: 4),
         if (delTab)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -257,6 +238,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               style: ts(size: Z.fsXs, color: C.mu),
             ),
           ),
+        // round 46: a Manager's edit of an approved challan / sale waits for the admin – listed on the Pending tab too
+        if (tab == 'pending') PendingRequests(module: widget.sales ? 'sales' : 'challan', compact: true),
         if (tab == 'pending' && !ok)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -416,16 +399,25 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             onTap: () =>
                 openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'),
           ),
-          // round 41: a sale of a manager saved with the View / Edit / Delete table follows its Sales ticks
-          if (!admin && truthy(c['direct']) && asList(ctl.me?['perms']).contains(MOD_OWN)) ...[
-            if (ok && c['status'] == 'Pending') Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
-            if (canMod(ctl.me, 'sales', 'e') && !truthy(c['ret'])) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, c['status'] == 'Approved')),
-            if (canMod(ctl.me, 'sales', 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
-          ] else if (ok && c['status'] == 'Pending') ...[
+          // round 47: Share – the same paper as Print, sent as a PDF
+          Btn(
+            'Share',
+            icon: 'Share2',
+            sm: true,
+            tip: 'Share as PDF',
+            onTap: () => shareDoc(() => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan')),
+          ),
+          // round 45: only the Admin approves. A Manager edits / deletes with the Edit / Delete ticks of Challan (or Sales
+          // for a sale without challan); an edit of an approved one waits on the Approvals page.
+          if (admin && c['status'] == 'Pending') ...[
             Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(db, c)),
             Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(c, false)),
-            // round 36: only the admin deletes
-            if (admin) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+            Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
+          ],
+          if (!admin && !truthy(c['ret'])) ...[
+            if (canMod(ctl.me, _mod(c), 'e') && c['status'] != 'Cancelled')
+              Btn('Edit', icon: 'Pencil', sm: true, tip: c['status'] == 'Approved' ? 'Your change waits for the admin\'s approval' : null, onTap: () => _edit(c, c['status'] == 'Approved')),
+            if (canMod(ctl.me, _mod(c), 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(db, c)),
           ],
           if (admin && c['status'] == 'Approved' && !truthy(c['ret'])) ...[
             Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this approved challan', onTap: () => _edit(c, true)),
@@ -472,6 +464,51 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     ];
   }
 
+  /// round 47: PDF / Share of every challan (sale) that matches the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final db = store.db!;
+    final party = truthy(fl['party']) ? str(fl['party']) : '', from = str(fl['from']), to = str(fl['to']);
+    final status = tab == 'pending' ? 'Pending' : tab == 'approved' ? 'Approved' : null;
+    var rows = <M>[];
+    try {
+      rows = await fetchAll(Api.challans.list, {
+        if (status != null) 'status': status,
+        if (q.trim().isNotEmpty) 'search': q.trim(),
+        if (party.isNotEmpty) 'party': party,
+        if (from.isNotEmpty) 'from': from,
+        if (to.isNotEmpty) 'to': to,
+        if (bf.isNotEmpty) 'bill': bf,
+        'direct': widget.sales ? 'true' : 'false',
+        if (tab == 'deleted') 'deleted': 'true',
+      });
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the list');
+    }
+    final f = ListFilter.of(fl, q: q, bill: bf);
+    final tabName = switch (tab) { 'pending' => 'Pending approval', 'approved' => 'Approved', 'deleted' => 'Deleted (last 7 days)', _ => 'All' };
+    await listPdf(
+      widget.sales ? 'Sales' : 'Challans',
+      f.lines(db, tab: tabName),
+      const ['Date', 'No', 'Party', 'Bill', 'Status', 'Total', 'Received', 'Due'],
+      [
+        for (final c in rows)
+          [
+            str(c['date']),
+            str(c['no']),
+            str(c['partyName']).ifEmpty(pname(db, c['party'])),
+            str(BILLS[billOf(c)] ?? billOf(c)),
+            tab == 'deleted' ? 'Deleted' : str(c['status']),
+            n0(c['total'] ?? total(c)),
+            n0(c['paid']),
+            c['status'] == 'Approved' ? n0(c['due'] ?? due(c)) : 0,
+          ],
+      ],
+      share: share,
+    );
+  }
+
+  String _mod(M c) => truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-') ? 'sales' : 'challan';
+
   Future<void> _edit(M c, bool approved) async {
     final db = store.db!;
     final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
@@ -517,7 +554,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   /// balance is updated at once – nothing is added to the stock by hand, so it can never count twice. A sale return is
   /// removed for good, as before.
   Future<void> _del(M db, M c) async {
-    if (ctl.me?['role'] != 'admin') return notify('Only the admin can delete challans');
+    if (!canMod(ctl.me, _mod(c), 'd')) return notify(NO_ACCESS);
     final ret = truthy(c['ret']), what = ret ? 'sale return' : truthy(c['direct']) ? 'sale' : 'challan';
     if (!ret && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id'])))
       return notify('This challan has a sale return. Delete the return first.');
@@ -587,6 +624,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       ]),
       Wrap(spacing: 6, runSpacing: 4, children: [
         detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
+        // round 47: Print and Share on the Deleted tab too
+        Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(c, 'challan')),
+        Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPrint(c, 'challan'))),
         Btn.primary('Restore', icon: 'RotateCcw', sm: true, onTap: () => _restore(c)),
       ]),
     ];
@@ -618,7 +658,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
 /// approve a pending challan; optionally collect money right away (a receipt in the challan's GST / Cash account)
 class ApproveForm extends StatefulWidget {
   final M c;
-  const ApproveForm({super.key, required this.c});
+  /// screenshots only: start on "Collect payment now" with this approval date
+  final String? devDate;
+  const ApproveForm({super.key, required this.c, this.devDate});
   @override
   State<ApproveForm> createState() => _ApproveFormState();
 }
@@ -633,6 +675,11 @@ class _ApproveFormState extends State<ApproveForm> {
   String? advTxt;
   late M f;
   bool _amtTouched = false;
+
+  /// round 46: the approval date and the date the money was received (both today by default)
+  late String okDate = str(widget.c['date']).compareTo(today()) > 0 ? str(widget.c['date']) : today();
+  String? payDate;
+  String get payOn => payDate ?? okDate;
 
   /// round 14: lines saved without a rate – the admin types them here before approving
   late final List<int> noRate = [
@@ -694,6 +741,10 @@ class _ApproveFormState extends State<ApproveForm> {
     cashAdv = advance(db, c['party'], 'CASH');
     _work();
     f = {'amt': left > 0 ? numStr(left) : '', 'mode': 'Cash', 'chq': '', 'note': ''};
+    if (widget.devDate != null) {
+      okDate = widget.devDate!;
+      how = 'collect';
+    }
   }
 
   void _rerun() {
@@ -745,6 +796,24 @@ class _ApproveFormState extends State<ApproveForm> {
     // what the GST bill and the cash part come to (the same split the challan stores as STP)
     final split = calc({...fc, if (stp > 0) 'stp': stp});
     final remain = how == 'adjust' && adjE.isEmpty ? r2(left - adjAmt) : left;
+    // round 46: the approval date is from the challan date up to today; the money is received on or after it
+    final cd = str(c['date']), td = cd.compareTo(today()) > 0 ? cd : today();
+    final dateE = okDate.isEmpty
+        ? 'Select the approval date'
+        : okDate.compareTo(cd) < 0
+        ? 'Cannot be before the challan date ${fmtD(cd)}'
+        : okDate.compareTo(td) > 0
+        ? 'Cannot be after today'
+        : '';
+    final payE = how != 'collect'
+        ? ''
+        : payOn.isEmpty
+        ? 'Select the date the payment was received'
+        : payOn.compareTo(okDate) < 0
+        ? 'Cannot be before the approval date ${fmtD(okDate)}'
+        : payOn.compareTo(td) > 0
+        ? 'Cannot be after today'
+        : '';
     void go() {
       if (ratesMissing)
         return notify(
@@ -752,7 +821,9 @@ class _ApproveFormState extends State<ApproveForm> {
         );
       if (stpE.isNotEmpty) return notify(stpE);
       if (how == 'adjust' && adjE.isNotEmpty) return notify(adjE);
+      if (dateE.isNotEmpty) return notify(dateE);
       if (how == 'collect') {
+        if (payE.isNotEmpty) return notify(payE);
         if (amtE.isNotEmpty) return notify(amtE);
         if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
       }
@@ -762,7 +833,7 @@ class _ApproveFormState extends State<ApproveForm> {
           final h = challansOf(d).firstWhere((x) => eqId(x['id'], c['id']));
           h['items'] = deepCopy(fc['items']);
         }
-        approveChallan(d, c['id'], str(ctl.me?['name']), stp: stp);
+        approveChallan(d, c['id'], str(ctl.me?['name']), stp: stp, on: okDate);
         if (how == 'collect' && amt > 0) {
           rno = nextNo(maps(d['vouchers']).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
           (d['vouchers'] as List).add({
@@ -775,14 +846,14 @@ class _ApproveFormState extends State<ApproveForm> {
               rno,
               b,
             ),
-            'date': today(),
+            'date': payOn,
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
           });
         }
         // round 38: an "Advance adjustment" entry (no money moves) uses that much of the party's advance on this challan
         if (how == 'adjust' && adjAmt > 0) {
           ano = nextNo(maps(d['vouchers']).where((v) => v['type'] == 'Receipt').toList(), 'RCP-', 'ref');
-          final dt = today().compareTo(str(c['date'])) >= 0 ? today() : str(c['date']);
+          final dt = okDate;
           (d['vouchers'] as List).add({
             ...V('Receipt', 'P:${c['party']}', 'P:${c['party']}', adjAmt, 'Advance adjusted on ${c['no']}', ano, b),
             'date': dt,
@@ -903,6 +974,22 @@ class _ApproveFormState extends State<ApproveForm> {
               ],
             ),
           ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Fld(
+              l: 'Approval date',
+              t: 'date',
+              req: true,
+              v: okDate,
+              e: dateE,
+              c: (v) => setState(() => okDate = v),
+              width: 200,
+              hint: 'Today by default · the challan is dated ${fmtD(cd)}',
+            ),
+          ),
+        ),
         Totals([
           ['${pname(db, c['party'])} · $acct account', billTag(b)],
           ['Challan total', money(tot0)],
@@ -976,6 +1063,15 @@ class _ApproveFormState extends State<ApproveForm> {
                       f['amt'] = v;
                       _amtTouched = true;
                     }),
+                    width: 170,
+                  ),
+                  Fld(
+                    l: 'Received on',
+                    t: 'date',
+                    req: true,
+                    v: payOn,
+                    e: payE,
+                    c: (v) => setState(() => payDate = v),
                     width: 170,
                   ),
                   Fld(

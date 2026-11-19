@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
@@ -151,6 +152,9 @@ class StatementViewState extends State<StatementView> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      d = {...d, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([fk, page]);
@@ -197,7 +201,11 @@ class StatementViewState extends State<StatementView> with Refetch {
     return AppCard(
       title: widget.title,
       ic: widget.ic,
-      action: Wrap(spacing: 8, runSpacing: 6, children: btns),
+      // round 42: a long bank / party name is cut with "…" and the share / download buttons stay on the same line
+      oneLine: widget.actions.isEmpty,
+      action: widget.actions.isEmpty
+          ? Row(mainAxisSize: MainAxisSize.min, children: [for (var i = 0; i < btns.length; i++) ...[if (i > 0) const SizedBox(width: 8), btns[i]]])
+          : Wrap(spacing: 8, runSpacing: 6, children: btns),
       child: body,
     );
   }
@@ -317,6 +325,13 @@ class _ByDate extends StatelessWidget {
 Future<void> savePdf(String name, Future<dynamic> Function() bytes) async {
   final file = '${name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('export')}_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-')}.pdf';
   final b = await bytes();
+  // dev only: screenshots / checks write the PDF to PLY_PDFOUT
+  final dev = kDebugMode ? Platform.environment['PLY_PDFOUT'] : null;
+  if (dev != null) {
+    await File(dev).writeAsBytes(List<int>.from(b));
+    Toasts.push('PDF saved: $dev', 'ok');
+    return;
+  }
   if (Platform.isAndroid) {
     try {
       final where = await const MethodChannel('plywood/files').invokeMethod<String>('saveDownload', {'name': file, 'bytes': Uint8List.fromList(List<int>.from(b)), 'mime': 'application/pdf'});
@@ -376,21 +391,35 @@ class _AccountStatementPageState extends State<AccountStatementPage> {
         padding: const EdgeInsets.all(14),
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-        child: Wrap(spacing: 16, runSpacing: 10, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(name, style: ts(size: 17, w: FontWeight.w700)),
+        // round 42: on a phone the bank name wraps inside the card (no overflow) and Share / Download sit side by side
+        child: LayoutBuilder(builder: (context, box) {
+          final narrow = box.maxWidth < 560;
+          final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Flexible(child: Text(name, style: ts(size: 17, w: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis)),
               const SizedBox(width: 8),
-              toneTag(kind, kind == 'OD' ? 'bad' : kind == 'UPI' ? 'info' : 'ok'),
+              Padding(padding: const EdgeInsets.only(top: 2), child: toneTag(kind, kind == 'OD' ? 'bad' : kind == 'UPI' ? 'info' : 'ok')),
             ]),
-            if (b != null && str(b['accountNo']).isNotEmpty) Text('A/c ${b['accountNo']}', style: ts(size: 12, color: C.mu)),
+            if (b != null && str(b['accountNo']).isNotEmpty) Text('A/c ${b['accountNo']}', style: ts(size: 12, color: C.mu), overflow: TextOverflow.ellipsis),
             Text('Balance today ${stBal(balNow)}', style: ts(size: 13, w: FontWeight.w600, color: balNow < -0.005 ? C.bad : C.ok)),
-          ]),
-          Wrap(spacing: 8, children: [
-            Btn.primary('Share', icon: 'Share2', tip: 'Share this statement as a PDF', onTap: () => _st.currentState?.sharePdf()),
-            Btn('Export PDF', icon: 'Download', onTap: () => _st.currentState?.exportPdf()),
-          ]),
-        ]),
+          ]);
+          final share = Btn.primary('Share', icon: 'Share2', tip: 'Share this statement as a PDF', onTap: () => _st.currentState?.sharePdf());
+          final pdf = Btn(narrow ? 'Download' : 'Export PDF', icon: 'Download', tip: 'Download this statement as a PDF', onTap: () => _st.currentState?.exportPdf());
+          if (narrow) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              info,
+              const SizedBox(height: 10),
+              Row(children: [Expanded(child: share), const SizedBox(width: 8), Expanded(child: pdf)]),
+            ]);
+          }
+          return Row(children: [
+            Expanded(child: info),
+            const SizedBox(width: 16),
+            share,
+            const SizedBox(width: 8),
+            pdf,
+          ]);
+        }),
       ),
       FilterBar(v: fl, c: (v) => setState(() => fl = v)),
       Padding(padding: const EdgeInsets.only(bottom: 10), child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search name, narration, number, amount', maxWidth: 420)),

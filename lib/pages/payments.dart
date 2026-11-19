@@ -13,6 +13,8 @@ import 'details.dart';
 import 'common.dart';
 import 'party_picker.dart';
 import 'print.dart';
+import 'entry_tabs.dart' show EntryTabs;
+import 'list_tools.dart';
 
 const ACCT = [
   ['GST', 'GST account'],
@@ -91,7 +93,7 @@ String modeText(M db, M? v) {
   if (v == null) return '–';
   if (v['dr'] == v['cr'] && str(v['dr']).startsWith('P:')) return 'Advance adjustment';
   if (v['dr'] == 'Cheque') return 'Cheque ${str(v['chq'])}${truthy(v['dep']) ? ' · deposited in ${acc(db, v['depBank'])}' : ' · in hand'}';
-  final m = acc(db, v['dr']).ifEmpty('Cash');
+  final m = acc(db, v['dr']).ifEmpty('Account not set'); // round 45: an entry without an account is not shown as Cash (it is not in the Cash ledger)
   return m + (truthy(v['chq']) ? ' · chq ${v['chq']}' : '');
 }
 
@@ -100,7 +102,8 @@ Widget _hintT(String s, {Color? color}) => Padding(padding: const EdgeInsets.onl
 /// New receipt form: on the Receipt page and from the Create menu
 class ReceiptForm extends StatefulWidget {
   final VoidCallback? done;
-  const ReceiptForm({super.key, this.done});
+  final M? init; // round 46: the form filled from a request on the Pending tab (party, bill, date, amt, mode, chq, note)
+  const ReceiptForm({super.key, this.done, this.init});
   @override
   State<ReceiptForm> createState() => _ReceiptFormState();
 }
@@ -108,7 +111,7 @@ class ReceiptForm extends StatefulWidget {
 class _ReceiptFormState extends State<ReceiptForm> {
   M get db => store.db!;
   static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': 'Cash', 'partMode': 'Cash', 'chq': '', 'note': ''};
-  M f = _blank();
+  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
   bool sh = false;
   void set(String k, String v) => setState(() => f[k] = v);
 
@@ -329,7 +332,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     final v = asMap(r['v']);
     if (!await askConfirm('Delete receipt ${r['no']} of ${money(r['amt'])}? The challans it cleared will show as due again.${truthy(v['dep']) ? ' Its bank deposit entry is removed too.' : ''}')) return;
     try {
-      if (truthy(r['id'])) await Api.vouchers.remove(str(r['id']));
+      if (truthy(r['id'])) await Api.vouchers.trash(str(r['id']));
       if (truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
       store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != r['id'] && x['id'] != v['dep']).toList());
       notify('Done – receipt ${r['no']} deleted');
@@ -346,6 +349,9 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
@@ -373,30 +379,29 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
       return rcptRow(raw, al);
     }).toList();
     final custs = partiesOf(db).where((p) => p['type'] != 'Supplier').toList();
-    final advAll = sum(custs, (p) => advance(db, p['id'])), outAll = sum(custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    // round 47: the Pending approval / Approved / All / Deleted tabs under the search row, as on the Challans page
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, bill: gf);
+    final other = et?.body(f);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // round 40: row 1 the filters (All / GST / Cash, period and customer), row 2 search + New, as on the Challans page
+      // round 47: row 1 Filter · All / Tax / Cash · Share; row 2 Search · PDF · New; row 3 the tabs
       FilterBar(
         v: fl,
         c: (v) => setState(() => fl = v),
         parties: custs,
         extraActive: gf != 'ALL',
         onResetExtra: () => setState(() => gf = 'ALL'),
+        filterFirst: true,
         lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
           ['ALL', 'All'],
-          ['GST', 'GST'],
+          ['GST', 'Tax'],
           ['CASH', 'Cash'],
         ]),
-        children: [
-          Btn('Export PDF',
-              icon: 'Download',
-              onTap: () => csv('receipts', ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount', 'Note'],
-                  list.map((r) => [r['date'], r['no'], pname(db, r['party']), BILLS[r['bill']] ?? r['bill'], clearedText(r), modeText(db, asMap(r['v'])), r['amt'], r['note']]).toList())),
-        ],
+        children: [shareBtn(() => _pdf(share: true))],
       ),
       searchNewRow(
         SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
+        extra: [pdfSq(_pdf)],
         tip: 'New receipt',
         onNew: () => openModal(
             (ctx) => ReceiptForm(done: () {
@@ -406,13 +411,10 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
             title: 'New receipt',
             maxWidth: 760),
       ),
-      StatStrip([
-        Stat(ic: 'IndianRupee', k: 'Received in period', v: money(sum(list, (r) => n0(r['amt']))), tone: 'ok', sub: 'Cash + bank + cheque', on: () => openFilteredVouchers('Receipts in period', 'Receipt', fl, gf, q)),
-        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter', on: () => openFilteredVouchers('Receipts matching the filter', 'Receipt', fl, gf, q)),
-        Stat(ic: 'Wallet', k: 'Advance with us', v: money(advAll), sub: 'Received, not yet used', on: () => openPartyList('Advance with us', custs, (p) => advance(db, p['id']), col: 'Advance')),
-        Stat(ic: 'Clock', k: 'Customer outstanding', v: money(outAll), tone: outAll > 0 ? 'bad' : null, sub: 'Challans + opening, all dates', on: () => openPartyList('Customer outstanding', custs, (p) => sum(BILL_KEYS, (b) => outstanding(db, p['id'], b)), col: 'Outstanding')),
-      ]),
-      const SizedBox(height: 14),
+      if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),
+      if (other != null) other else ...[
+      if (et != null) et.pendingOnAll(f),
+      // round 46: no cards above the receipts (removed on request)
       AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Tbl(
@@ -436,6 +438,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('receipt', r), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openRcptView(r)),
+                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openRcptView(r))),
                       if (asMap(r['v'])['dr'] == 'Cheque' && !truthy(asMap(r['v'])['dep']))
                         Btn('Deposit', icon: 'Landmark', sm: true, tip: 'Deposit this cheque in a bank', onTap: () async {
                           final v = vouchersOf(store.db!).where((x) => eqId(x['id'], asMap(r['v'])['id'])).firstOrNull;
@@ -459,9 +462,41 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
           Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
         ]),
       ),
+      ],
       // round 36: no "Cheques in hand" list under the receipts any more – a cheque still in hand is deposited from its
       // own row (Deposit button)
     ]);
+  }
+
+  /// round 47: PDF / Share of every receipt that matches the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final db = store.db!, et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, bill: gf);
+    final tab = et?.tab ?? 'approved';
+    var rows = <M>[];
+    try {
+      if (tab == 'approved' || tab == 'all') {
+        final al = allocations(db);
+        rows = (await fetchAll(Api.vouchers.list, {
+          'type': 'Receipt',
+          if (truthy(fl['from'])) 'from': fl['from'],
+          if (truthy(fl['to'])) 'to': fl['to'],
+          if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
+          if (gf != 'ALL') 'bill': gf,
+          if (q.isNotEmpty) 'search': q,
+        }))
+            .map((v) => rcptRow(truthy(v['dr']) ? v : (vouchersOf(db).where((x) => x['id'] == v['id']).firstOrNull ?? v), al))
+            .toList();
+      }
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the receipts');
+    }
+    if (et == null || tab == 'approved') {
+      return listPdf('Receipts', f.lines(db, tab: 'Approved'), const ['Date', 'Receipt', 'Customer', 'Account', 'Cleared', 'Mode', 'Amount'],
+          [for (final r in rows) [str(r['date']), str(r['no']), pname(db, r['party']), str(BILLS[r['bill']] ?? r['bill']), clearedText(r), modeText(db, asMap(r['v'])), n0(r['amt'])]],
+          share: share);
+    }
+    final (h, out) = et.pdf(f, approved: [for (final r in rows) [str(r['date']), str(r['no']), pname(db, r['party']), n0(r['amt'])]]);
+    await listPdf('Receipts · ${et.tabName}', f.lines(db), h, out, share: share);
   }
 }
 
@@ -471,7 +506,7 @@ Future<bool> deleteReceipt(M r) async {
   if (!await askConfirm('Delete receipt ${r['no'] ?? v['ref']} of ${money(r['amt'] ?? v['amt'])}? The challans it cleared will show as due again.${truthy(v['dep']) ? ' Its bank deposit entry is removed too.' : ''}')) return false;
   try {
     final id = str(r['id'] ?? v['id']);
-    if (id.isNotEmpty) await Api.vouchers.remove(id);
+    if (id.isNotEmpty) await Api.vouchers.trash(id);
     if (truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
     store.up();
     notify('Done – receipt ${r['no'] ?? v['ref']} deleted', 'ok');
@@ -492,7 +527,7 @@ Future<void> openDeposit(M v) async {
 Future<bool> deletePayment(M v) async {
   if (!await askConfirm('Delete payment ${v['vno']} of ${money(v['amt'])}?${v['against'] == 'INV' ? ' Invoice ${v['ref']} will show this amount as due again.' : ''}')) return false;
   try {
-    if (truthy(v['id'])) await Api.vouchers.remove(str(v['id']));
+    if (truthy(v['id'])) await Api.vouchers.trash(str(v['id']));
     store.up();
     notify('Done – payment ${v['vno']} deleted', 'ok');
     return true;
@@ -664,7 +699,8 @@ String payKindP(dynamic m) {
 /// New payment form: on the Payment page and from the Create menu. A payment can be split over several methods.
 class PaymentForm extends StatefulWidget {
   final VoidCallback? done;
-  const PaymentForm({super.key, this.done});
+  final M? init; // round 46: the form filled from a request on the Pending tab (party, date, against, bill, rows, chq, note)
+  const PaymentForm({super.key, this.done, this.init});
   @override
   State<PaymentForm> createState() => _PaymentFormState();
 }
@@ -682,7 +718,7 @@ class _PaymentFormState extends State<PaymentForm> {
         'chq': '',
         'note': ''
       };
-  M f = _blank();
+  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
   bool sh = false;
   String _lastLim = '';
 
@@ -962,7 +998,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
   Future<void> _del(M v) async {
     if (!await askConfirm('Delete payment ${v['vno']} of ${money(v['amt'])}?${v['against'] == 'INV' ? ' Invoice ${v['ref']} will show this amount as due again.' : ''}')) return;
     try {
-      if (truthy(v['id'])) await Api.vouchers.remove(str(v['id']));
+      if (truthy(v['id'])) await Api.vouchers.trash(str(v['id']));
       store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != v['id']).toList());
       notify('Done – payment ${v['vno']} deleted');
       _refetch();
@@ -978,6 +1014,9 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
@@ -1001,15 +1040,14 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     final sups = partiesOf(db).where((p) => p['type'] == 'Supplier').toList();
     final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
     final list = maps(data['rows']);
-    final payable = sum(sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity));
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final other = et?.body(f);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // round 40: row 1 the filters, row 2 search + New, then the cards in one row that scrolls, then the list
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, children: [
-        Btn('Export PDF',
-            icon: 'Download',
-            onTap: () => csv('supplier-payments', ['Date', 'Voucher', 'Supplier', 'Against', 'Mode', 'Cheque no', 'Amount', 'Note'],
-                list.map((v) => [v['date'], v['vno'], pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''), supAgainst(v), acc(db, v['cr']), str(v['chq']), v['amt'], v['nar']]).toList())),
+      // round 47: row 1 Filter · period · Share · PDF; row 2 Search · New; row 3 the tabs
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, filterFirst: true, children: [
+        shareBtn(() => _pdf(share: true)),
+        pdfBtn(_pdf),
       ]),
       searchNewRow(
         SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 1000),
@@ -1022,13 +1060,10 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
             title: 'New payment',
             maxWidth: 760),
       ),
-      StatStrip([
-        Stat(ic: 'IndianRupee', k: 'Paid in period', v: money(sum(list, (v) => n0(v['amt']))), sub: 'Cash + bank + cheque', on: () => openFilteredVouchers('Payments in period', 'Payment', fl, 'ALL', q)),
-        Stat(ic: 'FileText', k: 'Entries', v: '${n0(data['total']).toInt()}', sub: 'Matching the filter', on: () => openFilteredVouchers('Payments matching the filter', 'Payment', fl, 'ALL', q)),
-        Stat(ic: 'Clock', k: 'Unpaid purchase invoices', v: '${PI.where((i) => n0(i['bal']) > 0.005).length}', sub: '${money(sum(PI, (i) => n0(i['bal']).clamp(0, double.infinity)))} due', on: () => openPurchaseList('Unpaid purchase invoices', PI.where((i) => n0(i['bal']) > 0.005).toList())),
-        Stat(ic: 'Wallet', k: 'Payable to suppliers', v: money(payable), tone: payable > 0 ? 'bad' : null, sub: 'Current balance, all dates', on: () => openPartyList('Payable to suppliers', sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity).toDouble(), col: 'Payable')),
-      ]),
-      const SizedBox(height: 14),
+      if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),
+      if (other != null) other else ...[
+      if (et != null) et.pendingOnAll(f),
+      // round 46: no cards above the payments (removed on request)
       AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Tbl(
@@ -1053,6 +1088,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('payment', v), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openPayView(v)),
+                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPayView(v))),
                       if (canMod(ctl.me, 'payment', 'e'))
                         Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
                           await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
@@ -1068,7 +1104,36 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
           Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
         ]),
       ),
+      ],
     ]);
+  }
+
+  /// round 47: PDF / Share of every payment that matches the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final db = store.db!, et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final tab = et?.tab ?? 'approved';
+    var rows = <M>[];
+    try {
+      if (tab == 'approved' || tab == 'all') {
+        rows = await fetchAll(Api.vouchers.list, {
+          'type': 'Payment',
+          if (truthy(fl['from'])) 'from': fl['from'],
+          if (truthy(fl['to'])) 'to': fl['to'],
+          if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
+          if (q.isNotEmpty) 'search': q,
+        });
+      }
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the payments');
+    }
+    String sup(M v) => pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : '');
+    if (et == null || tab == 'approved') {
+      return listPdf('Supplier payments', f.lines(db, tab: 'Approved'), const ['Date', 'Voucher', 'Supplier', 'Against', 'Mode', 'Cheque no', 'Amount'],
+          [for (final v in rows) [str(v['date']), str(v['vno']), sup(v), supAgainst(v), acc(db, v['cr']), str(v['chq']), n0(v['amt'])]],
+          share: share);
+    }
+    final (h, out) = et.pdf(f, approved: [for (final v in rows) [str(v['date']), str(v['vno']), sup(v), n0(v['amt'])]]);
+    await listPdf('Supplier payments · ${et.tabName}', f.lines(db), h, out, share: share);
   }
 }
 
@@ -1082,17 +1147,24 @@ class _EditPay extends StatefulWidget {
 class _EditPayState extends State<_EditPay> {
   M get db => store.db!;
   M get v => widget.v;
-  late M f = {'date': v['date'], 'amt': numStr(v['amt']), 'mode': str(v['cr']), 'chq': str(v['chq']), 'note': str(v['nar'])};
+  late M f = {'date': v['date'], 'amt': numStr(v['amt']), 'bill': str(v['bill']).ifEmpty('GST'), 'mode': str(v['cr']), 'chq': str(v['chq']), 'note': str(v['nar'])};
   void set(String k, String x) => setState(() => f[k] = x);
   @override
   Widget build(BuildContext context) {
     final inv = v['against'] == 'INV' ? purchaseInvoices(db).where((i) => i['no'] == v['ref']).firstOrNull : null;
-    final double? lim = inv != null ? r2(n0(inv['bal']) + n0(v['amt'])) : v['against'] == 'OB' ? r2(obDue(db, str(v['dr']).substring(2), str(v['bill'])) + n0(v['amt'])) : null;
+    // round 48: the Account (GST / Cash) can be changed, as on Edit receipt. A payment against a purchase invoice keeps
+    // the invoice's account; an opening-balance payment is checked against the opening balance of the account picked.
+    final sameBill = str(f['bill']) == str(v['bill']).ifEmpty('GST');
+    final double? lim = inv != null
+        ? r2(n0(inv['bal']) + n0(v['amt']))
+        : v['against'] == 'OB'
+        ? r2(obDue(db, str(v['dr']).substring(2), str(f['bill'])) + (sameBill ? n0(v['amt']) : 0))
+        : null;
     void save() {
       final a = r2(n0(f['amt']));
       if (!(a > 0)) return notify('Enter a valid amount');
       if (str(f['date']).isEmpty) return notify('Select the date');
-      final nv = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'cr': f['mode'], 'nar': f['note']};
+      final nv = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'bill': inv != null ? v['bill'] : f['bill'], 'cr': f['mode'], 'nar': f['note']};
       if (str(f['chq']).trim().isNotEmpty) {
         nv['chq'] = str(f['chq']).trim();
       } else {
@@ -1111,7 +1183,7 @@ class _EditPayState extends State<_EditPay> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Totals([
         ['Supplier', pname(db, str(v['dr']).substring(2))],
-        ['Against', supAgainst(v)],
+        ['Against', supAgainst({...v, 'bill': inv != null ? v['bill'] : f['bill']})],
         if (lim != null) ['Maximum allowed', money(lim)],
       ]),
       Grid(cols: 2, children: [
@@ -1124,6 +1196,14 @@ class _EditPayState extends State<_EditPay> {
             e: vAmt(f['amt'], req: true).ifEmpty(lim != null && n0(f['amt']) > lim + 0.005 ? 'Cannot be more than ${money(lim)}' : ''),
             v: f['amt'],
             c: (x) => set('amt', x)),
+        Fld(
+            l: 'Account',
+            ns: true,
+            dis: inv != null,
+            v: f['bill'],
+            c: (x) => set('bill', x),
+            o: ACCT,
+            hint: inv != null ? 'Same as purchase invoice ${inv['no']}' : null),
         Fld(l: 'Paid from', height: Z.hPay, ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
         Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note', v: f['note'], c: (x) => set('note', x)),

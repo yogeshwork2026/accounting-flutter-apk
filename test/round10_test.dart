@@ -11,19 +11,14 @@ void main() {
     expect(pieceQty({'unit': 'Sq.Ft', 'af': 32, 'alt': 'Pcs'}, 640), (20.0, 'Pcs'));
   });
 
-  test('godown user: own rights win over the role, role rights otherwise', () {
+  // round 45: Godown roles are gone – a Manager follows the Add / View / Edit / Delete ticks (see round45_test.dart)
+  test('round 45: what a Manager may add follows the Add ticks', () {
     final db = {'settings': [{}]};
-    final roleOnly = {'role': 'godown_worker', 'extra': []};
-    expect(userGodownRights(db, roleOnly)['create'], ['challan', 'quote']);
-    final own = {'role': 'godown_worker', 'extra': [GD_OWN, 'c:receipt', 'v:stock']};
-    expect(userGodownRights(db, own)['create'], ['receipt']);
-    expect(userGodownRights(db, own)['view'], ['stock']);
-    expect(canCreate(own, db, 'challan'), false);
-    expect(canCreate(own, db, 'receipt'), true);
-    expect(pagesOf(own, db), containsAll(['Products & Stocks', 'Customer Payments']));
-    expect(pagesOf(own, db).contains('Challans'), false);
-    // a manager is unaffected
-    expect(canCreate({'role': 'manager', 'extra': ['Purchases']}, db, 'purchase'), true);
+    final m = {'role': 'manager', 'perms': ['r45', 'a.receipt', 'v.product']};
+    expect(canCreate(m, db, 'challan'), false);
+    expect(canCreate(m, db, 'receipt'), true);
+    expect(pagesOf(m, db), contains('Products & Stocks'));
+    expect(pagesOf(m, db).contains('Challans'), false);
   });
 
   test('serial numbers run on across loaded pages', () {

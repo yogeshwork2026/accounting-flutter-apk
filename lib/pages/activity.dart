@@ -49,6 +49,9 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([page, fk]);
@@ -88,7 +91,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
                             Row(children: [
                               Expanded(child: Who(str(l['by']))),
                               const SizedBox(width: 8),
-                              Tag(ROLES[l['role']] ?? str(l['role'])),
+                              Tag(roleName(l['role'])),
                             ]),
                             const SizedBox(height: 6),
                             Row(children: [
@@ -115,7 +118,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
                   TextSpan(text: '  ${_time(l['at'])}', style: ts(size: 12, color: C.mu)),
                 ])),
                 Who(str(l['by'])),
-                Tag(ROLES[l['role']] ?? str(l['role'])),
+                Tag(roleName(l['role'])),
                 ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: Text(str(l['msg']), style: ts(height: 1.5))),
               ]
           ],

@@ -2,6 +2,7 @@
 // Lines are entered without GST (qty and total value); a GST purchase adds GST per line. The admin's own entry is accepted at once;
 // other users' entries wait in "Pending approval" until the admin accepts, alters or rejects them.
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -17,10 +18,12 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'party_picker.dart';
+import 'entry_tabs.dart' show PendingRequests;
 import 'doc.dart' show blankLine, relLine, gdName;
 import 'product_picker.dart' show pickProductsPage, pickReplacePage;
 import '../ui/icons.dart';
 import 'parties.dart' show PartyForm, saveParty;
+import 'list_tools.dart';
 import 'print.dart';
 import 'details.dart';
 
@@ -78,22 +81,41 @@ List<M> payRowsOf(M? v) {
   return out;
 }
 
-/// breakdown under an invoice: each method paid, total paid, outstanding
-M payBreakdown(M db, M v) {
-  final rows = payRowsOf(v);
-  final by = <String, double>{};
-  for (final x in rows) {
-    final k = payKind(x['m']);
-    final key = k == 'advance'
-        ? 'Advance adjusted'
-        : k == 'cash'
-        ? 'Cash paid'
-        : k == 'cheque'
-        ? 'Cheque paid'
-        : 'Bank paid · ${acc(db, x['m'])}';
-    by[key] = r2((by[key] ?? 0) + n0(x['amt']));
+/// round 44: what was really paid on an invoice, from the books: its Payment entries (Dr supplier, ref = invoice no)
+/// by account, plus any advance adjusted on it. The payment rows typed on the old purchase form ("pays") are only a
+/// plan – an old invoice could show "Bank paid" there while nothing was ever paid, so they are not shown any more.
+int _invDv = -1;
+Map<String, M> _invByNo = {};
+M _real(M db, M v) {
+  if (v['paid'] != null && v['bal'] != null) return v;
+  if (_invDv != store.dataVersion || _invByNo.isEmpty) {
+    _invDv = store.dataVersion;
+    _invByNo = {for (final x in purchaseInvoices(db)) str(x['no']): x};
   }
-  final paid = v['paid'] != null ? r2(n0(v['paid'])) : r2(sum(rows, (x) => n0(x['amt'])));
+  final b = _invByNo[str(v['no'])];
+  return b == null ? v : {...v, 'paid': b['paid'], 'bal': b['bal']};
+}
+
+/// breakdown under an invoice: each account paid from, total paid, outstanding
+M payBreakdown(M db, M v0) {
+  final v = _real(db, v0);
+  final by = <String, double>{};
+  final sup = str(v['sup']), no = str(v['no']);
+  if (sup.isNotEmpty && no.isNotEmpty) {
+    for (final x in vouchersOf(db)) {
+      if (x['type'] != 'Payment' || str(x['ref']) != no || str(x['dr']) != 'P:$sup') continue;
+      final k = payKind(x['cr']);
+      final key = k == 'cash' ? 'Cash paid' : k == 'cheque' ? 'Cheque paid' : 'Bank paid · ${acc(db, x['cr'])}';
+      by[key] = r2((by[key] ?? 0) + n0(x['amt']));
+    }
+  }
+  final entries = r2(sum(by.values, (x) => x));
+  final paid = v['paid'] != null ? r2(n0(v['paid'])) : entries;
+  if (paid - entries > 0.005) {
+    // with a supplier: paid from the supplier's advance; a counter purchase (no supplier) is paid at once from its account
+    final m = str(v['mode']), from = m.isEmpty || m == 'Credit' || m == 'Split' || m == 'Multi' ? 'Cash' : m;
+    by[sup.isEmpty ? (payKind(from) == 'bank' ? 'Bank paid · ${acc(db, from)}' : '${acc(db, from)} paid') : 'Advance adjusted'] = r2(paid - entries);
+  }
   return {
     'lines': by.entries.map((e) => [e.key, e.value]).toList(),
     'cash': by['Cash paid'] ?? 0,
@@ -103,11 +125,14 @@ M payBreakdown(M db, M v) {
   };
 }
 
-String payLabel(M db, M v) {
-  final r = payRowsOf(v);
-  if (r.isEmpty) return 'Credit';
-  return r.map((x) => payKind(x['m']) == 'advance' ? 'Advance' : acc(db, x['m'])).join(' + ') +
-      (n0(v['bal']) > 0.005 ? ' + Credit' : '');
+/// round 44: "Credit" until something is really paid; then the accounts it was paid from (+ Credit while a balance is left)
+String payLabel(M db, M v0) {
+  final v = _real(db, v0);
+  final b = payBreakdown(db, v);
+  final lines = (b['lines'] as List).cast<List>();
+  if (lines.isEmpty || n0(b['paid']) <= 0.005) return 'Credit';
+  final names = lines.map((l) => str(l[0]).replaceFirst('Bank paid · ', '').replaceFirst(' paid', '').replaceFirst(' adjusted', '')).toSet();
+  return names.join(' + ') + (n0(b['due']) > 0.005 ? ' + Credit' : '');
 }
 
 String billStatus(num tot, num bal) => bal <= 0.005
@@ -132,14 +157,13 @@ class PurchaseForm extends StatefulWidget {
 }
 
 /// development only: fill the open purchase form (screenshots)
-void Function()? devFillPurchase;
+void Function([bool? inc])? devFillPurchase;
 
 class _PurchaseFormState extends State<PurchaseForm> {
   M get db => store.db!;
   M? v0;
   late M h;
   late List<M> lines;
-  String _totKey = '';
 
   @override
   void initState() {
@@ -155,6 +179,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'billNo': str(v['billNo']),
         'nar': str(v['nar']),
         'bill': str(v['bill']),
+        'inc': truthy(v['inc']), // round 50
         'round': n0(v['round']) != 0 ? numStr(v['round']) : '',
         'gd': gdOf(db, maps(v['lines']).first),
         'pays': r.isNotEmpty
@@ -175,7 +200,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
           'pid': l['pid'],
           'gst': str(l['gst'] ?? 0),
           ...base,
-          'totRate': l['amt'] != null ? numStr(l['amt']) : '',
+          // round 50: an Inclusive purchase shows the total it was typed with (value + GST)
+          'totRate': l['amt'] != null ? numStr(truthy(v['inc']) && v['bill'] == 'GST' ? r2(n0(l['amt']) + n0(l['tax'])) : n0(l['amt'])) : '',
         };
       }).toList();
     } else {
@@ -185,6 +211,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'billNo': '',
         'nar': '',
         'bill': 'GST',
+        'inc': false, // round 50: Exclusive GST unless Inclusive is picked
         'round': '',
         'gd': myGd(db),
         'pays': <M>[
@@ -313,7 +340,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    devFillPurchase = () {
+    devFillPurchase = ([bool? inc]) {
+      if (inc != null) setState(() => h = {...h, 'inc': inc});
       final sup = partiesOf(db).where((p) => p['type'] == 'Supplier').firstOrNull ?? partiesOf(db).first;
       set('sup', str(sup['id']));
       final ps = productsOf(db).take(2).toList();
@@ -337,14 +365,14 @@ class _PurchaseFormState extends State<PurchaseForm> {
             'rv': n0(lines[j]['uq']) > 0 && n0(v) > 0 ? numRaw(r4(n0(v) / n0(lines[j]['uq']))) : '',
           }
         else if (k == 'uq')
-          () {
-            final l = lines[j];
-            final tot = str(l['totRate']).isNotEmpty ? n0(l['totRate']) : 0;
-            final calc = n0(v) > 0 && tot > 0
-                ? numRaw(r4(tot / n0(v)))
-                : (n0(v) > 0 && n0(l['rv']) > 0 ? str(l['rv']) : '');
-            return <String, dynamic>{...l, 'uq': v, 'rv': calc.isEmpty ? str(l['rv']) : calc};
-          }()
+          _withQty(lines[j], v)
+        else if (k == 'rv')
+          // round 44: a new per rate → Total rate = Qty × Per rate
+          {
+            ...lines[j],
+            'rv': v,
+            'totRate': n0(lines[j]['uq']) > 0 && n0(v) > 0 ? numRaw(r2(n0(lines[j]['uq']) * n0(v))) : (str(v).trim().isEmpty ? '' : lines[j]['totRate']),
+          }
         else
           relLine(db, lines[j], k, v),
     ],
@@ -353,22 +381,25 @@ class _PurchaseFormState extends State<PurchaseForm> {
   @override
   Widget build(BuildContext context) {
     final me = ctl.me, G = godowns(db);
-    final sup = str(h['sup']), bill = str(h['bill']), gstBill = bill == 'GST';
+    final sup = str(h['sup']), bill = str(h['bill']), gstBill = bill == 'GST', inc = h['inc'] == true;
     final inter = gstBill && isInter(firstSettings(db), partyById(db, sup));
     final ok = lines.where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (n0(l['totRate']) > 0 || n0(l['rv']) > 0)).map(
       (l) {
         final q = lineVals(prod(db, l['pid']), l);
         final rate = n0(q['rate']);
-        final amt = n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(q['qty']) * rate);
-        final finalRate = n0(q['qty']) > 0 ? r4(amt / n0(q['qty'])) : rate;
+        final typed = n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(q['qty']) * rate);
         final gst = gstBill ? n0(l['gst']) : 0.0;
+        // round 50: Inclusive GST – the typed total has the GST inside it; Exclusive – GST is added on it
+        final m = purchaseLineMath(typed, gst, gstBill && inc);
+        final amt = m.amt;
+        final finalRate = n0(q['qty']) > 0 ? r4(amt / n0(q['qty'])) : rate;
         return <String, dynamic>{
           'pid': l['pid'],
           ...q,
           'rate': finalRate,
           'amt': amt,
           'gst': gst,
-          'tax': lineTax({'amt': amt, 'gst': gst}),
+          'tax': m.tax,
         };
       },
     ).toList();
@@ -376,97 +407,15 @@ class _PurchaseFormState extends State<PurchaseForm> {
         tax = r2(sum(ok, (l) => n0(l['tax']))),
         round = roAuto ? roundOffOf(r2(gross + tax)) : r2(n0(h['round'])),
         tot = r2(gross + tax + round);
-    final advInfo = sup.isNotEmpty ? partyAdvanceBreakdown(db, sup) : {'gst': 0, 'cash': 0, 'total': 0};
-    final advAvail = n0(bill == 'CASH' ? advInfo['cash'] : advInfo['gst']);
-    double canPay(dynamic m) {
-      final k = payKind(m);
-      return k == 'cash' || k == 'bank'
-          ? r2(availToPay(db, str(m)))
-          : k == 'advance'
-          ? advAvail
-          : double.infinity;
-    }
-
-    final methodOpts = payMethodOpts(db, advInfo, bill)
-        .where((o) => sup.isNotEmpty || (o[0] != 'Credit' && !str(o[0]).startsWith('Advance')))
-        .where((o) => payKind(o[0]) != 'bank' || canPay(o[0]) > 0.005)
-        .map(
-          (o) =>
-              payKind(o[0]) == 'cash' || payKind(o[0]) == 'bank' ? [o[0], o[1], 'available ${money(canPay(o[0]))}'] : o,
-        )
-        .toList();
-    List<M> autoFill(List<M> ps, double total) {
-      var left = total;
-      return ps.map((x) {
-        final k = payKind(x['m']);
-        if (k.isEmpty || k == 'credit') return x;
-        final isAuto = x['auto'] == true || str(x['amt']).isEmpty;
-        final amt = isAuto
-            ? r2([left, canPay(x['m'])].reduce((a, b) => a < b ? a : b).clamp(0.0, double.infinity))
-            : r2(n0(x['amt']));
-        left = r2(left - amt);
-        return isAuto ? <String, dynamic>{...x, 'amt': amt > 0 ? numStr(amt) : '', 'auto': true} : x;
-      }).toList();
-    }
-
-    final tk = '$tot|$advAvail';
-    if (tk != _totKey) {
-      _totKey = tk;
-      h['pays'] = autoFill(pays, tot);
-    }
-    var left = tot;
-    final rowsCalc = pays.map((x) {
-      final k = payKind(x['m']);
-      final typed = str(x['amt']).isEmpty ? null : r2(n0(x['amt']));
-      var amt = k.isEmpty
-          ? 0.0
-          : k == 'credit'
-          ? (left < 0 ? 0.0 : left)
-          : typed ??
-                (k == 'advance' ? [left, advAvail].reduce((a, b) => a < b ? a : b) : left).clamp(0.0, double.infinity);
-      amt = r2(amt);
-      if (k != 'credit') left = r2(left - amt);
-      return <String, dynamic>{...x, 'k': k, 'amtN': amt};
-    }).toList();
-    final paidRows = rowsCalc
-        .where((x) => str(x['k']).isNotEmpty && x['k'] != 'credit' && n0(x['amtN']) > 0.005)
-        .toList();
-    final totalPaid = r2(sum(paidRows, (x) => n0(x['amtN']))),
-        outstandingAmt = r2((tot - totalPaid).clamp(0, double.infinity));
-    final usedM = pays.map((x) => str(x['m'])).toSet();
-    final lastRow = rowsCalc.isNotEmpty ? rowsCalc.last : null;
-    final canAddRow =
-        outstandingAmt > 0.005 &&
-        lastRow != null &&
-        str(lastRow['k']).isNotEmpty &&
-        lastRow['k'] != 'credit' &&
-        methodOpts.any((o) => !usedM.contains(str(o[0])));
-    void setPay(int i, String k, String v) => setState(() {
-      final ps = [
-        for (var j = 0; j < pays.length; j++) j == i ? <String, dynamic>{...pays[j], k: v, 'auto': k == 'm'} : pays[j],
-      ];
-      h['pays'] = k == 'm' ? autoFill(ps, tot) : ps;
-    });
-    void addPay() => setState(() {
-      h['pays'] = [
-        for (var i = 0; i < pays.length; i++)
-          i == pays.length - 1 && str(pays[i]['amt']).isEmpty && payKind(pays[i]['m']) != 'credit'
-              ? {...pays[i], 'amt': n0(rowsCalc[i]['amtN']) > 0 ? numStr(rowsCalc[i]['amtN']) : '', 'auto': false}
-              : {...pays[i], 'auto': false},
-        {'m': '', 'amt': ''},
-      ];
-    });
-    final bd = payBreakdown(db, {
-      'pays': paidRows.map((x) => {'m': x['m'], 'amt': x['amtN']}).toList(),
-      'total': tot,
-    });
-    final bdLines = (bd['lines'] as List).cast<List>();
+    // round 42: no payment while making a purchase – every purchase is on credit and is paid later on the Payment page
+    final paidSoFar = v0 != null ? r2(n0(v0!['paid'])) : 0.0;
+    final outstandingAmt = r2(math.max(0, tot - paidSoFar));
 
     Future<void> save() async {
       if (str(h['date']).isEmpty) return notify('Select the purchase date');
       if (sup.isEmpty) return notify('Select the supplier');
-      if (str(h['billNo']).trim().isEmpty) return notify('Enter the supplier bill no.');
-      final dupe = purchaseInvoices(db)
+      // round 50: the supplier bill no. is optional (Add, Approve and Edit); a bill no. typed is still checked for a repeat
+      final dupe = str(h['billNo']).trim().isEmpty ? null : purchaseInvoices(db)
           .where(
             (p) =>
                 p['key'] != v0?['key'] &&
@@ -488,61 +437,79 @@ class _PurchaseFormState extends State<PurchaseForm> {
         if (gstBill && double.tryParse(str(l['gst'])) == null) return notify('Enter GST % for line ${i + 1}');
       }
       if (round.abs() >= 100) return notify('Round off should be less than ₹100');
-      for (var i = 0; i < rowsCalc.length; i++) {
-        final r = rowsCalc[i], n = rowsCalc.length > 1 ? ' (payment ${i + 1})' : '';
-        if (str(r['m']).isEmpty) return notify('Payment method is missing$n');
-        if (r['k'] == 'credit') continue;
-        if (n0(r['amtN']) < 0) return notify('Amount must be 0 or more$n');
-        if (!(n0(r['amtN']) > 0.005) && rowsCalc.length > 1) return notify('Amount is missing$n');
-        if (r['k'] == 'advance' && n0(r['amtN']) > advAvail + 0.005)
-          return notify('Advance available is only ${money(advAvail)}$n');
-      }
-      if (rowsCalc.map((r) => r['m']).toSet().length != rowsCalc.length)
-        return notify('Each payment method can be used once');
-      if (totalPaid > tot + 0.005)
-        return notify('Total paid (${money(totalPaid)}) is more than the invoice total ${money(tot)}');
-      for (final r in paidRows) {
-        if (r['k'] == 'cash' || r['k'] == 'bank') {
-          final e = checkPayBalance(db, str(r['m']), r['amtN']);
-          if (e.isNotEmpty) return notify(e);
-        }
-      }
-      final ps = paidRows.map((r) => <String, dynamic>{'m': r['m'], 'amt': r['amtN']}).toList();
-      final advUsed = r2(sum(ps.where((r) => payKind(r['m']) == 'advance'), (r) => n0(r['amt'])));
-      final pend = v0 != null || widget.forApproval || me?['role'] != 'admin';
-      var no = str(v0?['no']);
+      final admin = me?['role'] == 'admin';
       final bn = str(h['billNo']).trim();
+      // the purchase on credit: no payment rows, nothing paid now (the Payment page pays it later)
+      M lineRec(M l) => {
+        'date': h['date'],
+        ...l,
+        'gd': h['gd'],
+        'sup': sup,
+        'billNo': bn,
+        if (str(h['nar']).trim().isNotEmpty) 'nar': str(h['nar']).trim(),
+        'mode': 'Credit',
+        'bill': bill,
+        'inter': inter,
+        'inc': gstBill && inc, // round 50
+        'round': round,
+        'part': 0,
+        'partMode': 'Cash',
+        'part2': 0,
+        'partMode2': 'Cash',
+        'advAmt': 0,
+        'advAmt2': 0,
+        'paidNow': 0,
+      };
+      if (v0 != null) {
+        // round 42: an edit goes to the server in one call; the server takes out the invoice's old entries and posts the
+        // new ones (an accepted invoice edited by the admin stays accepted; anyone else's edit waits for approval again).
+        // Money already paid against it stays paid. Then the book is loaded once.
+        final keepPend = truthy(v0!['pend']) || widget.forApproval || !admin;
+        final body = {
+          'id': str(v0!['key']),
+          'no': str(v0!['no']),
+          'date': h['date'],
+          'sup': sup,
+          'supplierId': sup,
+          'billNo': bn,
+          'bill': bill,
+          'inter': inter,
+          'inc': gstBill && inc, // round 50
+          'round': round,
+          'mode': 'Credit',
+          'pays': null,
+          'part': 0,
+          'paidNow': 0,
+          'advAmt': 0,
+          'nar': str(h['nar']).trim(),
+          'pend': keepPend,
+          'rej': false,
+          'okBy': keepPend ? null : str(me?['name']),
+          'src': v0!['src'],
+          'by': v0!['by'],
+          'items': [for (final l in ok) lineRec(l)],
+        };
+        try {
+          await store.action(() => Api.purchases.update(str(v0!['key']), body));
+        } catch (e) {
+          return notify(e is ApiError ? e.message : 'Could not save the purchase');
+        }
+        notify('Saved purchase invoice ${v0!['no']}${keepPend ? ' – waiting for approval' : ' – stock and supplier balance updated'}');
+        if (context.mounted) Navigator.of(context).pop();
+        return;
+      }
+      final pend = widget.forApproval || !admin;
+      var no = '';
       final saved = await store.save((d) {
-        final inv = v0 != null ? str(v0!['key']) : uid('PI');
-        if (v0 == null) no = nextNo(purchasesOf(d), 'PUR-${fy(str(h['date']))}-', 'invNo');
-        final keep = v0 != null ? {'src': v0!['src'], 'by': v0!['by']} : {'by': str(me?['name'])};
-        d['purchases'] = purchasesOf(d)
-            .where((p) => (truthy(p['inv']) ? str(p['inv']) : 'L${p['id']}') != inv)
-            .toList();
+        final inv = uid('PI');
+        no = nextNo(purchasesOf(d), 'PUR-${fy(str(h['date']))}-', 'invNo');
         for (final l in ok) {
           (d['purchases'] as List).add({
             'id': uid('B'),
-            'date': h['date'],
-            ...l,
-            'gd': h['gd'],
-            'sup': sup,
+            ...lineRec(l),
             'inv': inv,
             'invNo': no,
-            'billNo': bn,
-            if (str(h['nar']).trim().isNotEmpty) 'nar': str(h['nar']).trim(), // round 16
-            'mode': 'Multi',
-            'pays': ps,
-            'bill': bill,
-            'inter': inter,
-            'round': round,
-            'part': 0,
-            'partMode': 'Cash',
-            'part2': 0,
-            'partMode2': 'Cash',
-            'advAmt': advUsed,
-            'advAmt2': 0,
-            'paidNow': totalPaid,
-            ...keep,
+            'by': str(me?['name']),
             if (pend) 'pend': true,
           });
         }
@@ -554,12 +521,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         _draftT?.cancel();
         Drafts.clear(_dUser, _dKind);
       }
-      notify('Saved purchase invoice $no${pend ? ' – waiting for approval' : ''}');
-      final c = sum(ps.where((r) => r['m'] == 'Cash'), (r) => n0(r['amt']));
-      if (c > 0) {
-        final w = cashLimitNote(db, sup, str(h['date']), c, 'pay');
-        if (w.isNotEmpty) notify(w, 'info');
-      }
+      notify('Saved purchase invoice $no on credit${pend ? ' – waiting for approval' : ''}. Pay it from the Payment page.');
       if (context.mounted) Navigator.of(context).pop();
     }
 
@@ -620,10 +582,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
                     ),
                     Fld(
                       l: 'Supplier bill no.',
-                      req: true,
                       v: h['billNo'],
                       c: (v) => set('billNo', v),
-                      ph: "Number on the supplier's bill",
+                      ph: "Optional · number on the supplier's bill",
                     ),
                     if (G.length > 1)
                       Fld(
@@ -692,13 +653,13 @@ class _PurchaseFormState extends State<PurchaseForm> {
             FormSec(
               ic: 'Package',
               t: 'Items purchased',
-              d: '${ok.length} line${ok.length == 1 ? '' : 's'} · Alt + N adds products',
+              d: '${ok.length} line${ok.length == 1 ? '' : 's'}${totalQtyText(db, ok).isEmpty ? '' : ' · Total qty ${totalQtyText(db, ok)}'} · Alt + N adds products',
               cols: 1,
               // round 32: the same product selection as a challan – tap the box to open the product page (tick several
               // products with their quantity); no dropdown, no Rate / GST % boxes (GST % comes from the product)
               children: [
                 for (var i = 0; i < lines.length; i++)
-                  if (truthy(lines[i]['pid']) || lines.length == 1) _line(i, gstBill),
+                  if (truthy(lines[i]['pid']) || lines.length == 1) _line(i, gstBill, inc),
                 if (lines.any((l) => truthy(l['pid'])))
                   Center(
                     child: Padding(
@@ -708,115 +669,34 @@ class _PurchaseFormState extends State<PurchaseForm> {
                   ),
               ],
             ),
-            FormSec(
-              ic: 'Wallet',
-              t: 'Payment',
-              d: 'One row per payment method · Credit leaves the rest payable',
-              cols: 1,
-              children: [
-                if (sup.isNotEmpty && (n0(advInfo['gst']) > 0.005 || n0(advInfo['cash']) > 0.005))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      'Advance with this supplier — GST: ${money(advInfo['gst'])} · Cash: ${money(advInfo['cash'])}. A ${gstBill ? 'GST' : 'Cash'} bill is adjusted only against the ${gstBill ? 'GST' : 'Cash'} balance.',
-                      style: ts(size: Z.fsXs, color: C.mu),
-                    ),
-                  ),
-                // round 32: one compact line per payment method (no numbered box around it)
-                for (var i = 0; i < rowsCalc.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Grid(
-                            cols: 2,
-                            children: [
-                              Fld(
-                                l: i > 0 ? 'Another payment method' : 'Payment method', height: Z.hPay,
-                                req: true,
-                                ns: true,
-                                v: rowsCalc[i]['m'],
-                                c: (v) => setPay(i, 'm', v),
-                                o: methodOpts
-                                    .where((o) => o[0] == rowsCalc[i]['m'] || !usedM.contains(str(o[0])))
-                                    .toList(),
-                                hint: switch (rowsCalc[i]['k']) {
-                                  'cash' => 'Cash in hand: ${money(bal(db, 'Cash'))}',
-                                  'bank' => 'Available: ${money(availToPay(db, str(rowsCalc[i]['m'])))}',
-                                  'advance' => 'Advance available: ${money(advAvail)}',
-                                  'credit' => 'Stays as outstanding payable',
-                                  _ => null,
-                                },
-                              ),
-                              str(rowsCalc[i]['k']).isEmpty
-                                  ? const SizedBox() // round 32: no placeholder text (less space)
-                                  : rowsCalc[i]['k'] == 'credit'
-                                  ? Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 4),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Amount (₹)',
-                                            style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2),
-                                          ),
-                                          const SizedBox(height: 10),
-                                          Text(money(rowsCalc[i]['amtN']), style: ts(w: FontWeight.w600)),
-                                        ],
-                                      ),
-                                    )
-                                  : Fld(
-                                      l: 'Amount (₹)',
-                                      height: Z.hPay,
-                                      req: true,
-                                      t: 'number',
-                                      v: pays[i]['amt'] ?? '',
-                                      c: (v) => setPay(i, 'amt', v),
-                                      ph: money(rowsCalc[i]['amtN']).replaceAll('₹', ''),
-                                      hint: pays[i]['auto'] == true ? 'Filled in for you · change it if needed' : null,
-                                    ),
-                            ],
-                          ),
-                        ),
-                        if (i > 0)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 28, left: 8),
-                            child: Btn.bad(
-                              '',
-                              icon: 'Trash',
-                              tip: 'Remove this payment',
-                              onTap: () => setState(() => h['pays'] = [...pays]..removeAt(i)),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
+            // round 50/51: Inclusive / Exclusive GST (as on a Tax challan) – under the products, above the Totals
+            if (gstBill)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: 'Remaining amount: ',
-                            style: ts(color: C.mu),
-                          ),
-                          TextSpan(
-                            text: money(outstandingAmt),
-                            style: ts(w: FontWeight.w700, color: outstandingAmt > 0.005 ? C.bad : C.ok),
-                          ),
-                        ],
-                      ),
+                    Text('GST on the rates', style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+                    Seg(
+                      v: inc ? 'inc' : 'exc',
+                      c: (v) => setState(() => h = {...h, 'inc': v == 'inc'}),
+                      o: const [
+                        ['inc', 'Inclusive GST', 'CheckCircle'],
+                        ['exc', 'Exclusive GST', 'PlusCircle'],
+                      ],
                     ),
-                    if (canAddRow) Btn('Add another payment', icon: 'Plus', onTap: addPay),
-                    if (outstandingAmt > 0.005 && sup.isNotEmpty)
-                      Text('(stays as outstanding payable)', style: ts(size: Z.fsXs, color: C.mu)),
+                    Text(inc ? 'Rates include GST, nothing is added' : 'GST is added on the rates', style: ts(color: C.mu)),
                   ],
                 ),
+              ),
+            FormSec(
+              ic: 'Wallet',
+              t: 'Totals',
+              d: 'Saved on credit · pay it later from the Payment page',
+              cols: 1,
+              children: [
                 // round 32: no Round off box – the round off is worked out by itself (nearest rupee) and shown in the totals
                 const SizedBox(height: 8),
                 Align(
@@ -824,6 +704,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 380),
                     child: Totals([
+                      // round 44: the total quantity of the products on this purchase (admin and manager)
+                      if (totalQtyText(db, ok).isNotEmpty) totalQtyRow(totalQtyText(db, ok)), // round 45: bold
                       ['Gross value (without GST)', money(gross)],
                       if (gstBill)
                         ...(inter
@@ -836,14 +718,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
                               ]),
                       if (round != 0) ['Round off', money(round)],
                       ['Total invoice amount', money(tot), true],
-                      for (final l in bdLines.where((l) => str(l[0]).startsWith('Advance'))) [l[0], money(l[1])],
-                      // round 32: only the ways that were really used (less space)
-                      if (n0(bd['cash']) > 0.005) ['Cash paid', money(bd['cash'])],
-                      if (n0(bd['bank']) > 0.005) ['Bank paid', money(bd['bank'])],
-                      for (final l in bdLines.where((l) => l[0] == 'Cheque paid')) [l[0], money(l[1])],
-                      ['Total paid', money(totalPaid)],
+                      ['Payment', 'Credit (pay later)'],
+                      if (paidSoFar > 0.005) ['Paid so far', money(paidSoFar)],
                       [
-                        'Remaining outstanding',
+                        'Outstanding',
                         Text(
                           money(outstandingAmt),
                           style: ts(w: FontWeight.w600, color: outstandingAmt > 0.005 ? C.bad : null),
@@ -917,10 +795,13 @@ class _PurchaseFormState extends State<PurchaseForm> {
     });
   }
 
+  /// round 44: a new qty → Total rate = Qty × Per rate. Only when no per rate is known yet, a total already typed stays
+  /// and the per rate is worked out from it.
   M _withQty(M l, String v) {
-    final tot = str(l['totRate']).isNotEmpty ? n0(l['totRate']) : 0;
-    final calc = n0(v) > 0 && tot > 0 ? numRaw(r4(tot / n0(v))) : str(l['rv']);
-    return {...l, 'uq': v, 'rv': calc};
+    final q = n0(v), rv = n0(l['rv']), tot = n0(l['totRate']);
+    if (q > 0 && rv > 0) return {...l, 'uq': v, 'totRate': numRaw(r2(q * rv))};
+    if (q > 0 && tot > 0) return {...l, 'uq': v, 'rv': numRaw(r4(tot / q))};
+    return {...l, 'uq': v};
   }
 
   /// tap on a picked product: change it for another (Qty and Total Rate stay)
@@ -934,7 +815,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
     ln(i, 'pid', pid);
   }
 
-  Widget _line(int i, bool gstBill) {
+  Widget _line(int i, bool gstBill, [bool inc = false]) {
     final l = lines[i];
     final has = truthy(l['pid']);
     final p = prod(db, l['pid']), us = unitsOf(p);
@@ -942,7 +823,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
     final uq = n0(l['uq']);
     final a = n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(lv['qty']) * n0(lv['rate']));
     final g = gstBill ? n0(l['gst']) : 0.0;
-    final t = gstBill ? lineTax({'amt': a, 'gst': g}) : 0.0;
+    final m = purchaseLineMath(a, g, gstBill && inc), t = gstBill ? m.tax : 0.0;
     final box = Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -1003,6 +884,17 @@ class _PurchaseFormState extends State<PurchaseForm> {
             v: l['uq'],
             c: (x) => ln(i, 'uq', x),
           );
+          final unitName = str(l['uu']).ifEmpty(str(p['unit']));
+          // round 44: Qty × Per rate and Total rate, both typed in; each one works out the other
+          final perF = Fld(
+            l: 'Per rate${unitName.isEmpty ? '' : ' (₹/$unitName)'}',
+            t: 'number',
+            req: true,
+            v: l['rv'],
+            c: (x) => ln(i, 'rv', x),
+            ph: '0.00',
+            hint: uq > 0 && n0(l['rv']) > 0 ? '${numStr(uq)} × ${money(n0(l['rv']))} = ${money(r2(uq * n0(l['rv'])))}' : 'Qty × Per rate = Total rate',
+          );
           final totF = Fld(
             l: 'Total Rate',
             t: 'number',
@@ -1010,7 +902,12 @@ class _PurchaseFormState extends State<PurchaseForm> {
             v: str(l['totRate']).isNotEmpty ? l['totRate'] : (uq > 0 && n0(l['rv']) > 0 ? numStr(r2(uq * n0(l['rv']))) : ''),
             c: (x) => ln(i, 'totRate', x),
             ph: '0.00',
-            hint: gstBill && a > 0 ? 'excl. GST · + ${money(t)} GST' : 'Total for this line',
+            // round 50: the rate typed on top, the GST under it, and what is saved
+            hint: gstBill && a > 0
+                ? (inc
+                    ? 'incl. ${numStr(g)}% GST ${money(t)} · value ${money(m.amt)} · saved ${money(m.total)}'
+                    : '+ ${numStr(g)}% GST ${money(t)} = ${money(m.total)} saved')
+                : 'Total for this line',
           );
           final unitF = us.length > 1
               ? Fld(
@@ -1028,12 +925,13 @@ class _PurchaseFormState extends State<PurchaseForm> {
           if (phone) {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: box), const SizedBox(width: 8), del]),
+              if (unitF != null) unitF,
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (unitF != null) ...[Expanded(child: unitF), const SizedBox(width: 10)],
                 Expanded(child: qtyF),
                 const SizedBox(width: 10),
-                Expanded(child: totF),
+                Expanded(child: perF),
               ]),
+              totF,
             ]);
           }
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1041,6 +939,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
             const SizedBox(width: 12),
             if (unitF != null) ...[Expanded(flex: 2, child: unitF), const SizedBox(width: 12)],
             Expanded(flex: 2, child: qtyF),
+            const SizedBox(width: 12),
+            Expanded(flex: 3, child: perF),
             const SizedBox(width: 12),
             Expanded(flex: 3, child: totF),
             const SizedBox(width: 8),
@@ -1075,6 +975,7 @@ Future<void> openPurchaseView(M v) {
       ['Date', fmtD(v['date'])],
       if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
       ['Bill', gst ? 'GST' : 'Cash'],
+      if (gst) ['Rates', truthy(full['inc']) ? 'Inclusive of GST' : 'Exclusive of GST'], // round 50
       if (truthy(full['nar'])) ['Narration', str(full['nar'])],
     ],
     partyLbl: 'Supplier',
@@ -1118,6 +1019,17 @@ Future<void> openPurchaseView(M v) {
             if (gst) ...['${numStr(n0(l['gst'] ?? l['gstRate']))}%', money(n0(l['tax']))],
           ];
         }(),
+      // round 45: Total Qty (bold) under the products, before the totals
+      if (totalQtyText(db, ls.map((l) => {...l, 'pid': l['pid'] ?? l['productId']})).isNotEmpty)
+        [
+          '',
+          TOTAL_QTY,
+          '',
+          totalQtyText(db, ls.map((l) => {...l, 'pid': l['pid'] ?? l['productId']})),
+          '',
+          '',
+          if (gst) ...['', ''],
+        ],
       [
         '',
         'Gross value',
@@ -1186,6 +1098,7 @@ Future<void> openPurchaseView(M v) {
         ],
       ],
     ],
+    boldRows: {ls.length},
     amount: n0(full['total']),
     sign: 'Prepared by${truthy(v['by']) ? ': ${v['by']}' : ''}',
   );
@@ -1208,6 +1121,126 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
+  // round 42: the Deleted tab (kept 7 days on the server, then removed for good)
+  List<M> del = [];
+  bool delBusy = false;
+  int delCount = -1;
+
+  /// round 42: may this user change (act 'e') or delete (act 'd') purchases? Admin always; a manager by the
+  /// Users › Permissions table (an older manager keeps the old rule: having the page is enough); godown users never.
+  bool can(String act) => !isGodown(ctl.me) && canMod(ctl.me, 'purchase', act);
+
+  Future<void> _loadDeleted() async {
+    if (!can('d')) return;
+    setS(() => delBusy = true);
+    try {
+      final r = await Api.api('/purchases/deleted');
+      setS(() {
+        del = maps(r is Map ? r['rows'] ?? r['data'] : r);
+        delCount = del.length;
+      });
+    } catch (_) {
+      // an older server has no Deleted tab: show it empty
+    } finally {
+      setS(() => delBusy = false);
+    }
+  }
+
+  /// round 47: PDF / Share of every purchase that matches the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final db = store.db!;
+    final f = ListFilter.of(fl, q: q);
+    var rows = <M>[];
+    try {
+      if (tab == 'deleted') {
+        rows = del.where((v) => f.match(date: str(v['date']), parties: [str(v['sup'])], text: '${v['no']} ${v['billNo']} ${str(v['supName']).ifEmpty(pname(db, v['sup']))}')).toList();
+      } else {
+        rows = await fetchAll(Api.purchases.list, {
+          if (tab != 'all') 'status': tab,
+          if (truthy(fl['party'])) 'supplier': fl['party'],
+          if (truthy(fl['from'])) 'from': fl['from'],
+          if (truthy(fl['to'])) 'to': fl['to'],
+          if (q.isNotEmpty) 'search': q,
+        });
+      }
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the purchases');
+    }
+    final tabName = switch (tab) { 'pend' => 'Pending approval', 'ok' => 'Approved', 'rejected' => 'Rejected', 'deleted' => 'Deleted (last 7 days)', _ => 'All' };
+    await listPdf(
+      'Purchases',
+      f.lines(db, tab: tabName),
+      const ['Date', 'Invoice', 'Supplier', 'Supplier bill', 'Bill', 'Status', 'GST', 'Net total'],
+      [
+        for (final v in rows)
+          [
+            str(v['date']),
+            str(v['no']),
+            str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'Cash purchase'),
+            str(v['billNo']),
+            str(BILLS[v['bill']] ?? v['bill']),
+            tab == 'deleted' ? 'Deleted' : truthy(v['rej']) ? 'Rejected' : truthy(v['pend']) ? 'Pending' : 'Approved',
+            n0(v['tax']),
+            n0(v['total']),
+          ],
+      ],
+      share: share,
+    );
+  }
+
+  Future<void> edit(M v) async {
+    final ls = maps(v['items'] ?? v['lines']);
+    await openPurchaseForm(init: {...v, 'key': v['id'] ?? v['key'], 'lines': ls});
+    _refetch();
+  }
+
+  /// round 42: delete an invoice. Its stock and supplier entries come off; money already paid to the supplier stays with
+  /// the supplier (as advance). It waits in the Deleted tab for 7 days, where it can be restored.
+  Future<void> remove(M v) async {
+    final db = store.db!;
+    final sup = str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'Cash purchase');
+    final paid = n0(v['paid']);
+    final accepted = !truthy(v['pend']) && !truthy(v['rej']);
+    if (!await askConfirm(
+      [
+        'Delete purchase ${v['no']} of $sup (${money(n0(v['total']))})?',
+        '',
+        [
+          if (accepted) 'Its products come out of stock and its amount comes off the supplier\'s balance.',
+          if (accepted && paid > 0) 'The ${money(paid)} already paid against it stays with the supplier as advance.',
+          'It stays in the Deleted tab for 7 days, where it can be restored (it comes back as Pending).',
+        ].join(' '),
+      ].join('\n'),
+      title: 'Delete purchase',
+    ))
+      return;
+    try {
+      await store.action(() => Api.purchases.remove(str(v['id'] ?? v['key'])));
+      notify('Done – ${v['no']} moved to the Deleted tab');
+      delCount = -1;
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not delete purchase');
+    }
+    _refetch();
+  }
+
+  Future<void> restore(M v) async {
+    if (!await askConfirm(
+      'Restore purchase ${v['no']}? It comes back in Pending approval; accept it to take the stock in and add it to the supplier balance again.',
+      title: 'Restore',
+      danger: false,
+    ))
+      return;
+    try {
+      final r = await store.action(() => Api.api('/purchases/${v['id']}/restore', method: 'POST', body: const {}));
+      final no = r is Map ? str(r['no']) : '';
+      notify(no.isNotEmpty && no != str(v['no']) ? 'Restored as $no (number ${v['no']} was used meanwhile) – it is in Pending approval' : 'Restored – ${v['no']} is in Pending approval');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not restore purchase');
+    }
+    await _loadDeleted();
+    _refetch();
+  }
 
   void _refetch() async {
     await DataLayer.whenSaved();
@@ -1248,17 +1281,26 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
       data = {...data, 'rows': []}; // round 7: a new filter shows the skeleton, not the old list
     }
     page = keepPage(page);
     final key = jsonOf([page, fk, reload]);
+    if (tab == 'deleted') {
+      want('del', key, _loadDeleted);
+    } else if (delCount < 0 && can('d')) {
+      delCount = 0;
+      want('delc', key, _loadDeleted);
+    }
     want('list', key, () async {
       setS(() => busy = true);
       try {
         final d = await Api.purchases.list({
           'page': page,
           'pageSize': 10,
-          if (tab != 'all') 'status': tab,
+          if (tab != 'all' && tab != 'deleted') 'status': tab,
           if (truthy(fl['party'])) 'supplier': fl['party'],
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
@@ -1271,8 +1313,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     });
     final sups = partiesOf(db).where((p) => p['type'] == 'Supplier').toList();
     final list = maps(data['rows']);
-    final tot = sum(list, (v) => n0(v['total'])),
-        payable = sum(sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity));
+    final tot = sum(list, (v) => n0(v['total']));
     final all = purchaseInvoices(db);
     // tab counts from the server, worked out with the same filters as the list (older servers: counted from the book)
     final sm = asMap(data['summary']);
@@ -1284,143 +1325,50 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
         ? n0(sm['ok']).toInt()
         : all.length - all.where((v) => truthy(v['pend']) || truthy(v['rej'])).length;
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
-    // round 38: the cards open the invoices behind them (same tab, dates, supplier and search as the list)
-    List<M> shownAll() => all.where((v) {
-          final st = truthy(v['rej']) ? 'rejected' : (truthy(v['pend']) ? 'pend' : 'ok');
-          if (tab != 'all' && st != tab) return false;
-          if (truthy(fl['from']) && str(v['date']).compareTo(str(fl['from'])) < 0) return false;
-          if (truthy(fl['to']) && str(v['date']).compareTo(str(fl['to'])) > 0) return false;
-          if (truthy(fl['party']) && !eqId(v['sup'], fl['party'])) return false;
-          if (q.isNotEmpty) {
-            final h = '${v['no']} ${v['billNo']} ${pname(db, v['sup'])}'.toLowerCase();
-            if (!h.contains(q.toLowerCase())) return false;
-          }
-          return true;
-        }).toList().reversed.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // round 47: row 1 Filter · period · Share · PDF; row 2 Search · New; row 3 the tabs (as on every list page)
         FilterBar(
           v: fl,
           c: (v) => setState(() => fl = v),
           parties: sups,
-          children: [
-            Btn(
-              'Export PDF',
-              icon: 'Download',
-              onTap: () => csv(
-                'purchases',
-                [
-                  'Invoice',
-                  'Date',
-                  'Supplier',
-                  'Supplier bill no',
-                  'Bill',
-                  'Product',
-                  'Qty',
-                  'Value',
-                  'GST %',
-                  'GST',
-                  'Status',
-                  'Narration',
-                ],
-                list
-                    .expand(
-                      (v) => maps(v['items'] ?? v['lines']).map(
-                        (l) => [
-                          v['no'],
-                          v['date'],
-                          str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'Cash purchase'),
-                          v['billNo'],
-                          v['bill'],
-                          prod(db, l['pid'])['name'] ?? '',
-                          l['qty'],
-                          l['amt'],
-                          l['gst'] ?? 0,
-                          l['tax'] ?? 0,
-                          truthy(v['rej'])
-                              ? 'Rejected'
-                              : truthy(v['pend'])
-                              ? 'Pending'
-                              : 'Accepted',
-                          str(v['nar']),
-                        ],
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-            Btn.primary(
-              'New purchase invoice',
-              icon: 'Plus',
-              onTap: () async {
-                await openPurchaseForm();
-                _refetch();
-              },
-            ),
-          ],
+          filterFirst: true,
+          children: [shareBtn(() => _pdf(share: true)), pdfBtn(_pdf)],
         ),
-        // round 32: search at the top (under the date / party filter), then the four small cards in one row, then the
-        // list – no "Purchase invoices" heading
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: SearchIn(
+        searchNewRow(
+          SearchIn(
             v: q,
             c: (v) => setState(() => q = v),
             ph: 'Search invoice no / supplier / supplier bill',
             maxWidth: 1000,
           ),
+          tip: 'New purchase invoice',
+          onNew: () async {
+            await openPurchaseForm();
+            _refetch();
+          },
         ),
-        StatStrip([
-            Stat(
-              loading: busy && maps(data['rows']).isEmpty,
-              ic: 'FileText',
-              k: 'Purchase invoices',
-              v: '${n0(data['total']).toInt()}',
-              sub: 'In this list',
-              on: () => openPurchaseList('Purchase invoices', shownAll()),
-            ),
-            Stat(
-              loading: busy && maps(data['rows']).isEmpty,
-              ic: 'ShoppingCart',
-              k: 'Total purchased',
-              v: money(tot),
-              sub: 'GST ${money(sum(list, (v) => n0(v['tax'])))}',
-              on: () => openPurchaseList('Total purchased', shownAll()),
-            ),
-            Stat(
-              loading: busy && maps(data['rows']).isEmpty,
-              ic: 'Clock',
-              k: 'Waiting for approval',
-              v: '$pendCount',
-              tone: pendCount > 0 ? 'bad' : null,
-              on: () => setState(() => tab = 'pend'),
-            ),
-            Stat(
-              loading: busy && maps(data['rows']).isEmpty,
-              ic: 'Truck',
-              k: 'Payable to suppliers',
-              v: money(payable),
-              tone: payable > 0 ? 'bad' : null,
-              sub: 'Current balance, all dates',
-              on: () => openPartyList('Payable to suppliers', sups, (p) => (-partyBal(db, p['id'])).clamp(0, double.infinity).toDouble(), col: 'Payable'),
-            ),
-        ]),
-        const SizedBox(height: 14),
+        TabsBar(
+          v: tab,
+          c: (v) => setState(() => tab = v),
+          o: [
+            ['pend', '${isPhone(context) ? 'Pending' : 'Pending approval'} ($pendCount)', 'Clock'],
+            ['ok', 'Approved ($okCount)', 'CheckCircle'],
+            ['all', sm['all'] != null ? 'All (${n0(sm['all']).toInt()})' : 'All', 'FileText'],
+            ['rejected', 'Rejected ($rejCount)', 'Ban'],
+            if (can('d')) ['deleted', 'Deleted (${math.max(0, delCount)})', 'Trash'],
+          ],
+        ),
+        const SizedBox(height: 4),
+        // round 46: no cards above the purchase invoices (removed on request)
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TabsBar(
-                v: tab,
-                c: (v) => setState(() => tab = v),
-                o: [
-                  ['pend', 'Pending approval ($pendCount)', 'Clock'],
-                  ['ok', 'Accepted ($okCount)', 'CheckCircle'],
-                  ['rejected', 'Rejected ($rejCount)', 'Ban'],
-                  ['all', sm['all'] != null ? 'All (${n0(sm['all']).toInt()})' : 'All', 'FileText'],
-                ],
-              ),
+              if (tab == 'deleted') ..._deletedTab(db) else ...[
+              // round 46: a Manager's edit of an accepted purchase waits for the admin – listed on this tab too
+              if (tab == 'pend') PendingRequests(module: 'purchase', compact: true),
               if (tab == 'pend')
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -1493,6 +1441,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                           runSpacing: 4,
                           children: [
                             Btn('View', icon: 'Printer', sm: true, onTap: () => openPurchaseView({...v, 'lines': ls})),
+                            Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPurchaseView({...v, 'lines': ls}))),
                             if (isPending && admin) ...[
                               Btn.primary('Accept', icon: 'Check', sm: true, onTap: () => accept(v)),
                               Btn(
@@ -1506,6 +1455,10 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                               ),
                               Btn.bad('Reject', icon: 'Ban', sm: true, onTap: () => reject(v)),
                             ],
+                            // round 42: edit any invoice that is not rejected (pending ones already have Alter for the admin)
+                            if (!truthy(v['rej']) && !(isPending && admin) && can('e'))
+                              Btn('', icon: 'Pencil', sm: true, tip: 'Edit purchase', onTap: () => edit(v)),
+                            if (can('d')) Btn.bad('', icon: 'Trash', sm: true, tip: 'Delete purchase', onTap: () => remove(v)),
                           ],
                         ),
                       ];
@@ -1520,11 +1473,70 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                 onPage: (p) => setState(() => page = p),
                 noLen: true,
               ),
+              ],
             ],
           ),
         ),
       ],
     );
+  }
+}
+
+extension _DeletedTab on _PurchasesPageState {
+  /// round 42: the Deleted tab – who deleted it and when (IST), days left, and Restore
+  List<Widget> _deletedTab(M db) {
+    final ql = q.trim().toLowerCase();
+    final rows = del.where((v) {
+      if (ql.isEmpty) return true;
+      return '${v['no']} ${v['billNo']} ${str(v['supName']).ifEmpty(pname(db, v['sup']))}'.toLowerCase().contains(ql);
+    }).toList();
+    return [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          'Deleted purchases stay here for 7 days, then they are removed for good. Restore brings one back in Pending approval; accepting it takes the stock in and adds it to the supplier balance again.',
+          style: ts(size: Z.fsXs, color: C.mu),
+        ),
+      ),
+      Tbl(
+        loading: delBusy && del.isEmpty,
+        empty: 'No deleted purchases in the last 7 days',
+        h: const ['S No', 'Invoice', 'Date', 'Supplier', 'Bill', 'Deleted by', 'Net total', 'Status', ''],
+        rows: [
+          for (var i = 0; i < rows.length; i++)
+            () {
+              final v = rows[i];
+              final purge = DateTime.tryParse(str(v['purgeOn']));
+              final left = purge == null ? 0 : (purge.difference(DateTime.now()).inHours / 24).ceil().clamp(0, 7);
+              final when = truthy(v['deletedAt']) ? '${fmtD(istYmd(v['deletedAt']))} ${istTime(v['deletedAt'])}' : '';
+              return [
+                '${i + 1}',
+                Text(str(v['no']), style: ts(w: FontWeight.w600)),
+                fmtD(str(v['date'])),
+                truthy(v['supName'])
+                    ? Who(str(v['supName']))
+                    : (truthy(v['sup']) ? Who(pname(db, v['sup'])) : Text('Cash purchase', style: ts(color: C.mu))),
+                billTag(str(v['bill'])),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(str(v['deletedBy']).ifEmpty('Admin'), style: ts(w: FontWeight.w600)),
+                  if (when.isNotEmpty) Text(when, style: ts(size: Z.fsXs, color: C.mu)),
+                ]),
+                money(n0(v['total'])),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text('Deleted', style: ts(w: FontWeight.w600, color: C.bad)),
+                  Text(left <= 1 ? 'Removed within a day' : 'Removed in $left days', style: ts(size: Z.fsXs, color: C.mu)),
+                ]),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  Btn('View', icon: 'Printer', sm: true, onTap: () => openPurchaseView({...v, 'lines': maps(v['items'] ?? v['lines'])})),
+                  Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPurchaseView({...v, 'lines': maps(v['items'] ?? v['lines'])}))),
+                  Btn.primary('Restore', icon: 'RotateCcw', sm: true, onTap: () => restore(v)),
+                ]),
+              ];
+            }(),
+        ],
+        foot: ['', '', '', '', '', '', money(sum(rows, (v) => n0(v['total']))), '', ''],
+      ),
+    ];
   }
 }
 

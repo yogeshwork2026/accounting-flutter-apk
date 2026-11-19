@@ -461,7 +461,9 @@ class AppCard extends StatelessWidget {
   /// round 30: phone – the card's own box is dropped (the rows inside are cards already, so no card inside a card);
   /// [box] true keeps it
   final bool box;
-  const AppCard({super.key, this.title, this.ic, this.action, required this.child, this.pad, this.box = false});
+  const AppCard({super.key, this.title, this.ic, this.action, required this.child, this.pad, this.box = false, this.oneLine = false});
+  /// round 42: title and action on one line – a long title is cut with "…" so the action never drops to the next line
+  final bool oneLine;
   @override
   Widget build(BuildContext context) {
     final icon = ic ?? (title != null ? iconFor(title!)[0] : 'FileText');
@@ -484,7 +486,22 @@ class AppCard extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 46),
               padding: EdgeInsets.fromLTRB(p, flat ? 4 : 9, p, flat ? 2 : 10),
               decoration: flat ? null : BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))),
-              child: Wrap(
+              child: oneLine
+                  ? Row(children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                        alignment: Alignment.center,
+                        child: Ic(icon, size: 14, color: C.acIc),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(title!, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: Z.fs + 1.5, w: FontWeight.w600)),
+                      ),
+                      if (action != null) ...[const SizedBox(width: 8), action!],
+                    ])
+                  : Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 runSpacing: 6,
@@ -528,6 +545,8 @@ class Stat extends StatelessWidget with TwoUp {
   final String? sub, ic, c, tone;
   final VoidCallback? on;
   final bool loading;
+  /// round 46: a "Pending N · Completed N" line under the card's text (Sales, Purchase, Challan, Receipt, Payment)
+  final (int, int)? pc;
   const Stat({
     super.key,
     required this.k,
@@ -538,7 +557,27 @@ class Stat extends StatelessWidget with TwoUp {
     this.tone,
     this.on,
     this.loading = false,
+    this.pc,
   });
+
+  /// round 46: the Pending / Completed line, the same on every card that has one
+  Widget _pcLine(double size) {
+    Widget one(String l, int n, Color fg, Color bg) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(99)),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: '$l ', style: ts(size: size, color: fg, w: FontWeight.w500)),
+            TextSpan(text: '$n', style: ts(size: size, color: fg, w: FontWeight.w800)),
+          ])),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(spacing: 6, runSpacing: 4, children: [
+        one('Pending', pc!.$1, pc!.$1 > 0 ? C.bad : C.mu, pc!.$1 > 0 ? C.badBg : C.mutedBg),
+        one('Completed', pc!.$2, C.ok, C.okBg),
+      ]),
+    );
+  }
   static const _tint = {
     'IndianRupee': 'blue',
     'FileText': 'teal',
@@ -688,6 +727,7 @@ class Stat extends StatelessWidget with TwoUp {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                if (pc != null && !loading) _pcLine(10.5),
               ],
             ),
           ),
@@ -758,6 +798,7 @@ class Stat extends StatelessWidget with TwoUp {
                   style: ts(size: Z.fsXs, color: C.mu, height: 1.35),
                 ),
               ),
+            if (pc != null && !loading) _pcLine(11.5),
           ],
         ),
       ),
@@ -2069,23 +2110,39 @@ class _ApiProgressState extends State<ApiProgress> {
   void initState() {
     super.initState();
     Api.active.addListener(_ch);
+    Api.busy.addListener(_ch);
     _ch();
   }
 
+  Timer? off;
+  // round 42: calls made one after another keep the bar on (it goes off a moment after the last one ends)
+  bool get _any => Api.active.value > 0 || Api.busy.value > 0;
   void _ch() {
-    if (Api.active.value > 0) {
-      t ??= Timer(const Duration(milliseconds: 120), () {
-        if (mounted && Api.active.value > 0) setState(() => on = true);
-      });
+    if (_any) {
+      off?.cancel();
+      off = null;
+      if (!on) {
+        t ??= Timer(const Duration(milliseconds: 120), () {
+          t = null;
+          if (mounted && _any) setState(() => on = true);
+        });
+      }
     } else {
       t?.cancel();
       t = null;
-      if (on && mounted) setState(() => on = false);
+      if (on) {
+        off ??= Timer(const Duration(milliseconds: 300), () {
+          off = null;
+          if (mounted && !_any) setState(() => on = false);
+        });
+      }
     }
   }
 
   @override
   void dispose() {
+    off?.cancel();
+    Api.busy.removeListener(_ch);
     Api.active.removeListener(_ch);
     t?.cancel();
     super.dispose();
@@ -2109,28 +2166,51 @@ class BusyOverlay extends StatefulWidget {
 class _BusyOverlayState extends State<BusyOverlay> {
   bool on = false;
   Timer? t;
+  Timer? off;
   @override
   void initState() {
     super.initState();
     Api.busy.addListener(_ch);
+    Api.active.addListener(_ch);
   }
 
+  // round 42: one continuous loader. It comes on with a write and stays on through every call of the action – the
+  // writes one after another, the reload of the book and the page's own refresh (GET) after it. It goes off only when
+  // nothing has been with the server for a short moment, so a gap between two calls never makes it blink.
   void _ch() {
     if (Api.busy.value > 0) {
-      t ??= Timer(const Duration(milliseconds: 150), () {
-        if (mounted && Api.busy.value > 0) setState(() => on = true);
-      });
-    } else {
+      off?.cancel();
+      off = null;
+      if (!on) {
+        t ??= Timer(const Duration(milliseconds: 150), () {
+          t = null;
+          if (mounted && Api.busy.value > 0) setState(() => on = true);
+        });
+      }
+      return;
+    }
+    if (!on) {
       t?.cancel();
       t = null;
-      if (on && mounted) setState(() => on = false);
+      return;
     }
+    if (Api.active.value > 0) {
+      off?.cancel();
+      off = null;
+      return;
+    }
+    off ??= Timer(const Duration(milliseconds: 350), () {
+      off = null;
+      if (mounted && Api.busy.value == 0 && Api.active.value == 0) setState(() => on = false);
+    });
   }
 
   @override
   void dispose() {
     Api.busy.removeListener(_ch);
+    Api.active.removeListener(_ch);
     t?.cancel();
+    off?.cancel();
     super.dispose();
   }
 
@@ -2923,7 +3003,7 @@ class _ComboState extends State<Combo> {
 
   /// phone: a full-width picker sheet with its own search box. It sits above the keyboard, so options near the
   /// bottom of a form are never hidden, and a tap always selects (no focus race with the field underneath).
-  Future<void> _sheet() async {
+  Future<void> _sheet([String q0 = '']) async {
     if (_sheetOpen) return;
     _sheetOpen = true;
     focus.unfocus();
@@ -2936,7 +3016,7 @@ class _ComboState extends State<Combo> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (c) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(c).bottom),
-        child: _PickSheet(all: all, v: widget.v, remote: widget.remote, hasNew: widget.onNew != null),
+        child: _PickSheet(all: all, v: widget.v, remote: widget.remote, hasNew: widget.onNew != null, q0: q0),
       ),
     );
     _sheetOpen = false;
@@ -3065,11 +3145,14 @@ class _ComboState extends State<Combo> {
                       ph: open ? (label.isNotEmpty ? label : 'Type to search…') : (label.isNotEmpty ? '' : widget.ph),
                       err: widget.err,
                       dis: widget.dis,
-                      suffix: AnimatedRotation(
-                        turns: open ? .5 : 0,
-                        duration: const Duration(milliseconds: 150),
-                        child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu),
-                      ),
+                      // round 51: no microphone in a dropdown (typing still searches the list)
+                      suffix: Row(mainAxisSize: MainAxisSize.min, children: [
+                        AnimatedRotation(
+                          turns: open ? .5 : 0,
+                          duration: const Duration(milliseconds: 150),
+                          child: Ic('ChevronDown', size: 14, color: open ? C.acTx : C.mu),
+                        ),
+                      ]),
                     ).copyWith(
                       contentPadding: widget.height != null ? const EdgeInsets.fromLTRB(11, 0, 4, 0) : EdgeInsets.fromLTRB(11, inputPadV(), 4, inputPadV()),
                       constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn),
@@ -3185,13 +3268,14 @@ class _PickSheet extends StatefulWidget {
   final String v;
   final String? remote;
   final bool hasNew;
-  const _PickSheet({required this.all, required this.v, this.remote, this.hasNew = false});
+  final String q0; // round 43: the search text it opens with (said into the dropdown's microphone)
+  const _PickSheet({required this.all, required this.v, this.remote, this.hasNew = false, this.q0 = ''});
   @override
   State<_PickSheet> createState() => _PickSheetState();
 }
 
 class _PickSheetState extends State<_PickSheet> {
-  final q = TextEditingController();
+  late final q = TextEditingController(text: widget.q0);
   final scroll = ScrollController();
   List<Opt> rem = [];
   int page = 0, total = 0, key = 0, lim = 40;
@@ -3317,7 +3401,7 @@ class _PickSheetState extends State<_PickSheet> {
                     padding: const EdgeInsets.all(12),
                     child: Ic('Search', size: 18, color: C.mu),
                   ),
-                  // round 39: no microphone in the search of a pick list
+                  // round 51: no microphone in a dropdown's list; the Search box and its X stay
                   suffixIcon: q.text.isEmpty
                       ? null
                       : IconButton(
@@ -3638,8 +3722,14 @@ class _SearchInState extends State<SearchIn> {
                 ?mic,
               ],
             ),
-            // round 39: no microphone in the search box of a list (it was not needed there); form fields keep theirs
-            child: null,
+            // round 43: the microphone is back in every search box – speak, and the search runs at once
+            child: micBtn((said) {
+              final v = said.trim();
+              t?.cancel();
+              ctl.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+              last = v;
+              widget.c(v);
+            }, prompt: widget.ph, size: 15),
           ),
         ).copyWith(constraints: BoxConstraints.tightFor(height: widget.height ?? Z.hIn)), // round 40: as high as the buttons
       )),
@@ -4630,7 +4720,9 @@ class FilterBar extends StatefulWidget {
   /// round 40: a widget (e.g. All / GST / Cash) shown first; on a phone it takes the place of the period line and the
   /// period is picked from the filter icon
   final Widget? lead;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead});
+  /// round 47: the filter icon first on a phone (Filter · All / Tax / Cash · Share, or Filter · period · Share · PDF)
+  final bool filterFirst;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false});
   @override
   State<FilterBar> createState() => _FilterBarState();
 }
@@ -4644,7 +4736,7 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, children: widget.children);
 }
 
 class _FilterBarView extends StatelessWidget {
@@ -4655,7 +4747,8 @@ class _FilterBarView extends StatelessWidget {
   final VoidCallback reset;
   final M def;
   final Widget? lead;
-  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead}) : _children = children;
+  final bool filterFirst;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false}) : _children = children;
   final List<Widget> _children;
   List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
   static bool _phone = false;
@@ -4706,6 +4799,7 @@ class _FilterBarView extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child: Row(
           children: [
+            if (filterFirst) ...[sqBtn('Filter', 'Filters', open, badge: n), const SizedBox(width: 8)],
             if (lead != null)
               Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: lead!))
             else
@@ -4751,8 +4845,7 @@ class _FilterBarView extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            sqBtn('Filter', 'Filters', open, badge: n),
+            if (!filterFirst) ...[const SizedBox(width: 8), sqBtn('Filter', 'Filters', open, badge: n)],
             for (final b in btns) ...[const SizedBox(width: 8), b],
           ],
         ),
@@ -4931,12 +5024,13 @@ class Totals extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(str(r[0]), style: ts(size: r.length > 2 && r[2] == true ? 14 : Z.fs)),
+                // round 45: [label, value, 'bold'] – a bold row (Total Qty)
+                Text(str(r[0]), style: ts(size: r.length > 2 && r[2] == true ? 14 : Z.fs, w: r.length > 2 && r[2] == 'bold' ? FontWeight.w700 : FontWeight.w400)),
                 r[1] is Widget
                     ? r[1] as Widget
                     : Text(
                         str(r[1]),
-                        style: ts(w: FontWeight.w600, size: r.length > 2 && r[2] == true ? 14 : Z.fs),
+                        style: ts(w: r.length > 2 && r[2] == 'bold' ? FontWeight.w800 : FontWeight.w600, size: r.length > 2 && r[2] == true ? 14 : Z.fs),
                       ),
               ],
             ),

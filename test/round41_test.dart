@@ -25,15 +25,22 @@ void main() {
     expect(itemLineText(l[0]), '19mm Board x 5 @ 1800');
   });
 
-  test('View / Edit / Delete: old managers keep the old rule, new ones follow the ticks', () {
-    final old = {'role': 'manager', 'perms': <String>[], 'extra': ['Expenses']};
-    expect(canMod(old, 'expense', 'e'), true);
-    final fresh = {'role': 'manager', 'perms': [MOD_OWN, 'e:expense'], 'extra': ['Expenses']};
-    expect(canMod(fresh, 'expense', 'e'), true);
-    expect(canMod(fresh, 'expense', 'd'), false);
+  test('round 45: Edit and Delete are separate ticks', () {
+    final m = {'role': 'manager', 'perms': ['r45', 'e.expense', 'v.expense']};
+    expect(canMod(m, 'expense', 'e'), true);
+    expect(canMod(m, 'expense', 'd'), false);
     expect(canMod({'role': 'admin'}, 'expense', 'd'), true);
-    expect(canMod({'role': 'godown_worker'}, 'expense', 'e'), false);
-    expect(MODULES.map((m) => m[1]).toList(), ['Payment', 'Purchase', 'Sales', 'Receipt', 'Expense', 'Income', 'Transfer', 'General Entry']);
+  });
+
+  test('GST bill + Cash part always add up to the challan total; the party is charged both', () {
+    final c = {'id': 'C1', 'no': 'GST-1', 'bill': 'GST', 'inc': true, 'status': 'Approved', 'party': 'A', 'items': [{'pid': 'P1', 'qty': 8, 'rate': 763 / 1.18, 'gst': 18}]};
+    final full = calc(c).total;
+    final split = calc({...c, 'stp': 853});
+    expect(r2(split.total + split.stp), full);
+    expect(split.stp, 853);
+    expect(billAmt({...c, 'stp': 853}, 'CASH'), 853);
+    expect(billAmt({...c, 'stp': 853}, 'GST'), r2(full - 853));
+    expect(calc({...c, 'bill': 'CASH', 'stp': 853}).stp, 0); // a Cash challan has no cash part
   });
 
   testWidgets('a pinned Save row shows under the scrolling part of a pop-up', (t) async {

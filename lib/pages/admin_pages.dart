@@ -1,5 +1,5 @@
 // Port of pages.jsx: Reports (P&L, Sales & GST, Expenses, Balance Sheet, Trial Balance, Debtors & Creditors from /api/reports/financials),
-// Users & roles (add, reset password, delete, manager permissions, godown role permissions) and Vouchers (journal entry + day book).
+// Users & roles (add, reset password, delete, Admin / Manager role, the Add / View / Edit / Delete permission table) and Vouchers (journal entry + day book).
 import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/js.dart';
@@ -229,27 +229,6 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
 }
 
 // ───────────────────────── Users ─────────────────────────
-const _HIDDEN_PAGES = ['Users', 'Settings', 'Activity Log', 'Reports'];
-const _PAGE_LABELS = {'Customer Payments': 'Receipt', 'Supplier Payments': 'Payment', 'Suppliers': 'Creditors'};
-const _PAGE_ORDER = [
-  'Dashboard', 'Day Book', 'Categories', 'Suppliers', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Opening Balance', 'Expenses', 'Incomes', 'Transfer', //
-  'General Entry', 'Vouchers', 'Ledger', 'Receivables', 'Challan Report', 'GST Summary', 'Sales Register'
-];
-
-Widget _checks(List<List<String>> opts, List<String> on, void Function(String k, bool v) set) => Wrap(spacing: 8, runSpacing: 8, children: [
-      for (final o in opts)
-        FilterChip(
-          label: Text(o[1], style: ts(size: 13)),
-          selected: on.contains(o[0]),
-          onSelected: (v) => set(o[0], v),
-          showCheckmark: true,
-          selectedColor: C.acSoft,
-          checkmarkColor: C.acTx,
-          side: BorderSide(color: on.contains(o[0]) ? C.ac : C.bd),
-          backgroundColor: C.card,
-        ),
-    ]);
-
 class UsersPage extends StatefulWidget {
   final PageArgs a;
   const UsersPage(this.a, {super.key});
@@ -264,14 +243,6 @@ class _UsersPageState extends State<UsersPage> with Refetch {
   M get db => store.db!;
   late List<M> users = maps(db['users']);
   int reload = 0;
-
-  List<String> get extraPages {
-    final mgr = pagesOf({'role': 'manager'}, db);
-    final l = pagesOf({'role': 'admin'}, db).where((t) => !_HIDDEN_PAGES.contains(t) && !mgr.contains(t)).toList();
-    int o(String t) => _PAGE_ORDER.contains(t) ? _PAGE_ORDER.indexOf(t) : 99;
-    l.sort((a, b) => o(a).compareTo(o(b)));
-    return l;
-  }
 
   void addUser() {
     final f = <String, String>{'name': '', 'username': '', 'email': '', 'role': 'manager', 'pw': '', 'gd': ''};
@@ -299,7 +270,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
             if (f['pw']!.length < 6) return notify('Password must be at least 6 characters');
             if (users.any((u) => u['username'] == un)) return notify('Username exists');
             try {
-              final u = await Api.users.create({'name': f['name']!.trim(), 'username': un, 'email': f['email']!.trim(), 'role': f['role'], 'password': f['pw'], 'perms': f['role'] == 'manager' ? [MOD_OWN] : [], 'extra': f['role'] == 'manager' ? [for (final m in MODULES) if (!TABS['manager']!.contains(m[2])) m[2]] : [], if (f['gd']!.isNotEmpty) 'defaultGodown': f['gd']});
+              final u = await Api.users.create({'name': f['name']!.trim(), 'username': un, 'email': f['email']!.trim(), 'role': f['role'], 'password': f['pw'], 'perms': f['role'] == 'manager' ? r45Default() : [], 'extra': [], if (f['gd']!.isNotEmpty) 'defaultGodown': f['gd']});
               store.up((d) => (d['users'] as List).add(u));
               if (ctx.mounted) Navigator.of(ctx).pop();
               setState(() => reload++);
@@ -314,7 +285,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               Fld(l: 'Full name', req: true, v: f['name'], c: (v) => ss(() => f['name'] = v), ph: 'e.g. Ramesh Patel'),
               Fld(l: 'Username', req: true, e: e['username'], okm: un.isNotEmpty && e['username'] == null ? 'Username available' : null, v: un, c: (v) => ss(() => f['username'] = v.trim()), ml: 20, ph: '3-20 letters, numbers or _', noCaps: true),
               Fld(l: 'Email', e: e['email'], v: f['email'], c: (v) => ss(() => f['email'] = v.trim()), ph: 'Optional · can also be used to sign in', noCaps: true),
-              Fld(l: 'Role', req: true, ns: true, v: f['role'], c: (v) => ss(() => f['role'] = v), o: ROLES.entries.map((x) => [x.key, x.value]).toList()),
+              Fld(l: 'Role', req: true, ns: true, v: f['role'], c: (v) => ss(() => f['role'] = v), o: ROLES.entries.map((x) => [x.key, x.value]).toList(), hint: f['role'] == 'manager' ? 'Starts with the default Manager permissions – change them any time with Permissions' : 'Can do everything'),
               Fld(l: 'Default godown', ns: true, v: f['gd'], c: (v) => ss(() => f['gd'] = v), o: _gdOpts, hint: 'Picked first on this user\'s challan lines'),
             ]),
             Fld(l: 'Password', req: true, t: 'password', e: e['pw'], okm: f['pw']!.isNotEmpty && e['pw'] == null ? 'Strong enough' : null, v: f['pw'], c: (v) => ss(() => f['pw'] = v), ph: 'At least 6 characters'),
@@ -328,176 +299,67 @@ class _UsersPageState extends State<UsersPage> with Refetch {
         }), title: 'Add user');
   }
 
-  /// round 10: each Godown Manager / Godown Worker gets their own permissions from the Users list (the role-wide
-  /// "Godown roles" button is gone). A person who was never set keeps the role's permissions until saved here.
-  void godownPerms(M u) {
-    final role = str(u['role']);
-    final cur = userGodownRights(db, u);
-    final create = [...cur['create']!], view = [...cur['view']!];
-    openModal((ctx) => StatefulBuilder(
-        builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text('What ${u['name']} (${ROLES[role] ?? role}) may add and see. Godown users can never edit or delete an existing entry, and everything they add that needs approval (challans, purchases) waits for the admin.',
-                  style: ts(size: Z.fsXs, color: C.mu)),
-              if (!hasOwnGodownRights(u)) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Now using the ${ROLES[role] ?? role} defaults. Saving makes these this person\'s own permissions.', style: ts(size: Z.fsXs, color: C.warn))),
-              const SizedBox(height: 10),
-              Row(children: [
-                const Expanded(child: Sec('Can create')),
-                LinkBtn('Reset to default', onTap: () => ss(() {
-                      final d = asMap(GD_DEFAULTS[role]);
-                      create..clear()..addAll(asList(d['create']).map(str));
-                      view..clear()..addAll(asList(d['view']).map(str));
-                    })),
-              ]),
-              _checks(GD_CREATE, create, (k, v) => ss(() {
-                    create.remove(k);
-                    if (v) create.add(k);
-                  })),
-              const Sec('Can view'),
-              _checks(GD_VIEW, view, (k, v) => ss(() {
-                    view.remove(k);
-                    if (v) view.add(k);
-                  })),
-              const SizedBox(height: 16),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
-                const SizedBox(width: 8),
-                Btn.primary('Save permissions', icon: 'Save', onTap: () async {
-                  final extra = [GD_OWN, ...create.map((k) => 'c:$k'), ...view.map((k) => 'v:$k')];
-                  try {
-                    await Api.users.update(str(u['id']), {'extra': extra});
-                    setState(() => u['extra'] = extra);
-                    store.up((d) {
-                      final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
-                      if (x != null) x['extra'] = extra;
-                    });
-                    notify('Saved permissions for ${u['name']}', 'ok');
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    setState(() => reload++);
-                  } catch (e) {
-                    notify(_err(e, 'Could not save permissions'));
-                  }
-                }),
-              ]),
-            ])), title: 'Permissions · ${u['name']}', wide: true);
-  }
-
   void devOpenPerms(String un) {
     final u = users.where((x) => x['username'] == un).firstOrNull;
     if (u != null) perms(u);
   }
 
+  /// round 45: one table – Module | Add | View | Edit | Delete. Every tick is its own right: ticking one never ticks
+  /// or clears another (round 44 tied Edit and Delete together for Challans and Customers / Suppliers – that is gone).
+  /// The Admin can change a Manager's ticks at any time; a change applies on that person's next screen.
   void perms(M u) {
-    final extra = asList(u['extra']).map(str).toList(), all = asList(u['perms']).map(str).toList();
-    final own = all.contains(MOD_OWN);
-    // round 41: the View / Edit / Delete table. pm keeps the other actions (approve, stock, parties) as before.
-    final pm = all.where((k) => k != MOD_OWN && !RegExp(r'^[ed]:').hasMatch(k)).toList();
-    final always = TABS['manager']!;
-    final modPages = MODULES.map((m) => m[2]).toSet();
-    final ep = extraPages.where((t) => !modPages.contains(t)).toList();
-    final view = <String>{for (final m in MODULES) if (always.contains(m[2]) || extra.contains(m[2])) m[0]};
-    // a manager saved before round 41: having the page meant edit and delete too, so the table shows that
-    final edit = <String>{for (final m in MODULES) if (own ? all.contains('e:${m[0]}') : view.contains(m[0]) && m[0] != 'sales' || m[0] == 'sales' && all.contains('approve')) m[0]};
-    final del = <String>{for (final m in MODULES) if (own ? all.contains('d:${m[0]}') : view.contains(m[0]) && m[0] != 'sales' || m[0] == 'sales' && all.contains('approve')) m[0]};
+    final saved = asList(u['perms']).map(str).toList();
+    // a list saved before round 45 is shown as the rights the server gave it when it moved the user
+    final on = <String>{...(saved.contains(R45) ? saved : r45Default()).where((p) => p != R45)};
+    final keys = [for (final m in R45_MODULES) m[0] as String];
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text('A manager always has Challans, Sales (view), Quotations, Products & Stocks (view), Customers and Debtors & Creditors. Tick what else this manager may do.', style: ts(size: Z.fsXs, color: C.mu)),
-              if (!own) Padding(padding: const EdgeInsets.only(top: 6), child: Text('This shows what ${u['name']} can do now. Saving switches to these View / Edit / Delete ticks.', style: ts(size: Z.fsXs, color: C.warn))),
+              Text('Tick what ${u['name']} may do in each module. Add = make a new entry, View = see the page, Edit = change an entry, Delete = remove an entry. Each tick works on its own. '
+                  'A Manager\'s add or edit in Challan, Payment, Purchase, Sales, Receipt, Expense, Income, Transfer, General Entry, Product and Quotations waits on the Approvals page until you approve it.',
+                  style: ts(size: Z.fsXs, color: C.mu)),
               const SizedBox(height: 10),
               Row(children: [
                 const Expanded(child: Sec('Modules')),
+                LinkBtn('Default', onTap: () => ss(() => on
+                  ..clear()
+                  ..addAll(r45Default().where((p) => p != R45)))),
+                Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Select all', onTap: () => ss(() {
-                      for (final m in MODULES) {
-                        view.add(m[0]);
-                        edit.add(m[0]);
-                        del.add(m[0]);
+                      for (final k in keys) {
+                        for (final a in R45_ACTS) on.add('${a[0]}.$k');
                       }
                     })),
                 Text(' · ', style: ts(color: C.mu)),
-                LinkBtn('View only', onTap: () => ss(() {
-                      view.addAll(MODULES.map((m) => m[0]));
-                      edit.clear();
-                      del.clear();
-                    })),
+                LinkBtn('Clear all', onTap: () => ss(on.clear)),
               ]),
               PermTable(
-                rows: [for (final m in MODULES) [m[0], m[1]]],
-                view: view,
-                edit: edit,
-                del: del,
-                locked: {for (final m in MODULES) if (always.contains(m[2])) m[0]},
-                onChange: (k, col, v) => ss(() {
-                  final set = col == 'view' ? view : col == 'edit' ? edit : del;
-                  v ? set.add(k) : set.remove(k);
-                  if (v && col != 'view') view.add(k); // edit / delete needs view
-                  if (!v && col == 'view') {
-                    edit.remove(k);
-                    del.remove(k);
-                  }
-                }),
+                rows: [for (final m in R45_MODULES) [m[0] as String, m[1] as String]],
+                on: on,
+                approval: APPROVAL_MODULES,
+                onChange: (k, act, v) => ss(() => v ? on.add('$act.$k') : on.remove('$act.$k')),
               ),
-              if (ep.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Row(children: [
-                  const Expanded(child: Sec('Other pages')),
-                  LinkBtn('Select all', onTap: () => ss(() => extra.addAll(ep.where((t) => !extra.contains(t))))),
-                  Text(' · ', style: ts(color: C.mu)),
-                  LinkBtn('Clear', onTap: () => ss(() => extra.removeWhere(ep.contains))),
-                ]),
-                _checks(ep.map((t) => [t, _PAGE_LABELS[t] ?? t]).toList(), extra, (k, v) => ss(() => v ? extra.add(k) : extra.remove(k))),
-              ],
-              const SizedBox(height: 12),
-              Row(children: [
-                const Expanded(child: Sec('Extra actions')),
-                LinkBtn('Select all', onTap: () => ss(() => pm
-                  ..clear()
-                  ..addAll(PERMS.map((p) => p[0]).where((k) => k != 'stock_add')))),
-                Text(' · ', style: ts(color: C.mu)),
-                LinkBtn('Clear', onTap: () => ss(pm.clear)),
-              ]),
-              for (final p in PERMS)
-                CheckTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: pm.contains(p[0]),
-                  // round 28: the two Products & Stock levels go one at a time (full, or add / view / adjust only)
-                  onChanged: (v) => ss(() {
-                    if (v == true) {
-                      pm.add(p[0]);
-                      if (p[0] == 'stock') pm.remove('stock_add');
-                      if (p[0] == 'stock_add') pm.remove('stock');
-                    } else {
-                      pm.remove(p[0]);
-                    }
-                  }),
-                  title: Text(p[1], style: ts()),
-                ),
               const SizedBox(height: 14),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
                 const SizedBox(width: 8),
                 Btn.primary('Save permissions', icon: 'Save', onTap: () async {
-                  final ex = [
-                    ...extra.where((t) => !modPages.contains(t)),
-                    for (final m in MODULES)
-                      if (view.contains(m[0]) && !always.contains(m[2])) m[2],
+                  final p = [
+                    R45,
+                    for (final k in keys)
+                      for (final a in R45_ACTS)
+                        if (on.contains('${a[0]}.$k')) '${a[0]}.$k',
                   ];
-                  final p = [...pm, MOD_OWN, for (final k in edit) 'e:$k', for (final k in del) 'd:$k'];
-                  extra
-                    ..clear()
-                    ..addAll(ex);
-                  pm
-                    ..clear()
-                    ..addAll(p);
                   try {
-                    await Api.users.update(str(u['id']), {'perms': pm, 'extra': extra});
+                    await Api.users.update(str(u['id']), {'perms': p, 'extra': <String>[]});
                     store.up((d) {
                       final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
                       if (x != null) {
-                        x['extra'] = extra;
-                        x['perms'] = pm;
+                        x['extra'] = <String>[];
+                        x['perms'] = p;
                       }
                     });
+                    u['extra'] = <String>[];
+                    u['perms'] = p;
                     notify('Saved permissions for ${u['name']}');
                     if (ctx.mounted) Navigator.of(ctx).pop();
                     setState(() => reload++);
@@ -507,6 +369,24 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 }),
               ]),
             ])), title: 'Permissions · ${u['name']}', wide: true);
+  }
+
+  /// round 45: the Admin can make a Manager an Admin and back (Godown roles are gone)
+  Future<void> setRole(M u, String role) async {
+    if (role == u['role']) return;
+    if (u['username'] == 'admin') return notify('The main admin stays Admin');
+    try {
+      final body = {'role': role, if (role == 'manager') 'perms': r45Default()};
+      await Api.users.update(str(u['id']), body);
+      setState(() {
+        u['role'] = role;
+        if (role == 'manager') u['perms'] = r45Default();
+        reload++;
+      });
+      notify('${u['name']} is now ${roleName(role)}');
+    } catch (e) {
+      notify(_err(e, 'Could not change the role'));
+    }
   }
 
   List<List<String>> get _gdOpts => [
@@ -576,11 +456,12 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               Who(str(u['name'])),
               '@${u['username']}',
               str(u['email']).ifEmpty('–'),
-              toneTag(ROLES[u['role']] ?? str(u['role']), 'vio', icon: 'KeyRound'),
+              u['username'] == 'admin'
+                  ? toneTag(roleName(u['role']), 'vio', icon: 'KeyRound')
+                  : Select(ns: true, width: 130, v: u['role'] == 'admin' ? 'admin' : 'manager', c: (v) => setRole(u, v), o: ROLES.entries.map((x) => [x.key, x.value]).toList()),
               Select(ns: true, width: 190, v: str(u['defaultGodown']), c: (v) => setGd(u, v), o: _gdOpts),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                if (u['role'] == 'manager') Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => perms(u)),
-                if (isGodown(u)) Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => godownPerms(u)),
+                if (u['role'] != 'admin') Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => perms(u)),
                 Btn('Reset password', icon: 'KeyRound', sm: true, onTap: () => resetPw(u)),
                 Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(u)),
               ]),
@@ -620,6 +501,9 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
     if (fk != _fk) {
       _fk = fk;
       page = 1;
+      // round 44: the old list's page count goes too – the phone's "load more" must not ask for page 2 of the new
+      // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
+      data = {...data, 'page': 1, 'pages': 1};
     }
     page = keepPage(page);
     final key = jsonOf([fk, page, reload]);
@@ -695,48 +579,51 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
   }
 }
 
-/// round 41: Module | View | Edit | Delete, a checkbox in each cell
+/// round 45: Module | Add | View | Edit | Delete, a checkbox in each cell. [on] holds '<a|v|e|d>.<key>'.
+/// A tick changes only its own cell.
 class PermTable extends StatelessWidget {
   final List<List<String>> rows;
-  final Set<String> view, edit, del, locked;
-  final void Function(String key, String col, bool v) onChange;
-  const PermTable({super.key, required this.rows, required this.view, required this.edit, required this.del, this.locked = const {}, required this.onChange});
+  final Set<String> on;
+  /// modules where a Manager's add / edit waits for approval (marked under the name)
+  final Set<String> approval;
+  final void Function(String key, String act, bool v) onChange;
+  const PermTable({super.key, required this.rows, required this.on, this.approval = const {}, required this.onChange});
   @override
   Widget build(BuildContext context) {
+    final phone = isPhone(context);
     Widget head(String t, {bool left = false}) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Text(t, textAlign: left ? TextAlign.left : TextAlign.center, style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
+          padding: EdgeInsets.symmetric(horizontal: phone ? 4 : 10, vertical: 9),
+          child: Text(t, textAlign: left ? TextAlign.left : TextAlign.center, style: ts(size: phone ? 12 : 13, w: FontWeight.w700, color: C.tx2)),
         );
-    Widget box(String k, String col, Set<String> set) {
-      final lock = col == 'view' && locked.contains(k);
-      return Center(
-        child: Tooltip(
-          message: lock ? 'A manager always sees this page' : '',
+    Widget box(String k, String act) => Center(
           child: Checkbox(
-            value: lock || set.contains(k),
-            onChanged: lock ? null : (v) => onChange(k, col, v == true),
+            key: ValueKey('perm-$act.$k'),
+            value: on.contains('$act.$k'),
+            onChanged: (v) => onChange(k, act, v == true),
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.compact,
           ),
-        ),
-      );
-    }
+        );
 
     return Container(
       decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
       clipBehavior: Clip.antiAlias,
       child: Table(
-        columnWidths: const {0: FlexColumnWidth(2.2), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1), 3: FlexColumnWidth(1)},
+        columnWidths: const {0: FlexColumnWidth(2.2), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1), 3: FlexColumnWidth(1), 4: FlexColumnWidth(1)},
         defaultVerticalAlignment: TableCellVerticalAlignment.middle,
         border: TableBorder(horizontalInside: BorderSide(color: C.bd)),
         children: [
-          TableRow(decoration: BoxDecoration(color: C.bg), children: [head('Module', left: true), head('View'), head('Edit'), head('Delete')]),
+          TableRow(decoration: BoxDecoration(color: C.bg), children: [head('Module', left: true), for (final a in R45_ACTS) head(a[1])]),
           for (final r in rows)
             TableRow(children: [
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: Text(r[1], style: ts(w: FontWeight.w600))),
-              box(r[0], 'view', view),
-              box(r[0], 'edit', edit),
-              box(r[0], 'delete', del),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: phone ? 6 : 10, vertical: 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(r[1], style: ts(w: FontWeight.w600, size: phone ? 12.5 : null)),
+                  if (approval.contains(r[0])) Text('Add / Edit need approval', style: ts(size: Z.fsXs, color: C.mu)),
+                ]),
+              ),
+              for (final a in R45_ACTS) box(r[0], a[0]),
             ]),
         ],
       ),

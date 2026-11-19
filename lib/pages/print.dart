@@ -20,6 +20,7 @@ import '../core/paper.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'statement.dart' show savePdf;
 
 /// company phone numbers as printed: "98270 12345 / 98270 67890" (round 3: second phone)
 String _phones(M co) => [co['phone'], co['phone2']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).join(' / ');
@@ -35,7 +36,16 @@ Future<pw.ThemeData> _pdfTheme() async {
 
 /// open the print preview of a challan / quotation. Round 21: a Tax challan with an STP (cash) part can print the GST
 /// bill or the cash part ([part] 'cash'), each with its own amounts – the two are never mixed on one paper.
-Future<void> openPrint(M doc, String kind, {String part = ''}) => openModal(
+Future<void> openPrint(M doc, String kind, {String part = ''}) async {
+  // round 48: Share goes straight to the share sheet, without the print preview
+  if (PrintFrame.shareNext) {
+    PrintFrame.shareNext = false;
+    return sendPdf('${doc['no']}${part == 'cash' ? '-cash-part' : ''}', () async => buildDocPdf(store.db!, doc, kind, await coNow(), part: part, paper: Paper.saved));
+  }
+  return _openPrint(doc, kind, part: part);
+}
+
+Future<void> _openPrint(M doc, String kind, {String part = ''}) => openModal(
   (ctx) => _PrintView(doc: doc, kind: kind, part: part),
   title: 'Print ${doc['no']}${part == 'cash' ? ' · cash part' : ''}',
   page: true,
@@ -264,7 +274,10 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
       e[1] += tx;
     }
   }
+  // round 45: Total Qty (bold) first in the totals of a challan / sale – the same place as on the form and the view
+  final tq = kind == 'quote' ? '' : totalQtyText(db, items);
   final totRows = <List<String>>[
+    if (tq.isNotEmpty) [TOTAL_QTY, tq],
     if (gst) ['GST on rates', inc ? 'Inclusive' : 'Exclusive'],
     // round 38: discount on the products (the lines above are before it)
     if (k0.disc > 0.004) ['Discount${n0(doc['discPct']) > 0 ? ' (${numStr(n0(doc['discPct']))}%)' : ''}', '- ${money(r2(k0.disc * kk))}'],
@@ -350,7 +363,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
           pw.SizedBox(height: 2.5),
         ],
         _rollRule(),
-        for (final r in totRows) _rollKv(r, s()),
+        for (final r in totRows) _rollKv(r, s(1, r[0] == TOTAL_QTY)),
         _rollKv(grand, s(1.25, true)),
         for (final r in payRows) _rollKv(r, s(1, r[0] == 'Balance due')),
         pw.SizedBox(height: 3),
@@ -584,7 +597,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
               width: 220,
               child: pw.Column(
                 children: [
-                  for (final r in totRows) _kv(r, s()),
+                  for (final r in totRows) _kv(r, s(9, r[0] == TOTAL_QTY)),
                   pw.Container(
                     decoration: const pw.BoxDecoration(
                       border: pw.Border(top: pw.BorderSide(color: line)),
@@ -671,10 +684,11 @@ Future<void> openVoucherPrint({
   required List<String> sideLines,
   List<String>? head,
   List<List<String>> rows = const [],
+  Set<int> boldRows = const {}, // round 45: rows printed in bold (the Total Qty row of a purchase)
   required double amount,
   required String sign,
-}) => openModal(
-  (ctx) => _PdfView(
+}) => _pdfModal(
+  _PdfView(
     name: name,
     build: (co0, pp) async {
       final co = coForBill(co0, 'GST');
@@ -714,10 +728,10 @@ Future<void> openVoucherPrint({
               if (l.isNotEmpty) pw.Text(l, style: s(.95)),
             if (head != null && rows.isNotEmpty) ...[
               _rollRule(),
-              for (final r in rows) ...[
+              for (final (ri, r) in rows.indexed) ...[
                 pw.Text(r.take(2).where((x) => x.isNotEmpty).join(' · '), style: s(.95, true)),
                 for (var i = 2; i < r.length && i < head.length; i++)
-                  if (r[i].isNotEmpty) _rollKv([head[i], r[i]], s(.9)),
+                  if (r[i].isNotEmpty) _rollKv([head[i], r[i]], s(.9, boldRows.contains(ri))),
                 pw.SizedBox(height: 2),
               ],
             ],
@@ -847,6 +861,7 @@ Future<void> openVoucherPrint({
                 headerStyle: s(8.5, true),
                 headerDecoration: const pw.BoxDecoration(color: hd),
                 cellStyle: s(8.5),
+                textStyleBuilder: (i, d, rowNum) => boldRows.contains(rowNum - 1) ? s(8.5, true) : null,
                 cellAlignments: {for (var i = 2; i < head.length; i++) i: pw.Alignment.centerRight},
                 headerCount: 1, // the column headings repeat on every page
               ),
@@ -889,9 +904,6 @@ Future<void> openVoucherPrint({
       return pdf.save();
     },
   ),
-  title: name,
-  page: true,
-  wide: true,
 );
 
 /// round 21: the ledger PDF columns – Date (DD-MM-YYYY), Type / No, GST Debit, GST Credit, Cash Debit, Cash Credit, Balance
@@ -967,6 +979,9 @@ Future<Uint8List> tablePdfBytes(
   List<String>? foot,
   Set<int> right = const {},
   Paper? paper,
+  List<double>? flex, // round 47: each column's share of the width (default: by its content)
+  String infoTitle = '',
+  List<(String, String)> info = const [], // round 48: a details box above the table (the party of a shared ledger)
 }) async {
   final pp = (paper ?? Paper.saved).forReport; // a report on a roll paper prints on A4
   final theme = await _pdfTheme();
@@ -980,6 +995,42 @@ Future<Uint8List> tablePdfBytes(
         if (lines.isNotEmpty) pw.Text(lines[0], style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         for (final l in lines.skip(1)) pw.Text(l, style: const pw.TextStyle(fontSize: 9.5)),
         pw.SizedBox(height: 8),
+        if (info.isNotEmpty) ...[
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.all(8),
+            decoration: pw.BoxDecoration(
+              color: const PdfColor.fromInt(0xFFF8FAFC),
+              border: pw.Border.all(color: line, width: .6),
+              borderRadius: pw.BorderRadius.circular(4),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                if (infoTitle.isNotEmpty) pw.Text(infoTitle, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                if (infoTitle.isNotEmpty) pw.SizedBox(height: 5),
+                pw.Wrap(
+                  spacing: 14,
+                  runSpacing: 5,
+                  children: [
+                    for (final (k, v) in info)
+                      pw.SizedBox(
+                        width: k == 'Address' ? 330 : 160,
+                        child: pw.Column(
+                          crossAxisAlignment: pw.CrossAxisAlignment.start,
+                          children: [
+                            pw.Text(k.toUpperCase(), style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: const PdfColor.fromInt(0xFF64748B))),
+                            pw.Text(v, style: const pw.TextStyle(fontSize: 9)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 8),
+        ],
         pw.TableHelper.fromTextArray(
           headers: head,
           data: [...rows, if (foot != null) foot],
@@ -987,6 +1038,7 @@ Future<Uint8List> tablePdfBytes(
           headerStyle: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
           headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF3870E3)),
           cellStyle: const pw.TextStyle(fontSize: 8.5),
+          columnWidths: flex == null ? null : {for (var i = 0; i < flex.length; i++) i: pw.FlexColumnWidth(flex[i])},
           cellAlignments: {for (final i in right) i: pw.Alignment.centerRight},
           headerAlignments: {for (final i in right) i: pw.Alignment.centerRight},
         ),
@@ -1003,15 +1055,12 @@ Future<void> openTablePdf(
   List<List<String>> rows, {
   List<String>? foot,
   Set<int> right = const {},
-}) => openModal(
-  (ctx) => _PdfView(
+}) => _pdfModal(
+  _PdfView(
     name: name,
     build: (co, pp) => tablePdfBytes(name, lines, head, rows, foot: foot, right: right, paper: pp),
     report: true,
   ),
-  title: name,
-  page: true,
-  wide: true,
 );
 
 /// round 10: share a ledger / stock list straight away as a PDF (Android: the share sheet with WhatsApp, mail…;
@@ -1023,17 +1072,7 @@ Future<void> shareTablePdf(
   List<List<String>> rows, {
   List<String>? foot,
   Set<int> right = const {},
-}) async {
-  final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim();
-  if (Platform.isAndroid || Platform.isIOS) {
-    try {
-      final bytes = await tablePdfBytes(name, lines, head, rows, foot: foot, right: right);
-      await Printing.sharePdf(bytes: bytes, filename: '${file.isEmpty ? 'share' : file}.pdf');
-      return;
-    } catch (_) {}
-  }
-  await openTablePdf(file.isEmpty ? name : file, lines, head, rows, foot: foot, right: right);
-}
+}) => sendPdf(name, () => tablePdfBytes(name, lines, head, rows, foot: foot, right: right));
 
 class _PdfView extends StatefulWidget {
   final String name;
@@ -1284,23 +1323,46 @@ class _ZoomPagesState extends State<_ZoomPages> {
 /// share (Android: the share sheet) or open (desktop: the preview with Share / Save / Print) any PDF
 Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co, Paper paper) build, {bool share = true, bool report = true}) async {
   final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
-  if (share && (Platform.isAndroid || Platform.isIOS)) {
+  // round 48: Share sends the PDF straight away (phone: the share sheet), it never opens the print preview
+  if (share) return sendPdf(file, () async => build(await coNow(), report ? Paper.saved.forReport : Paper.saved));
+  await _pdfModal(_PdfView(name: file, build: build, report: report), title: name);
+}
+
+/// round 48: the company details for a PDF made without the preview (the same as the preview loads)
+Future<M> coNow() async {
+  M co = {...?firstSettings(store.db)};
+  try {
+    final r = await Api.settingsGet();
+    if (r is Map) co = {...co, ...asMap(r['data'] ?? r)};
+  } catch (_) {}
+  return co;
+}
+
+/// round 48: Share – the PDF goes straight to the share sheet (WhatsApp, mail…), never through the print preview.
+/// A computer without a share sheet saves the PDF instead, ready to attach.
+Future<void> sendPdf(String name, Future<Uint8List> Function() bytes) async {
+  final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
+  try {
+    final dev = kDebugMode ? Platform.environment['PLY_PDFOUT'] : null;
+    if (dev != null || Platform.isLinux) return await savePdf(file, bytes);
+    Toasts.push('Preparing the PDF…', 'info');
+    await Printing.sharePdf(bytes: await bytes(), filename: '$file.pdf');
+  } catch (e) {
     try {
-      M co = {...?firstSettings(store.db)};
-      try {
-        final r = await Api.settingsGet();
-        if (r is Map) co = {...co, ...asMap(r['data'] ?? r)};
-      } catch (_) {}
-      await Printing.sharePdf(bytes: await build(co, Paper.saved), filename: '$file.pdf');
-      return;
-    } catch (_) {}
+      await savePdf(file, bytes);
+    } catch (_) {
+      notify('Could not share: $e');
+    }
   }
-  await openModal(
-    (ctx) => _PdfView(name: file, build: build, report: report),
-    title: name,
-    page: true,
-    wide: true,
-  );
+}
+
+/// the PDF preview in a pop-up, or – when it was opened from a Share button – straight to the share sheet
+Future<void> _pdfModal(_PdfView v, {String? title}) async {
+  if (PrintFrame.shareNext) {
+    PrintFrame.shareNext = false;
+    return sendPdf(v.name, () async => v.build(await coNow(), v.report ? Paper.saved.forReport : Paper.saved));
+  }
+  await openModal((ctx) => v, title: title ?? v.name, page: true, wide: true);
 }
 
 /// The Debtors & Creditors statement (the same layout as the server's round 18 PDF): company head, receivable /
@@ -1598,11 +1660,47 @@ class PrintFrame extends StatefulWidget {
   const PrintFrame({super.key, required this.name, required this.build, this.report = false});
   @override
   State<PrintFrame> createState() => _PrintFrameState();
+
+  /// round 47: the next preview opens for sharing (the ⋮ menu's Share): a phone opens the share sheet at once
+  /// (WhatsApp, mail…); the preview shows a Share button next to Print
+  static bool shareNext = false;
+}
+
+/// round 47: Share of one entry – its usual print (the same paper as Print), sent as a PDF
+Future<void> shareDoc(Future<void> Function() open) async {
+  PrintFrame.shareNext = true;
+  try {
+    await open();
+  } finally {
+    PrintFrame.shareNext = false;
+  }
 }
 
 class _PrintFrameState extends State<PrintFrame> {
   late Paper pp = widget.report ? Paper.saved.forReport : Paper.saved;
   bool busy = false;
+  bool share = false;
+
+  @override
+  void initState() {
+    super.initState();
+    share = PrintFrame.shareNext;
+    PrintFrame.shareNext = false;
+    if (share && (Platform.isAndroid || Platform.isIOS)) WidgetsBinding.instance.addPostFrameCallback((_) => _share());
+  }
+
+  Future<void> _share() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final bytes = await widget.build(pp);
+      await Printing.sharePdf(bytes: bytes, filename: '$file.pdf');
+    } catch (e) {
+      notify('Could not share: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   String get file => widget.name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('print');
 
@@ -1627,14 +1725,6 @@ class _PrintFrameState extends State<PrintFrame> {
       notify('Could not open printing: $e');
     } finally {
       if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> _share() async {
-    try {
-      await Printing.sharePdf(bytes: await widget.build(pp), filename: '$file.pdf');
-    } catch (e) {
-      notify('Could not share: $e');
     }
   }
 
@@ -1663,7 +1753,8 @@ class _PrintFrameState extends State<PrintFrame> {
           onTap: busy ? null : _print,
           tip: 'Opens the print dialog with a preview of the paper',
         ),
-        Btn('Share', icon: 'Share2', onTap: _share, tip: 'Send or save this as a PDF'),
+        // round 44: no Share button on the print preview (Print only); round 47: only when opened from Share
+        if (share) Btn(busy ? 'Opening…' : 'Share', icon: 'Share2', onTap: busy ? null : _share, tip: 'Share this as a PDF'),
         if (widget.report && Paper.saved.roll)
           Text(
             'Reports print on A4 – their columns do not fit a roll',

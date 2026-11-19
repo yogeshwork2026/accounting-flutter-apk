@@ -9,6 +9,7 @@ import 'app/ctl.dart';
 import 'app/login.dart';
 import 'app/shell.dart';
 import 'pages/dev.dart';
+import 'pages/superadmin_storage.dart' show SuperAdminHome;
 import 'core/api.dart';
 import 'core/js.dart';
 import 'core/logic.dart' show partiesOf;
@@ -82,7 +83,7 @@ Future<void> main() async {
       } catch (_) {}
     }
   }
-  if (ctl.me != null) {
+  if (ctl.me != null && ctl.me!['role'] != 'superadmin') {
     store.load(onAuthFail: ctl.logout);
     ctl.fetchAlerts();
     ctl.refreshMe(); // permissions may have changed since the last sign-in
@@ -138,6 +139,8 @@ class _Root extends StatelessWidget {
     Widget body;
     if (ctl.me == null) {
       body = const LoginScreen();
+    } else if (ctl.me!['role'] == 'superadmin') {
+      body = const SuperAdminHome(); // round 46
     } else if (store.err.isNotEmpty) {
       body = _Splash(
           child: Column(mainAxisSize: MainAxisSize.min, children: [

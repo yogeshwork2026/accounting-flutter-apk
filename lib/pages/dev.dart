@@ -4,6 +4,7 @@ import 'dart:io' show File, Platform, stderr;
 import 'package:flutter/material.dart' show Navigator;
 
 import 'challans.dart';
+import 'entry_tabs.dart' show editRequest, RequestView;
 import '../app/ctl.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -19,7 +20,7 @@ import 'print.dart';
 import 'registry.dart';
 import '../core/api.dart';
 import 'assistant.dart';
-import 'payments.dart' show openEditRcpt, rcptRow;
+import 'payments.dart' show openEditRcpt, rcptRow, openEditPay;
 import 'transfers.dart' show GeneralEntryForm;
 import 'statement.dart' show openAccountStatement, openBottomForm;
 import 'books.dart' show addCategory, HeadEntryForm;
@@ -33,10 +34,70 @@ void runDevAction(String a) {
     _aiScript(a.substring(3).split('|'));
     return;
   }
+  // round 46: PLY_OPEN='go:<page>:<tab>' opens a page on one of its tabs (Pending / Approved / Deleted)
+  if (a.startsWith('go:')) {
+    final p = a.split(':');
+    ctl.go(p[1], {'tab': p.length > 2 ? p[2] : ''});
+    return;
+  }
+  // round 46: PLY_OPEN='req46:<module>:view|edit' opens the first pending request of that module (screenshots)
+  if (a.startsWith('req46:')) {
+    final p = a.split(':');
+    Future.delayed(const Duration(seconds: 1), () async {
+      final r = await Api.api('/approvals', params: {'status': 'Pending', 'module': p[1]});
+      final l = maps(r is Map ? r['rows'] : r);
+      if (l.isEmpty) return;
+      final d = asMap(await Api.api('/approvals/${l.first['batch']}'));
+      if (p[2] == 'edit') {
+        Api.replaces = str(d['batch']);
+        await editRequest(p[1], d);
+        Api.replaces = null;
+      } else {
+        await openModal((ctx) => RequestView(d: d, module: p[1]), title: 'Waiting for approval', maxWidth: 720);
+      }
+    });
+    return;
+  }
+  // round 48: PLY_OPEN='editpay48:<PAY no>' opens Edit payment of that payment (screenshots)
+  if (a.startsWith('editpay48:')) {
+    final no = a.substring(10);
+    Future.delayed(const Duration(seconds: 2), () {
+      final v = vouchersOf(store.db!).where((z) => z['vno'] == no).firstOrNull;
+      if (v != null) openEditPay(v);
+    });
+    return;
+  }
   final db = store.db!;
   switch (a) {
+    case 'split41': // round 41: Edit of an approved Tax challan – GST bill amount and Cash part
+      final h = challansOf(db).where((c) => c['status'] == 'Approved' && billOf(c) == 'GST' && !truthy(c['ret']) && !truthy(c['direct'])).first;
+      Future.delayed(const Duration(seconds: 2), () => openDoc('challan', init: h));
     case 'expense41': // round 41: a new expense from the bottom – the Save row pinned at the bottom
       Future.delayed(const Duration(seconds: 2), () => openBottomForm('New expense', (ctx, close) => HeadEntryForm(kind: 'Expense', onSaved: (_) => close(), onCancel: close)));
+    case 'tabs44': // round 44: Purchases › Accepted, then Pending approval and back a few times (the list must fill)
+    case 'ctabs44': // … the same on Challans
+      ctl.go(a == 'tabs44' ? 'Purchases' : 'Challans', a == 'tabs44' ? {'tab': 'ok'} : null);
+      Future.delayed(const Duration(seconds: 4), () async {
+        for (final v in a == 'tabs44' ? ['pend', 'ok', 'pend', 'ok', 'pend'] : ['approved', 'pending', 'approved', 'pending']) {
+          stderr.writeln('[tab] $v');
+          tabSwitched();
+          TabsBar.dev.last.c(v);
+          await Future.delayed(const Duration(milliseconds: 1200));
+        }
+      });
+    case 'pdet44': // round 44: details of the newest accepted purchase (total quantity, real payments)
+      final v = purchaseInvoices(db).where((x) => !truthy(x['pend']) && !truthy(x['rej'])).lastOrNull;
+      if (v != null) Future.delayed(const Duration(seconds: 2), () => openDetail('purchase', {...v, 'lines': maps(v['lines'])}));
+    case 'pedit44': // round 44: edit of the newest accepted purchase – Qty × Per rate and Total rate
+      final v = purchaseInvoices(db).where((x) => !truthy(x['pend']) && !truthy(x['rej'])).lastOrNull;
+      if (v != null) Future.delayed(const Duration(seconds: 2), () => openPurchaseForm(init: {...v, 'key': v['key'] ?? v['id'], 'lines': maps(v['lines'])}));
+    case 'pprint44': // round 44: print preview of a purchase – no Share button
+      final v = purchaseInvoices(db).where((x) => !truthy(x['pend']) && !truthy(x['rej'])).lastOrNull;
+      if (v != null) Future.delayed(const Duration(seconds: 2), () => openPurchaseView({...v, 'lines': maps(v['lines'])}));
+    case 'pdel42': // round 42: Purchases › Deleted tab
+      ctl.go('Purchases', {'tab': 'deleted'});
+    case 'plist42': // round 42: Purchases › Accepted, with Edit and Delete
+      ctl.go('Purchases', {'tab': 'ok'});
     case 'bankst': // round 39: a bank's statement page
       Future.delayed(const Duration(seconds: 2), () => openAccountStatement(str(banks(db).first['id'])));
     case 'cashledger':
@@ -68,6 +129,9 @@ void runDevAction(String a) {
           'party': '',
         }),
       );
+    case 'pur50inc' || 'pur50exc': // round 50: a new purchase, no supplier bill no., Inclusive / Exclusive GST
+      openPurchaseForm();
+      Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call(a == 'pur50inc'));
     case 'purchro': // round 27: a new purchase – the round off is filled by itself
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call());
@@ -191,6 +255,50 @@ void runDevAction(String a) {
           right: const {2, 3, 4, 5, 6},
         );
       });
+    case 'perms45': // round 45: Users › Permissions – Add / View / Edit / Delete of a manager
+      ctl.go('Users');
+      Future.delayed(const Duration(seconds: 3), () => devPerms?.call('mg2'));
+    case 'ge50' || 'ge50save' || 'ge50full': // round 50: one General Entry split – To party ₹1,000, From party ₹400 (₹600 left)
+      final ps = partiesOf(db).toList();
+      final cu = ps.where((p) => p['type'] != 'Supplier').first, sups = ps.where((p) => p['type'] == 'Supplier').take(2).toList();
+      final heads = asList(asMap(db['heads'])['expCats']);
+      Future.delayed(const Duration(seconds: 2), () => openBottomForm('New general entry', (ctx, close) => GeneralEntryForm(
+            onSaved: (_) => close(),
+            onCancel: close,
+            devFrom: str(cu['id']),
+            devAmt: '1000',
+            devSave: a == 'ge50save',
+            devLines: [
+              {'kind': 'party', 'to': str(sups[0]['id']), 'amt': '400'},
+              if (a == 'ge50full') ...[
+                {'kind': 'party', 'to': str(sups[1]['id']), 'amt': '300'},
+                {'kind': 'expense', 'head': heads.isNotEmpty ? str(heads.first) : 'Electricity', 'amt': '300'},
+              ],
+            ],
+          )));
+    case 'ge50ledger' || 'ge50detail': // round 50: the main party's ledger (one line) / the distribution of that line
+      final v = vouchersOf(db).where((v) => isGE(v) && RegExp(r'\(line 1 of \d+').hasMatch(str(v['nar']))).lastOrNull;
+      if (v != null) {
+        if (a == 'ge50ledger') {
+          openPartyLedger(str(v['cr']).substring(2));
+        } else {
+          openTxn({'type': 'Journal', 'id': v['id'], 'ref': v['ref']});
+        }
+      }
+    case 'ge50line': // round 50: a From party's ledger – only its own amount
+      final v = vouchersOf(db).where((v) => isGE(v) && RegExp(r'\(line 1 of \d+').hasMatch(str(v['nar'])) && str(v['dr']).startsWith('P:')).lastOrNull;
+      if (v != null) openPartyLedger(str(v['dr']).substring(2));
+    case 'ge45': // round 45: General Entry – Party to Expense
+      Future.delayed(const Duration(seconds: 2), () => openBottomForm('New general entry', (ctx, close) => GeneralEntryForm(onSaved: (_) => close(), onCancel: close, devKind: 'expense')));
+    case 'bilty45': // round 45: Edit of a challan – the Bilty photo box
+      final h = challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['direct'])).lastOrNull ?? challansOf(db).last;
+      Future.delayed(const Duration(seconds: 2), () => openDoc('challan', init: h));
+    case 'pprint45': // round 45: print preview of a purchase – Total Qty in bold
+      final v = purchaseInvoices(db).where((x) => !truthy(x['pend']) && !truthy(x['rej'])).lastOrNull;
+      if (v != null) Future.delayed(const Duration(seconds: 2), () => openPurchaseView({...v, 'lines': maps(v['lines'])}));
+    case 'cprint45': // round 45: print preview of a challan – Total Qty in bold
+      final h = challansOf(db).where((c) => c['status'] == 'Approved' && !truthy(c['ret'])).last;
+      Future.delayed(const Duration(seconds: 2), () => openPrint(h, 'challan'));
     case 'perms28': // round 28: Users › Permissions of the manager – the new Products & Stock tick
       ctl.go('Users');
       Future.delayed(const Duration(seconds: 3), () => devPerms?.call('suresh'));
@@ -360,6 +468,13 @@ void runDevAction(String a) {
     case 'approveform': // the approval pop-up of the oldest pending GST challan (STP field)
       final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
       if (c != null) openModal((ctx) => ApproveForm(c: c), title: 'Approve ${c['no']}');
+    case 'approve46': // round 46: the approval with the dates – Collect payment now, approval date 2 days back
+      final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'CASH').firstOrNull ??
+          challansOf(db).where((h) => h['status'] == 'Pending').firstOrNull;
+      if (c != null) {
+        final d = ymd(DateTime.parse(today()).subtract(const Duration(days: 2)));
+        openModal((ctx) => ApproveForm(c: c, devDate: str(c['date']).compareTo(d) > 0 ? str(c['date']) : d), title: 'Approve ${c['no']}');
+      }
     case 'approvestp': // approve the oldest pending GST challan with STP = 40% of its total
       final c = challansOf(db).where((h) => h['status'] == 'Pending' && billOf(h) == 'GST').firstOrNull;
       if (c != null) {
@@ -522,7 +637,7 @@ void runDevAction(String a) {
       openModal((ctx) => PartyForm(kind: 'Debtor', save: (_) {}), title: 'New Debtor', page: true, wide: true);
     case 'gepick34': // round 34: General Entry › From party opens the party selection page
       ctl.go('General Entry');
-      Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'From party (paid by)'));
+      Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'To party'));
     case 'party32': // round 32: New Challan › the customer selection page (Debtors and Creditors)
       openDoc('challan');
       Future.delayed(const Duration(milliseconds: 1500), () => pickPartyPage(title: 'Select customer', prefer: 'Customer'));

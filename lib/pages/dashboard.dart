@@ -62,12 +62,13 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       if (still('dash', key) && x is Map) setS(() => d = Map<String, dynamic>.from(x));
     });
 
-    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra}) => Stat(
+    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc}) => Stat(
           k: k,
           v: v,
           ic: ic,
           sub: sub,
           tone: tone,
+          pc: pc,
           on: page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra}),
         );
 
@@ -101,27 +102,34 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final totalRecv = r['total'] != null ? n0(r['total']) : n0(r['gst']) + n0(r['cash']);
       final totalPay = py['total'] != null ? n0(py['total']) : n0(py['gst']) + n0(py['cash']);
       final sale = n0(dd['sale']);
+      // round 45: Pending / Completed on the Sales, Purchase, Challan, Receipt and Payment cards (as on the Challan card).
+      // Pending = waiting for the admin (its own Pending tab, or the Approvals page); it is not in any figure yet.
+      final cn = asMap(dd['counts']);
+      // round 46: shown as a "Pending N · Completed N" line on each card (it was a third text line, cut off on phones)
+      (int, int)? pc(String k) {
+        if (cn[k] is! Map) return null;
+        final m = asMap(cn[k]);
+        return (n0(m['pending']).toInt(), n0(m['completed']).toInt());
+      }
+      final pendC = cn['challan'] is Map ? n0(asMap(cn['challan'])['pending']).toInt() : pendCount;
+      final compC = cn['challan'] is Map ? n0(asMap(cn['challan'])['completed']).toInt() : compCount;
+      final pa = asMap(dd['pendingActions']);
       children.addAll([
         CardGrid(cols: 4, equal: true, children: [
-          tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', page: 'Sales Register'),
-          tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', page: 'Purchases', extra: {'tab': 'ok'}),
+          tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),
+          tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'}),
           tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()}),
-          tile('Challans', '${compCount + pendCount}', ic: 'Receipt', tone: pendCount > 0 ? 'bad' : 'ok', sub: '$pendCount pending · $compCount completed', page: 'Challans', extra: {'tab': pendCount > 0 ? 'pending' : 'all'}),
+          tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'}),
         ]),
         const SizedBox(height: 14),
+        // round 47: Receipt and Payment first, above Outstanding receivable / payable (same card size and spacing)
         CardGrid(cols: 4, equal: true, children: [
+          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
           tile('Outstanding receivable', money(totalRecv),
               ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? 'GST ${money(r['gst'])} · Cash ${money(r['cash'])}' : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
           tile('Outstanding payable', money(totalPay),
               ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? 'GST ${money(py['gst'])} · Cash ${money(py['cash'])}' : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
-          tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
-              ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
-          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
-            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
-            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
-            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
-            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
-          }(), page: stockTilePage()),
         ]),
         const SizedBox(height: 14),
         CardGrid(cols: 5, minW: 190, equal: true, children: [
@@ -132,11 +140,30 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
               tone: bBal < -0.005 ? 'bad' : null,
               sub: bks.length > 1 ? '${bks.length} bank accounts' : (bks.isNotEmpty && truthy(bks[0]['name']) ? acc(db, bks[0]['id']) : (bks.length == 1 ? '1 bank account' : 'No bank accounts')),
               page: 'Bank Details'),
-          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', page: 'Customer Payments'),
-          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', page: 'Supplier Payments'),
+          tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
+              ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
+          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
+            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
+            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
+            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQty(db, p['id']));
+            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
+          }(), page: stockTilePage()),
           tile('Total profit', money(profitVal),
               ic: 'TrendingUp', tone: profitVal < -0.005 ? 'bad' : 'ok', sub: sale != 0 ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales' : 'Gross profit on sales', page: 'Reports', extra: {'tab': 'pl'}),
         ]),
+        // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
+        if (pa.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const Sec('Pending Actions'),
+          CardGrid(cols: 4, equal: true, children: [
+            tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
+                ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', extra: {'tab': 'stock'}),
+            tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone or email', page: 'Pending Actions', extra: {'tab': 'dealers'}),
+            if (n0(cn['approvals']) > 0)
+              tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: 'bad', sub: 'Managers\' changes – they count after approval', page: 'Approvals'),
+          ]),
+        ],
       ]);
     }
     // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)

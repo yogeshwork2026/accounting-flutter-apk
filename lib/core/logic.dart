@@ -7,82 +7,20 @@ import 'js.dart';
 
 // ───────────────────────── constants ─────────────────────────
 const UNITS = ['Sheet', 'Pcs', 'Sq.Ft', 'Cu.Ft', 'Run.Ft', 'mm', 'Bundle', 'Box', 'Kg', 'Ltr'];
+// round 45: two roles only. Users saved as Godown Manager / Godown Worker before round 45 are Managers now, with the
+// same rights (the server moved them when it started); the old names stay only to show old Activity Log rows.
 const ROLES = {
   'admin': 'Admin',
   'manager': 'Manager',
-  'godown_manager': 'Godown Manager',
-  'godown_worker': 'Godown Worker',
 };
-bool isGodown(M? u) => u?['role'] == 'godown_manager' || u?['role'] == 'godown_worker';
-const GD_CREATE = [
-  ['challan', 'Challan'],
-  ['receipt', 'Receipt'],
-  ['sale', 'Sales (without challan)'],
-  ['purchase', 'Purchase'],
-  ['payment', 'Payment'],
-  ['general', 'General Entry'],
-  ['quote', 'Quotation'],
-];
-const GD_VIEW = [
-  ['debtors', 'Debtors'],
-  ['creditors', 'Creditors'],
-  ['stock', 'Stock'],
-  ['bank', 'Cash & Bank'],
-  ['quote', 'Quotation'],
-  ['daybook', 'Day Book'], // round 38
-];
-const GD_DEFAULTS = {
-  'godown_manager': {
-    'create': ['challan', 'receipt', 'sale', 'purchase', 'payment', 'general', 'quote'],
-    'view': ['debtors', 'creditors', 'stock', 'bank', 'quote', 'daybook'], // round 38: Day Book
-  },
-  'godown_worker': {
-    'create': ['challan', 'quote'],
-    'view': ['stock', 'quote'],
-  },
-};
-const GD_PAGES = {
-  'debtors': ['Customers', 'Debtors & Creditors'],
-  'creditors': ['Suppliers', 'Debtors & Creditors'],
-  'stock': ['Categories', 'Products & Stocks'],
-  'bank': ['Bank Details'],
-  'quote': ['Quotations'],
-  'daybook': ['Day Book'],
-};
-const GD_CREATE_PAGES = {
-  'challan': ['Challans'],
-  'sale': ['Sales'],
-  'quote': ['Quotations'],
-  'receipt': ['Customer Payments'],
-  'payment': ['Supplier Payments'],
-  'purchase': ['Purchases'],
-  'general': ['General Entry'],
-};
-Map<String, List<String>> godownRights(M? db, String? role) {
-  final rp = asMap(asMap(firstSettings(db))['rolePerms']);
-  final r = rp[role] is Map
-      ? asMap(rp[role])
-      : (GD_DEFAULTS[role] != null ? asMap(GD_DEFAULTS[role]) : {'create': [], 'view': []});
-  return {'create': asList(r['create']).map(str).toList(), 'view': asList(r['view']).map(str).toList()};
-}
+const ROLE_LABELS = {...ROLES, 'godown_manager': 'Godown Manager', 'godown_worker': 'Godown Worker'};
+String roleName(dynamic r) => ROLE_LABELS[str(r)] ?? str(r);
 
-/// round 10: a godown user may have their own rights (Users → Permissions on that person), kept in the user's `extra`
-/// list as 'gd:own', 'c:<key>', 'v:<key>' (the round 12 backend enforces the same); without them the role's rights apply
-const GD_OWN = 'gd:own';
-bool hasOwnGodownRights(M? u) => asList(u?['extra']).map(str).contains(GD_OWN);
-Map<String, List<String>> userGodownRights(M? db, M? u) {
-  if (!hasOwnGodownRights(u)) return godownRights(db, str(u?['role']));
-  final ex = asList(u?['extra']).map(str).toList();
-  return {
-    'create': ex.where((x) => x.startsWith('c:')).map((x) => x.substring(2)).toList(),
-    'view': ex.where((x) => x.startsWith('v:')).map((x) => x.substring(2)).toList(),
-  };
-}
-
-bool canCreate(M? u, M? db, String k) => !isGodown(u) || userGodownRights(db, u)['create']!.contains(k);
 const TABS = {
   'admin': [
     'Dashboard',
+    'Approvals', // round 45: a Manager's changes wait here for the Admin
+    'Pending Actions', // round 45: opened from the Dashboard (negative stock, incomplete dealers)
     'Day Book',
     'AI Assistant',
     'Quotations',
@@ -126,53 +64,100 @@ const TABS = {
     'Debtors & Creditors',
   ],
 };
-const PERMS = [
-  ['approve', 'Approve, edit and delete pending challans'],
-  ['stock', 'Products & Stock: full – add, edit and delete products, adjust and transfer godown stock'],
-  // round 28: add / view / adjust only – Edit, Delete and Transfer stay hidden
-  ['stock_add', 'Products & Stock: add products, view and adjust stock only (no edit, delete or transfer)'],
-  ['parties', 'Edit and delete customers / suppliers'],
+/// round 45: Users › Permissions – one row per module, four ticks each: Add, View, Edit, Delete. Each tick is its own
+/// right (one never turns on another). Kept in the user's `perms` as 'r45' and '<a|v|e|d>.<key>'.
+/// [key, label, pages the View tick opens]
+const R45 = 'r45';
+const R45_ACTS = [
+  ['a', 'Add'],
+  ['v', 'View'],
+  ['e', 'Edit'],
+  ['d', 'Delete'],
 ];
-List<String> pagesOf(M u, [M? db]) {
-  if (isGodown(u)) {
-    final r = userGodownRights(db, u), view = r['view']!, create = r['create']!;
-    // round 7: what a godown user may create also gets its page in the sidebar (the same entries as the + menu)
-    // round 25: every role has the AI Assistant (it can only do what the role may do; the server checks it)
-    return TABS['admin']!
-        .where(
-          (t) =>
-              t == 'AI Assistant' ||
-              view.any((k) => (GD_PAGES[k] ?? const []).contains(t)) ||
-              create.any((k) => (GD_CREATE_PAGES[k] ?? const []).contains(t)),
-        )
-        .toList();
-  }
-  if (u['role'] == 'admin') return TABS['admin']!;
-  final extra = asList(u['extra']).map(str).toList();
-  return [...TABS['manager']!, ...TABS['admin']!.where((t) => extra.contains(t) && !TABS['manager']!.contains(t))];
+const R45_MODULES = [
+  ['challan', 'Challan', ['Challans']],
+  ['payment', 'Payment', ['Supplier Payments']],
+  ['purchase', 'Purchase', ['Purchases']],
+  ['sales', 'Sales', ['Sales', 'Sales Register']],
+  ['receipt', 'Receipt', ['Customer Payments']],
+  ['expense', 'Expense', ['Expenses']],
+  ['income', 'Income', ['Incomes']],
+  ['transfer', 'Transfer', ['Transfer']],
+  ['general', 'General Entry', ['General Entry']],
+  ['product', 'Product', ['Products & Stocks']],
+  ['customer', 'Customer', ['Customers']],
+  ['supplier', 'Supplier', ['Suppliers']],
+  ['quote', 'Quotations', ['Quotations']],
+  ['category', 'Categories', ['Categories']],
+  ['dc', 'Debtors & Creditors', ['Debtors & Creditors']],
+  ['daybook', 'Day Book', ['Day Book']],
+  ['opening', 'Opening Balance', ['Opening Balance']],
+  ['vouchers', 'Vouchers', ['Vouchers']],
+  ['ledger', 'Ledger', ['Ledger']],
+  ['receivables', 'Receivables', ['Receivables']],
+  ['challanReport', 'Challan Report', ['Challan Report']],
+  ['gst', 'GST Summary', ['GST Summary']],
+  ['bank', 'Bank Details', ['Bank Details']],
+];
+
+/// what a new Manager starts with (the Admin can change any tick later)
+const R45_DEFAULT = {
+  'challan': 'av', 'payment': 'av', 'purchase': 'av', 'sales': 'av', 'receipt': 'av', 'expense': 'av', 'income': 'av',
+  'transfer': '', 'general': 'av', 'product': 'aved', 'customer': 'aved', 'supplier': 'aved', 'quote': 'av',
+  'category': 'aved', 'dc': 'aved', 'daybook': 'av', 'opening': '', 'vouchers': '', 'ledger': '', 'receivables': '',
+  'challanReport': '', 'gst': '', 'bank': 'v',
+};
+List<String> r45Default() => [
+  R45,
+  for (final e in R45_DEFAULT.entries)
+    for (final a in e.value.split('')) '$a.${e.key}',
+];
+
+/// modules where a Manager's add / edit waits for the Admin's approval (customers and suppliers do not)
+const APPROVAL_MODULES = {'challan', 'payment', 'purchase', 'sales', 'receipt', 'expense', 'income', 'transfer', 'general', 'product', 'quote'};
+
+bool isAdmin(M? u) => u?['role'] == 'admin';
+// a login saved before round 45 that the app still has in memory: the server moved it, the next refresh brings the new
+// list – until then the default Manager rights apply
+List<String> _permsOf(M? u) {
+  final p = asList(u?['perms']).map(str).toList();
+  return p.contains(R45) ? p : r45Default();
 }
 
-bool canDo(M? u, String k) => u?['role'] == 'admin' || asList(u?['perms']).map(str).contains(k);
+/// may [u] do [act] ('a' add, 'v' view, 'e' edit, 'd' delete) in module [mod]?
+bool can(M? u, String mod, String act) => u == null || isAdmin(u) || _permsOf(u).contains('$act.$mod');
 
-/// round 41: View / Edit / Delete per module (Users → Permissions table). [key, label, page that gives View]
-const MOD_OWN = 'mod:own';
-const MODULES = [
-  ['payment', 'Payment', 'Supplier Payments'],
-  ['purchase', 'Purchase', 'Purchases'],
-  ['sales', 'Sales', 'Sales'],
-  ['receipt', 'Receipt', 'Customer Payments'],
-  ['expense', 'Expense', 'Expenses'],
-  ['income', 'Income', 'Incomes'],
-  ['transfer', 'Transfer', 'Transfer'],
-  ['general', 'General Entry', 'General Entry'],
-];
-/// may this user edit (act 'e') or delete (act 'd') an entry of the module? A manager saved before round 41 keeps the
-/// old rule (having the page is enough), so nothing changes for them until the admin saves the new table.
-bool canMod(M? u, String key, String act) {
-  if (u == null || u['role'] == 'admin') return true;
-  if (isGodown(u)) return false;
-  final pm = asList(u['perms']).map(str);
-  return !pm.contains(MOD_OWN) || pm.contains('$act:$key');
+/// round 45: the old names kept so every page asks the same question
+bool isGodown(M? u) => false;
+bool canMod(M? u, String key, String act) => can(u, key, act);
+const _CREATE_MOD = {'challan': 'challan', 'receipt': 'receipt', 'sale': 'sales', 'purchase': 'purchase', 'payment': 'payment', 'general': 'general', 'quote': 'quote'};
+bool canCreate(M? u, M? db, String k) => can(u, _CREATE_MOD[k] ?? k, 'a');
+/// the old extra rights in round 45 terms
+bool canDo(M? u, String k) {
+  if (isAdmin(u)) return true;
+  switch (k) {
+    case 'approve':
+      return false; // approving challans / sales is the Admin's
+    case 'stock':
+      return can(u, 'product', 'e') && can(u, 'product', 'd');
+    case 'stock_add':
+      return can(u, 'product', 'a');
+    case 'parties':
+      return can(u, 'customer', 'e') || can(u, 'supplier', 'e');
+  }
+  return _permsOf(u).contains(k);
+}
+
+/// does a Manager's add / edit in [mod] wait for the Admin?
+bool waitsForApproval(M? u, String mod) => !isAdmin(u) && APPROVAL_MODULES.contains(mod);
+
+List<String> pagesOf(M u, [M? db]) {
+  if (isAdmin(u)) return TABS['admin']!;
+  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant'};
+  for (final m in R45_MODULES) {
+    if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
+  }
+  return TABS['admin']!.where(set.contains).toList();
 }
 
 const BILLS = {'GST': 'Tax Challan', 'CASH': 'Cash Challan'};
@@ -793,7 +778,33 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
   ].whereType<M>().toList();
 }
 
-bool isGE(M v) => v['type'] == 'Journal' && v['cat'] == 'General entry';
+/// a general entry's journal. Round 45: a Party to Expense entry too (Dr Expense with the expense category, Cr the
+/// party, ref GE-…) – the same rule as the server's engine.isGE
+bool isGE(M v) =>
+    v['type'] == 'Journal' && (v['cat'] == 'General entry' || (v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-') && str(v['cr']).toLowerCase().startsWith('p:')));
+bool isExpenseGE(M v) => v['type'] == 'Journal' && v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-');
+
+/// round 50: a purchase line's value before GST and its GST from the total typed. Inclusive: the total already has
+/// the GST inside it (₹1,180 at 18% = ₹1,000 + ₹180), nothing is added. Exclusive: the total is before GST and the GST
+/// is added on it (₹1,000 + ₹180 = ₹1,180).
+({double amt, double tax, double total}) purchaseLineMath(double typed, double gst, bool inc) {
+  final t = r2(typed);
+  if (inc && gst > 0) {
+    final amt = r2(t * 100 / (100 + gst));
+    return (amt: amt, tax: r2(t - amt), total: t);
+  }
+  final tax = lineTax({'amt': t, 'gst': gst});
+  return (amt: t, tax: tax, total: r2(t + tax));
+}
+
+/// round 50: the journals of one general entry number, in line order (a split entry has one per line)
+List<M> geSplitOf(M db, String no, [String bill = '']) {
+  if (no.isEmpty) return [];
+  final l = vouchersOf(db).where((x) => isGE(x) && str(x['ref']) == no && (bill.isEmpty || str(x['bill']) == bill)).toList();
+  int at(M x) => int.tryParse(RegExp(r'\(line (\d+) of \d+').firstMatch(str(x['nar']))?.group(1) ?? '') ?? 0;
+  l.sort((a, b) => at(a).compareTo(at(b)));
+  return l;
+}
 
 /// round 27: vouchers and challans grouped by party once per book (the Receipt page asked for every customer's
 /// outstanding and advance on each build, and every one of those scanned the whole book several times – with a
@@ -1017,7 +1028,7 @@ M challanPayments(M db, M doc) {
       if (isGE(v)) {
         rows.add({
           'kind': 'ge',
-          'label': 'General entry · ${str(v['ref'])} (paid to ${pname(db, str(v['dr']).substring(2))})$cp',
+          'label': 'General entry · ${str(v['ref'])} (${isExpenseGE(v) ? 'paid for ${str(v['cat']).ifEmpty('an expense')}' : 'paid to ${pname(db, str(v['dr']).substring(2))}'})$cp',
           'amt': x['amt'],
         });
         continue;
@@ -1096,13 +1107,16 @@ M settle(M d) {
   return d;
 }
 
-void approveChallan(M d, dynamic id, String by, {double stp = 0}) {
+void approveChallan(M d, dynamic id, String by, {double stp = 0, String? on}) {
   final c = challansOf(d).firstWhere((h) => eqId(h['id'], id));
   if (stp > 0 && billOf(c) == 'GST') c['stp'] = r2(stp);
   c['status'] = 'Approved';
   c['okBy'] = by;
-  c['okOn'] = today();
-  c['okAt'] = DateTime.now().toUtc().toIso8601String(); // round 38: money entered before this moment is an advance
+  // round 46: the approval date can be picked (today by default). A past date has no time, so the money already
+  // entered on that day clears the challan (the server does the same)
+  final day = (on ?? '').isEmpty ? today() : on!;
+  c['okOn'] = day;
+  c['okAt'] = day.compareTo(today()) < 0 ? null : DateTime.now().toUtc().toIso8601String(); // round 38: money entered before this moment is an advance
   for (final i in maps(c['items'])) {
     i['cost'] = r4(avg(d, i['pid']));
   }
@@ -1211,6 +1225,19 @@ List<M> ledgerVs(M db, String a, [String? bill]) {
         // round 28: the bill is part of the key for sales too – the cash part (STP) of a split tax challan stays its own Cash line
         ? '${v['type']}|${v['ref']}|${v['dr'] == a ? 'D' : 'C'}|${str(v['bill'])}'
         : null;
+    // round 50: a split general entry is one line for its main party (the same rule as the server's engine.ledgerVs)
+    final g = k == null && a.startsWith('P:') && v['cr'] == a && truthy(v['ref']) && isGE(v) ? 'GE|${v['ref']}|${str(v['bill'])}' : null;
+    if (g != null && seen[g] != null) {
+      seen[g]!['amt'] = r2(n0(seen[g]!['amt']) + n0(v['amt']));
+      (seen[g]!['split'] as List).add({'dr': v['dr'], 'cat': v['cat'], 'amt': v['amt']});
+      continue;
+    }
+    if (g != null) {
+      final x = {...v, 'split': <M>[{'dr': v['dr'], 'cat': v['cat'], 'amt': v['amt']}]};
+      out.add(x);
+      seen[g] = x;
+      continue;
+    }
     if (k != null && seen[k] != null) {
       seen[k]!['amt'] = r2(n0(seen[k]!['amt']) + n0(v['amt']));
       final c = v['dr'] == a ? 'cr' : 'dr';
@@ -1350,6 +1377,7 @@ List<M> purchaseInvoices(M db) {
         'paid': p['paidNow'],
         'bill': truthy(p['bill']) ? str(p['bill']) : 'CASH',
         'inter': truthy(p['inter']),
+        'inc': truthy(p['inc']), // round 50: rates typed incl. GST
         'round': n0(p['round']),
         'part': n0(p['part']),
         'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
@@ -2291,3 +2319,19 @@ _PartyIx _partyIx(M db) {
 
 /// round 36: a party's balance from its own entries (same as bal(db, 'P:id'))
 double partyBal(M db, dynamic party, [String? bill]) => bal(partyBook(db, party), 'P:$party', bill);
+
+/// round 44: the total quantity of a purchase (or any lines with pid + qty in the product's unit), unit by unit:
+/// "11 Pcs + 5 Sheet". Empty when there is no quantity.
+/// round 45: the Total Qty row – bold, first in the totals of a challan and a purchase (add form, view, edit form, print)
+const TOTAL_QTY = 'Total Qty';
+List<dynamic> totalQtyRow(String text) => [TOTAL_QTY, text, 'bold'];
+
+String totalQtyText(M db, Iterable<M> lines) {
+  final by = <String, double>{};
+  for (final l in lines) {
+    if (!truthy(l['pid'])) continue;
+    final u = str(prod(db, l['pid'])['unit']).ifEmpty('Pcs');
+    by[u] = (by[u] ?? 0) + n0(l['qty']).toDouble();
+  }
+  return by.entries.where((e) => e.value != 0).map((e) => '${numStr(r4(e.value))} ${e.key}').join(' + ');
+}

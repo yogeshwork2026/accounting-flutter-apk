@@ -13,6 +13,8 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'doc.dart' show docTotals;
 import 'parties.dart' show openPartyLedger;
+import 'bilty.dart' show biltyUrl, showBilty;
+import 'entry_tabs.dart' show printEntry;
 import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment;
 import 'books.dart' show HeadEntryForm;
 import 'statement.dart' show openBottomForm;
@@ -527,6 +529,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 340),
                   child: Totals([
+                    if (totalQtyText(db, ls).isNotEmpty) totalQtyRow(totalQtyText(db, ls)), // round 44 / 45: bold, first
                     [gst ? 'Taxable value' : 'Sub total', money(taxable)],
                     if (gst) ['GST', money(tax)],
                     if (n0(v['round']).abs() > 0.004) ['Round off', money(n0(v['round']))],
@@ -599,6 +602,13 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+            // round 45: the bilty photo saved with this challan (from the shop's cloud storage)
+            if (!q && truthy(c['bilty']))
+              Btn('Bilty photo', icon: 'Image', onTap: () async {
+                final u = await biltyUrl(str(c['id']));
+                if (u == null) return notify('Could not load the bilty photo. Check the internet connection and try again.');
+                showBilty(u, title: 'Bilty · ${c['no']}');
+              }),
           ],
           ic: q
               ? 'FileText'
@@ -666,7 +676,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 ],
               ),
               const SizedBox(height: 8),
-              docTotals(k, b, truthy(c['inter']), inc),
+              docTotals(k, b, truthy(c['inter']), inc, q ? '' : totalQtyText(db, items)), // round 45: Total Qty first, bold
             ],
           ),
           ic: 'Package',
@@ -1023,6 +1033,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     // the other lines of a general entry that paid several parties (GE-0012-1, GE-0012-2 …)
     final m = RegExp(r'^(GE-\d+)-\d+$').firstMatch(no);
     final group = ge && m != null ? (vouchersOf(db).where((x) => isGE(x) && str(x['ref']).startsWith('${m.group(1)}-')).toList()..sort((a, b) => str(a['ref']).compareTo(str(b['ref'])))) : <M>[];
+    // round 50: the lines of one split general entry (one GE number, one journal per line)
+    final split = ge && no.isNotEmpty ? geSplitOf(db, no, str(v['bill'])) : <M>[];
+    final isSplit = split.length > 1;
+    final splitTotal = r2(sum(split, (x) => n0(x['amt'])));
     final rows = <List<dynamic>>[
       ['Type', lbl],
       [type == 'Expense' || type == 'Income' ? 'Voucher no' : 'Entry no', no],
@@ -1030,7 +1044,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       [
         'Amount',
         Text(
-          money(v['amt']),
+          money(isSplit ? splitTotal : v['amt']),
           style: ts(
             w: FontWeight.w700,
             color: type == 'Income'
@@ -1050,16 +1064,21 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       ] else if (type == 'Contra') ...[
         ['From account', acc(db, v['cr'])],
         ['To account', acc(db, v['dr'])],
+      ] else if (ge && isSplit) ...[
+        // round 50: the main party gave the amount; the lines are in the Distribution table below
+        ['To party', acc(db, v['cr'])],
+        ['Distributed to', '${split.length} lines · see below'],
       ] else if (ge) ...[
-        ['Received from (paid by)', acc(db, v['cr'])],
-        ['Paid to', acc(db, v['dr'])],
+        ['To party', acc(db, v['cr'])],
+        if (isExpenseGE(v)) ['Expense category', str(v['cat']).ifEmpty('–')] else ['From party', acc(db, v['dr'])],
       ] else ...[
         ['Debit', acc(db, v['dr'])],
         ['Credit', acc(db, v['cr'])],
       ],
       if (truthy(v['bill'])) ['Account', str(BILLS[v['bill']] ?? v['bill'])],
       ['Cheque no', str(v['chq'])],
-      ['Narration', str(v['nar'])],
+      // round 50: a split entry shows its own narration (not the first line's journal text)
+      ['Narration', isSplit ? str(v['nar']).split(' · ').skip(1).join(' · ') : str(v['nar'])],
       ['Entered by', str(v['by'])],
     ];
     return Column(
@@ -1071,7 +1090,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [
             if (truthy(v['bill'])) billTag(str(v['bill'])),
             toneTag(
-              money(v['amt']),
+              money(isSplit ? splitTotal : v['amt']),
               type == 'Income'
                   ? 'ok'
                   : type == 'Expense'
@@ -1081,8 +1100,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ],
           [
             if (pCr.isNotEmpty) Btn('Ledger · ${pname(db, pCr)}', icon: 'BookMarked', onTap: () => openPartyLedger(pCr)),
-            if (pDr.isNotEmpty && pDr != pCr) Btn('Ledger · ${pname(db, pDr)}', icon: 'BookMarked', onTap: () => openPartyLedger(pDr)),
+            if (pDr.isNotEmpty && pDr != pCr && !isSplit) Btn('Ledger · ${pname(db, pDr)}', icon: 'BookMarked', onTap: () => openPartyLedger(pDr)),
             // round 39: edit / delete an expense, income, transfer or general entry here (its list rows open this page)
+            // round 46: print an expense, income, transfer or general entry
+            if (_entryPage(v) != null) Btn('Print', icon: 'Printer', onTap: () => _printEntry(v)),
             if (_entryPage(v) case final pg? when _canEdit(pg) && v['id'] != null) ...[
               if (canMod(ctl.me, _modOf(pg), 'e')) Btn('Edit', icon: 'Pencil', onTap: () => _editEntry(v)),
               if (canMod(ctl.me, _modOf(pg), 'd')) Btn.bad('Delete', icon: 'Trash', onTap: () => _deleteEntry(v)),
@@ -1097,6 +1118,28 @@ class _DetailPageState extends State<DetailPage> with Refetch {
               : 'Repeat',
         ),
         _kv('Details', rows),
+        // round 50: the complete distribution of a split general entry – each party and expense category with its amount
+        if (isSplit)
+          _sec(
+            'Distribution of $no',
+            Tbl(
+              h: const ['#', 'From party / expense category', 'Type', 'Amount'],
+              numCols: const {3},
+              rows: [
+                for (var i = 0; i < split.length; i++)
+                  [
+                    '${i + 1}',
+                    isExpenseGE(split[i]) ? str(split[i]['cat']).ifEmpty('Expense') : acc(db, split[i]['dr']),
+                    isExpenseGE(split[i]) ? 'Expense category' : 'Party',
+                    money(split[i]['amt']),
+                  ],
+              ],
+              foot: ['', 'Total from ${acc(db, v['cr'])}', '', money(splitTotal)],
+              // a party line opens that party's ledger (only its own amount is there)
+              onRow: (i) => isExpenseGE(split[i]) ? null : openPartyLedger(str(split[i]['dr']).substring(2)),
+            ),
+            ic: 'Users',
+          ),
         if (group.length > 1)
           _sec(
             'All parties paid in ${m!.group(1)}',
@@ -1116,7 +1159,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
 
   /// round 39: may this login change entries of [page]? (a Godown user never edits; the server checks the same)
   bool _canEdit(String page) => ctl.me != null && !isGodown(ctl.me) && pagesOf(ctl.me!, db).contains(page);
-  String _modOf(String page) => MODULES.firstWhere((m) => m[2] == page, orElse: () => const ['', '', '']).first;
+  String _modOf(String page) => str(R45_MODULES.firstWhere((m) => (m[2] as List).contains(page), orElse: () => const ['', '', <String>[]]).first);
 
   /// the page an entry belongs to (null: not editable here, e.g. a journal or a cheque deposit)
   String? _entryPage(M v) => switch (str(v['type'])) {
@@ -1158,12 +1201,23 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     done();
   }
 
+  /// round 46: the voucher print of an expense, income, transfer or general entry
+  Future<void> _printEntry(M v) async {
+    final t = str(v['type']);
+    if (t == 'Expense' || t == 'Income' || t == 'Contra') return printEntry(t == 'Contra' ? 'transfer' : t.toLowerCase(), v);
+    final g = await _geOf(v);
+    if (g == null) return notify('This general entry was not found');
+    return printEntry('general', g);
+  }
+
   Future<void> _deleteEntry(M v) async {
     final t = str(v['type']), lbl = entryLabel(v);
-    if (!await askConfirm('Delete this ${lbl.toLowerCase()} of ${money(v['amt'])}?', title: 'Delete $lbl', okText: 'Delete')) return;
+    final sp = isGE(v) ? geSplitOf(db, str(v['ref']), str(v['bill'])) : <M>[];
+    final whole = sp.length > 1 ? '\n\nAll ${sp.length} lines of this entry are deleted together.' : '';
+    if (!await askConfirm('Delete this ${lbl.toLowerCase()} of ${money(sp.length > 1 ? r2(sum(sp, (x) => n0(x['amt']))) : v['amt'])}?$whole', title: 'Delete $lbl', okText: 'Delete')) return;
     try {
       if (t == 'Expense' || t == 'Income' || t == 'Contra') {
-        await Api.vouchers.remove(str(v['id']));
+        await Api.vouchers.trash(str(v['id']));
       } else {
         final g = await _geOf(v);
         if (g == null) return notify('This general entry was not found');

@@ -20,6 +20,9 @@ import 'bank_details.dart';
 import 'books.dart';
 import 'admin_pages.dart';
 import 'assistant.dart';
+import 'approvals.dart';
+import 'pending_actions.dart';
+import 'entry_tabs.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -27,6 +30,9 @@ typedef PageBuilder = Widget Function(PageArgs a);
 
 final Map<String, PageBuilder> _views = {
   'Dashboard': (a) => DashboardPage(a),
+  // round 45: a Manager's changes waiting for the Admin; the Dashboard's Pending Actions
+  'Approvals': (a) => ApprovalsPage(a),
+  'Pending Actions': (a) => PendingActionsPage(a),
   // round 25: the AI Assistant (same backend as the website)
   'AI Assistant': (a) => AssistantPage(a),
   'Categories': (a) => CategoriesPage(a),
@@ -36,20 +42,21 @@ final Map<String, PageBuilder> _views = {
   'Customers': (a) => PartiesPage(a, kind: 'Debtor'),
   'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
   'Activity Log': (a) => ActivityPage(a),
-  'Quotations': (a) => QuotationsPage(a),
+  // round 46: Pending approval / Approved / Deleted tabs (entry_tabs.dart) around the page's own list
+  'Quotations': (a) => EntryTabs(module: 'quote', nav: a.nav, approved: QuotationsPage(a)),
   'Challans': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav) : AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav))),
   // round 14: Sale without challan entries, kept apart from challans; the admin approves them here
   'Sales': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav, sales: true) : AppCard(title: 'Sales (without challan)', ic: 'IndianRupee', child: ChallanList(nav: a.nav, sales: true))),
   'Day Book': (a) => DayBookPage(a),
   'Purchases': (a) => PurchasesPage(a),
-  'Customer Payments': (a) => CustomerPaymentsPage(a),
-  'Supplier Payments': (a) => SupplierPaymentsPage(a),
+  'Customer Payments': (a) => EntryTabs(module: 'receipt', nav: a.nav, approved: CustomerPaymentsPage(a)),
+  'Supplier Payments': (a) => EntryTabs(module: 'payment', nav: a.nav, approved: SupplierPaymentsPage(a)),
   'Opening Balance': (a) => OpeningBalancePage(a),
   // round 39: one design for Expense, Income, Transfer and General Entry (Transactions / Categories)
-  'Expenses': (a) => BookPage(a, kind: 'Expense'),
-  'Incomes': (a) => BookPage(a, kind: 'Income'),
-  'Transfer': (a) => BookPage(a, kind: 'Transfer'),
-  'General Entry': (a) => BookPage(a, kind: 'General'),
+  'Expenses': (a) => EntryTabs(module: 'expense', nav: a.nav, approved: BookPage(a, kind: 'Expense')),
+  'Incomes': (a) => EntryTabs(module: 'income', nav: a.nav, approved: BookPage(a, kind: 'Income')),
+  'Transfer': (a) => EntryTabs(module: 'transfer', nav: a.nav, approved: BookPage(a, kind: 'Transfer')),
+  'General Entry': (a) => EntryTabs(module: 'general', nav: a.nav, approved: BookPage(a, kind: 'General')),
   'Vouchers': (a) => VouchersPage(a),
   'Challan Report': (a) => ChallanReportPage(a),
   'GST Summary': (a) => GstSummaryPage(a),

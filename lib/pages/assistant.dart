@@ -21,7 +21,7 @@ import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart' show money, numStr, istNow, istOf;
-import '../core/voice.dart' show voiceSentence;
+import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -2013,6 +2013,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       // the label stays in sight after a number is typed
       prefixText: ph == 'Rate' ? 'Rate ₹ ' : '$ph ',
       prefixStyle: ts(size: 12.5, color: C.mu),
+      // round 43: speak the qty / rate
+      suffixIcon: micBtn((said) {
+        final v = voiceNumber(said);
+        c.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+        setState(() => set(v));
+      }, prompt: ph, dis: dis, size: 14),
+      suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
       filled: true,
       fillColor: C.card,
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),

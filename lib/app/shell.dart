@@ -24,9 +24,8 @@ const CREATE = [
   ['receipt', 'Receipt'],
   ['payment', 'Payment'],
   ['general', 'Expense / income / transfer'],
-  ['party', 'General entry (party to party)'],
+  ['party', 'General entry'],
 ];
-const GD_KEY = {'challan': 'challan', 'receipt': 'receipt', 'sale': 'sale', 'purchase': 'purchase', 'payment': 'payment', 'general': 'party', 'quote': 'quote'};
 const _CREATE_IC = {
   'sale': 'Receipt',
   'purchase': 'ShoppingCart',
@@ -42,22 +41,17 @@ const _FKEY = {'payment': 'F5', 'receipt': 'F6', 'party': 'F7', 'sale': 'F8', 'p
 List<List<String>> createList(M? u) {
   if (u == null) return [];
   if (u['role'] == 'admin') return CREATE;
-  if (isGodown(u)) {
-    final r = userGodownRights(store.db, u)['create']!;
-    return GD_CREATE.where((x) => r.contains(x[0])).map((x) => [GD_KEY[x[0]]!, x[1]]).toList();
-  }
-  // round 3: a manager can create what their pages allow (the server checks the same rules on every save)
-  final pages = pagesOf(u, store.db);
-  bool has(List<String> l) => l.any(pages.contains);
+  // round 45: the Add tick of each module (the server checks the same rights on every save)
+  final c = (String m) => can(u, m, 'a');
   return [
-    ['challan', 'Create Challan'],
-    ['quote', 'Quotation'],
-    ['sale', 'Sale (without challan)'],
-    if (has(['Purchases'])) ['purchase', 'Purchase'],
-    if (has(['Customer Payments'])) ['receipt', 'Receipt'],
-    if (has(['Supplier Payments'])) ['payment', 'Payment'],
-    if (has(['Expenses', 'Incomes', 'Transfer'])) ['general', 'Expense / income / transfer'],
-    if (has(['General Entry'])) ['party', 'General entry (party to party)'],
+    if (c('challan')) ['challan', 'Create Challan'],
+    if (c('quote')) ['quote', 'Quotation'],
+    if (c('sales')) ['sale', 'Sale (without challan)'],
+    if (c('purchase')) ['purchase', 'Purchase'],
+    if (c('receipt')) ['receipt', 'Receipt'],
+    if (c('payment')) ['payment', 'Payment'],
+    if (c('expense') || c('income') || c('transfer')) ['general', 'Expense / income / transfer'],
+    if (c('general')) ['party', 'General entry'],
   ];
 }
 
@@ -608,7 +602,7 @@ class _ShellState extends State<Shell> {
                             style: ts(size: Z.fsSm - 1.5, w: FontWeight.w600, height: 1.15),
                           ),
                           Text(
-                            ROLES[me['role']] ?? str(me['role']),
+                            roleName(me['role']),
                             style: ts(size: Z.fsXs - 1, color: C.mu, height: 1.15),
                           ),
                         ],
@@ -642,7 +636,7 @@ class _ShellState extends State<Shell> {
                             children: [
                               Text(str(me['name']), style: ts(w: FontWeight.w600)),
                               Text(
-                                '@${me['username']} · ${ROLES[me['role']] ?? me['role']}',
+                                '@${me['username']} · ${roleName(me['role'])}',
                                 style: ts(size: Z.fsXs, color: C.mu),
                               ),
                             ],
@@ -1187,7 +1181,7 @@ class _ShellState extends State<Shell> {
                   style: ts(size: 17, w: FontWeight.w700, color: Colors.white),
                 ),
                 const SizedBox(height: 2),
-                Text('@${me['username']} · ${ROLES[me['role']] ?? me['role']}', style: ts(size: 12.5, color: Colors.white.withValues(alpha: .9))),
+                Text('@${me['username']} · ${roleName(me['role'])}', style: ts(size: 12.5, color: Colors.white.withValues(alpha: .9))),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
@@ -1700,6 +1694,13 @@ class _Cmdk extends StatefulWidget {
 
 class _CmdkState extends State<_Cmdk> {
   String q = '';
+  final _tc = TextEditingController(); // round 43: so the microphone can fill it
+
+  @override
+  void dispose() {
+    _tc.dispose();
+    super.dispose();
+  }
   int i = 0;
   List<M> get list => widget.items.where((t) => '${t['name']} ${t['group']} ${DESC[t['id']] ?? ''}'.toLowerCase().contains(q.toLowerCase())).toList();
   void _open(M t) {
@@ -1741,6 +1742,7 @@ class _CmdkState extends State<_Cmdk> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
+                    controller: _tc,
                     autofocus: true,
                     style: ts(size: 13),
                     cursorColor: C.ac,
@@ -1756,6 +1758,15 @@ class _CmdkState extends State<_Cmdk> {
                     }),
                   ),
                 ),
+                // round 43: speak a page or action
+                ?micBtn((said) {
+                  final v = said.trim();
+                  _tc.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+                  setState(() {
+                    q = v;
+                    i = 0;
+                  });
+                }, prompt: 'Say a page or action', size: 15),
                 const Kbd('Esc'),
               ],
             ),

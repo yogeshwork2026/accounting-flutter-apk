@@ -14,6 +14,8 @@ import 'common.dart';
 import 'expenses.dart' show payFromModes, payRecModes;
 import 'statement.dart';
 import 'transfers.dart' show TransferForm, GeneralEntryForm;
+import 'entry_tabs.dart' show EntryTabs, bookPrint, bookEdit, bookDelete;
+import 'list_tools.dart';
 
 /// kind → (book, word, heads key, page title)
 const _BOOK = {
@@ -123,7 +125,7 @@ class _BookPageState extends State<BookPage> with Refetch {
   M heads = {};
   List<M> sums = []; // category totals of the period ({name, amt, count})
   num total = 0;
-  int reload = 0;
+  int reload = 0, apprTotal = 0;
 
   List<String> get cats => catsOf(heads, kind, db);
   final _list = GlobalKey<StatementViewState>();
@@ -188,6 +190,28 @@ class _BookPageState extends State<BookPage> with Refetch {
         };
       });
 
+  /// round 47: PDF / Share of the entries that match the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, cat: cat);
+    final tab = et?.tab ?? 'approved';
+    final st = _list.currentState;
+    if (et == null || tab == 'approved') {
+      if (st == null) return;
+      return share ? st.sharePdf() : st.exportPdf();
+    }
+    var rows = <M>[];
+    if (tab == 'all') {
+      try {
+        final x = await Api.report('statement', {'book': book, 'from': str(fl['from']), 'to': str(fl['to']), 'category': cat, 'search': q, if (kind == 'General') 'party': str(fl['party']), 'pageSize': 'all'}..removeWhere((k, v) => str(v).isEmpty));
+        rows = maps(x is Map ? x['rows'] : null);
+      } catch (e) {
+        return notify(e is ApiError ? e.message : 'Could not load the entries');
+      }
+    }
+    final (h, out) = et.pdf(f, approved: [for (final r in rows) [str(r['date']), str(r['no']), str(r['name']).ifEmpty(str(r['cat'])), n0(r['debit']) + n0(r['credit'])]]);
+    await listPdf('${_BOOK[kind]!.$4} · ${et.tabName}', f.lines(db), h, out, share: share);
+  }
+
   @override
   Widget build(BuildContext context) {
     want('heads', '$reload', () async {
@@ -202,7 +226,6 @@ class _BookPageState extends State<BookPage> with Refetch {
       if (n.isNotEmpty && !names.contains(n)) names.add(n);
     }
     M? sumOf(String n) => sums.where((s) => s['name'] == n).firstOrNull;
-    final tone = kind == 'Expense' ? 'bad' : kind == 'Income' ? 'ok' : null;
 
     num amtOf(M r) => n0(r['debit']) + n0(r['credit']);
     final cols = <(String, dynamic Function(M r))>[
@@ -217,12 +240,24 @@ class _BookPageState extends State<BookPage> with Refetch {
         ('Narration', (r) => cut(str(r['nar']).ifEmpty('–'), 280)),
       ],
       ('Amount', (r) => money(amtOf(r))),
+      // round 47: the same ⋮ menu as a challan (Details, Print, Share, Edit, Delete)
+      ('', (r) => Wrap(spacing: 6, runSpacing: 4, children: [
+            Btn('Details', icon: 'Eye', sm: true, onTap: () => openStmtRow(r)),
+            Btn('Print', icon: 'Printer', sm: true, onTap: () => bookPrint(r)),
+            Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => bookPrint(r, share: true)),
+            if (canMod(ctl.me, book, 'e')) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => bookEdit(r, _saved)),
+            if (canMod(ctl.me, book, 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => bookDelete(r, () => setS(() => reload++))),
+          ])),
     ];
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, cat: cat);
+    final other = et?.body(f);
 
     final txn = <Widget>[
-      // row 1: filters (period; General Entry: the party is picked in row 3)
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), children: [
-        Btn('Export PDF', icon: 'Download', onTap: () => _list.currentState?.exportPdf()),
+      // round 47: row 1 Filter · period · Share · PDF; row 2 Search · New; row 3 the tabs (General Entry: the party is
+      // picked under the tabs)
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), filterFirst: true, children: [
+        shareBtn(() => _pdf(share: true)),
+        pdfBtn(_pdf),
       ]),
       // row 2: search + New
       searchNewRow(
@@ -230,6 +265,7 @@ class _BookPageState extends State<BookPage> with Refetch {
         tip: 'New $word',
         onNew: openAdd,
       ),
+      if (et != null) et.bar(approved: apprTotal, f: f),
       // round 41: Transfer has no category cards (and no category on the form)
       if (kind == 'Transfer')
         const SizedBox(height: 2)
@@ -248,13 +284,25 @@ class _BookPageState extends State<BookPage> with Refetch {
             ph: 'All parties',
           ),
         )
-      else ...[
-        AutoScrollCards(children: [
-          catCard('All categories', total, sums.fold<int>(0, (a, s) => a + n0(s['count']).toInt()), on: cat.isEmpty, tap: () => setState(() => cat = ''), tone: tone),
-          for (final n in names) catCard(n, n0(sumOf(n)?['amt']), n0(sumOf(n)?['count']).toInt(), on: cat == n, tap: () => setState(() => cat = cat == n ? '' : n), tone: tone),
-        ]),
-        const SizedBox(height: 12),
-      ],
+      else
+        // round 46: a Category dropdown instead of the sliding category cards (same filter: the list below shows only
+        // that category's entries; the period's total and count are shown next to each name)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Combo(
+            ns: true,
+            v: cat,
+            c: (v) => setState(() => cat = v),
+            o: [
+              ['', 'All categories · ${money(total)} (${sums.fold<int>(0, (a, s) => a + n0(s['count']).toInt())})'],
+              for (final n in names) [n, '$n · ${money(n0(sumOf(n)?['amt']))} (${n0(sumOf(n)?['count']).toInt()})'],
+            ],
+            ph: 'All categories',
+          ),
+        ),
+      if (other != null) other,
+      if (other == null && et != null) et.pendingOnAll(f),
+      if (other == null)
       StatementView(
         key: _list,
         book: book,
@@ -264,14 +312,16 @@ class _BookPageState extends State<BookPage> with Refetch {
         empty: 'No ${word}s in this period',
         bare: true,
         cols: cols,
-        foot: (d) => ['Total', for (var i = 2; i < cols.length; i++) '', money(n0(d['debit']) + n0(d['credit']))],
+        foot: (d) => ['Total', for (var i = 2; i < cols.length - 1; i++) '', money(n0(d['debit']) + n0(d['credit'])), ''],
         onData: (d) {
           final s = maps(d['cats']);
           final t = s.fold<num>(0, (a, x) => a + n0(x['amt']));
-          if (jsonOf(s) != jsonOf(sums) || t != total) {
+          final n = n0(d['total']).toInt();
+          if (jsonOf(s) != jsonOf(sums) || t != total || n != apprTotal) {
             setS(() {
               sums = s;
               total = t;
+              apprTotal = n;
             });
           }
         },
@@ -407,8 +457,10 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
     };
     setState(() => busy = true);
     try {
-      final r = init != null ? await Api.vouchers.update(str(init!['id']), body) : await Api.vouchers.create(body);
-      notify('${init != null ? 'Updated' : 'Saved'} ${kind.toLowerCase()} of ${money(n0(f['amt']))} · ${f['cat']}', 'ok');
+      // round 46: [init] without an id is a request from the Pending tab being edited: it is saved as a new entry
+      final upd = truthy(init?['id']);
+      final r = upd ? await Api.vouchers.update(str(init!['id']), body) : await Api.vouchers.create(body);
+      notify('${upd ? 'Updated' : 'Saved'} ${kind.toLowerCase()} of ${money(n0(f['amt']))} · ${f['cat']}', 'ok');
       widget.onSaved?.call(r);
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not save the ${kind.toLowerCase()}');
@@ -452,7 +504,7 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
           if (!isPhone(context)) Text('Ctrl + S = save', style: ts(size: 12, color: C.mu)),
           Row(mainAxisSize: MainAxisSize.min, children: [
             if (widget.onCancel != null) ...[Btn('Cancel', onTap: widget.onCancel), const SizedBox(width: 8)],
-            Btn.primary(init != null ? 'Update ${kind.toLowerCase()}' : 'Save ${kind.toLowerCase()}', icon: 'Save', onTap: busy ? null : save),
+            Btn.primary(truthy(init?['id']) ? 'Update ${kind.toLowerCase()}' : 'Save ${kind.toLowerCase()}', icon: 'Save', onTap: busy ? null : save),
           ]),
         ])),
       ]),

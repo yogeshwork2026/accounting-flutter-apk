@@ -7,11 +7,11 @@ import 'package:plywood_accounts/pages/assistant.dart';
 void main() {
   test('AI Assistant is in every role\'s pages', () {
     final db = {'settings': [{}]};
-    for (final r in ['admin', 'manager', 'godown_manager', 'godown_worker']) {
+    for (final r in ['admin', 'manager']) {
       expect(pagesOf({'role': r, 'extra': []}, db).contains('AI Assistant'), true, reason: r);
     }
-    // a godown worker still gets only their own pages besides it
-    expect(pagesOf({'role': 'godown_worker', 'extra': []}, db).contains('Expenses'), false);
+    // round 45: a Manager without the Expense View tick does not get the page
+    expect(pagesOf({'role': 'manager', 'perms': ['r45', 'v.challan']}, db).contains('Expenses'), false);
   });
 
   testWidgets('bot text: bold, bullets and a markdown table', (t) async {

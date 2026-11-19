@@ -9,7 +9,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'parties.dart' show openPartyLedger, groupsOf;
+import 'parties.dart' show openPartyLedger, partyLedgerPdf;
 import 'details.dart';
 import 'print.dart';
 
@@ -645,61 +645,6 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     );
   }
 
-  /// round 21: move a party to another category from this page
-  Future<void> _changeCat(M r) async {
-    final p0 = partyById(db, _p(r)['id'] ?? r['id']);
-    if (p0 == null) return notify('Reload the page and try again');
-    var g = partyGroup(p0);
-    final groups = groupsOf(db);
-    final ok = await openModal<bool>(
-      (ctx) => StatefulBuilder(
-        builder: (ctx, ss) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('${p0['name']} is now in "${partyGroup(p0).ifEmpty('no category')}". Pick or type the new category.', style: ts(color: C.tx2)),
-            const SizedBox(height: 10),
-            Fld(l: 'Area / category', req: true, v: g, c: (v) => ss(() => g = v), dl: groups, ph: 'e.g. Local Bikaner Dealer', autoFocus: true),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final x in groups)
-                  ChoiceChip(
-                    label: Text(x, style: ts(size: 12)),
-                    selected: x == g,
-                    onSelected: (_) => ss(() => g = x),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
-                const SizedBox(width: 8),
-                Btn.primary('Save category', icon: 'Save', onTap: () => Navigator.of(ctx).pop(true)),
-              ],
-            ),
-          ],
-        ),
-      ),
-      title: 'Change category',
-    );
-    if (ok != true) return;
-    g = g.trim();
-    if (g.isEmpty) return notify('Enter the category');
-    if (g == partyGroup(p0)) return;
-    final saved = await store.save((d) {
-      final p = partiesOf(d).where((x) => eqId(x['id'], p0['id'])).firstOrNull;
-      if (p != null) {
-        p['group'] = g;
-        p['area'] = g;
-      }
-    });
-    if (saved) notify('${p0['name']} moved to $g', 'ok');
-  }
-
   @override
   Widget build(BuildContext context) {
     final fk = jsonOf([tab, q, gf, tf, lf]);
@@ -935,12 +880,14 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       '${all && pay ? '− ' : ''}${money(tv(r))}',
                       style: ts(w: FontWeight.w700, color: all ? (pay ? C.warn : C.ok) : C.tx),
                     ),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
+                    // round 48: Ledger, Share and the ⋮ menu (Details, Ledger, Print / PDF, Share); no Change category
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Btn('Ledger / PDF', icon: 'BookMarked', sm: true, onTap: () => openPartyLedger(p['id'] ?? r['id'])),
-                        if (canDo(ctl.me, 'parties')) Btn('Category', icon: 'Tag', sm: true, tip: 'Move this party to another category', onTap: () => _changeCat(r)),
+                        Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'] ?? r['id'])),
+                        const SizedBox(width: 4),
+                        Btn('Share', icon: 'Share2', sm: true, tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(p['id'] ?? r['id'], share: true)),
+                        moreBtn(str(p['name']), _partyActs(p['id'] ?? r['id'], partyById(db, p['id'] ?? r['id']) ?? p, pay)),
                       ],
                     ),
                   ];
@@ -1095,8 +1042,16 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   }
 
   /// round 22 (phone): one debtor / creditor as a card of a fixed size – the name may take two lines, then type, code
-  /// and category, then the address on one line. Tap = ledger; ⋮ = Details page, Ledger / PDF, Change category.
+  /// and category, then the address on one line. Tap = ledger; ⋮ = Details, Ledger, Print / PDF, Share.
   static const _cardH = 116.0;
+
+  /// round 48: the ⋮ menu of a debtor / creditor – the same on the phone and the computer
+  List<Widget> _partyActs(dynamic id, M full, bool pay) => [
+    Btn('Details', icon: 'Eye', onTap: () => openDetail(pay ? 'creditor' : 'debtor', full)),
+    Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
+    Btn('Print / PDF', icon: 'Printer', tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(id)),
+    Btn('Share', icon: 'Share2', tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(id, share: true)),
+  ];
   Widget _dcCard(M r, bool all) {
     final p = _p(r), id = p['id'] ?? r['id'];
     final full = partyById(db, id) ?? p;
@@ -1164,11 +1119,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                           ),
                         ],
                       ),
-                      moreBtn(str(p['name']), [
-                        Btn('Details', icon: 'Eye', onTap: () => openDetail(pay ? 'creditor' : 'debtor', full)),
-                        Btn('Ledger / PDF', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
-                        if (canDo(ctl.me, 'parties')) Btn('Change category', icon: 'Tag', onTap: () => _changeCat(r)),
-                      ]),
+                      // round 48: Share (the party's details and full ledger as a PDF) in place of Change category
+                      moreBtn(str(p['name']), _partyActs(id, full, pay)),
                     ],
                   ),
                   const Spacer(),

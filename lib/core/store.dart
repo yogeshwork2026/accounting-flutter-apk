@@ -450,7 +450,15 @@ class DataLayer {
   static Future<void> saveTables(M data, {void Function(M revert)? onOfflineRevert}) {
     _queue = _queue.then((_) async {
       lastFailed = false;
-      await _persist(data, _snapshot);
+      lastQueued = false;
+      final q0 = Api.queued;
+      Api.saveBatch = uid();
+      try {
+        await _persist(data, _snapshot);
+      } finally {
+        Api.saveBatch = null;
+        lastQueued = Api.queued > q0;
+      }
       _snapshot = deepCopy(data) as M;
     }).catchError((e) {
       lastFailed = true;
@@ -463,7 +471,11 @@ class DataLayer {
   static Future<void> whenSaved() => _queue;
   static Map<String, String> paidBase = {};
   static bool lastFailed = false;
+  /// round 45: the last save (or part of it) went to the Approvals page instead of the books
+  static bool lastQueued = false;
 }
+
+const APPROVAL_SENT = 'Sent to the admin for approval ⏳ It will count once the admin approves it.';
 
 /// The live book for the logged-in user (React's useStore): db, up(fn), replace, error.
 class AppStore extends ChangeNotifier {
@@ -562,6 +574,7 @@ class AppStore extends ChangeNotifier {
   /// each refetching the lists and showing loaders)
   Future<T> action<T>(Future<T> Function() f) async {
     _quiet++;
+    Api.hold(); // round 42: one loader for the call and the reload after it
     try {
       final r = await f();
       _quiet--;
@@ -572,6 +585,8 @@ class AppStore extends ChangeNotifier {
     } catch (e) {
       _quiet--;
       rethrow;
+    } finally {
+      Api.release();
     }
   }
 
@@ -591,6 +606,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> load({void Function()? onAuthFail}) async {
     DataLayer.onNote = (m) => toast?.call(m);
+    Api.onQueued = () => toast?.call(APPROVAL_SENT);
     DataLayer.onError = (e) {
       toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
     };
@@ -640,6 +656,7 @@ class AppStore extends ChangeNotifier {
       _settled = true;
       notifyListeners();
       _quiet++;
+      Api.hold(); // round 42: one loader from the first write to the last (and the reload after a refusal)
       try {
         await DataLayer.saveTables(c, onOfflineRevert: (rev) {
           db = rev;
@@ -648,13 +665,18 @@ class AppStore extends ChangeNotifier {
       } finally {
         _quiet--;
       }
-      if (DataLayer.lastFailed) {
-        // the server refused (permission, validation…): show what the server really has, not the unsaved change
-        try {
-          db = await DataLayer.loadAll();
-          _settled = false;
-          notifyListeners();
-        } catch (_) {}
+      try {
+        if (DataLayer.lastFailed || DataLayer.lastQueued) {
+          // the server refused (permission, validation…): show what the server really has, not the unsaved change.
+          // round 45: the same after a change that waits for the Admin – it must not count anywhere until approved
+          try {
+            db = await DataLayer.loadAll();
+            _settled = false;
+            notifyListeners();
+          } catch (_) {}
+        }
+      } finally {
+        Api.release();
       }
       emitDataChanged(true);
       return;

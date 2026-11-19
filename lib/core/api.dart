@@ -61,7 +61,19 @@ class Api {
     }
   }
 
-  static Map<String, String> _headers() => {'Content-Type': 'application/json', if (_token != null) 'Authorization': 'Bearer $_token'};
+  static Map<String, String> _headers() => {'Content-Type': 'application/json', if (_token != null) 'Authorization': 'Bearer $_token', if (saveBatch != null) 'X-Save-Batch': saveBatch!};
+
+  /// round 45: the calls of one save carry the same id, so the server keeps a Manager's change together on the
+  /// Approvals page (a receipt and the challans it clears are approved as one)
+  static String? saveBatch;
+  /// round 45: writes the server put on the Approvals page instead of saving (a Manager's add / edit)
+  static int queued = 0;
+  static void Function()? onQueued;
+  /// round 46: a request on a Pending tab is being edited. The first save of the form (the Admin's straight into the
+  /// books, or a Manager's sent again for approval) closes that request (POST /approvals/<batch>/settle).
+  static String? replaces;
+  static void Function(String batch)? onReplaced;
+  static DateTime _queuedAt = DateTime(2000);
 
   /// page length picked in a table pager applies to every paged list
   static int pageSizePref() => prefs.getInt('pgsz') ?? 0;
@@ -145,7 +157,15 @@ class Api {
       final m = d is Map ? (d['message'] ?? d['error']) : null;
       throw ApiError(str(m).trim().isNotEmpty ? str(m) : _plain(r.statusCode), status: r.statusCode);
     }
-    if (method != 'GET' && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) {
+    // round 45: a Manager's change that waits for the Admin is not in the books yet – it is not put into the app's copy
+    if (method != 'GET' && r.headers['x-approval'] == 'pending') {
+      queued++;
+      // one note per save (a save may send several calls)
+      if (DateTime.now().difference(_queuedAt) > const Duration(seconds: 3)) scheduleMicrotask(() => onQueued?.call());
+      _queuedAt = DateTime.now();
+      clearCache();
+      changes.add('api-write');
+    } else if (method != 'GET' && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) {
       clearCache();
       // round 40: the saved record goes straight into the app's copy of the book when this write was the only change
       // since that copy (the server says so); then the whole book is not loaded again
@@ -160,6 +180,14 @@ class Api {
         } catch (_) {}
       }
       changes.add('api-write');
+    }
+    if (method != 'GET' && replaces != null && !path.startsWith('/approvals') && !RegExp(r'^/(logs|ai|auth)\b').hasMatch(path)) {
+      final b = replaces!;
+      replaces = null;
+      try {
+        await rawApi('/approvals/$b/settle', method: 'POST', body: {});
+      } catch (_) {}
+      scheduleMicrotask(() => onReplaced?.call(b));
     }
     if (d is Map && d['status'] != null && d.containsKey('data') && d['data'] != null) {
       if (d['data'] is List && d['total'] != null) {
@@ -302,6 +330,11 @@ class Api {
   /// number of writes in flight (create / update / delete / submit) — drives the app-wide loader
   static final busy = ValueNotifier<int>(0);
 
+  /// round 42: one action made of several calls (save the entries, then load the book again…) keeps ONE loader on
+  /// from the first call to the last – hold() when it starts, release() when everything is done (also on an error)
+  static void hold() => busy.value++;
+  static void release() => busy.value = busy.value > 0 ? busy.value - 1 : 0;
+
   // ── auth ──
   static Future<M> login(String username, String password) async {
     http.Response r;
@@ -409,6 +442,8 @@ class Crud {
   Future<dynamic> create(M body) => Api.api(base, method: 'POST', body: body);
   Future<dynamic> update(String id, M body) => Api.api('$base/$id', method: 'PUT', body: body);
   Future<dynamic> remove(String id) => Api.api('$base/$id', method: 'DELETE');
+  /// round 46: a delete the person made: the entry goes to its page's Deleted tab for 7 days (vouchers only)
+  Future<dynamic> trash(String id) => Api.api('$base/$id', method: 'DELETE', params: {'trash': 1});
 }
 
 class _NetError implements Exception {}

@@ -22,6 +22,9 @@ import 'party_picker.dart';
 import 'parties.dart' show PartyForm, saveParty, openPartyLedger;
 import 'print.dart';
 import 'product_picker.dart';
+import 'bilty.dart';
+import 'entry_tabs.dart' show EntryTabs;
+import 'list_tools.dart';
 
 String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
 
@@ -214,11 +217,13 @@ class BillChoice extends StatelessWidget {
   );
 }
 
-Widget docTotals(Calc k, String bill, bool inter, [bool inc = false]) => Align(
+Widget docTotals(Calc k, String bill, bool inter, [bool inc = false, String qty = '']) => Align(
   alignment: Alignment.centerRight,
   child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 340),
     child: Totals([
+      // round 45: Total Qty (bold) first – the same place on the add / edit form, the view and the print
+      if (qty.isNotEmpty) totalQtyRow(qty),
       // round 11: say how the rates were typed
       if (bill == 'GST') ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
       // round 16: the delivery charge is part of the taxable value (GST is worked out on it too)
@@ -684,7 +689,7 @@ void devSaveSale() {
 Future<void> openDoc(String kind, {M? init}) {
   final okEdit = init != null && init['status'] == 'Approved' && kind != 'quote';
   final title = kind == 'quote'
-      ? 'New Quotation'
+      ? (truthy(init?['id']) && quotesOf(store.db!).any((x) => eqId(x['id'], init!['id'])) ? 'Edit quotation ${init!['no']}' : 'New Quotation')
       : kind == 'sale'
       ? (init != null ? 'Edit sale ${init['no']}${okEdit ? ' (approved)' : ''}' : 'Sale without challan')
       : init != null
@@ -715,6 +720,8 @@ class _DocFormState extends State<DocForm> {
   String get kind => widget.kind;
   bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
   bool get kc => kind != 'quote';
+  // round 45: the bilty photo picked on this form (sent once the challan is saved)
+  final bilty = BiltyPick();
   // round 11 (speed): the book without this challan is made once per book version, not on every read
   M? _dbE;
   Object? _dbBase;
@@ -744,6 +751,13 @@ class _DocFormState extends State<DocForm> {
       : '';
   late String discMode = n0(init?['discPct']) > 0 ? '%' : '₹';
   M discFields() => kc && n0(disc) > 0 ? (discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}) : {};
+
+  // round 41: the GST bill amount and the Cash part of an approved Tax challan can be changed here (the admin). They
+  // always add up to the challan total; the Cash part is what is stored (the challan's STP), as at approval.
+  late String cashTxt = n0(init?['stp']) > 0 ? numStr(r2(n0(init!['stp']))) : '';
+  String? gstTyped; // what was typed in "GST bill amount" (null: shown as total − Cash part)
+  bool get splitOn => okEdit && bill == 'GST' && ctl.me?['role'] == 'admin';
+  double get cashPart => splitOn ? r2(n0(cashTxt)) : 0;
 
   /// round 21: new challans and sales are rounded to whole rupees; a challan made before round 21 keeps its exact total
   bool get roundOn => kc && (init == null || truthy(init!['ro']));
@@ -1013,6 +1027,11 @@ class _DocFormState extends State<DocForm> {
     final dE = discErr(ok, gst);
     if (dE.isNotEmpty) return notify(dE);
     final k = calc({'bill': bill, 'inter': inter, if (gst && inc) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
+    // round 41: GST bill + Cash part (approved Tax challan)
+    if (splitOn) {
+      final e = splitErr(k.total);
+      if (e.isNotEmpty) return notify(e);
+    }
     // round 21: 45 days of pending payment stops new challans for this customer (not Personal); only the admin may go on
     final stop = kc && init == null ? dueStop(d, party) : '';
     if (stop.isNotEmpty) {
@@ -1033,8 +1052,16 @@ class _DocFormState extends State<DocForm> {
     }
     var no = str(init?['no']);
     final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase()};
+    String newChId = '';
     final saved = await store.save((d) {
-      if (kind == 'quote') {
+      // round 46: Edit quotation – [init] is a saved quotation: it is changed in place (same number)
+      final qOld = kind == 'quote' && truthy(init?['id']) ? quotesOf(d).where((x) => eqId(x['id'], init!['id'])).firstOrNull : null;
+      if (qOld != null) {
+        qOld.addAll({'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok});
+        qOld.remove('inc');
+        if (gst && inc) qOld['inc'] = true;
+        no = str(qOld['no']);
+      } else if (kind == 'quote') {
         (d['quotes'] as List).add({
           'id': uid('Q'),
           'no': nextNo(quotesOf(d), 'QT-'),
@@ -1061,6 +1088,9 @@ class _DocFormState extends State<DocForm> {
         c.remove('discPct');
         c.addAll(discFields());
         c['nar'] = nar.trim(); // round 21: challans have a narration too
+        // round 41: the Cash part typed here (0 = the whole challan is the GST bill); a Cash challan has none
+        if (splitOn) c['stp'] = cashPart;
+        if (bill != 'GST' && n0(c['stp']) > 0) c['stp'] = 0;
         if (wasOk) {
           d['vouchers'] = vouchersOf(d).where((v) => !(v['type'] == 'Sale' && v['ref'] == oldNo && v['dr'] == 'P:$oldParty')).toList();
           for (final i in maps(c['items'])) {
@@ -1072,7 +1102,7 @@ class _DocFormState extends State<DocForm> {
         }
       } else {
         final c = {
-          'id': uid('H'),
+          'id': newChId = uid('H'),
           'no': nextNo(challansOf(d), kind == 'sale' ? salePrefix(bill, date) : billPrefix(bill, date)),
           'date': date,
           'at': now(),
@@ -1096,6 +1126,12 @@ class _DocFormState extends State<DocForm> {
       }
     });
     if (!saved) return; // refused by the server: its message is shown and the form stays open
+    // round 45: the bilty photo goes to the shop's storage once the challan is on the server
+    if (kc && bilty.changed) {
+      final note = await bilty.apply(init != null ? str(init!['id']) : newChId);
+      if (note.isNotEmpty) notify(note, note.startsWith('The challan is saved') ? 'warn' : 'ok');
+      if (note == 'Bilty photo saved' || note == 'Bilty photo removed') store.up();
+    }
     if (_drafts) {
       _saved = true;
       _draftT?.cancel();
@@ -1132,6 +1168,61 @@ class _DocFormState extends State<DocForm> {
     page: true,
     wide: true,
   );
+
+  /// round 41: what is wrong with the GST bill / Cash part typed ('' = fine). The money already received on each part
+  /// must still fit in it.
+  String splitErr(double full) {
+    final cash = cashPart;
+    if (cashTxt.trim().isNotEmpty && !(double.tryParse(cashTxt.trim()) != null && n0(cashTxt) >= 0)) return 'Enter a valid Cash part, or leave it empty';
+    if (gstTyped != null && gstTyped!.trim().isNotEmpty && double.tryParse(gstTyped!.trim()) == null) return 'Enter a valid GST bill amount';
+    if (cash > full - 0.005 && cash > 0) return 'The GST bill must be more than ₹0. The Cash part can be at most ${money(r2(full - 1))}';
+    final gstPaid = n0(init?['paid']), cashPaid = stpPaidOf(db0)[str(init?['id'])] ?? 0;
+    if (r2(full - cash) < gstPaid - 0.005) return '${money(gstPaid)} is already received against the GST bill, so the GST bill cannot be less than that. Change the payments first (Payments in the list).';
+    if (cash < cashPaid - 0.005) return '${money(cashPaid)} is already received against the Cash part, so the Cash part cannot be less than that.';
+    return '';
+  }
+
+  /// round 41: the two boxes – GST bill amount and Cash part – that always add up to the challan total
+  Widget _split(double full) {
+    final cash = cashPart, e = splitErr(full);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('GST bill and Cash part', style: ts(w: FontWeight.w700)),
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 8),
+          child: Text('Challan total ${money(full)} = GST bill + Cash part. Change either one; the other follows. Totals, the party\'s GST and Cash accounts and reports are worked out again on save.', style: ts(size: Z.fsXs, color: C.mu)),
+        ),
+        Grid(cols: 2, children: [
+          Fld(
+            l: 'GST bill amount (₹)',
+            t: 'number',
+            v: gstTyped ?? numStr(r2(full - cash)),
+            c: (v) => setState(() {
+              gstTyped = v;
+              final g = double.tryParse(v.trim());
+              cashTxt = v.trim().isEmpty || g == null ? '' : (r2(full - g) > 0.004 ? numStr(r2(full - g)) : '');
+            }),
+            hint: 'Billed with GST',
+          ),
+          Fld(
+            l: 'Cash part (₹)',
+            t: 'number',
+            v: cashTxt,
+            c: (v) => setState(() {
+              cashTxt = v;
+              gstTyped = null;
+            }),
+            ph: '0',
+            hint: 'Goes to the party\'s Cash account',
+          ),
+        ]),
+        if (e.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(e, style: ts(size: Z.fsXs, color: C.bad, w: FontWeight.w600))),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1224,6 +1315,15 @@ class _DocFormState extends State<DocForm> {
                   ),
               ],
             ),
+            // round 45: Bilty photo – camera or gallery, on Add and Edit (stored on the shop's Wasabi storage)
+            if (kc)
+              FormSec(
+                ic: 'Camera',
+                t: 'Bilty photo',
+                d: 'Take a photo of the transport bilty or pick one from the gallery',
+                cols: 1,
+                children: [BiltyBox(pick: bilty, challanId: init != null ? str(init!['id']) : null, hasSaved: truthy(init?['bilty']))],
+              ),
             FormSec(
               ic: 'Package',
               t: 'Products',
@@ -1275,7 +1375,9 @@ class _DocFormState extends State<DocForm> {
                       ],
                     ),
                   ),
-                docTotals(k, bill, inter, incOn),
+                // round 41: an approved Tax challan – the GST bill and the Cash part, and the totals split the same way
+                if (splitOn && ok.isNotEmpty) _split(k.total),
+                docTotals(splitOn && cashPart > 0 && cashPart < k.total ? calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true, 'stp': cashPart}) : k, bill, inter, incOn, totalQtyText(db, ok)),
                 if (me?['role'] == 'admin' && ok.isNotEmpty)
                   Align(
                     alignment: Alignment.centerRight,
@@ -2007,6 +2109,35 @@ class QuotationsPage extends StatefulWidget {
 
 class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   int page = 1, reload = 0;
+  // round 47: filters (period, party), search, and the tabs under the search row, as on the other lists
+  M fl = {'from': '', 'to': '', 'party': ''};
+  String q = '', _fk = '';
+  M get _params => {
+        if (truthy(fl['from'])) 'from': fl['from'],
+        if (truthy(fl['to'])) 'to': fl['to'],
+        if (truthy(fl['party'])) 'party': fl['party'],
+        if (q.trim().isNotEmpty) 'search': q.trim(),
+      };
+
+  /// PDF / Share of the quotations that match the filters and the tab on screen
+  Future<void> _pdf({bool share = false}) async {
+    final db = store.db!, et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final tab = et?.tab ?? 'approved';
+    var rows = <M>[];
+    try {
+      if (tab == 'approved' || tab == 'all') rows = await fetchAll(Api.quotations.list, _params);
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the quotations');
+    }
+    String who(M x) => str(x['partyName']).ifEmpty(pname(db, x['party']));
+    if (et == null || tab == 'approved') {
+      return listPdf('Quotations', f.lines(db, tab: 'Approved'), const ['Date', 'No', 'Party', 'Bill', 'Items', 'Status', 'Total'],
+          [for (final x in rows) [str(x['date']), str(x['no']), who(x), str(BILLS[x['bill']] ?? x['bill']), itemsText(db, x), str(x['status']), n0(x['total'] ?? total(x))]],
+          share: share);
+    }
+    final (h, out) = et.pdf(f, approved: [for (final x in rows) [str(x['date']), str(x['no']), who(x), n0(x['total'] ?? total(x))]]);
+    await listPdf('Quotations · ${et.tabName}', f.lines(db), h, out, share: share);
+  }
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
@@ -2031,12 +2162,18 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   @override
   Widget build(BuildContext context) {
     final db = store.db!, me = ctl.me;
+    final fk = jsonOf([fl, q]);
+    if (fk != _fk) {
+      _fk = fk;
+      page = 1;
+      data = {...data, 'page': 1, 'pages': 1};
+    }
     page = keepPage(page);
-    final key = jsonOf([page, reload]);
+    final key = jsonOf([page, reload, fk]);
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.quotations.list({'page': page, 'pageSize': 10});
+        final d = await Api.quotations.list({'page': page, 'pageSize': 10, ..._params});
         if (still('list', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         if (still('list', key)) setS(() => busy = false);
@@ -2045,18 +2182,28 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
     M inMem(M q) => quotesOf(db).where((x) => eqId(x['id'], q['id'])).firstOrNull ?? q;
     final rows = maps(data['rows']);
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
-    return AppCard(
-      title: 'Quotations',
-      action: canCreate(me, db, 'quote')
-          ? Btn.primary(
-              'New quotation',
-              icon: 'Plus',
-              onTap: () async {
-                await openDoc('quote');
-                _refetch();
-              },
-            )
-          : null,
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final other = et?.body(f);
+    final custs = partiesOf(db).where((p) => p['type'] != 'Supplier').toList();
+    Future<void> newQuote() async {
+      await openDoc('quote');
+      _refetch();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, defaults: const {'from': '', 'to': '', 'party': ''}, filterFirst: true, children: [
+        shareBtn(() => _pdf(share: true)),
+        pdfBtn(_pdf),
+      ]),
+      searchNewRow(
+        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search quotation no / party', maxWidth: 1000),
+        tip: 'New quotation',
+        onNew: canCreate(me, db, 'quote') ? newQuote : null,
+      ),
+      if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),
+      if (other != null) other else ...[
+      if (et != null) et.pendingOnAll(f),
+      AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2084,7 +2231,20 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                         detailBtn('quote', inMem(q)), // round 14
                         const SizedBox(width: 6),
                         Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(inMem(q), 'quote')),
-                        if (!isGodown(me) && q['status'] == 'Open')
+                        const SizedBox(width: 6),
+                        Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPrint(inMem(q), 'quote'))),
+                        // round 46: Edit a quotation that is still open (same number; a Manager's edit waits for the admin)
+                        if (can(me, 'quote', 'e') && q['status'] == 'Open')
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                              final m = inMem(q);
+                              if (maps(m['items']).isEmpty) return notify('Reload the page and try again');
+                              await openDoc('quote', init: m);
+                              _refetch();
+                            }),
+                          ),
+                        if (can(me, 'challan', 'a') && q['status'] == 'Open')
                           Padding(
                             padding: const EdgeInsets.only(left: 6),
                             child: Btn.primary(
@@ -2097,7 +2257,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                               },
                             ),
                           ),
-                        if (!isGodown(me))
+                        if (can(me, 'quote', 'd'))
                           Padding(
                             padding: const EdgeInsets.only(left: 6),
                             child: Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(q)),
@@ -2111,7 +2271,9 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
           Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
         ],
       ),
-    );
+    ),
+      ],
+    ]);
   }
 }
 

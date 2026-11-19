@@ -14,6 +14,7 @@ final ctl = AppCtl();
 const NO_ACCESS = 'You do not have permission to access this feature.';
 
 const ICONS = {
+  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle',
   'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
   'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
@@ -21,12 +22,14 @@ const ICONS = {
   'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
 };
 const TINTS = {
+  'Approvals': 'amber', 'Pending Actions': 'rose',
   'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
   'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
 };
 const DESC = {
+  'Approvals': 'Managers\' changes waiting for the admin – they count only after approval', 'Pending Actions': 'Negative stock and dealers with missing details',
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
@@ -43,7 +46,7 @@ const PAY_KIDS = [
   ['Supplier Payments', 'Payment']
 ];
 const GROUPS = [
-  ['Overview', ['Dashboard', 'Day Book', 'AI Assistant']],
+  ['Overview', ['Dashboard', 'Approvals', 'Day Book', 'AI Assistant']],
   ['Product Inventory', ['Categories', 'Products & Stocks']],
   ['Parties', ['Customers', 'Suppliers']],
   // round 40: the order asked for (Sales & Purchase: Challans, Sales, Purchases, Receivables, Quotations;
@@ -54,7 +57,7 @@ const GROUPS = [
   ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
   ['Administration', ['Users', 'Activity Log', 'Settings']],
 ];
-const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers']; // round 25: AI Assistant is in the menu now
+const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers', 'Pending Actions']; // round 25: AI Assistant is in the menu now
 final VIEW0 = [...TABS['admin']!, 'Products', 'Stock'];
 
 String label(String t) {
@@ -208,7 +211,7 @@ class AppCtl extends ChangeNotifier {
   /// fresh role / permissions / default godown from /auth/me; true when something changed
   Future<bool> refreshMe({bool force = false}) async {
     final cur = me;
-    if (cur == null) return false;
+    if (cur == null || cur['role'] == 'superadmin') return false;
     if (!force && DateTime.now().difference(_lastMe).inSeconds < 120) return false; // round 40: rights rarely change
     _lastMe = DateTime.now();
     try {
@@ -225,8 +228,17 @@ class AppCtl extends ChangeNotifier {
     }
   }
 
+  /// round 46: the Super Admin signs in on the same page; they get the Super Admin screen (all shops), never a shop's books
+  bool get isSuper => me?['role'] == 'superadmin';
+
   void login(M u) {
     me = u;
+    if (u['role'] == 'superadmin') {
+      tab = '';
+      nav = null;
+      notifyListeners();
+      return;
+    }
     userGd = str(u['defaultGodown']);
     tab = '';
     nav = null;
@@ -244,6 +256,7 @@ class AppCtl extends ChangeNotifier {
   }
 
   Future<void> fetchAlerts([int page = 1, bool append = false]) async {
+    if (isSuper) return;
     alertBusy = true;
     notifyListeners();
     try {

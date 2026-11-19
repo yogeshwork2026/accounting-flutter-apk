@@ -90,6 +90,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
       data = {
         ...data,
         'rows': [],
+        'page': 1, // round 44: and no old page count, so "load more" waits for the new page 1
+        'pages': 1,
       }; // round 7: a new filter shows the skeleton, not the old list
     }
     page = keepPage(page);
