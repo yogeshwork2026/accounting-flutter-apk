@@ -269,9 +269,11 @@ class DataLayer {
                 'bill': truthy(p['bill']) ? p['bill'] : 'CASH',
                 'inter': truthy(p['inter']),
                 'inc': truthy(p['inc']), // round 50: rates typed incl. GST
-                'stp': n0(p['stp']), // round 52: cash part set on approval
+                'stp': n0(p['stp']), // round 55: cash for party (not part of the bill)
                 'dlv': n0(p['dlv']), // round 53: freight amount (before GST)
                 'dlvGst': n0(p['dlvGst']),
+                'disc': n0(p['disc']), // round 55: claim discount (lines are saved after it)
+                'discPct': n0(p['discPct']),
                 'roundOff': n0(p['round']),
                 'partPaid': n0(p['part']),
                 'partMode': truthy(p['partMode']) ? p['partMode'] : null,

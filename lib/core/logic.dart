@@ -1223,7 +1223,7 @@ List<M> ledgerVs(M db, String a, [String? bill]) {
         truthy(v['ref']);
     final k = isP
         // round 28: the bill is part of the key for sales too – the cash part (STP) of a split tax challan stays its own Cash line
-        ? '${v['type']}|${v['ref']}|${v['dr'] == a ? 'D' : 'C'}|${str(v['bill'])}'
+        ? '${v['type']}|${v['ref']}|${v['dr'] == a ? 'D' : 'C'}|${str(v['bill'])}${v['cat'] == CASH_FOR_PARTY ? '|cfp' : ''}'
         : null;
     // round 50: a split general entry is one line for its main party (the same rule as the server's engine.ledgerVs)
     final g = k == null && a.startsWith('P:') && v['cr'] == a && truthy(v['ref']) && isGE(v) ? 'GE|${v['ref']}|${str(v['bill'])}' : null;
@@ -1386,6 +1386,9 @@ List<M> purchaseInvoices(M db) {
         // round 53: Freight amount (before GST) and the GST % on it (the highest GST % of the products, GST bill only)
         'dlv': math.max(0, n0(p['dlv'])).toDouble(),
         'dlvGst': truthy(p['bill']) && str(p['bill']) == 'GST' ? n0(p['dlvGst']) : 0.0,
+        // round 55: Claim discount (as on a challan) – a ₹ amount or a % off the products; the lines are saved after it
+        'disc': n0(p['disc']),
+        'discPct': n0(p['discPct']),
         'part': n0(p['part']),
         'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
         'part2': n0(p['part2']),
@@ -1423,7 +1426,8 @@ List<M> purchaseInvoices(M db) {
     final adv2Used = isAdv2 ? (n0(v['advAmt2']) != 0 ? n0(v['advAmt2']) : n0(v['part'])) : 0.0;
     final paymentsSum = r2(
       sum(
-        vs.where((x) => x['type'] == 'Payment' && x['ref'] == v['no'] && x['dr'] == 'P:${v['sup']}'),
+        // round 55: with a cash for party amount on a GST bill, only the GST bill's payments count for the bill
+        vs.where((x) => x['type'] == 'Payment' && x['ref'] == v['no'] && x['dr'] == 'P:${v['sup']}' && (n0(v['stp']) > 0 && v['bill'] == 'GST' ? x['bill'] == 'GST' : true)),
         (x) => n0(x['amt']),
       ),
     );
@@ -1510,13 +1514,14 @@ void _postPurchasePay(M d, M v, String? mode, dynamic amt0, String nar) {
   }
 }
 
-/// round 52: a payment against a purchase with a cash part goes to its GST part first, the rest to the cash part
+/// round 52/55: a payment against a GST purchase that has a "cash for party" amount goes to the GST bill's due first,
+/// and anything above it to the party's Cash account (the cash amount)
 List<(String, double)> invPayParts(M db, M pi, double amt, [List<M> more = const []]) {
-  final cp = purchaseCashPart(pi);
-  if (!(cp > 0)) return [(str(pi['bill']), amt)];
+  final cp = purchaseCashPart(pi), bill = str(pi['bill']);
+  if (!(cp > 0) || bill != 'GST') return [(bill, amt)];
   final sup = 'P:${pi['sup']}';
-  double paid(String bill) => r2(sum([...vouchersOf(db), ...more].where((v) => v['type'] == 'Payment' && str(v['ref']) == str(pi['no']) && v['dr'] == sup && str(v['bill']) == bill), (v) => n0(v['amt'])));
-  final gDue = r2(math.max(0, n0(pi['total']) - cp - paid('GST')));
+  double paid(String b) => r2(sum([...vouchersOf(db), ...more].where((v) => v['type'] == 'Payment' && str(v['ref']) == str(pi['no']) && v['dr'] == sup && str(v['bill']) == b), (v) => n0(v['amt'])));
+  final gDue = r2(math.max(0, n0(pi['total']) - paid('GST')));
   final g = r2(math.min(amt, gDue)), c = r2(amt - g);
   return [if (g > 0.005) ('GST', g), if (c > 0.005) ('CASH', c)];
 }
@@ -1524,6 +1529,7 @@ List<(String, double)> invPayParts(M db, M pi, double amt, [List<M> more = const
 void postPurchase(M d, String key) {
   final v = purchaseInvoices(d).where((x) => x['key'] == key).firstOrNull;
   if (v == null || truthy(v['pend'])) return;
+  _postCashForParty(d, v); // round 55
   final mode = str(v['mode']);
   final isAdv = mode.startsWith('Advance');
   final isCred = mode == 'Credit', isSplit = mode == 'Split';
@@ -1617,16 +1623,7 @@ void postPurchase(M d, String key) {
     book(isSplit || isCred ? 'Cash' : (mode.isNotEmpty ? mode : 'Cash'), tot, nar, b);
     return;
   }
-  // round 52: a GST purchase approved with a cash part – the GST bill is (total − cash) with its GST worked out on that
-  // part, and the cash part is a Cash account purchase (no GST); the supplier's GST and Cash balances get each part
-  final cp = purchaseCashPart(v);
-  if (cp > 0.005) {
-    final g = r2(tot - cp);
-    _purchaseBillPoster(d, {...v, 'total': g, 'tax': r2(tot != 0 ? n0(v['tax']) * g / tot : 0)})('P:$sup', g, nar, 'GST');
-    (d['vouchers'] as List).add({...V('Purchase', 'Purchase', 'P:$sup', cp, 'Purchase invoice · cash part$bn', str(v['no']), 'CASH'), 'date': v['date']});
-  } else {
-    book('P:$sup', tot, nar, b);
-  }
+  book('P:$sup', tot, nar, b);
   if (isSplit) {
     _postPurchasePay(
       d,
@@ -1649,11 +1646,23 @@ void postPurchase(M d, String key) {
   }
 }
 
-/// round 52: the cash part of a GST purchase (0 on a Cash bill or without a supplier), never more than its total
-double purchaseCashPart(M v) =>
-    str(v['bill']) == 'GST' && truthy(v['sup']) ? r2(math.max(0, math.min(n0(v['stp']), n0(v['total'])))) : 0;
+/// round 55: "Cash for party" of a purchase (saved as stp) – an amount added to the supplier's Cash balance when the
+/// purchase is approved. It is NOT part of the purchase bill: the bill total, the products and the print are unchanged.
+double purchaseCashPart(M v) => truthy(v['sup']) ? r2(math.max(0, n0(v['stp']))) : 0;
 
-/// round 52: [stp] – the cash part entered when approving (the rest of the total is the GST bill)
+/// round 55: the "cash for party" entry – Dr Purchase, Cr the supplier on the Cash account, its own ledger line
+const CASH_FOR_PARTY = 'cash-for-party';
+void _postCashForParty(M d, M v) {
+  final cp = purchaseCashPart(v);
+  if (!(cp > 0.005)) return;
+  (d['vouchers'] as List).add({
+    ...V('Purchase', 'Purchase', 'P:${v['sup']}', cp, 'Cash for party · purchase ${v['no']}', str(v['no']), 'CASH'),
+    'date': v['date'],
+    'cat': CASH_FOR_PARTY,
+  });
+}
+
+/// round 52/55: [stp] – the cash for party amount (the admin can change it when approving)
 void acceptPurchase(M d, String key, String by, {double? stp}) {
   for (final p in purchasesOf(d)) {
     if ((truthy(p['inv']) ? str(p['inv']) : 'L${p['id']}') == key) {

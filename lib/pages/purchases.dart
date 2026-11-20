@@ -157,8 +157,19 @@ class PurchaseForm extends StatefulWidget {
 }
 
 /// development only: fill the open purchase form (screenshots)
+/// round 55: the share taken off the products by a saved purchase's claim discount (its lines are saved after it)
+double _savedDiscF(M v) {
+  final pct = n0(v['discPct']), amt = n0(v['disc']);
+  if (pct > 0) return math.min(0.999999, pct / 100);
+  if (!(amt > 0)) return 0;
+  final g = truthy(v['inc']) && v['bill'] == 'GST';
+  final after = sum(maps(v['lines']), (l) => g ? n0(l['amt']) + n0(l['tax']) : n0(l['amt']));
+  return after + amt > 0 ? math.min(0.999999, amt / (after + amt)) : 0;
+}
+
 void Function([bool? inc])? devFillPurchase;
 void Function(String)? devPurchaseFreight; // round 53
+void Function(M)? devPurchaseSet; // round 55
 
 class _PurchaseFormState extends State<PurchaseForm> {
   M get db => store.db!;
@@ -183,6 +194,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'inc': truthy(v['inc']), // round 50
         'round': n0(v['round']) != 0 ? numStr(v['round']) : '',
         'dlv': n0(v['dlv']) > 0 ? numStr(n0(v['dlv'])) : '', // round 53: Freight amount
+        // round 55: claim discount and cash for party
+        'disc': n0(v['discPct']) > 0 ? numStr(n0(v['discPct'])) : (n0(v['disc']) > 0 ? numStr(n0(v['disc'])) : ''),
+        'discMode': n0(v['discPct']) > 0 ? '%' : '₹',
+        'stp': n0(v['stp']) > 0 ? numStr(n0(v['stp'])) : '',
         'gd': gdOf(db, maps(v['lines']).first),
         'pays': r.isNotEmpty
             ? (n0(v['bal']) > 0.005 || v['mode'] == 'Credit'
@@ -203,7 +218,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
           'gst': str(l['gst'] ?? 0),
           ...base,
           // round 50: an Inclusive purchase shows the total it was typed with (value + GST)
-          'totRate': l['amt'] != null ? numStr(truthy(v['inc']) && v['bill'] == 'GST' ? r2(n0(l['amt']) + n0(l['tax'])) : n0(l['amt'])) : '',
+          // round 55: the lines are saved after the claim discount – the total typed is shown before it
+          'totRate': l['amt'] != null ? numStr(r2((truthy(v['inc']) && v['bill'] == 'GST' ? r2(n0(l['amt']) + n0(l['tax'])) : n0(l['amt'])) / (1 - _savedDiscF(v)))) : '',
         };
       }).toList();
     } else {
@@ -216,6 +232,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'inc': false, // round 50: Exclusive GST unless Inclusive is picked
         'round': '',
         'dlv': '', // round 53: Freight amount
+        'disc': '', // round 55: claim discount
+        'discMode': '₹',
+        'stp': '', // round 55: cash for party
         'gd': myGd(db),
         'pays': <M>[
           {'m': '', 'amt': ''},
@@ -353,6 +372,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       if (ps.length > 1) ln(1, 'totRate', '900');
     };
     devPurchaseFreight = (v) => setState(() => h = {...h, 'dlv': v});
+    devPurchaseSet = (m) => setState(() => h = {...h, ...m});
   }
 
   void ln(int i, String k, String v) => setState(
@@ -387,11 +407,35 @@ class _PurchaseFormState extends State<PurchaseForm> {
     final me = ctl.me, G = godowns(db);
     final sup = str(h['sup']), bill = str(h['bill']), gstBill = bill == 'GST', inc = h['inc'] == true;
     final inter = gstBill && isInter(firstSettings(db), partyById(db, sup));
-    final ok = lines.where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (n0(l['totRate']) > 0 || n0(l['rv']) > 0)).map(
+    final okL = lines.where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (n0(l['totRate']) > 0 || n0(l['rv']) > 0)).toList();
+    double typedOf(M l) {
+      final q = lineVals(prod(db, l['pid']), l);
+      return n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(q['qty']) * n0(q['rate']));
+    }
+
+    // round 55: Claim discount (as on a challan) – a ₹ amount or a % off the products (not the freight), on the rates as
+    // typed; every product line comes down by the same share, so its value and its GST come down together
+    final discBase0 = r2(sum(okL, typedOf)), discV = n0(h['disc']), discPctOn = h['discMode'] == '%';
+    final discErr0 = str(h['disc']).trim().isEmpty
+        ? ''
+        : double.tryParse(str(h['disc']).trim()) == null || discV < 0
+        ? 'Enter a valid discount, or leave it empty'
+        : discPctOn && discV > 100
+        ? 'Discount cannot be more than 100%'
+        : !discPctOn && discV > discBase0 + 0.005
+        ? 'Discount cannot be more than the products total ${money(discBase0)}'
+        : '';
+    final discF0 = discErr0.isNotEmpty || discV <= 0
+        ? 0.0
+        : discPctOn
+        ? discV / 100
+        : (discBase0 > 0 ? math.min(1.0, discV / discBase0) : 0.0);
+    final discAmt0 = r2(discBase0 * discF0);
+    final ok = okL.map(
       (l) {
         final q = lineVals(prod(db, l['pid']), l);
         final rate = n0(q['rate']);
-        final typed = n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(q['qty']) * rate);
+        final typed = r2(typedOf(l) * (1 - discF0));
         final gst = gstBill ? n0(l['gst']) : 0.0;
         // round 50: Inclusive GST – the typed total has the GST inside it; Exclusive – GST is added on it
         final m = purchaseLineMath(typed, gst, gstBill && inc);
@@ -446,6 +490,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
         if (gstBill && double.tryParse(str(l['gst'])) == null) return notify('Enter GST % for line ${i + 1}');
       }
       if (round.abs() >= 100) return notify('Round off should be less than ₹100');
+      if (discErr0.isNotEmpty) return notify(discErr0);
+      final cfpT = str(h['stp']).trim();
+      if (cfpT.isNotEmpty && !(double.tryParse(cfpT) != null && n0(cfpT) >= 0)) return notify('Enter a valid cash amount for the party, or leave it empty');
       final dlvT = str(h['dlv']).trim();
       if (dlvT.isNotEmpty && !(double.tryParse(dlvT) != null && n0(dlvT) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
       final admin = me?['role'] == 'admin';
@@ -462,7 +509,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'bill': bill,
         'inter': inter,
         'inc': gstBill && inc, // round 50
-        if (gstBill && v0 != null && n0(v0!['stp']) > 0) 'stp': r2(math.min(n0(v0!['stp']), tot)), // round 52: an edit keeps the cash part
+        'stp': r2(math.max(0, n0(h['stp']))), // round 55: cash for party (not part of the bill)
+        'disc': discPctOn || discF0 == 0 ? 0 : r2(discV), // round 55: claim discount
+        'discPct': discPctOn && discF0 > 0 ? r2(discV) : 0,
         'round': round,
         'dlv': dlvA, // round 53
         'dlvGst': dlvG,
@@ -489,7 +538,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
           'bill': bill,
           'inter': inter,
           'inc': gstBill && inc, // round 50
-          'stp': gstBill && n0(v0!['stp']) > 0 ? r2(math.min(n0(v0!['stp']), tot)) : 0, // round 52
+          'stp': r2(math.max(0, n0(h['stp']))), // round 55: cash for party (not part of the bill)
+          'disc': discPctOn || discF0 == 0 ? 0 : r2(discV), // round 55: claim discount
+          'discPct': discPctOn && discF0 > 0 ? r2(discV) : 0,
           'round': round,
           'dlv': dlvA, // round 53
           'dlvGst': dlvG,
@@ -688,6 +739,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
             ),
             // round 53: Freight amount – under the products, as on a challan
             _freight(dlvA, dlvG, gstBill, hasProd),
+            // round 55: Claim discount (as on a challan) and Cash for party
+            _claimDisc(discBase0, discAmt0, discErr0, gstBill && inc, hasProd),
+            _cashForParty(sup),
             // round 50/51: Inclusive / Exclusive GST (as on a Tax challan) – under the products, above the Totals
             if (gstBill)
               Padding(
@@ -725,6 +779,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
                     child: Totals([
                       // round 44: the total quantity of the products on this purchase (admin and manager)
                       if (totalQtyText(db, ok).isNotEmpty) totalQtyRow(totalQtyText(db, ok)), // round 45: bold
+                      // round 55: the claim discount (the products value below is after it)
+                      if (discAmt0 > 0.004) ['Claim discount${gstBill && inc ? ' (on rates incl. GST)' : ''}', '− ${money(discAmt0)}'],
                       // round 53: products and freight, as on a challan
                       if (dlvA > 0) ...[
                         ['Products', money(gross)],
@@ -788,6 +844,75 @@ class _PurchaseFormState extends State<PurchaseForm> {
       ),
     );
   }
+
+  /// round 55: Claim discount – the same box as the challan's Discount (₹ or %), off the products (not the freight)
+  Widget _claimDisc(double base, double amt, String err, bool incOn, bool hasProd) {
+    final hint = !hasProd
+        ? 'Add at least one product before entering a discount'
+        : err.isNotEmpty
+        ? null
+        : amt > 0
+        ? 'Discount ${money(amt)} on products ${money(base)}${str(h['bill']) == 'GST' ? ' · GST is worked out on the amount after discount' : ''}'
+        : 'Optional · off the products (not the freight)${incOn ? ', on the rates incl. GST' : ''}';
+    final pct = h['discMode'] == '%';
+    return _greyBox(Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Fld(
+            l: pct ? 'Claim discount (%)' : 'Claim discount (₹)',
+            t: 'number',
+            v: hasProd ? str(h['disc']) : '',
+            dis: !hasProd,
+            e: err.isEmpty ? null : err,
+            c: (v) => setState(() => h = {...h, 'disc': v}),
+            ph: hasProd ? '0' : 'Add a product first',
+            hint: hint,
+            noCheck: true,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Padding(
+          padding: const EdgeInsets.only(top: 24),
+          child: Seg(
+            v: pct ? '%' : '₹',
+            c: (v) => setState(() => h = {...h, 'discMode': v}),
+            o: const [
+              ['₹', '₹'],
+              ['%', '%'],
+            ],
+          ),
+        ),
+      ],
+    ));
+  }
+
+  /// round 55: Cash for party – added to the supplier's Cash balance (and ledger) when the purchase is approved; not
+  /// part of the purchase bill, its total, the products or the print
+  Widget _cashForParty(String sup) => _greyBox(Fld(
+        l: 'Cash for party (₹)',
+        t: 'number',
+        v: str(h['stp']),
+        c: (v) => setState(() => h = {...h, 'stp': v}),
+        ph: '0.00',
+        hint: n0(h['stp']) > 0
+            ? '${money(n0(h['stp']))} goes to ${sup.isEmpty ? 'the supplier' : pname(db, sup)}\'s Cash balance on approval · the bill total does not change'
+            : 'Optional · added to the supplier\'s Cash balance on approval · not part of the bill',
+        noCheck: true,
+      ));
+
+  Widget _greyBox(Widget child) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+        decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10), border: Border.all(color: C.bd)),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420), child: child),
+          ),
+        ),
+      );
 
   /// round 53: the optional Freight amount – the same box as on a challan (only after a product is added; on a GST
   /// bill GST is added on it at the highest GST % of the products)
@@ -1036,10 +1161,8 @@ Future<void> openPurchaseView(M v) {
       if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
       ['Bill', gst ? 'GST' : 'Cash'],
       if (gst) ['Rates', truthy(full['inc']) ? 'Inclusive of GST' : 'Exclusive of GST'], // round 50
-      if (purchaseCashPart(full) > 0) ...[
-        ['GST amount', money(r2(n0(full['total']) - purchaseCashPart(full)))],
-        ['Cash amount', money(purchaseCashPart(full))],
-      ], // round 52
+      if (n0(full['disc']) > 0 || n0(full['discPct']) > 0)
+        ['Claim discount', n0(full['discPct']) > 0 ? '${numStr(n0(full['discPct']))}%' : money(full['disc'])], // round 55
       if (truthy(full['nar'])) ['Narration', str(full['nar'])],
     ],
     partyLbl: 'Supplier',
@@ -1324,10 +1447,10 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   }
 
   Future<void> accept(M v) async {
-    // round 52: a GST purchase asks for the cash part; Cash + GST always add up to the purchase total
     double? stp;
     final inv = purchaseInvoices(store.db!).where((x) => x['key'] == (v['key'] ?? v['id']) || (truthy(v['no']) && x['no'] == v['no'])).firstOrNull ?? v;
-    if (str(inv['bill']) == 'GST' && truthy(inv['sup'])) {
+    // round 55: every purchase with a supplier – the cash for party amount entered on the purchase, which the admin can change
+    if (truthy(inv['sup'])) {
       stp = await askPurchaseCash(inv);
       if (stp == null) return;
     }
@@ -1626,16 +1749,18 @@ extension _DeletedTab on _PurchasesPageState {
 String purchaseGodown(M db, M v) => gdName(db, v['gd']);
 
 
-/// round 52: Approve purchase – the Cash amount; the GST amount is the rest of the total and changes as you type.
-/// Answers the cash amount (0 = all GST), or null when cancelled.
+/// round 52/55: Approve purchase – the Cash for party amount (entered on the purchase; the admin can change it here).
+/// It goes to the supplier's Cash balance and ledger and does NOT change the purchase bill total.
+/// Answers the cash amount (0 = none), or null when cancelled.
 Future<double?> askPurchaseCash(M v) {
   final tot = r2(n0(v['total']));
   final ctl0 = TextEditingController(text: n0(v['stp']) > 0 ? numStr(n0(v['stp'])) : '');
+  final who = truthy(v['sup']) && store.db != null ? pname(store.db!, v['sup']) : 'the supplier';
   return showDialog<double>(
     context: rootCtx,
     barrierColor: C.overlay,
     builder: (ctx) => StatefulBuilder(builder: (ctx, ss) {
-      final cash = r2(n0(ctl0.text)), over = cash > tot + 0.005, gst = r2(math.max(0, tot - cash));
+      final t = ctl0.text.trim(), cash = r2(n0(t)), bad = t.isNotEmpty && (double.tryParse(t) == null || cash < 0);
       Widget row(String k, String v, {bool b = false, Color? c}) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(children: [
@@ -1648,36 +1773,34 @@ Future<double?> askPurchaseCash(M v) {
         maxWidth: 440,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 6),
-          row('Total purchase amount', money(tot), b: true),
+          row('Purchase bill total', money(tot), b: true),
           const SizedBox(height: 8),
           Fld(
-            l: 'Cash amount (₹)',
+            l: 'Cash for party (₹)',
             t: 'number',
             v: ctl0.text,
             c: (x) => ss(() => ctl0.text = x),
             ph: '0',
             autoFocus: true,
-            e: over ? 'Cash cannot be more than the total ${money(tot)}' : null,
-            hint: 'The part of this purchase in the Cash account',
+            e: bad ? 'Enter a valid amount, or leave it empty' : null,
+            hint: 'Added to $who\'s Cash balance',
           ),
           const SizedBox(height: 4),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
             child: Column(children: [
-              row('Cash', money(over ? 0 : cash)),
-              row('GST', money(over ? tot : gst)),
-              const Divider(height: 12),
-              row('Total', money(tot), b: true),
+              row('Purchase bill (${str(v['bill']) == 'GST' ? 'GST' : 'Cash'} account)', money(tot)),
+              row('Cash for party (Cash account)', money(bad ? 0 : cash)),
             ]),
           ),
           const SizedBox(height: 6),
-          Text('The supplier\'s GST account gets the GST amount (with its GST worked out on that part) and the Cash account gets the cash amount.', style: ts(size: 12, color: C.mu)),
+          Text('The cash amount is a separate entry in the party\'s ledger. It does not change the purchase bill or its total.', style: ts(size: 12, color: C.mu)),
           const SizedBox(height: 14),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             Btn('Cancel', onTap: () => Navigator.of(ctx).pop(null)),
             const SizedBox(width: 10),
-            Btn.primary('Approve', icon: 'Check', onTap: over ? null : () => Navigator.of(ctx).pop(cash)),
+            Btn.primary('Approve', icon: 'Check', onTap: bad ? null : () => Navigator.of(ctx).pop(cash)),
           ]),
         ]),
       );

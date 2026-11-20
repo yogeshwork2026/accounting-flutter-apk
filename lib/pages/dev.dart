@@ -10,7 +10,7 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/widgets.dart';
 import 'parties.dart';
-import 'purchases.dart' show openPurchaseForm, devFillPurchase, devPurchaseFreight, openPurchaseView, askPurchaseCash;
+import 'purchases.dart' show openPurchaseForm, devFillPurchase, devPurchaseFreight, devPurchaseSet, openPurchaseView, askPurchaseCash;
 import 'stock.dart';
 import 'pending_actions.dart' show openPendingEdit;
 import 'dashboard.dart' show stockTilePage;
@@ -145,6 +145,12 @@ void runDevAction(String a) {
           openPendingEdit(tab, {'id': productsOf(store.db!).first['id'], 'qty': -5});
         }
       });
+    case 'pur55': // round 55: a new GST purchase with ₹200 claim discount and ₹500 cash for party
+      openPurchaseForm();
+      Future.delayed(const Duration(seconds: 2), () {
+        devFillPurchase?.call(false);
+        Future.delayed(const Duration(milliseconds: 400), () => devPurchaseSet?.call({'disc': '200', 'discMode': '₹', 'stp': '500', 'dlv': ''}));
+      });
     case 'pur53frt': // round 53: a new GST purchase with ₹250 freight
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () {
@@ -152,7 +158,7 @@ void runDevAction(String a) {
         Future.delayed(const Duration(milliseconds: 400), () => devPurchaseFreight?.call('250'));
       });
     case 'pur52cash': // round 52: Approve purchase – cash ₹500 of ₹5,000, GST ₹4,500
-      Future.delayed(const Duration(seconds: 2), () => askPurchaseCash({'no': 'PUR-0042', 'total': 5000, 'stp': 500}));
+      Future.delayed(const Duration(seconds: 2), () => askPurchaseCash({'no': 'PUR-0042', 'total': 5000, 'stp': 500, 'bill': 'GST'}));
     case 'purchro': // round 27: a new purchase – the round off is filled by itself
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call());
