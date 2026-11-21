@@ -16,6 +16,8 @@ import 'pending_actions.dart' show openPendingEdit;
 import 'dashboard.dart' show stockTilePage;
 import 'doc.dart';
 import 'details.dart';
+import 'bilty.dart' show devBiltyReady, cropBilty, openBiltyEditor, showBilty;
+import 'dart:ui' as ui;
 import 'party_picker.dart' show pickPartyPage;
 import 'print.dart';
 import 'registry.dart';
@@ -65,6 +67,18 @@ void runDevAction(String a) {
     Future.delayed(const Duration(seconds: 2), () {
       final v = vouchersOf(store.db!).where((z) => z['vno'] == no).firstOrNull;
       if (v != null) openEditPay(v);
+    });
+    return;
+  }
+  // round 58: PLY_OPEN='bilty58:<challan no>' opens View Challan, 'bilty58share:<no>' the Bilty view (screenshots)
+  if (a.startsWith('bilty58')) {
+    devBiltyReady();
+    final no = a.substring(a.indexOf(':') + 1);
+    Future.delayed(const Duration(seconds: 2), () {
+      final c = challansOf(store.db!).where((x) => x['no'] == no).firstOrNull;
+      if (c == null) return;
+      if (a.startsWith('bilty58share')) return showBilty('http://localhost:4057/none.jpg', title: 'Bilty · $no', c: c);
+      openDetail('challan', c);
     });
     return;
   }
@@ -303,6 +317,32 @@ void runDevAction(String a) {
               ],
             ],
           )));
+    case 'ge60' || 'ge60save' || 'ge60ok' || 'ge60empty': // round 60: From parties on top, To parties / Expenses below
+      final ps = partiesOf(db).toList();
+      final cus = ps.where((p) => p['type'] != 'Supplier').take(2).toList(), sups = ps.where((p) => p['type'] == 'Supplier').take(2).toList();
+      final heads = asList(asMap(db['heads'])['expCats']);
+      Future.delayed(const Duration(seconds: 2), () => openBottomForm('New general entry', (ctx, close) => GeneralEntryForm(
+            onSaved: (_) => close(),
+            onCancel: close,
+            devSave: a == 'ge60save',
+            devFroms: a == 'ge60empty'
+                ? null
+                : [
+                    {'from': str(cus[0]['id']), 'amt': '1000'},
+                    {'from': str(cus[1]['id']), 'amt': '500'},
+                  ],
+            devLines: a == 'ge60empty'
+                ? null
+                : [
+                    {'kind': 'party', 'to': str(sups[0]['id']), 'amt': '800'},
+                    if (sups.length > 1) {'kind': 'party', 'to': str(sups[1]['id']), 'amt': '400'},
+                    {'kind': 'expense', 'head': heads.isNotEmpty ? str(heads.first) : 'Electricity', 'amt': a == 'ge60ok' ? '300' : '200'},
+                  ],
+          )));
+    case 'ge60detail': // round 60: the view of the last entry with several From parties
+      final ge = vouchersOf(db).where(isGE).toList();
+      final v = ge.where((v) => truthy(v['ref']) && ge.where((x) => x['ref'] == v['ref']).map((x) => x['cr']).toSet().length > 1).lastOrNull;
+      if (v != null) openTxn({'type': 'Journal', 'id': v['id'], 'ref': v['ref']});
     case 'ge50ledger' || 'ge50detail': // round 50: the main party's ledger (one line) / the distribution of that line
       final v = vouchersOf(db).where((v) => isGE(v) && RegExp(r'\(line 1 of \d+').hasMatch(str(v['nar']))).lastOrNull;
       if (v != null) {
@@ -317,6 +357,25 @@ void runDevAction(String a) {
       if (v != null) openPartyLedger(str(v['dr']).substring(2));
     case 'ge45': // round 45: General Entry – Party to Expense
       Future.delayed(const Duration(seconds: 2), () => openBottomForm('New general entry', (ctx, close) => GeneralEntryForm(onSaved: (_) => close(), onCancel: close, devKind: 'expense')));
+    case 'bilty56view' || 'bilty56crop' || 'bilty56edit': // round 56: View Challan Add / Edit Bilty, the Crop step, the editor
+      devBiltyReady();
+      final c = challansOf(db).where((c) => c['status'] == 'Approved' && !truthy(c['ret']) && !truthy(c['direct'])).lastOrNull;
+      Future.delayed(const Duration(seconds: 2), () async {
+        if (c == null) return;
+        if (a == 'bilty56view') return openDetail('challan', c);
+        if (a == 'bilty56edit') return openBiltyEditor(c);
+        // a sample "photo" for the Crop step
+        final rec = ui.PictureRecorder();
+        final cv = ui.Canvas(rec);
+        cv.drawRect(const ui.Rect.fromLTWH(0, 0, 900, 600), ui.Paint()..color = const ui.Color(0xFF8D9AA6));
+        cv.drawRect(const ui.Rect.fromLTWH(140, 90, 620, 420), ui.Paint()..color = const ui.Color(0xFFFFFDF5));
+        for (var i = 0; i < 9; i++) {
+          cv.drawRect(ui.Rect.fromLTWH(180, 140 + i * 38.0, i.isEven ? 520 : 380, 12), ui.Paint()..color = const ui.Color(0xFF3B4A5A));
+        }
+        final img = await rec.endRecording().toImage(900, 600);
+        final png = (await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+        cropBilty(png);
+      });
     case 'bilty45': // round 45: Edit of a challan – the Bilty photo box
       final h = challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['direct'])).lastOrNull ?? challansOf(db).last;
       Future.delayed(const Duration(seconds: 2), () => openDoc('challan', init: h));
@@ -739,6 +798,44 @@ Future<void> _aiScript(List<String> steps) async {
     await Future.delayed(const Duration(milliseconds: 600));
     if (st == '#yes') {
       c.confirmYes();
+    } else if (st == '#confirm') {
+      // round 57: press Confirm on the last challan form, with the values it shows
+      final m = c.view.lastWhere((x) => x['cform'] != null, orElse: () => {});
+      final fm = m['cform'] is Map<String, dynamic> ? m['cform'] as Map<String, dynamic> : <String, dynamic>{};
+      final v = asMap(fm['_v']);
+      if (v.isNotEmpty) {
+        fm['_done'] = true;
+        c.confirmChallan({...v, 'hi': fm['hi'] == true, 'items': [for (final l in maps(v['items'])) {...l, 'isNew': l['isNew'] == true}]});
+      }
+    } else if (st == '#final' || st.startsWith('#final+')) {
+      // round 59: press Confirm on the last final form; '#final+<product>*<qty>' adds a product line first
+      final m = c.view.lastWhere((x) => x['form'] is Map && asMap(x['form'])['final'] == true, orElse: () => {});
+      if (m.isEmpty) continue;
+      final fm = asMap(m['form']);
+      final lines = [
+        for (final f in maps(fm['fields']))
+          if (f['type'] == 'items') ...maps(f['lines']).map((l) => {'product': l['product'], 'qty': l['qty'], 'rate': l['rate'], 'gst': l['gst']}),
+      ];
+      if (st.startsWith('#final+')) {
+        final x = st.substring(7).split('*');
+        lines.add({'product': x[0], 'qty': x.length > 1 ? x[1] : '1', 'rate': '', 'gst': ''});
+      }
+      fm['_done'] = true;
+      c.confirmForm(fm, {
+        'fields': {for (final f in maps(fm['fields'])) if (f['type'] != 'items') str(f['key']): str(f['value'])},
+        'lines': lines,
+      });
+    } else if (st == '#doc') {
+      // round 57: send the photo / PDF in PLY_DOC with no words (the AI works out it is a challan)
+      // round 58: several files, comma separated, go as ONE message
+      for (final p in str(Platform.environment['PLY_DOC']).split(',')) {
+        final f = File(p);
+        await c.devAttach(f.uri.pathSegments.last, await f.readAsBytes());
+      }
+      await Future.delayed(const Duration(milliseconds: 500));
+      c.send('');
+    } else if (st == '#cal') {
+      AiChat.devPickDate?.call(); // round 58: the calendar of the date question
     } else {
       c.send(st);
     }
@@ -749,7 +846,9 @@ Future<void> _aiScript(List<String> steps) async {
     while (c.busy) {
       await Future.delayed(const Duration(milliseconds: 200));
     }
-    final f = File(doc);
-    await c.devAttach(f.uri.pathSegments.last, await f.readAsBytes());
+    for (final p in doc.split(',')) {
+      final f = File(p);
+      await c.devAttach(f.uri.pathSegments.last, await f.readAsBytes());
+    }
   }
 }

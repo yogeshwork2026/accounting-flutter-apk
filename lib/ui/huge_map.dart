@@ -23,6 +23,7 @@ const Map<String, List<List<dynamic>>> kHuge = {
   'Sun': HugeIcons.strokeRoundedSun01,
   'LogOut': HugeIcons.strokeRoundedLogout01,
   'Share2': HugeIcons.strokeRoundedShare08,
+  'Crop': HugeIcons.strokeRoundedCrop, // round 56: Bilty crop
   'Plus': HugeIcons.strokeRoundedAdd01,
   'Download': HugeIcons.strokeRoundedDownload01,
   'Upload': HugeIcons.strokeRoundedUpload01,

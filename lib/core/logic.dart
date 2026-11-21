@@ -101,11 +101,13 @@ const R45_MODULES = [
 ];
 
 /// what a new Manager starts with (the Admin can change any tick later)
+/// round 56: no Edit / Delete by default, except: Transfer, Ledger, Receivables and Vouchers – Add + Edit; Opening
+/// Balance, Challan Report and GST Summary – Edit; Bank Details – Edit (with the View it had)
 const R45_DEFAULT = {
   'challan': 'av', 'payment': 'av', 'purchase': 'av', 'sales': 'av', 'receipt': 'av', 'expense': 'av', 'income': 'av',
-  'transfer': '', 'general': 'av', 'product': 'aved', 'customer': 'aved', 'supplier': 'aved', 'quote': 'av',
-  'category': 'aved', 'dc': 'aved', 'daybook': 'av', 'opening': '', 'vouchers': '', 'ledger': '', 'receivables': '',
-  'challanReport': '', 'gst': '', 'bank': 'v',
+  'transfer': 'ae', 'general': 'av', 'product': 'av', 'customer': 'av', 'supplier': 'av', 'quote': 'av',
+  'category': 'av', 'dc': 'av', 'daybook': 'av', 'opening': 'e', 'vouchers': 'ae', 'ledger': 'ae', 'receivables': 'ae',
+  'challanReport': 'e', 'gst': 'e', 'bank': 've',
 };
 List<String> r45Default() => [
   R45,
@@ -113,8 +115,8 @@ List<String> r45Default() => [
     for (final a in e.value.split('')) '$a.${e.key}',
 ];
 
-/// modules where a Manager's add / edit waits for the Admin's approval (customers and suppliers do not)
-const APPROVAL_MODULES = {'challan', 'payment', 'purchase', 'sales', 'receipt', 'expense', 'income', 'transfer', 'general', 'product', 'quote'};
+/// round 56: every module – a Manager's add, edit or delete of any entry waits for the Admin's approval
+final APPROVAL_MODULES = {for (final m in R45_MODULES) m[0] as String};
 
 bool isAdmin(M? u) => u?['role'] == 'admin';
 // a login saved before round 45 that the app still has in memory: the server moved it, the next refresh brings the new
@@ -1236,6 +1238,26 @@ List<M> ledgerVs(M db, String a, [String? bill]) {
       final x = {...v, 'split': <M>[{'dr': v['dr'], 'cat': v['cat'], 'amt': v['amt']}]};
       out.add(x);
       seen[g] = x;
+      continue;
+    }
+    // round 60: a To party of an entry with several From parties (or whose amount came from two of them) is one line too
+    final gd = k == null && a.startsWith('P:') && v['dr'] == a && truthy(v['ref']) && isGE(v) ? 'GED|${v['ref']}|${str(v['bill'])}' : null;
+    if (gd != null && seen[gd] != null) {
+      final y = seen[gd]!;
+      y['amt'] = r2(n0(y['amt']) + n0(v['amt']));
+      final fs = y['froms'] as List<M>;
+      final f = fs.where((z) => z['cr'] == v['cr']).firstOrNull;
+      if (f != null) {
+        f['amt'] = r2(n0(f['amt']) + n0(v['amt']));
+      } else {
+        fs.add({'cr': v['cr'], 'amt': v['amt']});
+      }
+      continue;
+    }
+    if (gd != null) {
+      final x = {...v, 'froms': <M>[{'cr': v['cr'], 'amt': v['amt']}]};
+      out.add(x);
+      seen[gd] = x;
       continue;
     }
     if (k != null && seen[k] != null) {

@@ -44,7 +44,8 @@ void main() {
   test('a pending general entry (Party to Expense) is shown with its expense category', () {
     final l = entryLines('general', {'date': '2026-11-18', 'from': 'x', 'kind': 'expense', 'head': 'Shop Rent', 'amt': 500, 'nar': 'rent'});
     // round 50: the Category (Party to Party / Party to Expense) is gone – the entry lists its lines
-    expect(l.any((x) => x[0] == 'To party'), true);
-    expect(l.any((x) => x[0] == 'Expense category' && x[1] == 'Shop Rent'), true);
+    // round 60: the main party is the From party again; the line is the expense
+    expect(l.any((x) => x[0] == 'From party'), true);
+    expect(l.any((x) => x[0] == 'Expense' && x[1] == 'Shop Rent'), true);
   });
 }

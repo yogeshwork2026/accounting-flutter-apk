@@ -13,7 +13,7 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'doc.dart' show docTotals;
 import 'parties.dart' show openPartyLedger;
-import 'bilty.dart' show biltyUrl, showBilty;
+import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
 import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment;
 import 'books.dart' show HeadEntryForm;
@@ -602,13 +602,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
-            // round 45: the bilty photo saved with this challan (from the shop's cloud storage)
-            if (!q && truthy(c['bilty']))
-              Btn('Bilty photo', icon: 'Image', onTap: () async {
-                final u = await biltyUrl(str(c['id']));
-                if (u == null) return notify('Could not load the bilty photo. Check the internet connection and try again.');
-                showBilty(u, title: 'Bilty · ${c['no']}');
-              }),
+            // round 45/56: the bilty photo – View Bilty (with Share) and Edit Bilty, or Add Bilty when there is none yet
+            if (!q && truthy(c['bilty'])) Btn('View Bilty', icon: 'Eye', onTap: () => viewBilty(c, changed: () => setState(() {}))),
+            if (!q && !truthy(c['deleted']) && canBilty(c))
+              Btn(truthy(c['bilty']) ? 'Edit Bilty' : 'Add Bilty', icon: truthy(c['bilty']) ? 'Pencil' : 'Camera', onTap: () => openBiltyEditor(c, changed: () => setState(() {}))),
           ],
           ic: q
               ? 'FileText'
@@ -635,6 +632,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Status', str(c['status'])],
           ['Made by', str(c['by'])],
           if (truthy(c['okBy'])) ['Approved by', '${c['okBy']}${truthy(c['okOn']) ? ' · ${fmtD(c['okOn'])}' : ''}'],
+          if (truthy(c['project'])) ['Project', str(c['project'])], // round 57
           ['Vehicle', str(c['vehicle'])],
           ['Driver', str(c['driver'])],
           ['Paper no', str(c['paperNo'])],
@@ -1037,6 +1035,15 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     final split = ge && no.isNotEmpty ? geSplitOf(db, no, str(v['bill'])) : <M>[];
     final isSplit = split.length > 1;
     final splitTotal = r2(sum(split, (x) => n0(x['amt'])));
+    // round 60: one entry can have several From parties too; a To line taken from two From parties has two journals
+    final sFrom = <String, double>{}, sTo = <String, M>{};
+    for (final x in split) {
+      sFrom[str(x['cr'])] = r2((sFrom[str(x['cr'])] ?? 0) + n0(x['amt']));
+      final k = isExpenseGE(x) ? 'E|${str(x['cat'])}' : str(x['dr']);
+      final y = sTo[k];
+      sTo[k] = y == null ? {...x} : {...y, 'amt': r2(n0(y['amt']) + n0(x['amt']))};
+    }
+    final toLs = sTo.values.toList();
     final rows = <List<dynamic>>[
       ['Type', lbl],
       [type == 'Expense' || type == 'Income' ? 'Voucher no' : 'Entry no', no],
@@ -1065,12 +1072,12 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['From account', acc(db, v['cr'])],
         ['To account', acc(db, v['dr'])],
       ] else if (ge && isSplit) ...[
-        // round 50: the main party gave the amount; the lines are in the Distribution table below
-        ['To party', acc(db, v['cr'])],
-        ['Distributed to', '${split.length} lines · see below'],
+        // round 60: the From parties and the To parties / expenses are in the tables below
+        if (sFrom.length > 1) ['From parties', '${sFrom.length} parties · see below'] else ['From party', acc(db, v['cr'])],
+        ['To parties / Expenses', '${toLs.length} line${toLs.length == 1 ? '' : 's'} · see below'],
       ] else if (ge) ...[
-        ['To party', acc(db, v['cr'])],
-        if (isExpenseGE(v)) ['Expense category', str(v['cat']).ifEmpty('–')] else ['From party', acc(db, v['dr'])],
+        ['From party', acc(db, v['cr'])],
+        if (isExpenseGE(v)) ['Expense', str(v['cat']).ifEmpty('–')] else ['To party', acc(db, v['dr'])],
       ] else ...[
         ['Debit', acc(db, v['dr'])],
         ['Credit', acc(db, v['cr'])],
@@ -1118,25 +1125,43 @@ class _DetailPageState extends State<DetailPage> with Refetch {
               : 'Repeat',
         ),
         _kv('Details', rows),
-        // round 50: the complete distribution of a split general entry – each party and expense category with its amount
+        // round 60: the From parties of the entry, each with its amount
+        if (isSplit && sFrom.length > 1)
+          _sec(
+            'From parties of $no',
+            Tbl(
+              h: const ['#', 'From party', 'Amount'],
+              numCols: const {2},
+              rows: [
+                for (final (i, e) in sFrom.entries.indexed) ['${i + 1}', acc(db, e.key), money(e.value)],
+              ],
+              foot: ['', 'From total', money(splitTotal)],
+              onRow: (i) {
+                final k = sFrom.keys.elementAt(i);
+                if (k.toUpperCase().startsWith('P:')) openPartyLedger(k.substring(2));
+              },
+            ),
+            ic: 'Users',
+          ),
+        // round 50: the complete distribution of a split general entry – each party and expense with its amount
         if (isSplit)
           _sec(
-            'Distribution of $no',
+            'To parties / Expenses of $no',
             Tbl(
-              h: const ['#', 'From party / expense category', 'Type', 'Amount'],
+              h: const ['#', 'To party / expense', 'Type', 'Amount'],
               numCols: const {3},
               rows: [
-                for (var i = 0; i < split.length; i++)
+                for (var i = 0; i < toLs.length; i++)
                   [
                     '${i + 1}',
-                    isExpenseGE(split[i]) ? str(split[i]['cat']).ifEmpty('Expense') : acc(db, split[i]['dr']),
-                    isExpenseGE(split[i]) ? 'Expense category' : 'Party',
-                    money(split[i]['amt']),
+                    isExpenseGE(toLs[i]) ? str(toLs[i]['cat']).ifEmpty('Expense') : acc(db, toLs[i]['dr']),
+                    isExpenseGE(toLs[i]) ? 'Expense' : 'Party',
+                    money(toLs[i]['amt']),
                   ],
               ],
-              foot: ['', 'Total from ${acc(db, v['cr'])}', '', money(splitTotal)],
+              foot: ['', sFrom.length > 1 ? 'To total' : 'Total from ${acc(db, v['cr'])}', '', money(splitTotal)],
               // a party line opens that party's ledger (only its own amount is there)
-              onRow: (i) => isExpenseGE(split[i]) ? null : openPartyLedger(str(split[i]['dr']).substring(2)),
+              onRow: (i) => isExpenseGE(toLs[i]) ? null : openPartyLedger(str(toLs[i]['dr']).substring(2)),
             ),
             ic: 'Users',
           ),

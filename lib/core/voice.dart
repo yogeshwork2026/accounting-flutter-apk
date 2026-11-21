@@ -163,13 +163,40 @@ String voiceDigits(String said) {
 /// zero" → "mobile 9876543210", "two thousand five hundred cash" → "2500 cash". Words that are also normal Hindi words
 /// ("do", "sat", "che") are left alone unless they come with "sau / hazaar".
 String voiceSentence(String said) {
+  // round 59: "Tax challan" is often heard as "text challan" / "text chalane" / "tex challan"
+  said = said.replaceAllMapped(RegExp(r'\b(?:text|texts|tex|taks|tacks)\s+(chal+a+n\w*|chalan\w*|challan\w*|bill|invoice)\b', caseSensitive: false), (m) => 'tax ${m[1]!.toLowerCase().startsWith('chal') ? 'challan' : m[1]}');
   const amb = {'do', 'sat', 'che', 'tin', 'bis', 'saath', 'oh', 'aat', 'pach', 'char'};
   bool isNum(String w) => _ones.containsKey(w) || _hiOnes.containsKey(w) || _hiScales.containsKey(w) || const {'hundred', 'thousand', 'lakh', 'lac', 'lakhs', 'crore', 'double', 'triple', 'and'}.contains(w) || _halves.containsKey(w);
   final words = said.trim().split(RegExp(r'\s+'));
   final out = <String>[];
   var k = 0;
+  // round 58: a qty unit after a Hindi number word makes it a number ("do piece" = 2 piece, "char sheet" = 4 sheet)
+  final unit = RegExp(r'^(piece|pieces|pcs|pc|nag|sheet|sheets|qty|roll|rolls|box|set|sets|patti|nos|packet|packets)$');
   while (k < words.length) {
     final w = words[k].toLowerCase().replaceAll(RegExp(r'[,.!?]$'), '');
+    // round 58: "point seven two" → ".72" (a design code like .72 White Matt: each digit after the point as said)
+    if ((w == 'point' || w == 'dot') && k + 1 < words.length) {
+      var j = k + 1;
+      final ds = StringBuffer();
+      while (j < words.length) {
+        final x = words[j].toLowerCase().replaceAll(RegExp(r'[,.!?]$'), '');
+        final d = RegExp(r'^\d+$').hasMatch(x) ? x : ((_ones[x] ?? 99) < 10 ? '${_ones[x]}' : null);
+        if (d == null) break;
+        ds.write(d);
+        j++;
+      }
+      if (ds.isNotEmpty) {
+        final prev = out.isNotEmpty && RegExp(r'^\d+$').hasMatch(out.last) ? out.removeLast() : '';
+        out.add('$prev.$ds');
+        k = j;
+        continue;
+      }
+    }
+    if (amb.contains(w) && _hiOnes.containsKey(w) && k + 1 < words.length && unit.hasMatch(words[k + 1].toLowerCase())) {
+      out.add('${_hiOnes[w]}');
+      k++;
+      continue;
+    }
     if (!isNum(w) || w == 'and' || (amb.contains(w) && !(k + 1 < words.length && _hiScales.containsKey(words[k + 1].toLowerCase())))) {
       out.add(words[k]);
       k++;

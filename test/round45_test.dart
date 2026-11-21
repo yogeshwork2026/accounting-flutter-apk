@@ -14,20 +14,29 @@ void main() {
     expect(roleName('godown_worker'), 'Godown Worker');
   });
 
-  test('the default Manager table is the one asked for', () {
+  // round 56: no Edit / Delete by default, except the ones asked for
+  test('the default Manager table is the one asked for (round 56)', () {
     final d = r45Default();
-    bool has(String m, String a) => d.contains('$a.$m');
-    for (final m in ['challan', 'payment', 'purchase', 'sales', 'receipt', 'expense', 'income', 'general', 'quote', 'daybook']) {
-      expect(has(m, 'a') && has(m, 'v') && !has(m, 'e') && !has(m, 'd'), true, reason: m);
+    String ticks(String m) => ['a', 'v', 'e', 'd'].where((a) => d.contains('$a.$m')).join();
+    for (final m in ['challan', 'payment', 'purchase', 'sales', 'receipt', 'expense', 'income', 'general', 'quote', 'daybook', 'product', 'customer', 'supplier', 'category', 'dc']) {
+      expect(ticks(m), 'av', reason: m);
     }
-    for (final m in ['transfer', 'opening', 'vouchers', 'ledger', 'receivables', 'challanReport', 'gst']) {
-      expect(['a', 'v', 'e', 'd'].any((a) => has(m, a)), false, reason: m);
+    for (final m in ['transfer', 'ledger', 'receivables', 'vouchers']) {
+      expect(ticks(m), 'ae', reason: m);
     }
-    for (final m in ['product', 'customer', 'supplier', 'category', 'dc']) {
-      expect(['a', 'v', 'e', 'd'].every((a) => has(m, a)), true, reason: m);
+    for (final m in ['opening', 'challanReport', 'gst']) {
+      expect(ticks(m), 'e', reason: m);
     }
-    expect(has('bank', 'v') && !has('bank', 'a') && !has('bank', 'e') && !has('bank', 'd'), true);
+    expect(ticks('bank'), 've');
+    expect(d.any((p) => p.startsWith('d.')), false);
     expect(R45_MODULES.length, 23);
+  });
+
+  test('round 56: every module waits for the Admin', () {
+    for (final m in R45_MODULES) {
+      expect(waitsForApproval({'role': 'manager'}, m[0] as String), true, reason: m[0] as String);
+    }
+    expect(waitsForApproval({'role': 'admin'}, 'customer'), false);
   });
 
   test('each tick is its own right', () {

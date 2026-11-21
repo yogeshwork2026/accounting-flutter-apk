@@ -322,6 +322,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               ],
             ),
           ),
+          if (truthy(c['project'])) Text('Project: ${c['project']}', style: ts(size: Z.fsXs, color: C.mu)), // round 57
           if (truthy(c['vehicle']))
             Text(
               '${c['vehicle']}${truthy(c['driver']) ? ' · ${c['driver']}' : ''}',

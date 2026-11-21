@@ -61,7 +61,7 @@ void main() {
     expect(bal(db, 'P:a'), -1050);
   });
 
-  test('Pending / Deleted / Print show To party and every line', () {
+  test('Pending / Deleted / Print show the From party and every line', () {
     store.db = book();
     final l = entryLines('general', {
       'date': '2026-11-19',
@@ -74,38 +74,14 @@ void main() {
         {'kind': 'expense', 'head': 'Rent', 'amt': 300},
       ],
     });
-    expect(l.any((x) => x[0] == 'To party' && x[1] == 'Party A'), true);
-    expect(l.any((x) => x[0] == '1. From party' && x[1] == 'Party B · ₹400.00'), true);
-    expect(l.any((x) => x[0] == '3. Expense category' && x[1] == 'Rent · ₹300.00'), true);
+    // round 60: the top party is the From party, the lines are To parties / expenses
+    expect(l.any((x) => x[0] == 'From party' && x[1] == 'Party A'), true);
+    expect(l.any((x) => x[0] == '1. To party' && x[1] == 'Party B · ₹400.00'), true);
+    expect(l.any((x) => x[0] == '3. Expense' && x[1] == 'Rent · ₹300.00'), true);
     expect(l.any((x) => x[0] == 'Amount' && x[1] == '₹1,000.00'), true);
   });
 
-  testWidgets('₹1,000 from the To party, ₹400 to a From party: ₹600 is left and the prompt asks where it goes', (t) async {
-    store.db = book();
-    t.view.physicalSize = const Size(1200, 2000);
-    t.view.devicePixelRatio = 1;
-    addTearDown(t.view.reset);
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: GeneralEntryForm(devFrom: 'a', devAmt: '1000', devLines: const [
-            {'kind': 'party', 'to': 'b', 'amt': '400'},
-          ]),
-        ),
-      ),
-    ));
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('To party *').evaluate().isNotEmpty || find.textContaining('To party').evaluate().isNotEmpty, true);
-    expect(find.textContaining('From party').evaluate().isNotEmpty, true);
-    expect(find.textContaining('Which party should receive the remaining ₹600.00?'), findsOneWidget);
-    // the old labels are gone
-    expect(find.textContaining('From party (paid by)'), findsNothing);
-    expect(find.textContaining('To party (paid to)'), findsNothing);
-    await t.tap(find.textContaining('Another party for ₹600.00').first);
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('The whole amount is distributed.'), findsOneWidget);
-    expect(find.textContaining('Which party should receive'), findsNothing);
-  });
+  // round 60: the form tests of rounds 50 / 51 (one amount, "left" bar) are replaced by test/round60_test.dart
 
   test('purchase: Inclusive GST keeps the typed total, Exclusive adds GST on it', () {
     final inc = purchaseLineMath(1180, 18, true);
@@ -121,37 +97,5 @@ void main() {
     expect(r2(o.amt + o.tax), 999.99);
     // 0% GST: nothing to take out or add
     expect(purchaseLineMath(500, 0, true).tax, 0);
-  });
-
-  testWidgets('round 51: the To party amount fills the From party line, and each new party gets what is left', (t) async {
-    store.db = book();
-    t.view.physicalSize = const Size(1200, 2200);
-    t.view.devicePixelRatio = 1;
-    addTearDown(t.view.reset);
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: GeneralEntryForm(devFrom: 'a', devAmt: '', devLines: const [
-            {'kind': 'party', 'to': 'b', 'amt': ''},
-          ]),
-        ),
-      ),
-    ));
-    await t.pump(const Duration(milliseconds: 100));
-    // no Group dropdown any more
-    expect(find.text('Group'), findsNothing);
-    final amtBox = find.byType(TextField).first; // the To party's Amount (the date is a picker)
-    await t.enterText(amtBox, '1000');
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('The whole amount is distributed.'), findsOneWidget);
-    // the first party is lowered to 400 by hand → ₹600 left → Add party gets the 600
-    final line1 = find.byWidgetPredicate((w) => w is TextField && w.controller?.text == '1000').last;
-    await t.enterText(line1, '400');
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.textContaining('remaining ₹600.00'), findsOneWidget);
-    await t.tap(find.text('Add party'));
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.byWidgetPredicate((w) => w is TextField && w.controller?.text == '600'), findsOneWidget);
-    expect(find.text('The whole amount is distributed.'), findsOneWidget);
   });
 }

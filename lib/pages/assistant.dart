@@ -20,7 +20,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show money, numStr, istNow, istOf;
+import '../core/logic.dart' show money, numStr, istNow, istOf, partiesOf, productsOf;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
@@ -65,7 +65,10 @@ class AiChat extends ChangeNotifier {
   String docKind = '';
   int draftNo = 0;
   // round 37: a photo / PDF picked or taken, waiting above the box so a message can go with it (sent together)
-  M? staged; // {name, mime, bytes, url, pdf, size, thumb?}
+  /// round 58: the files waiting above the message box (one, or several photos / pages of ONE bill)
+  final List<M> stagedAll = []; // each {name, mime, bytes, url, pdf, size, thumb?}
+  static VoidCallback? devPickDate; // development only: screenshots of the calendar
+  M? get staged => stagedAll.isEmpty ? null : stagedAll.first;
   // round 37: the full photos of this session (the chat keeps a small copy; tapping it shows this one)
   static final Map<String, Uint8List> fullImages = {};
 
@@ -126,7 +129,7 @@ class AiChat extends ChangeNotifier {
     pending = null;
     doc = null;
     docPrompt = null;
-    staged = null;
+    stagedAll.clear();
     err = '';
     if (!silent) _set();
   }
@@ -141,11 +144,23 @@ class AiChat extends ChangeNotifier {
   int get lastFormIdx {
     var f = -1, u = -1;
     for (var k = 0; k < view.length; k++) {
-      if (view[k]['form'] != null) f = k;
+      if (view[k]['form'] != null || view[k]['cform'] != null) f = k;
       if (view[k]['role'] == 'user') u = k;
     }
     return f > u ? f : -1;
   }
+
+  /// one answer of the server → a chat message (round 58: + the search list `pick` and the calendar `datePick`)
+  static M _msgOf(M m) => <String, dynamic>{
+        'role': m['role'] == 'info' ? 'info' : 'bot',
+        'text': str(m['text']),
+        if (m['table'] != null) 'table': m['table'],
+        if (m['form'] != null) 'form': m['form'],
+        if (m['choices'] is List) 'choices': m['choices'],
+        if (m['cform'] != null) 'cform': m['cform'],
+        if (m['pick'] is Map) 'pick': m['pick'],
+        if (m['datePick'] == true) 'datePick': true,
+      };
 
   Future<void> _call(M body, List<M> currentView) async {
     err = '';
@@ -168,7 +183,7 @@ class AiChat extends ChangeNotifier {
       final nextHistory = res['history'] is List ? List<dynamic>.from(res['history']) : history;
       history = nextHistory;
       final newMsgs = maps(res['messages'])
-          .map((m) => <String, dynamic>{'role': m['role'] == 'info' ? 'info' : 'bot', 'text': str(m['text']), if (m['table'] != null) 'table': m['table'], if (m['form'] != null) 'form': m['form'], if (m['choices'] is List) 'choices': m['choices']})
+          .map(_msgOf)
           .toList();
       // one live form per draft: a follow-up that returns the same form moves the card down (with the new values)
       var base = currentView;
@@ -246,7 +261,7 @@ class AiChat extends ChangeNotifier {
         return;
       }
       view = [...view, {'role': 'user', 'text': t}];
-      readDoc(dk);
+      readDoc(dk, text: t);
       return;
     }
     if (p != null) {
@@ -287,6 +302,16 @@ class AiChat extends ChangeNotifier {
       'history': history,
       'confirm': {'name': p['name'], 'args': p['args'], if (p['source'] != null) 'source': p['source'], if (p['source'] != null) 'wf': p['wf']},
     }, v);
+  }
+
+  /// round 59: Confirm on the final form of any module → what is in the form now goes with it; the server checks it
+  /// all again (like a new message) and saves only when everything is right, otherwise it asks / shows the form again
+  void confirmForm(M form, M edits) {
+    if (busy) return;
+    pending = null;
+    final v = [...view, {'role': 'user', 'text': '✔ Confirm'}];
+    view = v;
+    _call({'history': history, 'confirm': {'source': 'wf', 'wf': form['wf'], 'edits': edits}}, v);
   }
 
   void confirmNo([String? said]) {
@@ -349,7 +374,7 @@ class AiChat extends ChangeNotifier {
         if (m is Map && m['role'] == 'user') str(m['content']),
     ].reversed.take(2).toList().reversed.join(' · ');
     try {
-      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': 'ask', 'question': q, if (before.isNotEmpty) 'context': before, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image']}, timeout: const Duration(seconds: 180)));
+      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': 'ask', 'question': q, if (before.isNotEmpty) 'context': before, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images']}, timeout: const Duration(seconds: 180)));
       if (my != _chatNo) return;
       busy = false;
       final a = str(res['answer']).ifEmpty('I could not read anything from this document.');
@@ -390,9 +415,14 @@ class AiChat extends ChangeNotifier {
         bytes = await x.readAsBytes();
         mime = 'image/jpeg';
       } else {
-        final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'], dialogTitle: 'Pick a PDF or an image');
-        final f = r.firstOrNull;
-        if (f == null) return;
+        // round 58: several photos / PDFs of one bill can be picked together (they make ONE challan / purchase)
+        final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'], dialogTitle: 'Pick PDFs or images');
+        if (r.isEmpty) return;
+        for (final f in r.skip(1)) {
+          final e = f.name.split('.').last.toLowerCase();
+          await stage(f.name, await f.readAsBytes(), e == 'pdf' ? 'application/pdf' : e == 'png' ? 'image/png' : e == 'webp' ? 'image/webp' : 'image/jpeg');
+        }
+        final f = r.first;
         name = f.name;
         bytes = await f.readAsBytes();
         final ext = name.split('.').last.toLowerCase();
@@ -414,19 +444,25 @@ class AiChat extends ChangeNotifier {
     final b = Uint8List.fromList(bytes);
     final pdf = mime == 'application/pdf';
     final kb = (b.length / 1024).round();
-    staged = {'name': name, 'mime': mime, 'bytes': b, 'url': 'data:$mime;base64,${base64Encode(b)}', 'pdf': pdf, 'size': kb >= 1024 ? '${(kb / 1024).toStringAsFixed(1)} MB' : '$kb KB'};
+    if (stagedAll.length >= 8) return notify('Up to 8 photos / files at a time');
+    final one = <String, dynamic>{'name': name, 'mime': mime, 'bytes': b, 'url': 'data:$mime;base64,${base64Encode(b)}', 'pdf': pdf, 'size': kb >= 1024 ? '${(kb / 1024).toStringAsFixed(1)} MB' : '$kb KB'};
+    stagedAll.add(one);
     _set();
     if (!pdf) {
       final t = await thumbOf(b);
-      if (staged != null && identical(staged!['bytes'], b) && t != null) {
-        staged!['thumb'] = t;
+      if (stagedAll.contains(one) && t != null) {
+        one['thumb'] = t;
         _set();
       }
     }
   }
 
-  void unstage() {
-    staged = null;
+  void unstage([M? one]) {
+    if (one == null) {
+      stagedAll.clear();
+    } else {
+      stagedAll.remove(one);
+    }
     _set();
   }
 
@@ -446,16 +482,23 @@ class AiChat extends ChangeNotifier {
   /// round 37: the photo / PDF and the text typed with it are one chat message. With no text the AI reads it and works out
   /// what it is (supplier bill → purchase, our bill → challan, expense, money received / paid) and prepares that form.
   void _sendAttached(String t) {
-    final a = staged!;
-    staged = null;
+    final all = [...stagedAll];
+    final a = all.first;
+    stagedAll.clear();
     docPrompt = null;
-    final pdf = a['pdf'] == true;
-    final id = 'img${DateTime.now().microsecondsSinceEpoch}';
-    if (!pdf) fullImages[id] = a['bytes'] as Uint8List;
+    final pdf = all.every((x) => x['pdf'] == true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final atts = <M>[];
+    for (var k = 0; k < all.length; k++) {
+      final x = all[k], id = 'img$stamp-$k', xp = x['pdf'] == true;
+      if (!xp) fullImages[id] = x['bytes'] as Uint8List;
+      atts.add({'id': id, 'name': x['name'], 'kind': xp ? 'pdf' : 'image', 'size': x['size'], if (x['thumb'] != null) 'thumb': x['thumb']});
+    }
     final bubble = <String, dynamic>{
       'role': 'user',
       'text': t,
-      'att': {'id': id, 'name': a['name'], 'kind': pdf ? 'pdf' : 'image', 'size': a['size'], if (a['thumb'] != null) 'thumb': a['thumb']},
+      'att': atts.first,
+      if (atts.length > 1) 'atts': atts, // round 58: several photos / pages of one bill
     };
     if (!pdf && visionReady == false) {
       // the server cannot read photos: say so, and still answer the text
@@ -470,7 +513,11 @@ class AiChat extends ChangeNotifier {
       _call({'history': history}, view);
       return;
     }
-    doc = {'name': a['name'], if (pdf) 'pdf': a['url'] else 'image': a['url']};
+    doc = {
+      'name': all.length > 1 ? '${all.length} ${pdf ? 'PDFs' : 'photos'}' : a['name'],
+      if (a['pdf'] == true) 'pdf': a['url'] else 'image': a['url'],
+      if (all.length > 1) 'images': [for (final x in all) x['url']], // round 58: the server reads each and makes ONE entry
+    };
     view = [...view, bubble];
     if (t.isEmpty) {
       readDoc('auto');
@@ -480,7 +527,7 @@ class AiChat extends ChangeNotifier {
     if (dk == 'ask') {
       askDoc(t);
     } else {
-      readDoc(dk ?? 'auto');
+      readDoc(dk ?? 'auto', text: t);
     }
   }
 
@@ -491,7 +538,7 @@ class AiChat extends ChangeNotifier {
   }
 
   /// read the attached document on the server → show every detail read → ask before going further
-  Future<void> readDoc(String kind) async {
+  Future<void> readDoc(String kind, {String text = ''}) async {
     final d = doc;
     if (d == null || busy) return;
     err = '';
@@ -500,7 +547,12 @@ class AiChat extends ChangeNotifier {
     final my = _chatNo;
     final shown = view;
     try {
-      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': kind, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image']}, timeout: const Duration(seconds: 120)));
+      // round 57: a challan (or a document the AI has to work out) goes through the challan flow first
+      if (kind == 'challan' || kind == 'auto') {
+        if (await _challanDoc(kind, text)) return;
+        if (my != _chatNo) return;
+      }
+      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': kind, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images']}, timeout: const Duration(seconds: 120)));
       if (my != _chatNo) return;
       busy = false;
       // round 37: 'auto' – the server says what the document is (purchase, challan, expense, receipt, payment or 'ask')
@@ -531,11 +583,10 @@ class AiChat extends ChangeNotifier {
                 '${str(sm['warning']).isNotEmpty ? '\n⚠️ ${sm['warning']}' : ''}'
                 '${_unclear(sm)}',
           },
-          {'role': 'bot', 'text': '✋ **Nothing is created yet.** Are these details right? Say **yes** and I will fill the ${k == 'expense' ? 'expense' : k} form for you to check (and add anything missing) before saving, or **cancel**.'},
         ];
         docPrompt = str(res['prompt']);
         docKind = k;
-        _set();
+        docYes(''); // round 59: straight into the questions
         return;
       }
       final sale = k == 'challan';
@@ -560,11 +611,11 @@ class AiChat extends ChangeNotifier {
               '${_unclear(sm)}',
           if (rows.isNotEmpty) 'table': {'title': 'Items read', 'columns': ['As written', 'Qty', 'Rate', 'Amount', 'Your product'], 'align': ['left', 'right', 'right', 'right', 'left'], 'rows': rows},
         },
-        {'role': 'bot', 'text': '✋ **Nothing is created yet.** Are these details right? Say **yes** and I will fill the ${sale ? 'challan' : 'purchase'} form for you to check once more before saving, or **cancel**.${sale ? '' : ' The stock is added when the purchase is accepted.'}'},
       ];
       docPrompt = str(res['prompt']);
       docKind = k;
-      _set();
+      // round 59: straight into the same step-by-step questions and the final form (nothing is saved before Confirm)
+      docYes('');
     } catch (e) {
       if (my != _chatNo) return;
       busy = false;
@@ -573,12 +624,48 @@ class AiChat extends ChangeNotifier {
     }
   }
 
+  /// round 57: Confirm on the challan form → the server checks everything again and saves (nothing is saved before)
+  void confirmChallan(M data) {
+    if (busy) return;
+    M? cf;
+    for (var k = history.length - 1; k >= 0; k--) {
+      final h = history[k];
+      if (h is Map && (h['role'] == 'assistant' || h['role'] == 'bot')) {
+        if (h['cf'] is Map) cf = asMap(h['cf']);
+        break;
+      }
+    }
+    final v = [...view, {'role': 'user', 'text': '✔ Confirm'}];
+    view = v;
+    _call({'history': history, 'confirm': {'source': 'cflow', 'data': data, if (cf != null) 'cf': cf}}, v);
+  }
+
+  /// round 57: a photo / PDF for a challan → the challan flow (party, project, products matched; questions one by one;
+  /// then the form). false when it is not one of our challans, or the server cannot read it this way (older path then).
+  Future<bool> _challanDoc(String kind, String text) async {
+    final d = doc;
+    if (d == null) return false;
+    final my = _chatNo;
+    final shown = view;
+    final res = asMap(await Api.api('/ai/challan-doc', method: 'POST', body: {'name': d['name'], 'kind': kind, 'text': text, 'history': history, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images']}, timeout: const Duration(seconds: 150)));
+    if (my != _chatNo) return true;
+    if (res['fallback'] == true || res['history'] is! List) return false;
+    history = List<dynamic>.from(res['history']);
+    doc = null;
+    final msgs = maps(res['messages']).map(_msgOf).toList();
+    view = [...shown, ...msgs];
+    busy = false;
+    _set();
+    _save(my);
+    return true;
+  }
+
   void docYes(String said) {
     final pr = docPrompt;
     if (pr == null) return;
     docPrompt = null;
     doc = null;
-    final v = [...view, {'role': 'user', 'text': said}];
+    final v = said.trim().isEmpty ? view : [...view, {'role': 'user', 'text': said}];
     history.add({'role': 'user', 'content': pr});
     _call({'history': history}, v); // the workflow opens the filled form + confirm card; saving still needs "yes"
   }
@@ -745,6 +832,7 @@ class _AssistantPageState extends State<AssistantPage> {
     super.initState();
     chat.attach();
     chat.addListener(_changed);
+    AiChat.devPickDate = _pickDate;
     _draft = chat.draftNo;
     focus.onKeyEvent = (n, e) {
       // desktop: Enter sends, Shift + Enter makes a new line
@@ -824,6 +912,36 @@ class _AssistantPageState extends State<AssistantPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
   }
 
+  /// round 58: the calendar for the challan date → "dd-mm-yyyy" goes to the AI like a typed date
+  Future<void> _pickDate() async {
+    final now = istNow();
+    final d = await showDatePicker(context: context, initialDate: DateTime(now.year, now.month, now.day), firstDate: DateTime(now.year - 3), lastDate: DateTime(now.year + 1, 12, 31), helpText: 'Challan date');
+    if (d == null || !mounted) return;
+    _send('${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}');
+  }
+
+  /// round 58: one more photo / page of the same bill (camera on a phone, else a file)
+  void _addPage() {
+    if (isPhone(context) || _camDesktop) {
+      openModal(
+        (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ListTile(leading: Ic('Camera', size: 18, color: C.acTx), title: const Text('Take a photo'), onTap: () {
+            Navigator.of(ctx).pop();
+            chat.attachDoc(camera: true);
+          }),
+          ListTile(leading: Ic('FileText', size: 18, color: C.acTx), title: const Text('Pick from gallery / files'), onTap: () {
+            Navigator.of(ctx).pop();
+            chat.attachDoc();
+          }),
+        ]),
+        title: 'Add a page',
+        maxWidth: 380,
+      );
+    } else {
+      chat.attachDoc();
+    }
+  }
+
   void _history() {
     chat.fetchSessions(reset: true);
     openModal((ctx) => _HistoryBox(close: () => Navigator.of(ctx).pop()), title: 'Recent conversations', maxWidth: 520);
@@ -888,13 +1006,26 @@ class _AssistantPageState extends State<AssistantPage> {
         for (var k = 0; k < chat.view.length; k++)
           _Bubble(m: chat.view[k], formActive: k == lf && !chat.busy && chat.pending == null, onSend: chat.busy ? null : _send, onUse: (code) => chat.putDraft(code)),
         // round 37: the answers to the AI's question (which customer? add new? rate?) as one-tap buttons
-        if (chat.view.isNotEmpty && !chat.busy && chat.pending == null && chat.view.last['choices'] is List && (chat.view.last['choices'] as List).isNotEmpty)
+        // round 58: "📅 …" opens the calendar (the date picked is sent as dd-mm-yyyy)
+        if (chat.view.isNotEmpty && !chat.busy && chat.pending == null && ((chat.view.last['choices'] is List && (chat.view.last['choices'] as List).isNotEmpty) || chat.view.last['datePick'] == true))
           Padding(
             padding: const EdgeInsets.only(top: 2, bottom: 8),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final c in chat.view.last['choices'] as List)
-                if (c is List && c.length >= 2) _Chip(str(c[0]), () => _send(str(c[1]))),
+              for (final c in asList(chat.view.last['choices']))
+                if (c is List && c.length >= 2) _Chip(str(c[0]), () => str(c[0]).startsWith('📅') && chat.view.last['datePick'] == true ? _pickDate() : _send(str(c[1]))),
+              if (chat.view.last['datePick'] == true && !asList(chat.view.last['choices']).any((c) => c is List && str(c[0]).startsWith('📅')))
+                _Chip(chat.view.last['text'].toString().contains('Date samajh') || RegExp(r'\b(aaj|kal|chuniye)\b').hasMatch(str(chat.view.last['text'])) ? '📅 Calendar se date chuniye' : '📅 Pick a date', _pickDate),
             ]),
+          ),
+        // round 58: every party / product in a list that can be searched (typed or spoken) right in the chat
+        if (chat.view.isNotEmpty && !chat.busy && chat.pending == null && chat.view.last['pick'] is Map)
+          PickList(
+            key: ObjectKey(chat.view.last),
+            kind: str(asMap(chat.view.last['pick'])['kind']),
+            open: asMap(chat.view.last['pick'])['open'] == true,
+            hi: RegExp(r'\b(chuniye|kijiye|bataiye|likhiye|naam|ki|ka)\b').hasMatch(str(chat.view.last['text'])),
+            names: asMap(chat.view.last['pick'])['names'] is List ? asList(asMap(chat.view.last['pick'])['names']).map(str).toList() : null,
+            onPick: (n) => _send(n),
           ),
         if (chat.view.length <= 1)
           Padding(
@@ -947,32 +1078,72 @@ class _AssistantPageState extends State<AssistantPage> {
 
     final p = chat.pending;
     final st = chat.staged;
+    final many = chat.stagedAll.length;
+    Widget thumb(M x) => ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: x['pdf'] == true
+              ? Container(width: 52, height: 52, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx))
+              : InkWell(
+                  onTap: () => showImagePreview(context, bytes: x['bytes'] as Uint8List, title: str(x['name'])),
+                  child: Image.memory(x['bytes'] as Uint8List, width: 52, height: 52, fit: BoxFit.cover, cacheWidth: 160),
+                ),
+        );
+    // round 58: several photos / pages wait together; each has its own ✕, and "+ page" adds one more
     final stagedRow = st == null
         ? null
         : Container(
             padding: EdgeInsets.fromLTRB(phone ? 10 : 16, 8, phone ? 8 : 12, 0),
             color: C.card,
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: st['pdf'] == true
-                      ? Container(width: 52, height: 52, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx))
-                      : InkWell(
-                          onTap: () => showImagePreview(context, bytes: st['bytes'] as Uint8List, title: str(st['name'])),
-                          child: Image.memory(st['bytes'] as Uint8List, width: 52, height: 52, fit: BoxFit.cover, cacheWidth: 160),
-                        ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(str(st['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13.5, w: FontWeight.w600)),
-                    Text('${st['size']} · add a message (optional) and press Send', style: ts(size: 12, color: C.mu)),
+            child: many == 1
+                ? Row(
+                    children: [
+                      thumb(st),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(str(st['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13.5, w: FontWeight.w600)),
+                          Text('${st['size']} · add a message (optional) and press Send', style: ts(size: 12, color: C.mu)),
+                        ]),
+                      ),
+                      if (!chat.busy) IconBtn('Plus', tip: 'Add another photo / page of the same bill', onTap: () => _addPage()),
+                      IconBtn('X', tip: 'Remove', onTap: chat.busy ? null : () => chat.unstage()),
+                    ],
+                  )
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(
+                      height: 60,
+                      child: ListView(scrollDirection: Axis.horizontal, children: [
+                        for (final x in chat.stagedAll)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Stack(clipBehavior: Clip.none, children: [
+                              thumb(x),
+                              Positioned(
+                                right: -6,
+                                top: -6,
+                                child: InkWell(
+                                  onTap: chat.busy ? null : () => chat.unstage(x),
+                                  child: Container(width: 20, height: 20, decoration: BoxDecoration(color: Colors.black.withValues(alpha: .6), shape: BoxShape.circle), alignment: Alignment.center, child: Ic('X', size: 12, color: Colors.white, stroke: 2.4)),
+                                ),
+                              ),
+                            ]),
+                          ),
+                        if (!chat.busy && many < 8)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _addPage(),
+                            child: Container(width: 52, height: 52, decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic('Plus', size: 20, color: C.acTx)),
+                          ),
+                      ]),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(children: [
+                        Expanded(child: Text('$many files · all are read together as ONE challan / purchase. Add a message (optional) and press Send', style: ts(size: 12, color: C.mu))),
+                        IconBtn('X', tip: 'Remove all', onTap: chat.busy ? null : () => chat.unstage()),
+                      ]),
+                    ),
                   ]),
-                ),
-                IconBtn('X', tip: 'Remove', onTap: chat.busy ? null : chat.unstage),
-              ],
-            ),
           );
     final bar = Container(
       padding: EdgeInsets.fromLTRB(phone ? 8 : 14, 10, phone ? 8 : 14, 10),
@@ -1230,7 +1401,7 @@ class _Bubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final role = str(m['role']);
     final user = role == 'user', info = role == 'info';
-    final wide = m['table'] != null || m['form'] != null;
+    final wide = m['table'] != null || m['form'] != null || m['cform'] != null;
     final maxW = MediaQuery.sizeOf(context).width * (isPhone(context) ? .86 : .72);
     final body = Container(
       constraints: BoxConstraints(maxWidth: wide ? double.infinity : (maxW < 720 ? maxW : 720)),
@@ -1251,7 +1422,10 @@ class _Bubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (m['att'] is Map) _AttView(a: asMap(m['att'])),
+                if (m['atts'] is List)
+                  Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [for (final x in maps(m['atts'])) _AttView(a: x, small: true)])
+                else if (m['att'] is Map)
+                  _AttView(a: asMap(m['att'])),
                 if (str(m['text']).isNotEmpty)
                   Padding(
                     padding: EdgeInsets.only(top: m['att'] is Map ? 8 : 0),
@@ -1280,6 +1454,7 @@ class _Bubble extends StatelessWidget {
                     child: Text('↓ Form updated below', style: ts(size: 12, color: C.mu)),
                   ),
                 if (m['form'] != null) ChatForm(key: ObjectKey(m['form']), form: asMap(m['form']), active: formActive, onSend: onSend),
+                if (m['cform'] != null) ChallanFormCard(key: ObjectKey(m['cform']), form: _live(m), active: formActive && onSend != null, onCancel: () => onSend?.call('Cancel Changes'), onConfirm: (d) => AiChat.i.confirmChallan(d)),
               ],
             ),
     );
@@ -1290,7 +1465,8 @@ class _Bubble extends StatelessWidget {
 // ───────────────────────── round 37: a photo / PDF inside a user message, and the large preview ─────────────────────────
 class _AttView extends StatelessWidget {
   final M a;
-  const _AttView({required this.a});
+  final bool small; // round 58: one of several photos in one message
+  const _AttView({required this.a, this.small = false});
   @override
   Widget build(BuildContext context) {
     if (a['kind'] == 'pdf') {
@@ -1306,14 +1482,14 @@ class _AttView extends StatelessWidget {
     }
     final full = AiChat.fullImages[str(a['id'])];
     final th = str(a['thumb']);
-    Uint8List? small;
+    Uint8List? tiny;
     if (full == null && th.startsWith('data:')) {
       try {
-        small = base64Decode(th.substring(th.indexOf(',') + 1));
+        tiny = base64Decode(th.substring(th.indexOf(',') + 1));
       } catch (_) {}
     }
-    final img = full ?? small;
-    final w = isPhone(context) ? 210.0 : 260.0;
+    final img = full ?? tiny;
+    final w = small ? (isPhone(context) ? 96.0 : 120.0) : (isPhone(context) ? 210.0 : 260.0);
     return Tooltip(
       message: 'Open the photo',
       child: InkWell(
@@ -1739,7 +1915,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     if (f == null) return <Map<String, String>>[];
     final given = asList(f['lines']);
     final l = given.isNotEmpty
-        ? [for (final x in given) if (x is Map) {'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst'])}]
+        ? [for (final x in given) if (x is Map) {'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), 'saved': str(x['saved'])}]
         : parseItemLines(str(f['value']));
     if (l.isEmpty) l.add({'product': '', 'qty': '', 'rate': '', 'gst': ''});
     widget.form['_lines'] = l;
@@ -1772,7 +1948,57 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     widget.form['_lines'] = lines;
   }
 
-  List<M> get missing => fields.where((f) => f['req'] == true && (v[str(f['key'])] ?? '').trim().isEmpty).toList();
+  List<M> get missing => fields.where((f) => f['req'] == true && f['type'] != 'items' && (v[str(f['key'])] ?? '').trim().isEmpty).toList();
+
+  // ── round 59: the final form (any module): Qty, Rate, Amount per line, Total Qty and Total; Confirm saves ──
+  bool get fin => widget.form['final'] == true;
+  bool get hi => widget.form['hi'] == true;
+  String tt(String h, String e) => hi ? h : e;
+  bool get rateOptional => widget.form['rateOptional'] == true;
+  bool get gstBill {
+    final b = (v['bill'] ?? '').toUpperCase();
+    return b.isEmpty ? widget.form['gstBill'] == true : b.contains('GST') || b.contains('TAX');
+  }
+
+  List<Map<String, String>> get filled => lines.where((l) => str(l['product']).trim().isNotEmpty).toList();
+  double get totalQty => filled.fold(0.0, (a, l) => a + n0(l['qty']));
+  double get subTotal => filled.fold(0.0, (a, l) => a + n0(l['qty']) * n0(l['rate']));
+  double get gstTotal => gstBill ? filled.fold(0.0, (a, l) => a + n0(l['qty']) * n0(l['rate']) * n0(l['gst']) / 100) : 0;
+  String get qtyUnit {
+    final u = filled.map((l) => str(l['unit'])).where((x) => x.isNotEmpty).toSet();
+    return u.length == 1 ? ' ${u.first}' : '';
+  }
+
+  /// what still stops the Confirm (the server checks everything again anyway)
+  List<String> get problems => [
+        for (final f in missing) tt('${str(f['label'])} bharna zaroori hai', '${str(f['label'])} is required'),
+        if (fields.any((f) => str(f['type']) == 'items') && filled.isEmpty) tt('Kam se kam ek product jodiye', 'Add at least one product'),
+        for (var i = 0; i < lines.length; i++)
+          if (str(lines[i]['product']).trim().isNotEmpty && !(n0(lines[i]['qty']) > 0)) tt('Line ${i + 1}: qty daaliye', 'Line ${i + 1}: enter the qty'),
+        if (!rateOptional)
+          for (var i = 0; i < lines.length; i++)
+            if (str(lines[i]['product']).trim().isNotEmpty && !(n0(lines[i]['rate']) > 0)) tt('Line ${i + 1}: rate 0 se zyada hona chahiye', 'Line ${i + 1}: the rate must be more than 0'),
+      ];
+
+  void _confirmFinal() {
+    if (!widget.active || done || problems.isNotEmpty) return;
+    setState(() => done = true);
+    widget.form['_done'] = true;
+    updateKeepAlive();
+    AiChat.i.confirmForm(widget.form, {
+      'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): (v[str(f['key'])] ?? '').trim()},
+      'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
+    });
+  }
+
+  void _cancelFinal() {
+    if (!widget.active || done || widget.onSend == null) return;
+    setState(() => done = true);
+    widget.form['_done'] = true;
+    widget.form['_cancelled'] = true;
+    updateKeepAlive();
+    widget.onSend!('Cancel Changes');
+  }
 
   void _submit() {
     if (!widget.active || done || widget.onSend == null) return;
@@ -1834,13 +2060,24 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
                     'Updated: ${fields.where((f) => changed.contains(str(f['key']))).map((f) => str(f['label']).replaceAll(RegExp(r'\s*\(.*?\)'), '')).join(', ')}',
                     style: ts(size: 12, color: C.ok),
                   ),
-                if (!dis && miss > 0) Text('$miss required field${miss > 1 ? 's' : ''} left', style: ts(size: 12, color: C.mu)),
+                if (!dis && miss > 0 && !fin) Text('$miss required field${miss > 1 ? 's' : ''} left', style: ts(size: 12, color: C.mu)),
               ],
             ),
             const SizedBox(height: 8),
             for (final f in fields)
               if (str(f['type']) == 'items') _itemsEditor(f, products, dis, changed.contains('items')) else _field(f, dis, changed.contains(str(f['key']))),
-            if (!dis)
+            if (!dis && fin) ...[
+              if (problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(problems.first, style: ts(size: 12, color: C.bad))),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Btn('Cancel Changes', icon: 'X', onTap: _cancelFinal),
+                  const SizedBox(width: 8),
+                  Btn('Confirm', icon: 'Check', kind: BtnKind.primary, onTap: problems.isEmpty ? _confirmFinal : null),
+                ]),
+              ),
+            ],
+            if (!dis && !fin)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Row(
@@ -1863,7 +2100,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             if (done)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text('Sent ✓', style: ts(size: 12, color: C.mu)),
+                child: Text(fin ? (widget.form['_cancelled'] == true ? tt('Cancel kiya ✓', 'Cancelled ✓') : tt('Confirm kiya ✓', 'Confirmed ✓')) : 'Sent ✓', style: ts(size: 12, color: C.mu)),
               ),
           ],
         ),
@@ -1925,17 +2162,38 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           if (!narrow)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Quantity', w: 78), const SizedBox(width: 6), head('Rate (₹)', w: 96), const SizedBox(width: 34)]),
+              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Qty', w: 78), const SizedBox(width: 6), head(str(widget.form['rateLabel']).ifEmpty('Rate (₹)'), w: 96), if (fin) ...[const SizedBox(width: 6), head('Amount', w: 84)], const SizedBox(width: 34)]),
             ),
           for (var i = 0; i < lines.length; i++) _itemRow(i, products, dis, narrow),
           if (!dis)
             Align(
               alignment: Alignment.centerLeft,
-              child: Padding(padding: const EdgeInsets.only(top: 2), child: Btn('Add product', icon: 'Plus', sm: true, onTap: _addLine, tip: 'Add another product line')),
+              child: Padding(padding: const EdgeInsets.only(top: 2), child: Btn('Add More Product', icon: 'Plus', sm: true, onTap: _addLine, tip: 'Add another product line')),
             ),
+          if (fin) _totals(),
           if (showErr) Padding(padding: const EdgeInsets.only(top: 4), child: Text(err, style: ts(size: 12, color: C.bad))),
         ]);
       }),
+    );
+  }
+
+  Widget _totals() {
+    Widget row(String a, String b, {bool bold = false}) => Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Row(children: [Expanded(child: Text(a, style: ts(size: 12.5, color: bold ? C.tx : C.tx2, w: bold ? FontWeight.w700 : FontWeight.w500))), Text(b, style: ts(size: 13, w: bold ? FontWeight.w700 : FontWeight.w600))]),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+      child: Column(children: [
+        row(tt('Total Qty', 'Total Qty'), '${numStr(totalQty)}$qtyUnit'),
+        row(gstBill ? tt('Taxable amount', 'Taxable amount') : tt('Amount', 'Amount'), money(subTotal)),
+        if (gstBill && gstTotal > 0) row('GST', money(gstTotal)),
+        row(tt('Total', 'Total'), money(subTotal + gstTotal), bold: true),
+        if (rateOptional && filled.any((l) => str(l['rate']).trim().isEmpty))
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text(tt('Khali rate approval ke time daala jayega (approval rate 0 par nahi hoga).', 'A blank rate is added at approval (a challan is never approved at rate 0).'), style: ts(size: 11.5, color: C.mu))),
+      ]),
     );
   }
 
@@ -1950,6 +2208,19 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       ns: true,
       c: (x) => setState(() {
         l['product'] = x;
+        // round 59: a product picked in the form brings its unit, GST % and saved rate (the rate box is filled if empty)
+        final db = store.db;
+        final pr = db == null ? null : productsOf(db).where((q) => str(q['name']) == x).firstOrNull;
+        if (pr != null) {
+          l['unit'] = str(pr['unit']);
+          l['gst'] = str(pr['gst']);
+          final sv = widget.form['module'] == 'Purchase' ? 0.0 : n0(pr['sell']).toDouble();
+          l['saved'] = sv > 0 ? numStr(sv) : '';
+          if (str(l['rate']).trim().isEmpty && sv > 0) {
+            l['rate'] = numStr(sv);
+            _ctl(i).$2.text = l['rate']!;
+          }
+        }
         _syncItems();
       }),
       o: [
@@ -1965,7 +2236,19 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     final rate = _mini('Rate', rC, dis, (x) {
       l['rate'] = x;
       _syncItems();
-    });
+    }, hint: fin && rateOptional ? tt('approval par', 'at approval') : null);
+    final amt = n0(l['qty']) * n0(l['rate']);
+    final amount = SizedBox(width: narrow ? null : 84, child: Text(str(l['product']).isEmpty ? '' : money(amt), textAlign: TextAlign.right, style: ts(size: 13, w: FontWeight.w600)));
+    final saved = str(l['saved']), unit = str(l['unit']);
+    final hint = fin && p.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(top: 2, left: 2),
+            child: Text(
+              [if (unit.isNotEmpty) '${tt('Unit', 'Unit')}: $unit', if (saved.isNotEmpty && str(l['rate']).trim() != saved) '${tt('Saved rate', 'Saved rate')}: ₹$saved', if (gstBill && str(l['gst']).isNotEmpty) 'GST ${l['gst']}%'].join(' · '),
+              style: ts(size: 11.5, color: C.mu),
+            ),
+          )
+        : null;
     final del = SizedBox(
       width: 34,
       child: dis
@@ -1989,26 +2272,30 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: narrow
-          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              prod,
-              const SizedBox(height: 4),
-              Row(children: [Expanded(child: qty), const SizedBox(width: 6), Expanded(child: rate), del]),
-            ])
-          : Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 78, child: qty), const SizedBox(width: 6), SizedBox(width: 96, child: rate), del]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        narrow
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                prod,
+                const SizedBox(height: 4),
+                Row(children: [Expanded(child: qty), const SizedBox(width: 6), Expanded(child: rate), del]),
+                if (fin && p.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3, right: 34), child: Row(children: [Expanded(child: Text(tt('Amount', 'Amount'), style: ts(size: 12, color: C.mu))), amount])),
+              ])
+            : Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 78, child: qty), const SizedBox(width: 6), SizedBox(width: 96, child: rate), if (fin) ...[const SizedBox(width: 6), amount], del]),
+        ?hint,
+      ]),
     );
   }
 
   // round 37: one controller per box for the life of the card (a new one on every redraw lost the cursor and, on
   // phones, the letters being typed)
-  Widget _mini(String ph, TextEditingController c, bool dis, void Function(String) set) => TextField(
+  Widget _mini(String ph, TextEditingController c, bool dis, void Function(String) set, {String? hint}) => TextField(
     controller: c,
     enabled: !dis,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
     style: ts(size: 13.5),
     decoration: InputDecoration(
       isDense: true,
-      hintText: ph,
+      hintText: hint ?? ph,
       hintStyle: ts(size: 13, color: C.ph),
       // the label stays in sight after a number is typed
       prefixText: ph == 'Rate' ? 'Rate ₹ ' : '$ph ',
@@ -2246,6 +2533,475 @@ class _HistoryBox extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+// ───────────────────────── round 57: the challan form at the end of the AI's questions ─────────────────────────
+// Everything the AI found, ready to change: bill type, party, date, products (qty, rate), vehicle, driver (round 58: no project).
+// "Cancel Changes" drops it (nothing saved); "Confirm" sends it to the server, which checks it again and saves it.
+// What is typed is kept on the message itself, so it survives scrolling and other pages being opened.
+/// the form map kept on the message itself (not a copy), so what is typed stays when the card is scrolled away
+Map<String, dynamic> _live(M m) {
+  final x = m['cform'];
+  if (x is Map<String, dynamic>) return x;
+  final c = asMap(x);
+  m['cform'] = c;
+  return c;
+}
+
+class ChallanFormCard extends StatefulWidget {
+  final M form;
+  final bool active;
+  final VoidCallback onCancel;
+  final void Function(M data) onConfirm;
+  const ChallanFormCard({super.key, required this.form, required this.active, required this.onCancel, required this.onConfirm});
+  @override
+  State<ChallanFormCard> createState() => _ChallanFormCardState();
+}
+
+class _ChallanFormCardState extends State<ChallanFormCard> with AutomaticKeepAliveClientMixin {
+  M get f => widget.form;
+  bool get hi => f['hi'] == true;
+  String t(String h, String e) => hi ? h : e;
+  late final M v = () {
+    final saved = f['_v'];
+    if (saved is Map) return asMap(saved);
+    final m = <String, dynamic>{
+      'bill': str(f['bill']),
+      'party': str(f['party']),
+      'partyNew': f['partyNew'] == true,
+      'date': str(f['date']),
+      'vehicle': str(f['vehicle']),
+      'driver': str(f['driver']),
+      'items': [
+        for (final x in maps(f['items'])) {'product': str(x['product']), 'isNew': x['isNew'] == true, 'cat': str(x['cat']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'saved': str(x['saved']), 'written': str(x['written'])},
+      ],
+    };
+    f['_v'] = m;
+    return m;
+  }();
+  List<M> get items => (v['items'] as List).cast<M>();
+  late bool done = f['_done'] == true;
+  late final List<String> customers = asList(f['customers']).map(str).toList();
+  late final List<String> products = asList(f['products']).map(str).toList();
+  late final List<String> cats = asList(f['categories']).map(str).toList();
+  final List<(TextEditingController, TextEditingController)> _lc = [];
+  (TextEditingController, TextEditingController) _ctl(int i) {
+    while (_lc.length <= i) {
+      final n = _lc.length;
+      _lc.add((TextEditingController(text: n < items.length ? str(items[n]['qty']) : ''), TextEditingController(text: n < items.length ? str(items[n]['rate']) : '')));
+    }
+    return _lc[i];
+  }
+
+  @override
+  bool get wantKeepAlive => widget.active && !done;
+  @override
+  void dispose() {
+    for (final (a, b) in _lc) {
+      a.dispose();
+      b.dispose();
+    }
+    super.dispose();
+  }
+
+  List<String> get problems => [
+        if (str(v['bill']).isEmpty) t('Bill type chuniye', 'Pick the bill type'),
+        if (str(v['party']).trim().isEmpty) t('Party chuniye', 'Pick the party'),
+        if (str(v['date']).isEmpty) t('Date chuniye', 'Pick the date'),
+        if (!items.any((l) => str(l['product']).trim().isNotEmpty)) t('Kam se kam ek product', 'Add at least one product'),
+        for (var i = 0; i < items.length; i++)
+          if (str(items[i]['product']).trim().isNotEmpty && !(n0(items[i]['qty']) > 0)) t('Line ${i + 1}: qty daaliye', 'Line ${i + 1}: enter the qty'),
+      ];
+
+  void _confirm() {
+    if (!widget.active || done || problems.isNotEmpty) return;
+    setState(() => done = true);
+    f['_done'] = true;
+    updateKeepAlive();
+    widget.onConfirm({
+      'bill': v['bill'],
+      'party': str(v['party']).trim(),
+      'partyNew': v['partyNew'] == true && !customers.contains(str(v['party']).trim()),
+      'date': v['date'],
+      'vehicle': str(v['vehicle']).trim(),
+      'driver': str(v['driver']).trim(),
+      'hi': hi,
+      'items': [
+        for (final l in items)
+          if (str(l['product']).trim().isNotEmpty) {'product': str(l['product']).trim(), 'isNew': l['isNew'] == true && !products.contains(str(l['product']).trim()), 'cat': str(l['cat']), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim()},
+      ],
+    });
+  }
+
+  void _cancel() {
+    if (!widget.active || done) return;
+    setState(() => done = true);
+    f['_done'] = true;
+    f['_cancelled'] = true;
+    updateKeepAlive();
+    widget.onCancel();
+  }
+
+  Widget _label(String s) => Padding(padding: const EdgeInsets.only(bottom: 4, top: 6), child: Text(s, style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)));
+  Widget _newTag() => Container(
+        margin: const EdgeInsets.only(left: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(color: C.warnBg, borderRadius: BorderRadius.circular(6)),
+        child: Text(t('Naya', 'New'), style: ts(size: 11, w: FontWeight.w700, color: C.warn)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final dis = !widget.active || done;
+    final narrow = MediaQuery.sizeOf(context).width < 560;
+    final rateLater = f['rateLater'] == true;
+    final pNew = v['partyNew'] == true && !customers.contains(str(v['party']).trim());
+    final probs = problems;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: dis ? C.mutedBg : C.card, border: Border.all(color: dis ? C.bd : C.ac.withValues(alpha: .45)), borderRadius: BorderRadius.circular(10)),
+      child: Opacity(
+        opacity: dis && !done ? .7 : 1,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(t('🧾 Naya Challan', '🧾 New Challan'), style: ts(size: 14.5, w: FontWeight.w700)),
+          _label(t('Bill type *', 'Bill type *')),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IgnorePointer(
+              ignoring: dis,
+              child: Seg(v: str(v['bill']), c: (x) => setState(() => v['bill'] = x), o: const [['GST', 'Tax Challan'], ['CASH', 'Cash Challan']]),
+            ),
+          ),
+          _label(t('Party *', 'Party *')),
+          Row(children: [
+            Expanded(
+              child: Combo(
+                key: ValueKey('cf-party-${identityHashCode(f)}'),
+                v: str(v['party']),
+                dis: dis,
+                ns: true,
+                c: (x) => setState(() {
+                  v['party'] = x;
+                  v['partyNew'] = !customers.contains(x);
+                }),
+                o: [
+                  if (str(v['party']).isNotEmpty && !customers.contains(str(v['party']))) [str(v['party']), '${v['party']} (${t('naya', 'new')})'],
+                  for (final n in customers) [n, n],
+                ],
+                ph: t('Party chuniye', 'Select party'),
+              ),
+            ),
+            if (pNew) _newTag(),
+          ]),
+          if (pNew) Padding(padding: const EdgeInsets.only(top: 3), child: Text(t('Confirm par ye nayi party ban jayegi.', 'This party will be added on Confirm.'), style: ts(size: 11.5, color: C.mu))),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
+                child: Fld(key: ValueKey('cf-date-${identityHashCode(f)}'), l: t('Date *', 'Date *'), v: str(v['date']), t: 'date', dis: dis, ns: true, noCheck: true, c: (x) => setState(() => v['date'] = x)),
+              ),
+            ),
+          ),
+          _label('${t('Products', 'Products')} *'),
+          if (rateLater) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(t('Rate khali chhoda hai, approval ke time daala jayega.', 'Rates are left blank: they are entered at approval.'), style: ts(size: 11.5, color: C.mu))),
+          for (var i = 0; i < items.length; i++) _row(i, dis, narrow, rateLater),
+          if (!dis)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Btn(t('Product jodo', 'Add product'), icon: 'Plus', sm: true, onTap: () => setState(() => items.add({'product': '', 'isNew': false, 'cat': '', 'qty': '', 'rate': ''}))),
+            ),
+          LayoutBuilder(builder: (ctx, bc) {
+            final veh = Fld(key: ValueKey('cf-veh-${identityHashCode(f)}'), l: 'Vehicle no', v: str(v['vehicle']), dis: dis, ns: true, noCheck: true, ph: t('optional', 'optional'), c: (x) => setState(() => v['vehicle'] = x));
+            final drv = Fld(key: ValueKey('cf-drv-${identityHashCode(f)}'), l: t('Driver', 'Driver name'), v: str(v['driver']), dis: dis, ns: true, noCheck: true, ph: t('optional', 'optional'), c: (x) => setState(() => v['driver'] = x));
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: bc.maxWidth < 430 ? Column(children: [veh, drv]) : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: veh), const SizedBox(width: 10), Expanded(child: drv)]),
+            );
+          }),
+          if (!dis && probs.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(probs.first, style: ts(size: 12, color: C.bad))),
+          if (!dis)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Btn(t('Cancel Changes', 'Cancel Changes'), icon: 'X', onTap: _cancel),
+                const SizedBox(width: 8),
+                Btn(t('Confirm', 'Confirm'), icon: 'Check', kind: BtnKind.primary, onTap: probs.isEmpty ? _confirm : null),
+              ]),
+            ),
+          if (done) Padding(padding: const EdgeInsets.only(top: 6), child: Text(f['_cancelled'] == true ? t('Cancel kiya ✓', 'Cancelled ✓') : t('Confirm kiya ✓', 'Confirmed ✓'), style: ts(size: 12, color: C.mu))),
+        ]),
+      ),
+    );
+  }
+
+  Widget _row(int i, bool dis, bool narrow, bool rateLater) {
+    final l = items[i];
+    final (qC, rC) = _ctl(i);
+    final p = str(l['product']);
+    final isNew = l['isNew'] == true && !products.contains(p);
+    final prod = Row(children: [
+      Expanded(
+        child: Combo(
+          key: ValueKey('cf-line-$i-${identityHashCode(f)}'),
+          v: p,
+          dis: dis,
+          ns: true,
+          c: (x) => setState(() {
+            l['product'] = x;
+            l['isNew'] = !products.contains(x);
+          }),
+          o: [
+            if (p.isNotEmpty && !products.contains(p)) [p, '$p (${t('naya', 'new')})'],
+            for (final n in products) [n, n],
+          ],
+          ph: t('Product', 'Product name'),
+        ),
+      ),
+      if (isNew) _newTag(),
+    ]);
+    Widget box(String ph, TextEditingController c, String key) => TextField(
+          controller: c,
+          enabled: !dis,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: ts(size: 13.5),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: key == 'rate' && rateLater ? t('approval par', 'at approval') : ph,
+            hintStyle: ts(size: 13, color: C.ph),
+            prefixText: key == 'rate' ? '₹ ' : '${t('Qty', 'Qty')} ',
+            prefixStyle: ts(size: 12.5, color: C.mu),
+            filled: true,
+            fillColor: C.card,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: C.bdIn)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: C.bdIn)),
+          ),
+          onChanged: (x) => setState(() => l[key] = x),
+        );
+    final qty = box(t('Qty', 'Qty'), qC, 'qty');
+    final rate = box(t('Rate', 'Rate'), rC, 'rate');
+    final del = SizedBox(
+      width: 34,
+      child: dis
+          ? null
+          : IconButton(
+              tooltip: t('Ye line hatao', 'Remove this line'),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              icon: Ic('Trash', size: 16, color: C.mu),
+              onPressed: () => setState(() {
+                items.removeAt(i);
+                if (i < _lc.length) {
+                  final (a, b) = _lc.removeAt(i);
+                  a.dispose();
+                  b.dispose();
+                }
+              }),
+            ),
+    );
+    final written = str(l['written']);
+    final catSel = isNew
+        ? Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Combo(
+              key: ValueKey('cf-cat-$i-${identityHashCode(f)}'),
+              v: str(l['cat']),
+              dis: dis,
+              ns: true,
+              c: (x) => setState(() => l['cat'] = x),
+              o: [for (final c in cats) [c, c]],
+              ph: t('Naye product ki category', 'Category for the new product'),
+            ),
+          )
+        : null;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(8, 8, 4, 6),
+      decoration: BoxDecoration(color: C.mutedBg.withValues(alpha: .5), border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (narrow) ...[
+          prod,
+          const SizedBox(height: 4),
+          Row(children: [Expanded(child: qty), const SizedBox(width: 6), Expanded(child: rate), del]),
+        ] else
+          Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 96, child: qty), const SizedBox(width: 6), SizedBox(width: 110, child: rate), del]),
+        ?catSel,
+        if (!rateLater && str(l['saved']).isNotEmpty && str(l['rate']).trim() != str(l['saved']))
+          Padding(padding: const EdgeInsets.only(top: 3), child: Text('${t('Saved rate', 'Saved rate')}: ₹${l['saved']}', style: ts(size: 11.5, color: C.mu))),
+        if (written.isNotEmpty && written.toLowerCase() != p.toLowerCase()) Padding(padding: const EdgeInsets.only(top: 3), child: Text('${t('Photo me', 'On the photo')}: $written', style: ts(size: 11.5, color: C.mu))),
+      ]),
+    );
+  }
+}
+
+
+// ───────────────────────── round 58: search every party / product inside the chat ─────────────────────────
+// Shown under the AI's question "which party / product?". The names come from the book already in the app (nothing
+// extra is downloaded). Type, or tap the mic and say the name: the list narrows to the names that have every word.
+// A tap sends the exact name to the AI, which takes it as the answer.
+class PickList extends StatefulWidget {
+  // round 59: 'party' = every party (Debtors and Creditors), 'customer', 'supplier', 'product', 'category', or 'list'
+  // (the names come from the server, e.g. accounts)
+  final String kind;
+  final bool open, hi;
+  final void Function(String name) onPick;
+  final List<String>? names; // the list to show (tests, or kind 'list'); else the app's own records
+  const PickList({super.key, required this.kind, required this.open, required this.onPick, this.hi = true, this.names});
+  static const page = 30; // round 59: 30 rows at a time, "Load more" / scrolling to the end brings the next 30
+  @override
+  State<PickList> createState() => _PickListState();
+}
+
+class _PickListState extends State<PickList> {
+  final q = TextEditingController();
+  late bool open = widget.open;
+  late final Map<String, String> tag = {};
+  late final List<String> all = () {
+    if (widget.names != null) return widget.names!;
+    final db = store.db;
+    if (db == null) return <String>[];
+    final k = widget.kind;
+    final List<String> out;
+    if (k == 'party' || k == 'customer' || k == 'supplier') {
+      out = [
+        for (final p in partiesOf(db))
+          if (str(p['name']).isNotEmpty && (k == 'party' || (k == 'supplier') == (p['type'] == 'Supplier'))) str(p['name']),
+      ];
+      if (k == 'party') for (final p in partiesOf(db)) tag[str(p['name'])] = p['type'] == 'Supplier' ? 'Creditor' : 'Debtor';
+    } else if (k == 'category') {
+      out = [for (final c in maps(db['cats'])) if (str(c['name']).isNotEmpty) str(c['name'])];
+    } else {
+      out = [for (final p in productsOf(db)) if (str(p['name']).isNotEmpty) str(p['name'])];
+    }
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out.toSet().toList();
+  }();
+  int shownN = PickList.page;
+  final sc = ScrollController();
+  String t(String h, String e) => widget.hi ? h : e;
+
+  @override
+  void initState() {
+    super.initState();
+    // scrolling to the end of the list brings the next 30
+    sc.addListener(() {
+      if (sc.hasClients && sc.position.pixels >= sc.position.maxScrollExtent - 40 && shownN < shown.length) setState(() => shownN += PickList.page);
+    });
+  }
+
+  @override
+  void dispose() {
+    q.dispose();
+    sc.dispose();
+    super.dispose();
+  }
+
+  List<String> get shown {
+    final words = q.text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9.\u0900-\u097f]+'), ' ').trim().split(' ').where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return all;
+    final hit = all.where((n) {
+      final l = n.toLowerCase();
+      return words.every(l.contains);
+    }).toList();
+    hit.sort((a, b) {
+      final sa = a.toLowerCase().startsWith(words.first) ? 0 : 1, sb = b.toLowerCase().startsWith(words.first) ? 0 : 1;
+      return sa != sb ? sa - sb : a.length - b.length;
+    });
+    return hit;
+  }
+
+  String hi2(String what) => widget.hi ? '${what.isEmpty ? 'Search' : '$what search'} karein (${all.length})…' : 'Search $what (${all.length})…';
+
+  @override
+  Widget build(BuildContext context) {
+    final party = widget.kind == 'party' || widget.kind == 'customer' || widget.kind == 'supplier';
+    final what = switch (widget.kind) { 'party' => t('Party', 'parties'), 'customer' => t('Customer', 'customers'), 'supplier' => t('Supplier', 'suppliers'), 'category' => t('Category', 'categories'), 'list' => t('', 'options'), _ => t('Product', 'products') };
+    final list = shown;
+    final show = open || q.text.trim().isNotEmpty;
+    final mic = micBtn((said) => setState(() {
+          q.text = voiceSentence(said);
+          open = true;
+        }), prompt: party ? 'Party name' : 'Product name', size: 17);
+    return Container(
+      margin: const EdgeInsets.only(top: 2, bottom: 10),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.ac.withValues(alpha: .35)), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Ic('Search', size: 16, color: C.mu),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('pick-search'),
+              controller: q,
+              style: ts(size: 14),
+              onChanged: (_) => setState(() => shownN = PickList.page),
+              onSubmitted: (_) {
+                if (list.length == 1) widget.onPick(list.first);
+              },
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                hintText: hi2(what),
+                hintStyle: ts(size: 13.5, color: C.ph),
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+          ),
+          if (q.text.isNotEmpty) IconBtn('X', tip: t('Saaf karein', 'Clear'), onTap: () => setState(() => q.clear())),
+          ?mic,
+          const SizedBox(width: 4),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => open = !open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(show ? t('Band', 'Hide') : t('Sab dekhein', 'Show all'), style: ts(size: 12.5, w: FontWeight.w600, color: C.acTx)),
+                Ic(show ? 'ChevronUp' : 'ChevronDown', size: 15, color: C.acTx),
+              ]),
+            ),
+          ),
+        ]),
+        if (show) ...[
+          Divider(height: 8, color: C.bd),
+          if (list.isEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(t('Is naam se kuch nahi mila. Doosre shabd likhiye.', 'Nothing with these words. Try other words.'), style: ts(size: 13, color: C.mu)))
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: ListView.builder(
+                controller: sc,
+                shrinkWrap: true,
+                itemCount: list.length > shownN ? shownN : list.length,
+                itemBuilder: (_, i) => InkWell(
+                  onTap: () => widget.onPick(list[i]),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                    child: Row(children: [
+                      Expanded(child: Text(list[i], style: ts(size: 14))),
+                      if (tag[list[i]] != null) Text(tag[list[i]]!, style: ts(size: 11.5, color: tag[list[i]] == 'Creditor' ? C.warn : C.mu)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          if (list.length > shownN)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(children: [
+                Expanded(child: Text(t('${list.length} me se $shownN dikh rahe hain', 'Showing $shownN of ${list.length}'), style: ts(size: 12, color: C.mu))),
+                Btn(t('Aur dikhao', 'Load more'), sm: true, onTap: () => setState(() => shownN += PickList.page)),
+              ]),
+            ),
+        ],
+      ]),
     );
   }
 }

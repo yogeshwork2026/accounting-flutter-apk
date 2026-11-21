@@ -620,7 +620,7 @@ class PermTable extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: phone ? 6 : 10, vertical: 6),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Text(r[1], style: ts(w: FontWeight.w600, size: phone ? 12.5 : null)),
-                  if (approval.contains(r[0])) Text('Add / Edit need approval', style: ts(size: Z.fsXs, color: C.mu)),
+                  if (approval.contains(r[0])) Text('Add / Edit / Delete need approval', style: ts(size: Z.fsXs, color: C.mu)),
                 ]),
               ),
               for (final a in R45_ACTS) box(r[0], a[0]),

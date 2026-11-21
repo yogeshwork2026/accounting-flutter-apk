@@ -720,6 +720,8 @@ class _DocFormState extends State<DocForm> {
   String get kind => widget.kind;
   bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
   bool get kc => kind != 'quote';
+  /// round 57: the projects used on earlier challans (suggestions for the Project box)
+  List<String> get _projects => {for (final c in maps(db['challans'])) if (str(c['project']).isNotEmpty) str(c['project'])}.toList();
   // round 45: the bilty photo picked on this form (sent once the challan is saved)
   final bilty = BiltyPick();
   // round 11 (speed): the book without this challan is made once per book version, not on every read
@@ -735,7 +737,7 @@ class _DocFormState extends State<DocForm> {
   }
 
   late String date = str(init?['date']).ifEmpty(today());
-  late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), paper = str(init?['paperNo']), bill = str(init?['bill']);
+  late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), project = str(init?['project']), paper = str(init?['paperNo']), bill = str(init?['bill']);
   late String party = str(init?['party']);
   // round 16: optional delivery charge (challan / sale; GST is added on it on a Tax challan) and a narration (sale)
   late String dlv = n0(init?['dlv']) > 0 ? numStr(n0(init!['dlv'])) : '', nar = str(init?['nar']);
@@ -786,7 +788,7 @@ class _DocFormState extends State<DocForm> {
 
   bool get _hasContent => party.isNotEmpty || items.any((l) => truthy(l['pid'])) || nar.trim().isNotEmpty || vehicle.trim().isNotEmpty || driver.trim().isNotEmpty || dlv.trim().isNotEmpty || disc.trim().isNotEmpty;
 
-  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'disc': disc, 'discMode': discMode, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
+  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'project': project, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'disc': disc, 'discMode': discMode, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
 
   void _draftWrite() {
     _draftT?.cancel();
@@ -823,6 +825,7 @@ class _DocFormState extends State<DocForm> {
     date = str(g['date']).ifEmpty(today());
     driver = str(g['driver']);
     vehicle = str(g['vehicle']);
+    project = str(g['project']);
     paper = str(g['paper']);
     bill = str(g['bill']);
     party = partyById(d, g['party']) != null ? str(g['party']) : '';
@@ -848,7 +851,7 @@ class _DocFormState extends State<DocForm> {
     final d = db;
     setState(() {
       date = today();
-      driver = vehicle = paper = bill = party = dlv = disc = nar = '';
+      driver = vehicle = project = paper = bill = party = dlv = disc = nar = '';
       ov = null;
       inc = true;
       items = [blankLine(d)];
@@ -1016,6 +1019,8 @@ class _DocFormState extends State<DocForm> {
       if (!truthy(it['pid'])) return notify('Select product in line ${idx + 1}');
       if (!(n0(it['uq']) > 0)) return notify('Enter quantity for line ${idx + 1}');
       if ((str(it['rv']).isEmpty && !rateOptional) || !(n0(it['rv']) >= 0)) return notify('Enter rate for line ${idx + 1}');
+      // round 59: an approved challan / a sale is approved at once, so its rate must be above 0 (same as the Approve screen)
+      if (kind != 'quote' && !rateOptional && !(n0(it['rv']) > 0)) return notify('Line ${idx + 1}: rate must be more than 0 – an approved ${kind == 'sale' ? 'sale' : 'challan'} cannot have rate 0');
       if (gst && (str(it['gst']).isEmpty || double.tryParse(str(it['gst'])) == null)) return notify('Line ${idx + 1}: the product has no GST %. Set it in Products & Stock');
     }
     if (gst && !truthy(c0['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
@@ -1051,7 +1056,7 @@ class _DocFormState extends State<DocForm> {
       if (!await askConfirm('${pname(d, party)}: $ci\n\nSave anyway?', title: 'Credit Limit Warning', danger: false)) return;
     }
     var no = str(init?['no']);
-    final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase()};
+    final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase(), if (kc) 'project': project.trim()}; // round 57: project
     String newChId = '';
     final saved = await store.save((d) {
       // round 46: Edit quotation – [init] is a saved quotation: it is changed in place (same number)
@@ -1270,6 +1275,7 @@ class _DocFormState extends State<DocForm> {
                     if (kc) ...[
                       Fld(l: 'Vehicle no', v: vehicle, c: (v) => setState(() => vehicle = v), ph: 'e.g. CG04 AB 1234'),
                       Fld(l: 'Driver name', v: driver, c: (v) => setState(() => driver = v), ph: 'Optional'),
+                      Fld(l: 'Project', v: project, c: (v) => setState(() => project = v), ph: 'Optional', dl: _projects), // round 57
                     ],
                   ],
                 ),

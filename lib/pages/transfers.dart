@@ -302,9 +302,9 @@ Future<M> loadPartyBalances() async {
   return m;
 }
 
-/// Round 50: one General Entry, split. The main party ("To party") gives the amount; it is spread over one or more
-/// "From party" lines and expense category lines. All the lines go in ONE entry (one GE number). The entry cannot be
-/// saved while any part of the amount is left over (or the lines add up to more than it).
+/// Round 60: one General Entry. On top, the From parties (one or more, each with its amount); under them, the To
+/// parties and expenses (one or more, each with its amount). All the lines go in ONE entry (one GE number). The entry
+/// is saved only when the From total and the To total are the same.
 /// Each line is { 'k': key, 'kind': 'party' | 'expense', 'to': party id, 'head': category, 'amt': text }.
 class GeneralEntryForm extends StatefulWidget {
   final M? init;
@@ -313,9 +313,10 @@ class GeneralEntryForm extends StatefulWidget {
   final List<M>? devLines; // development only: lines filled on open (screenshots)
   final String cat; // round 39: the group picked on the page
   final String? devKind; // development only: open with an expense category line
-  final String? devFrom, devAmt; // development only: the main party and amount (screenshots)
+  final String? devFrom, devAmt; // development only: the first From party and its amount (screenshots)
+  final List<M>? devFroms; // development only (round 60): the From parties filled on open
   final bool devSave; // development only: press Save once on open (the "amount left" prompt)
-  const GeneralEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.devLines, this.cat = '', this.devKind, this.devFrom, this.devAmt, this.devSave = false});
+  const GeneralEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.devLines, this.cat = '', this.devKind, this.devFrom, this.devAmt, this.devFroms, this.devSave = false});
   @override
   State<GeneralEntryForm> createState() => _GeneralEntryFormState();
 }
@@ -343,58 +344,83 @@ List<M> geLinesOf(M? v) {
   ];
 }
 
+/// round 60: the From parties of a saved entry / a request ({ 'from': id, 'amt': text }); an old entry has one
+List<M> geFromsOf(M? v) {
+  if (v == null) return [];
+  final fs = maps(v['froms']).where((x) => str(x['from']).isNotEmpty).toList();
+  if (fs.isNotEmpty) return [for (final x in fs) {'from': str(x['from']), 'amt': numStr(n0(x['amt']))}];
+  if (str(v['from']).isEmpty) return [];
+  final a = v['amt'] == null || str(v['amt']).isEmpty ? '' : numStr(n0(v['amt']));
+  return [
+    {'from': str(v['from']), 'amt': a.isEmpty ? numStr(r2(sum(geLinesOf(v), (x) => n0(x['amt'])))) : a},
+  ];
+}
+
 class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   M get db => store.db!;
   M? get init => widget.init;
-  late M f = init != null
-      ? {..._geBlank(), ...init!, 'amt': init!['amt'] == null || str(init!['amt']).isEmpty ? '' : numStr(n0(init!['amt']))}
-      : {..._geBlank(), 'cat': widget.cat, if (widget.devFrom != null) 'from': widget.devFrom, if (widget.devAmt != null) 'amt': widget.devAmt};
+  late M f = init != null ? {..._geBlank(), ...init!} : {..._geBlank(), 'cat': widget.cat};
   M heads = {};
   int _k = 0;
   M _key(M l) => {...l, 'k': ++_k};
+
+  /// round 60: the top section – the parties the amount comes from, each with its own amount
+  late List<M> froms = _startFroms();
+  List<M> _startFroms() {
+    if (widget.devFroms != null) return [for (final x in widget.devFroms!) _key({'from': str(x['from']), 'amt': str(x['amt'])})];
+    if (widget.devFrom != null) return [_key({'from': widget.devFrom, 'amt': widget.devAmt ?? ''})];
+    final l = geFromsOf(init).map(_key).toList();
+    return l.isNotEmpty ? l : [_key({'from': '', 'amt': ''})];
+  }
+
+  /// the bottom section – To parties and expense categories
   late List<M> lines = _start();
   List<M> _start() {
     if (widget.devLines != null) {
       return [for (final l in widget.devLines!) _key({'kind': str(l['kind']).ifEmpty('party'), 'to': str(l['to']), 'head': str(l['head']), 'amt': str(l['amt'])})];
     }
     final l = geLinesOf(init).map(_key).toList();
-    if (l.isNotEmpty) {
-      // a request from the Pending tab of round 49 had no total: the lines are the amount
-      if (str(f['amt']).isEmpty || n0(f['amt']) == 0) f['amt'] = numStr(r2(sum(l, (x) => n0(x['amt']))));
-      return l;
-    }
+    if (l.isNotEmpty) return l;
     return [
       if (widget.devKind == 'expense') _key({'kind': 'expense', 'to': '', 'head': '', 'amt': ''}) else _key({'kind': 'party', 'to': '', 'head': '', 'amt': ''}),
     ];
   }
 
   List<int> _of(String kind) => [for (var i = 0; i < lines.length; i++) if (lines[i]['kind'] == kind) i];
-  double get amt => r2(n0(f['amt']));
-  double get given => r2(sum(lines, (l) => n0(l['amt'])));
-  double get left => r2(amt - given);
-  // round 51: a line's amount typed by hand stays; a line filled by itself ('auto') takes what is left
+  double get fromTotal => r2(sum(froms, (x) => n0(x['amt'])));
+  double get toTotal => r2(sum(lines, (l) => n0(l['amt'])));
+
+  /// From total less To total: more than 0 = the bottom is short, less than 0 = the top is short
+  double get diff => r2(fromTotal - toTotal);
+  double get amt => fromTotal;
+  Set<String> get fromIds => {...froms.map((x) => str(x['from'])).where((x) => x.isNotEmpty)};
+  Set<String> get toIds => {...lines.map((l) => str(l['to'])).where((x) => x.isNotEmpty)};
+
+  void _clearTotals() {
+    err['left'] = '';
+    err['from'] = '';
+  }
+
+  // a To / expense line: a party / category picked on a line with no amount gets what the bottom is short of
   void sl(int i, String k, String v) => setState(() {
-        lines[i] = {...lines[i], k: v, if (k == 'amt') 'auto': false};
-        // a party / category picked on a line with no amount gets what is still left
-        if ((k == 'to' || k == 'head') && v.isNotEmpty && str(lines[i]['amt']).trim().isEmpty && left > 0.005) lines[i] = {...lines[i], 'amt': numStr(left), 'auto': true};
+        lines[i] = {...lines[i], k: v};
+        if ((k == 'to' || k == 'head') && v.isNotEmpty && str(lines[i]['amt']).trim().isEmpty && diff > 0.005) lines[i] = {...lines[i], 'amt': numStr(diff)};
         err['l$i'] = '';
-        err['left'] = '';
+        _clearTotals();
       });
 
-  /// round 51: the To party's amount goes to the From party lines by itself – the line filled by itself (the first line
-  /// of a new entry) takes the amount less what the other lines already have
-  void setAmt(String v) => setState(() {
-        f['amt'] = v;
-        err['amt'] = '';
-        err['left'] = '';
-        final i = lines.lastIndexWhere((l) => l['auto'] == true || (str(l['amt']).trim().isEmpty && lines.length == 1));
-        if (i < 0) return;
-        double others = 0;
-        for (var j = 0; j < lines.length; j++) {
-          if (j != i) others += n0(lines[j]['amt']);
+  // a From line: the same, the other way
+  void sf(int i, String k, String v) => setState(() {
+        froms[i] = {...froms[i], k: v};
+        if (k == 'from' && v.isNotEmpty) {
+          if (str(froms[i]['amt']).trim().isEmpty && diff < -0.005) froms[i] = {...froms[i], 'amt': numStr(-diff)};
+          // the same party is never on both sides
+          for (var j = 0; j < lines.length; j++) {
+            if (str(lines[j]['to']) == v) lines[j] = {...lines[j], 'to': ''};
+          }
         }
-        final rest = r2(amt - others);
-        lines[i] = {...lines[i], 'amt': rest > 0.005 ? numStr(rest) : '', 'auto': true};
+        err['f$i'] = '';
+        _clearTotals();
       });
   M err = {};
   M b = {};
@@ -402,7 +428,6 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   void s(String k, String v) => setState(() {
         f[k] = v;
         err[k] = '';
-        err['left'] = '';
       });
   String name(dynamic id) => str(maps(db['parties']).firstWhere((p) => p['id'] == id, orElse: () => {})['name']);
   bool get memo => init?['id'] != null && !truthy(init!['posted']);
@@ -424,7 +449,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     return r.isNotEmpty && n0(r['g']) > n0(r['c']) ? 'GST' : 'CASH';
   }
 
-  String get bill => str(f['bill']).ifEmpty(str(init?['bill']).ifEmpty(autoBill(f['from'])));
+  String get bill => str(f['bill']).ifEmpty(str(init?['bill']).ifEmpty(autoBill(froms.isEmpty ? '' : froms.first['from'])));
 
   List<double>? after(dynamic id, String side, int sign, double a) {
     final x = asMap(asMap(b[str(id)])[side]);
@@ -433,18 +458,35 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     return [now, (now + sign * a).clamp(0, double.infinity).toDouble()];
   }
 
-  // round 51: a new line gets what is still left of the amount
+  // a new To / expense line gets what the bottom is short of
   void addLine(String kind, [double? a]) => setState(() {
-        final x = a ?? (left > 0.005 ? left : null);
-        lines.add(_key({'kind': kind, 'to': '', 'head': '', 'amt': x != null && x > 0 ? numStr(x) : '', 'auto': x != null && x > 0}));
-        err['left'] = '';
+        final x = a ?? (diff > 0.005 ? diff : null);
+        lines.add(_key({'kind': kind, 'to': '', 'head': '', 'amt': x != null && x > 0 ? numStr(x) : ''}));
+        _clearTotals();
+      });
+
+  // a new From line gets what the top is short of
+  void addFrom([double? a]) => setState(() {
+        final x = a ?? (diff < -0.005 ? -diff : null);
+        froms.add(_key({'from': '', 'amt': x != null && x > 0 ? numStr(x) : ''}));
+        _clearTotals();
       });
 
   bool check() {
     final e = <String, dynamic>{};
     if (str(f['date']).isEmpty) e['date'] = 'Select the date';
-    if (str(f['from']).isEmpty) e['from'] = 'Select the To party';
-    if (!(amt > 0)) e['amt'] = 'Amount must be more than 0';
+    final seenF = <String>{};
+    for (var i = 0; i < froms.length; i++) {
+      final p = str(froms[i]['from']);
+      if (p.isEmpty) {
+        e['f$i'] = 'Select the From party';
+      } else if (!seenF.add(p)) {
+        e['f$i'] = 'This party is already on another line';
+      } else if (!(n0(froms[i]['amt']) > 0)) {
+        e['f$i'] = 'Amount must be more than 0';
+      }
+    }
+    if (froms.isEmpty) e['from'] = 'Add a From party';
     final seenP = <String>{}, seenH = <String>{};
     for (var i = 0; i < lines.length; i++) {
       final l = lines[i];
@@ -460,9 +502,9 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       } else {
         final to = str(l['to']);
         if (to.isEmpty) {
-          e['l$i'] = 'Select the From party';
-        } else if (to == str(f['from'])) {
-          e['l$i'] = 'Must be different from the To party';
+          e['l$i'] = 'Select the To party';
+        } else if (seenF.contains(to)) {
+          e['l$i'] = 'This party is a From party – a party can be on one side only';
         } else if (!seenP.add(to)) {
           e['l$i'] = 'This party is already on another line';
         } else if (!(n0(l['amt']) > 0)) {
@@ -470,48 +512,55 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         }
       }
     }
-    if (lines.isEmpty) e['left'] = 'Add a From party or an expense category';
+    if (lines.isEmpty) e['left'] = 'Add a To party or an expense';
     setState(() => err = e);
     return e.isEmpty;
   }
 
-  /// round 50: what is left of the amount must go somewhere before the entry is saved
-  Future<void> _askLeft() async {
-    final over = left < 0;
-    final msg = over
-        ? 'The lines add up to ${money(given)}, which is ${money(-left)} more than the amount ${money(amt)}.\nLower a line, or raise the amount.'
-        : '${money(left)} of ${money(amt)} from ${name(f['from']).ifEmpty('the To party')} is not distributed yet.\nWhich party should receive the remaining ${money(left)}? You can also put it on an expense category.';
-    setState(() => err['left'] = over ? 'The lines are ${money(-left)} more than the amount' : '${money(left)} is still left to distribute');
+  /// round 60: the two totals must be the same before the entry is saved
+  Future<void> _askMatch() async {
+    final topShort = diff < 0, d = diff.abs();
+    setState(() => err['left'] = 'The totals do not match: ${money(d)} difference');
     final r = await showDialog<String>(
-      context: rootCtx,
+      context: context,
       barrierColor: C.overlay,
       builder: (ctx) => ModalBox(
-        title: over ? 'More than the amount' : 'Amount left: ${money(left)}',
-        maxWidth: 460,
+        title: 'Totals do not match',
+        maxWidth: 470,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(0, 8, 0, 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              for (final l in msg.split('\n')) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(l, style: ts(size: 14, height: 1.5))),
-              Text('The entry is not saved until the whole amount is distributed.', style: ts(size: 12.5, color: C.mu)),
+              Text('From parties: ${money(fromTotal)}\nTo parties / Expenses: ${money(toTotal)}', style: ts(size: 14, height: 1.6, w: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                  topShort
+                      ? 'The From parties are ${money(d)} less. Add a From party for ${money(d)}, or change an amount.'
+                      : 'The To parties / Expenses are ${money(d)} less. Add a To party or an expense for ${money(d)}, or change an amount.',
+                  style: ts(size: 14, height: 1.5)),
+              const SizedBox(height: 6),
+              Text('The general entry is created only when both totals are the same.', style: ts(size: 12.5, color: C.mu)),
             ]),
           ),
           Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
             Btn('Go back', onTap: () => Navigator.of(ctx).pop(null)),
-            if (!over) ...[
-              Btn('Expense category for ${money(left)}', icon: 'TrendingDown', onTap: () => Navigator.of(ctx).pop('expense')),
-              Btn.primary('Another party for ${money(left)}', icon: 'Users', onTap: () => Navigator.of(ctx).pop('party')),
+            if (topShort)
+              Btn.primary('From party for ${money(d)}', icon: 'Users', onTap: () => Navigator.of(ctx).pop('from'))
+            else ...[
+              Btn('Expense for ${money(d)}', icon: 'TrendingDown', onTap: () => Navigator.of(ctx).pop('expense')),
+              Btn.primary('To party for ${money(d)}', icon: 'Users', onTap: () => Navigator.of(ctx).pop('party')),
             ],
           ]),
         ]),
       ),
     );
-    if (r == 'party' || r == 'expense') addLine(r!, left);
+    if (r == 'from') addFrom(d);
+    if (r == 'party' || r == 'expense') addLine(r!, d);
   }
 
   Future<void> save() async {
     if (busy || !check()) return;
-    if (left.abs() > 0.005) return _askLeft();
+    if (diff.abs() > 0.005) return _askMatch();
     setState(() => busy = true);
     try {
       final id = init?['id'];
@@ -519,8 +568,11 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         for (final l in lines)
           l['kind'] == 'expense' ? {'kind': 'expense', 'head': str(l['head']), 'amt': r2(n0(l['amt']))} : {'kind': 'party', 'to': str(l['to']), 'amt': r2(n0(l['amt']))},
       ];
+      final fs = [for (final x in froms) {'from': str(x['from']), 'amt': r2(n0(x['amt']))}];
       final body = {
-        for (final k in ['id', 'date', 'from', 'mode', 'ref', 'nar']) if (f[k] != null) k: f[k],
+        for (final k in ['id', 'date', 'mode', 'ref', 'nar']) if (f[k] != null) k: f[k],
+        'from': fs.first['from'],
+        'froms': fs,
         'cat': str(f['cat']),
         'bill': bill,
         'amt': amt,
@@ -528,12 +580,14 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       }..remove(id == null ? 'id' : '_');
       final r = id == null ? await Api.transfers.create(body) : await Api.transfers.update(str(id), body);
       final what = [for (final l in ls) l['kind'] == 'expense' ? '${l['head']} (expense) ${money(l['amt'])}' : '${name(l['to'])} ${money(l['amt'])}'].join(', ');
+      final who = fs.length == 1 ? name(fs.first['from']) : [for (final x in fs) '${name(x['from'])} ${money(x['amt'])}'].join(', ');
       final no = str(asMap(r)['base']).ifEmpty(str(asMap(r)['no']));
-      if (asMap(r)['pending'] != true) notify('${id == null ? 'Saved' : 'Updated'} general entry $no: ${name(f['from'])} ${money(amt)} → $what', 'ok');
+      if (asMap(r)['pending'] != true) notify('${id == null ? 'Saved' : 'Updated'} general entry $no: $who → $what', 'ok');
       final wasMemo = memo;
       if (id == null) {
         setState(() {
           f = {..._geBlank(), 'date': f['date'], 'mode': f['mode'], 'cat': f['cat']};
+          froms = [_key({'from': '', 'amt': ''})];
           lines = [_key({'kind': 'party', 'to': '', 'head': '', 'amt': ''})];
           err = {};
         });
@@ -559,53 +613,45 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       final h = await Api.headsGet();
       if (h is Map) setS(() => heads = Map<String, dynamic>.from(h));
     });
-    final a = after(f['from'], 'recv', -1, given > 0 ? given : amt);
-    final nf = str(f['from']).isNotEmpty ? name(f['from']) : 'the To party';
     final pIdx = _of('party'), hIdx = _of('expense');
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
           Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
-          // round 50: the main party is now "To party" (it was "From party (paid by)"); it is shown on top
-          PartyBox(
-              l: 'To party',
-              req: true,
-              v: str(f['from']),
-              c: (v) => setState(() {
-                    f['from'] = v;
-                    err['from'] = '';
-                    // a From party line with the same party is emptied, so the same money is never on both sides
-                    for (var i = 0; i < lines.length; i++) {
-                      if (str(lines[i]['to']) == v) lines[i] = {...lines[i], 'to': ''};
-                    }
-                  }),
-              title: 'To party',
-              exclude: {...lines.map((l) => str(l['to'])).where((x) => x.isNotEmpty)},
-              e: str(err['from']).isEmpty ? null : str(err['from']),
-              hint: _sideHint(f['from'], 'recv')),
-          Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: setAmt, e: str(err['amt']), hint: amt > 0 ? money(amt) : null),
           Fld(l: 'Mode', ns: true, v: f['mode'], c: (v) => s('mode', v), o: GE_MODES.map((m) => [m, m]).toList()),
           Fld(l: 'Reference (cheque / UTR no)', v: f['ref'], c: (v) => s('ref', v), noCaps: true, noCheck: true),
         ]),
+        // round 60: top – the parties the amount comes from
         _box(
           'From parties',
-          'Distribute the amount to one or more parties',
+          'Which party gives how much',
           'Users',
-          [for (final i in pIdx) _lineRow(i)],
-          Btn('Add party', icon: 'Plus', sm: true, onTap: () => addLine('party')),
-          pIdx.isEmpty ? 'No party yet' : null,
+          [for (var i = 0; i < froms.length; i++) _fromRow(i)],
+          Btn('Add party', icon: 'Plus', sm: true, onTap: () => addFrom()),
+          froms.isEmpty ? str(err['from']).ifEmpty('No party yet') : null,
+          total: fromTotal,
+          totalLabel: 'From total',
         ),
-        // round 50: the expense categories of the same entry, under the parties
+        // bottom – the parties and expenses it goes to
         _box(
-          'Expense categories',
-          'Put part of the amount on an expense of the shop',
-          'TrendingDown',
-          [for (final i in hIdx) _lineRow(i)],
-          Btn('Add category', icon: 'Plus', sm: true, onTap: () => addLine('expense')),
-          hIdx.isEmpty ? 'No expense category (optional)' : null,
+          'To parties / Expenses',
+          'Who receives how much',
+          'CornerDownRight',
+          [
+            for (final i in pIdx) _lineRow(i),
+            if (hIdx.isNotEmpty && pIdx.isNotEmpty) const Divider(height: 14),
+            for (final i in hIdx) _lineRow(i),
+          ],
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            Btn('Add party', icon: 'Plus', sm: true, onTap: () => addLine('party')),
+            Btn('Add expense', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense')),
+          ]),
+          lines.isEmpty ? 'Nothing yet – add a party or an expense' : null,
+          total: toTotal,
+          totalLabel: 'To total',
         ),
-        _leftBar(),
+        _matchBar(),
         Fld(l: 'Narration', v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Paid on our behalf for the March bill', noCheck: true),
         const SizedBox(height: 6),
         if (memo)
@@ -621,12 +667,12 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           ]),
           const SizedBox(height: 6),
           _note([
-            Text.rich(TextSpan(style: ts(size: 12.5, color: C.mu), children: [
-              const TextSpan(text: 'One entry. Saving lowers what '),
-              TextSpan(text: nf, style: ts(size: 12.5, w: FontWeight.w700, color: C.tx)),
-              TextSpan(text: ' owes you by ${amt > 0 ? money(amt) : 'the amount'} (${bill == 'GST' ? 'GST' : 'Cash'} account, one line in its ledger), lowers what you owe each From party by its own amount, and adds each expense line to its category. Cash and Bank do not change.'),
-            ])),
-            if (a != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${name(f['from'])} to receive: ${money(a[0])} → ${money(a[1])}', style: ts(size: 12.5, w: FontWeight.w600))),
+            Text(
+                'One entry. Saving lowers what each From party owes you by its own amount (${bill == 'GST' ? 'GST' : 'Cash'} account, one line in its ledger), lowers what you owe each To party by its own amount, and adds each expense to its category. Cash and Bank do not change.',
+                style: ts(size: 12.5, color: C.mu)),
+            for (final x in froms)
+              if (after(x['from'], 'recv', -1, n0(x['amt'])) case final y?)
+                Padding(padding: const EdgeInsets.only(top: 4), child: Text('${name(x['from'])} to receive: ${money(y[0])} → ${money(y[1])}', style: ts(size: 12.5, w: FontWeight.w600))),
             for (final i in pIdx)
               if (after(lines[i]['to'], 'pay', -1, n0(lines[i]['amt'])) case final y?)
                 Padding(padding: const EdgeInsets.only(top: 2), child: Text('${name(lines[i]['to'])} to pay: ${money(y[0])} → ${money(y[1])}', style: ts(size: 12.5, w: FontWeight.w600))),
@@ -642,10 +688,10 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     );
   }
 
-  /// round 50: Amount · Distributed · Left, and what to do with what is left
-  Widget _leftBar() {
-    final over = left < -0.005, open = left > 0.005, done = !over && !open && amt > 0;
-    final tone = over ? C.bad : open ? C.warn : C.ok;
+  /// round 60: From total · To total · Difference, and what to do about a difference
+  Widget _matchBar() {
+    final d = diff, ok = d.abs() <= 0.005 && fromTotal > 0, empty = fromTotal <= 0 && toTotal <= 0;
+    final tone = ok ? C.ok : empty ? C.mu : C.bad;
     Widget cell(String k, String v, [Color? c]) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(k, style: ts(size: 11.5, color: C.mu)),
           Text(v, style: ts(w: FontWeight.w700, color: c)),
@@ -654,38 +700,40 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: over ? C.badBg : open ? C.warnBg : C.okBg,
-        border: Border.all(color: over ? C.bad : open ? C.warnBd : C.ok, width: str(err['left']).isNotEmpty ? 1.6 : 1),
+        color: ok ? C.okBg : empty ? C.hd : C.badBg,
+        border: Border.all(color: ok ? C.ok : empty ? C.bd : C.bad, width: str(err['left']).isNotEmpty ? 1.6 : 1),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 22, runSpacing: 6, children: [
-          cell('Amount', money(amt)),
-          cell('Distributed', money(given)),
-          cell(over ? 'More than the amount' : 'Left', money(left.abs()), tone),
+          cell('From parties total', money(fromTotal)),
+          cell('To parties / Expenses total', money(toTotal)),
+          cell('Difference', money(d.abs()), tone),
         ]),
-        if (open || over) ...[
+        if (ok)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('Both totals match – the entry can be saved.', style: ts(size: 12.5, color: C.ok, w: FontWeight.w600)))
+        else if (!empty) ...[
           const SizedBox(height: 6),
           Text(
-            over
-                ? 'The lines are ${money(-left)} more than the amount. Lower a line or raise the amount – the entry cannot be saved like this.'
-                : 'Which party should receive the remaining ${money(left)}? The entry cannot be saved until the whole amount is distributed.',
+            d > 0
+                ? 'To parties / Expenses are ${money(d)} less than the From parties. The entry cannot be saved until both totals are the same.'
+                : 'From parties are ${money(-d)} less than the To parties / Expenses. The entry cannot be saved until both totals are the same.',
             style: ts(size: 12.5, w: FontWeight.w600, color: tone),
           ),
-          if (open) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 8, runSpacing: 6, children: [
-              Btn('Another party for ${money(left)}', icon: 'Users', sm: true, onTap: () => addLine('party', left)),
-              Btn('Expense category for ${money(left)}', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense', left)),
-            ]),
-          ],
-        ] else if (done)
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text('The whole amount is distributed.', style: ts(size: 12.5, color: C.ok, w: FontWeight.w600))),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            if (d > 0) ...[
+              Btn('To party for ${money(d)}', icon: 'Users', sm: true, onTap: () => addLine('party', d)),
+              Btn('Expense for ${money(d)}', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense', d)),
+            ] else
+              Btn('From party for ${money(-d)}', icon: 'Users', sm: true, onTap: () => addFrom(-d)),
+          ]),
+        ],
       ]),
     );
   }
 
-  Widget _box(String t, String sub, String ic, List<Widget> rows, Widget add, String? empty) => Container(
+  Widget _box(String t, String sub, String ic, List<Widget> rows, Widget add, String? empty, {double? total, String totalLabel = 'Total'}) => Container(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
@@ -703,18 +751,76 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           const SizedBox(height: 6),
           ...rows,
           if (empty != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(empty, style: ts(size: 12.5, color: C.mu))),
-          Align(alignment: Alignment.centerLeft, child: add),
+          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: add)),
+            if (total != null) Text('$totalLabel: ${money(total)}', style: ts(w: FontWeight.w700)),
+          ]),
         ]),
       );
 
-  /// one line: a From party (or an expense category), its amount and remove; on a phone the party takes the full
+  Widget _row(Object k, Text no, Widget who, Widget amtF, Widget? del) => KeyedSubtree(
+        key: ValueKey(k),
+        child: LayoutBuilder(builder: (ctx, bc) {
+          if (bc.maxWidth < 520) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+              decoration: BoxDecoration(color: C.hd, borderRadius: BorderRadius.circular(8)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [no, const Spacer(), if (del != null) del]),
+                who,
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: amtF)]),
+              ]),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 26, child: Padding(padding: const EdgeInsets.only(top: 30), child: no)),
+              Expanded(flex: 3, child: who),
+              const SizedBox(width: 8),
+              Expanded(flex: 2, child: amtF),
+              if (del != null) Padding(padding: const EdgeInsets.only(top: 26, left: 4), child: del),
+            ]),
+          );
+        }),
+      );
+
+  /// one From party line: party, its amount and remove
+  Widget _fromRow(int i) {
+    final x = froms[i];
+    final who = PartyBox(
+        l: 'From party',
+        req: true,
+        v: str(x['from']),
+        c: (v) => sf(i, 'from', v),
+        title: 'From party ${i + 1}',
+        // the To parties and the parties already on another From line are not offered again
+        exclude: {
+          ...toIds,
+          for (var j = 0; j < froms.length; j++)
+            if (j != i && str(froms[j]['from']).isNotEmpty) str(froms[j]['from']),
+        },
+        e: str(err['f$i']).isEmpty ? null : str(err['f$i']),
+        hint: _sideHint(x['from'], 'recv'));
+    final amtF = Fld(l: 'Amount (₹)', t: 'number', req: true, v: x['amt'], c: (v) => sf(i, 'amt', v), hint: n0(x['amt']) > 0 ? money(n0(x['amt'])) : null);
+    final del = froms.length > 1
+        ? Btn.bad('', icon: 'Trash', sm: true, tip: 'Remove this party', onTap: () => setState(() {
+              froms.removeAt(i);
+              err.removeWhere((k, _) => k.startsWith('f'));
+            }))
+        : null;
+    return _row('gef${x['k']}', Text('${i + 1}.', style: ts(color: C.mu, w: FontWeight.w600)), who, amtF, del);
+  }
+
+  /// one To line: a To party (or an expense category), its amount and remove; on a phone the party takes the full
   /// width and the amount goes under it
   Widget _lineRow(int i) {
     final l = lines[i], exp = l['kind'] == 'expense';
     final pos = _of(str(l['kind'])).indexOf(i) + 1;
     final Widget who = exp
         ? Fld(
-            l: 'Category',
+            l: 'Expense',
             req: true,
             ns: true,
             v: str(l['head']),
@@ -736,15 +842,15 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
             },
           )
         : PartyBox(
-            l: 'From party',
+            l: 'To party',
             req: true,
             v: str(l['to']),
             c: (v) => sl(i, 'to', v),
-            title: 'From party $pos',
+            title: 'To party $pos',
             prefer: 'Supplier',
-            // the To party and the parties already on another line are not offered again
+            // the From parties and the parties already on another line are not offered again
             exclude: {
-              if (str(f['from']).isNotEmpty) str(f['from']),
+              ...fromIds,
               for (var j = 0; j < lines.length; j++)
                 if (j != i && str(lines[j]['to']).isNotEmpty) str(lines[j]['to']),
             },
@@ -752,39 +858,12 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
             hint: _sideHint(l['to'], 'pay'));
     final amtF = Fld(l: 'Amount (₹)', t: 'number', req: true, v: l['amt'], c: (v) => sl(i, 'amt', v), hint: n0(l['amt']) > 0 ? money(n0(l['amt'])) : null);
     final del = lines.length > 1
-        ? Btn.bad('', icon: 'Trash', sm: true, tip: exp ? 'Remove this category' : 'Remove this party', onTap: () => setState(() {
+        ? Btn.bad('', icon: 'Trash', sm: true, tip: exp ? 'Remove this expense' : 'Remove this party', onTap: () => setState(() {
               lines.removeAt(i);
               err.removeWhere((k, _) => k.startsWith('l'));
             }))
         : null;
-    final no = Text('$pos.', style: ts(color: C.mu, w: FontWeight.w600));
-    return KeyedSubtree(
-      key: ValueKey('gel${l['k']}'),
-      child: LayoutBuilder(builder: (ctx, bc) {
-        if (bc.maxWidth < 520) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
-            decoration: BoxDecoration(color: C.hd, borderRadius: BorderRadius.circular(8)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [no, const Spacer(), if (del != null) del]),
-              who,
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: amtF)]),
-            ]),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 26, child: Padding(padding: const EdgeInsets.only(top: 30), child: no)),
-            Expanded(flex: 3, child: who),
-            const SizedBox(width: 8),
-            Expanded(flex: 2, child: amtF),
-            if (del != null) Padding(padding: const EdgeInsets.only(top: 26, left: 4), child: del),
-          ]),
-        );
-      }),
-    );
+    return _row('gel${l['k']}', Text(exp ? 'E$pos' : '$pos.', style: ts(color: C.mu, w: FontWeight.w600)), who, amtF, del);
   }
 
   Widget _note(List<Widget> c) => Container(
