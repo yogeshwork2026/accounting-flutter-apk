@@ -3115,7 +3115,13 @@ class _ComboState extends State<Combo> {
             child: GestureDetector(
               onTap: () => open ? null : _show(),
               child: TextField(
-                controller: open ? q : TextEditingController(text: label),
+                // round 61: the closed box shows the start of a long choice ("Capital – no bank change …"); it used to
+                // scroll to the end and cut the first letter off
+                controller: open
+                    ? q
+                    : TextEditingController.fromValue(
+                        TextEditingValue(text: label, selection: const TextSelection.collapsed(offset: 0)),
+                      ),
                 focusNode: focus,
                 enabled: !widget.dis,
                 autofocus: widget.autoFocus,

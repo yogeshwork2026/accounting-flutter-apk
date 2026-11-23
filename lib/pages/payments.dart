@@ -152,7 +152,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
       if (!(a > 0)) return notify('Enter a valid amount');
       if (mode.isEmpty) return notify('Select received in');
       if (mode == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
-      if (str(f['note']).trim().isEmpty) return notify('Enter note');
+      // round 63: the note / remark is optional in every module
       final note = str(f['note']).trim();
       if (isAdv) {
         final parts = advPool != null ? [{'bill': advPool, 'amt': remBal > 0.005 ? advUsed : a}] : splitAdvanceUsage(db, party, remBal > 0.005 ? advUsed : a, bill);
@@ -207,7 +207,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
         if (isAdv && remBal > 0.005)
           Fld(l: 'Receive remaining via', req: true, ns: true, v: remMode, c: (v) => set('partMode', v), o: _remModes(db, advPool, advInfo, 'Cheque (in hand)'), hint: 'Advance pays ${money(advUsed)} · Remaining ${money(remBal)}'),
         if (mode == 'Cheque' || (isAdv && remMode == 'Cheque')) Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => set('chq', v), ph: 'e.g. 004512'),
-        Fld(l: 'Note', req: true, v: f['note'], c: (v) => set('note', v), ph: 'UPI ref, bank of cheque, remarks'),
+        Fld(l: 'Note (optional)', v: f['note'], c: (v) => set('note', v), ph: 'UPI ref, bank of cheque, remarks'),
       ]),
       if (isAdv && remBal <= 0.005 && a > 0) _hintT('✓ Full receipt of ${money(a)} covered by available advance (${money(availAdv)})', color: C.ok),
       if (pv != null) _hintT('This receipt will clear: ${clearedText(pv)}'),
@@ -828,7 +828,7 @@ class _PaymentFormState extends State<PaymentForm> {
       }
       if (amtE.isNotEmpty) return notify(amtE);
       if (rows.any((r) => r['k'] == 'cheque') && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
-      if (str(f['note']).trim().isEmpty) return notify('Enter note');
+      // round 63: the note / remark is optional in every module
       final ag = pi != null ? 'INV' : obB.isNotEmpty ? 'OB' : against, ref = pi != null ? str(pi['no']) : '';
       final what = pi != null
           ? 'Payment against ${pi['no']}${truthy(pi['billNo']) ? ' (bill ${pi['billNo']})' : ''}'
@@ -966,7 +966,7 @@ class _PaymentFormState extends State<PaymentForm> {
       const SizedBox(height: 6),
       Grid(cols: 2, children: [
         if (rows.any((r) => r['k'] == 'cheque')) Fld(l: 'Cheque no', v: f['chq'], c: (v) => setState(() => f['chq'] = v), ph: 'If paid by cheque'),
-        Fld(l: 'Note', req: true, v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UTR no, remarks'),
+        Fld(l: 'Note (optional)', v: f['note'], c: (v) => setState(() => f['note'] = v), ph: 'UTR no, remarks'),
       ]),
       const SizedBox(height: 10),
       PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, children: [

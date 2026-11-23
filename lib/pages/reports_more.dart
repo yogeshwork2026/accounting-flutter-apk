@@ -527,6 +527,24 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
 }
 
 // ───────────────────────── Debtors & creditors ─────────────────────────
+/// round 62: the Debtors & Creditors rows of one category (group '' = all) that match the Type, City / Outer and search
+/// filters (every search word, in any order). The list, the Debtors / Creditors / Both tab counts and the category tab
+/// counts all come from this, so each count is the number of parties that tab shows.
+List<M> dcFilter(List<M> rows, {String group = '', String type = '', String loc = '', String search = ''}) {
+  final ws = search.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  return rows.where((r) {
+    final p = r['p'] is Map ? asMap(r['p']) : r;
+    if (group.isNotEmpty && str(p['group'] ?? p['area']).trim() != group) return false;
+    if (type.isNotEmpty && str(p['type']) != type) return false;
+    if (loc.isNotEmpty && str(p['loc']).ifEmpty('City') != loc) return false;
+    if (ws.isNotEmpty) {
+      final t = '${p['name']} ${p['company']} ${p['mobile']} ${p['code']} ${p['area']} ${p['group']}'.toLowerCase();
+      if (!ws.every(t.contains)) return false;
+    }
+    return true;
+  }).toList();
+}
+
 const _DC = {
   'recv': ['Debtors', 'Amount to receive'],
   'pay': ['Creditors', 'Amount to pay'],
@@ -561,19 +579,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   /// round 31: the page of the list worked out from [everyone] (same rules as the server's debtors-creditors report)
   M _localPage() {
-    final ws = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    final rows = everyone.where((r) {
-      final p = _p(r);
-      if (tab != 'all' && str(r['side']) != tab) return false;
-      if (gf.isNotEmpty && _grp(r) != gf) return false;
-      if (tf.isNotEmpty && str(p['type']) != tf) return false;
-      if (lf.isNotEmpty && str(p['loc']).ifEmpty('City') != lf) return false;
-      if (ws.isNotEmpty) {
-        final t = '${p['name']} ${p['company']} ${p['mobile']} ${p['code']} ${p['area']} ${p['group']}'.toLowerCase();
-        if (!ws.every(t.contains)) return false;
-      }
-      return true;
-    }).toList();
+    final rows = _rowsOf(gf).where((r) => tab == 'all' || _side(r) == tab).toList();
     const ps = 30; // round 36: 30 more each time the list nears its end (was 10)
     final pages = rows.isEmpty ? 1 : (rows.length / ps).ceil();
     final pg = page.clamp(1, pages);
@@ -620,15 +626,14 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     ],
   );
 
-  /// the rows of one category ('' = all), with the page's Type / City-Outer / search filters
-  List<M> _rowsOf(String g) => everyone.where((r) {
-    final p = _p(r);
-    if (g.isNotEmpty && _grp(r) != g) return false;
-    if (tf.isNotEmpty && str(p['type']) != tf) return false;
-    if (lf.isNotEmpty && str(p['loc']).ifEmpty('City') != lf) return false;
-    if (q.trim().isNotEmpty && !'${p['name']} ${p['company']} ${p['mobile']} ${p['code']} ${p['group']}'.toLowerCase().contains(q.trim().toLowerCase())) return false;
-    return true;
-  }).toList();
+  /// 'recv' (debtor) or 'pay' (creditor)
+  static String _side(M r) => str(r['side']) == 'pay' ? 'pay' : 'recv';
+
+  /// the rows of one category ('' = all), with the page's Type / City-Outer / search filters.
+  /// round 62: the ONE filter behind the list, the Debtors / Creditors / Both tab counts and the category tab counts, so
+  /// a count is always the number of parties the tab shows (before, the list matched every search word in any order
+  /// while the counts matched the whole text, and the Debtors / Creditors counts ignored the search and filters).
+  List<M> _rowsOf(String g) => dcFilter(everyone, group: g, type: tf, loc: lf, search: q);
 
   String get _filterNote => [if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
 
@@ -683,8 +688,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     // creditors each has now
     final groups = {for (final p in partiesOf(db)) partyGroup(p), for (final r in everyone) _grp(r)}.where((g) => g.isNotEmpty).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (everyone.any((r) => _grp(r).isEmpty)) groups.add('');
+    // round 62: counted on the parties the tabs show (search / Type / City-Outer filters applied); each party is in the
+    // list once (debtor OR creditor by its net Total balance), so a count is a number of parties
+    final shownAll = _rowsOf('');
     final gCount = <String, int>{};
-    for (final r in everyone) {
+    for (final r in shownAll) {
       gCount[_grp(r)] = (gCount[_grp(r)] ?? 0) + 1;
     }
     final catTabs = TabsBar(
@@ -701,7 +709,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       o: [
         // round 30: no "· 0" counts while the parties are still loading
         ['#cat', 'All categories · ${groups.where((g) => g.isNotEmpty).length}'],
-        ['', busyAll ? 'All parties' : 'All parties · ${everyone.length}'],
+        ['', busyAll ? 'All parties' : 'All parties · ${shownAll.length}'],
         for (final g in groups.where((g) => g.isNotEmpty)) [g, busyAll ? g : '$g · ${gCount[g] ?? 0}'],
       ],
     );
@@ -812,6 +820,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     }
 
     // ── the parties of the open category (or all parties) ──
+    final shownTab = gf.isEmpty ? shownAll : _rowsOf(gf);
     Widget partyTable() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -821,9 +830,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             v: tab,
             c: (v) => setState(() => tab = v),
             o: [
-              ['recv', 'Debtors (${gf.isEmpty ? rc : _rowsOf(gf).where((r) => r['side'] != 'pay').length})', 'ArrowDownLeft'],
-              ['pay', 'Creditors (${gf.isEmpty ? pc : _rowsOf(gf).where((r) => r['side'] == 'pay').length})', 'ArrowUpRight'],
-              ['all', 'Both (${gf.isEmpty ? rc + pc : _rowsOf(gf).length})', 'Scale'],
+              // round 62: the number of parties each tab shows (category, search and filters applied)
+              ['recv', busyAll ? 'Debtors' : 'Debtors (${shownTab.where((r) => _side(r) == 'recv').length})', 'ArrowDownLeft'],
+              ['pay', busyAll ? 'Creditors' : 'Creditors (${shownTab.where((r) => _side(r) == 'pay').length})', 'ArrowUpRight'],
+              ['all', busyAll ? 'Both' : 'Both (${shownTab.length})', 'Scale'],
             ],
           ),
         ),
@@ -988,7 +998,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} entries', loading: busyAll, on: () => setState(() {
+          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} parties', loading: busyAll, on: () => setState(() {
                 gf = '';
                 vw = 'cat';
               })),

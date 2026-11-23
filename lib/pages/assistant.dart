@@ -20,7 +20,8 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show money, numStr, istNow, istOf, partiesOf, productsOf;
+import '../core/logic.dart' show money, numStr, istNow, istOf, partiesOf, productsOf, calc, Calc;
+import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
@@ -1962,8 +1963,22 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
 
   List<Map<String, String>> get filled => lines.where((l) => str(l['product']).trim().isNotEmpty).toList();
   double get totalQty => filled.fold(0.0, (a, l) => a + n0(l['qty']));
-  double get subTotal => filled.fold(0.0, (a, l) => a + n0(l['qty']) * n0(l['rate']));
-  double get gstTotal => gstBill ? filled.fold(0.0, (a, l) => a + n0(l['qty']) * n0(l['rate']) * n0(l['gst']) / 100) : 0;
+
+  // ── round 63: GST Inclusive by default on a sale / challan / quotation (the shop's rates include GST), with the
+  // Inclusive / Exclusive switch of the manual form, and the automatic round off of a challan / sale. The totals are
+  // worked out with the same calc() as the manual Challan form, so both always show the same Total.
+  bool get incSwitch => widget.form['incSwitch'] == true;
+  bool get roOn => widget.form['ro'] == true;
+  late bool inc = widget.form['_inc'] is bool ? widget.form['_inc'] as bool : widget.form['inc'] != false;
+  bool get incOn => gstBill && incSwitch && inc;
+  Calc get k => calc({
+        'bill': gstBill ? 'GST' : 'CASH',
+        if (incOn) 'inc': true,
+        if (roOn) 'ro': true,
+        'items': [
+          for (final l in filled) {'qty': n0(l['qty']), 'rate': incOn ? n0(l['rate']) / (1 + n0(l['gst']) / 100) : n0(l['rate']), 'gst': gstBill ? n0(l['gst']) : 0},
+        ],
+      });
   String get qtyUnit {
     final u = filled.map((l) => str(l['unit'])).where((x) => x.isNotEmpty).toSet();
     return u.length == 1 ? ' ${u.first}' : '';
@@ -1988,6 +2003,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     AiChat.i.confirmForm(widget.form, {
       'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): (v[str(f['key'])] ?? '').trim()},
       'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
+      if (incSwitch) 'inc': inc, // round 63
     });
   }
 
@@ -2159,10 +2175,19 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             Text('${lines.where((l) => str(l['product']).isNotEmpty).length} line(s)', style: ts(size: 11.5, color: C.mu)),
           ]),
           const SizedBox(height: 6),
+          // round 63: Inclusive (default) / Exclusive GST, like the manual Challan form
+          if (fin && gstBill && incSwitch)
+            IgnorePointer(
+              ignoring: dis,
+              child: gstIncChoice(inc, (x) => setState(() {
+                    inc = x;
+                    widget.form['_inc'] = x;
+                  })),
+            ),
           if (!narrow)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Qty', w: 78), const SizedBox(width: 6), head(str(widget.form['rateLabel']).ifEmpty('Rate (₹)'), w: 96), if (fin) ...[const SizedBox(width: 6), head('Amount', w: 84)], const SizedBox(width: 34)]),
+              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Qty', w: 78), const SizedBox(width: 6), head(gstBill && incSwitch ? (inc ? 'Rate (incl. GST)' : 'Rate (excl. GST)') : str(widget.form['rateLabel']).ifEmpty('Rate (₹)'), w: 96), if (fin) ...[const SizedBox(width: 6), head('Amount', w: 84)], const SizedBox(width: 34)]),
             ),
           for (var i = 0; i < lines.length; i++) _itemRow(i, products, dis, narrow),
           if (!dis)
@@ -2188,9 +2213,10 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(children: [
         row(tt('Total Qty', 'Total Qty'), '${numStr(totalQty)}$qtyUnit'),
-        row(gstBill ? tt('Taxable amount', 'Taxable amount') : tt('Amount', 'Amount'), money(subTotal)),
-        if (gstBill && gstTotal > 0) row('GST', money(gstTotal)),
-        row(tt('Total', 'Total'), money(subTotal + gstTotal), bold: true),
+        row(gstBill ? tt('Taxable amount', 'Taxable amount') : tt('Amount', 'Amount'), money(k.taxable)),
+        if (gstBill && k.tax > 0) row(incOn ? 'GST (incl.)' : 'GST', money(k.tax)),
+        if (k.ro.abs() > 0.004) row(tt('Round off', 'Round off'), '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'),
+        row(tt('Total', 'Total'), money(k.total), bold: true),
         if (rateOptional && filled.any((l) => str(l['rate']).trim().isEmpty))
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(tt('Khali rate approval ke time daala jayega (approval rate 0 par nahi hoga).', 'A blank rate is added at approval (a challan is never approved at rate 0).'), style: ts(size: 11.5, color: C.mu))),
       ]),

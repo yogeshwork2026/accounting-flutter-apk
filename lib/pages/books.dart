@@ -440,7 +440,7 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
     if (str(f['cat']).isEmpty) return notify('Select a category');
     if (!(n0(f['amt']) > 0)) return notify('Enter a valid amount');
     if (str(f['mode']).isEmpty) return notify('Select $from');
-    if (str(f['nar']).trim().isEmpty) return notify('Enter a note');
+    // round 63: the note / remark is optional in every module
     if (kind == 'Expense') {
       final dbx = init != null ? {...db, 'vouchers': maps(db['vouchers']).where((v) => v['id'] != init!['id']).toList()} : db;
       final e = checkPayBalance(dbx, str(f['mode']), n0(f['amt']));
@@ -498,7 +498,7 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
           Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: (v) => setState(() => f['amt'] = v)),
           Fld(l: from, req: true, v: f['mode'], c: (v) => setState(() => f['mode'] = v), o: kind == 'Expense' ? payFromModes(db, f['amt'], init?['cr']) : payRecModes(db)),
         ]),
-        Fld(l: 'Note', req: true, v: f['nar'], c: (v) => setState(() => f['nar'] = v), ph: kind == 'Income' ? 'e.g. Freight charged to Sharma' : 'e.g. Shop rent – October'),
+        Fld(l: 'Note (optional)', v: f['nar'], c: (v) => setState(() => f['nar'] = v), ph: kind == 'Income' ? 'e.g. Freight charged to Sharma' : 'e.g. Shop rent – October'),
         const SizedBox(height: 8),
         PinnedFoot(child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8, spacing: 8, children: [
           if (!isPhone(context)) Text('Ctrl + S = save', style: ts(size: 12, color: C.mu)),

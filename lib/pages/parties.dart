@@ -85,6 +85,9 @@ List<List<String>> obSides(String type) => type == 'Supplier'
         ['Dr', 'Dr – customer owes us (receivable)'],
         ['Cr', 'Cr – advance received from the customer'],
       ];
+/// round 61: always offered in the opening balance pickers; the party's opening goes to Capital, Cash / banks do not change
+const CAP_BANK = ['Capital', 'Capital – no bank change', 'Old balance brought forward · bank not touched'];
+const CAP_CASH = ['Capital', 'Capital – no cash change', 'Old balance brought forward · cash not touched'];
 String obHint(M db, dynamic amt, String side, String via) {
   final a = r2(num0(amt).toDouble());
   if (via.isEmpty) return a > 0 ? 'Required: pick where the money moved' : 'Pick where the money moved';
@@ -162,14 +165,14 @@ class _PartyFormState extends State<PartyForm> {
     return [if (l.isNotEmpty) 'Limit ${money(n0(l))}', if (d.isNotEmpty) '$d days'].join(' · ');
   }
 
-  // round 10: no "Capital – no bank / cash change" choice any more; the bank / Cash must be picked. A party saved earlier
-  // with a Capital opening balance keeps it (shown as its current choice) so its balances do not move.
+  // round 61: "Capital – no bank change" / "Capital – no cash change" is offered every time (Add and Edit, customer and
+  // supplier). It posts the party's opening against Capital only, so Cash and the banks do not change. A party saved
+  // earlier with no bank / Cash (the server sends '') shows Capital as its current choice.
   String viaOf(M o, dynamic saved) => truthy(o['bank']) && o['bank'] != 'Capital'
       ? str(o['bank'])
       : (truthy(saved) && saved != 'Capital'
             ? str(saved)
             : (truthy(init?['id']) && n0(o['amt']) != 0 ? 'Capital' : ''));
-  late final bool oldCapG = f['obGBank'] == 'Capital', oldCapC = f['obCBank'] == 'Capital';
 
   @override
   void initState() {
@@ -217,16 +220,15 @@ class _PartyFormState extends State<PartyForm> {
       ['obC', 'obCSide', 'obCBank', 'Cash'],
     ]) {
       final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]), book = r[3];
-      final capOk = book == 'GST' ? oldCapG : oldCapC;
       if (!(a > 0)) continue;
       if (side != 'Dr' && side != 'Cr') {
         if (show) o[r[1]] = 'Select Dr or Cr';
         continue;
       }
       final okVia =
-          (via == 'Capital' && capOk) || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
+          via == 'Capital' || (book == 'GST' ? bankList.any((b) => b['id'] == via) : via == 'Cash');
       if (!okVia) {
-        if (show) o[r[2]] = 'Select ${book == 'GST' ? 'a bank account' : 'Cash in hand'}';
+        if (show) o[r[2]] = 'Select ${book == 'GST' ? 'a bank account' : 'Cash in hand'} or Capital';
         continue;
       }
       if (via == 'Capital' || side == 'Cr') continue;
@@ -381,7 +383,7 @@ class _PartyFormState extends State<PartyForm> {
           FormSec(
             ic: 'Scale',
             t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
-            d: obOpen ? 'Pick the bank / Cash the money moved through (required when there is an opening balance)' : _obSummary(),
+            d: obOpen ? 'Pick the bank / Cash the money moved through, or Capital if no money moved (required when there is an opening balance)' : _obSummary(),
             // round 34: closed until tapped (opens by itself when it has a value or an error)
             folded: !(obOpen || e.keys.any((k) => k.startsWith('ob'))),
             onToggle: () => setState(() => obOpen = !obOpen),
@@ -405,7 +407,7 @@ class _PartyFormState extends State<PartyForm> {
                 dis: !canVia,
                 e: er('obGBank'),
                 o: [
-                  if (oldCapG) ['Capital', 'Capital – no bank change (saved earlier)'],
+                  CAP_BANK,
                   ...(f['obGSide'] == 'Cr' ? bankList : banksThatCanPay(db, f['obG'], f['obGBank'])).map(
                     (b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}'],
                   ),
@@ -432,7 +434,7 @@ class _PartyFormState extends State<PartyForm> {
                 dis: !canVia,
                 e: er('obCBank'),
                 o: [
-                  if (oldCapC) ['Capital', 'Capital – no cash change (saved earlier)'],
+                  CAP_CASH,
                   ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}'],
                 ],
                 hint: canVia
