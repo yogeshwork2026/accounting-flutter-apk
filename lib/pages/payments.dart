@@ -241,6 +241,7 @@ class ChequesInHand extends StatelessWidget {
       title: 'Cheques in hand (${list.length})',
       ic: 'Wallet',
       child: Tbl(
+        pageRows: true, // round 66: page numbers on the desktop app
         empty: 'No cheque waiting to be deposited',
         h: const ['Received', 'Receipt', 'Customer', 'Cheque no', 'Amount', ''],
         rows: [
@@ -429,7 +430,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                 () {
                   final r = list[i];
                   return [
-                    sno(i, pg, 10),
+                    sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                     fmtD(r['date']),
                     Text(str(r['no']), style: ts(w: FontWeight.w600)),
                     pname(db, r['party']),
@@ -1086,7 +1087,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                   final v = list[i];
                   final iInv = v['against'] == 'INV' ? PI.where((z) => z['no'] == v['ref']).firstOrNull : null;
                   return [
-                    sno(i, pg, 10),
+                    sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                     fmtD(v['date']),
                     Text(str(v['vno']).ifEmpty('–'), style: ts(w: FontWeight.w600)),
                     pname(db, str(v['dr']).length > 2 ? str(v['dr']).substring(2) : ''),

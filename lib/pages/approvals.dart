@@ -2,6 +2,7 @@
 // General Entry, Product and Quotations waits here. Nothing of it is in the books (stock, balances, ledgers, reports)
 // until the Admin approves it. The Admin approves or rejects; a Manager sees their own requests and can cancel one.
 // New challans, sales and purchases keep their own "Pending approval" tab as before.
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
@@ -32,6 +33,9 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
   bool busy = true;
   final Set<String> working = {};
   List<M> rows = [];
+  // round 66: desktop page numbers
+  int page = 1, pages = 1, total = 0;
+  String _st = 'Pending';
 
   bool get admin => isAdmin(ctl.me);
 
@@ -125,12 +129,38 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
 
   @override
   Widget build(BuildContext context) {
-    final key = jsonOf([status, reload]);
+    // round 66 (desktop app): page numbers on all four tabs (Waiting, Approved, Rejected, All), with the "Show N" limit
+    final paged = deskUi(context);
+    final size = Pager.globalSize();
+    if (status != _st) {
+      _st = status;
+      page = 1;
+    }
+    final key = jsonOf([status, reload, if (paged) ...[page, size]]);
     want('appr', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.api('/approvals', params: {'status': status});
-        if (still('appr', key)) setS(() => rows = maps(r is Map ? r['rows'] : r));
+        final r = await Api.api('/approvals', params: {'status': status, if (paged) 'page': page, if (paged) 'pageSize': size, if (paged) '_fix': 1});
+        if (!still('appr', key)) return;
+        if (!paged) {
+          setS(() => rows = maps(r is Map ? r['rows'] : r));
+        } else if (r is Map) {
+          setS(() {
+            rows = maps(r['rows']);
+            total = n0(r['total']).toInt();
+            pages = math.max(1, n0(r['pages']).toInt());
+            page = n0(r['page']).toInt().clamp(1, pages);
+          });
+        } else {
+          // an older server sends the whole list: the page is cut here
+          final all = maps(r);
+          setS(() {
+            total = all.length;
+            pages = math.max(1, (all.length / size).ceil());
+            page = page.clamp(1, pages);
+            rows = all.skip((page - 1) * size).take(size).toList();
+          });
+        }
       } catch (e) {
         notify(e is ApiError ? e.message : 'Could not load approvals');
       } finally {
@@ -141,7 +171,8 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
     final intro = admin
         ? 'Changes made by Managers. Nothing here counts in stock, balances, ledgers or reports until you approve it.'
         : 'Your changes waiting for the admin. They count once the admin approves them.';
-    final filter = Seg(v: status, c: (v) => setState(() => status = v), o: _STATUS);
+    // round 66 (phone APK): the four tabs share the whole row evenly, with no empty space at the right
+    final filter = Seg(v: status, c: (v) => setState(() => status = v), o: _STATUS, fill: phone);
     if (phone) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(intro, style: ts(size: 12, color: C.mu)),
@@ -191,12 +222,13 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
         Tbl(
           loading: busy && rows.isEmpty,
           empty: status == 'Pending' ? 'Nothing is waiting for approval' : 'No requests',
-          h: const ['Sent', 'Module', 'Change', 'By', 'Status', ''],
+          h: paged ? const ['S No', 'Sent', 'Module', 'Change', 'By', 'Status', ''] : const ['Sent', 'Module', 'Change', 'By', 'Status', ''],
           // round 65: a click anywhere on the row opens the request
           onRow: (i) => _view(rows[i]),
           rows: [
-            for (final b in rows)
+            for (final (i, b) in rows.indexed)
               [
+                if (paged) sno(i, page, size),
                 _when(b['at']),
                 '${str(b['label'])} · ${str(b['action']) == 'add' ? 'New' : str(b['action']) == 'delete' ? 'Delete' : 'Edit'}',
                 ConstrainedBox(constraints: const BoxConstraints(minWidth: 260, maxWidth: 520), child: _detail(b)),
@@ -206,6 +238,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
               ],
           ],
         ),
+        if (paged) Pager(page: page, pages: pages, total: total, onPage: (p) => setState(() => page = p)),
       ]),
     );
   }

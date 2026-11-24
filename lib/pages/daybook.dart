@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 // Port of daybook.jsx: every entry date-wise, newest first, in tabs Payment / Receipt / Sales / Purchase / General Entry (and All).
 // Pick a Year, then a Month, then a Date — or a single date or a date range. Data comes from /api/reports/day-book.
 import 'package:flutter/material.dart';
@@ -305,10 +306,11 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
     // round 65 (desktop app): row 1 period type · Year · Search · Export PDF; then the 12 months on ONE row; then the
     // dates of the month on the next row (each row lined up, scrolling sideways only if the window is very narrow)
     Widget deskTop(VoidCallback exportX) {
+      // round 66: only the Year dropdown (no separate "Year" label), the same height as the other filters on the row
       final yearBox = SizedBox(
-        width: 120,
-        child: Fld(
-          l: '',
+        key: const ValueKey('db-year'),
+        width: 110,
+        child: Combo(
           ns: true,
           v: year,
           c: (y) => setState(() {
@@ -317,6 +319,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
             day = '';
           }),
           o: years.map((y) => [y, y]).toList(),
+          ph: 'Year',
         ),
       );
       final row1 = Row(
@@ -332,12 +335,13 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
             ],
           ),
           const SizedBox(width: 12),
-          if (mode == 'browse') ...[Text('Year', style: ts(size: Z.fsSm, color: C.mu)), const SizedBox(width: 6), yearBox],
-          if (mode == 'date') SizedBox(width: 170, child: Fld(l: '', t: 'date', v: one, c: (v) => setState(() => one = v.ifEmpty(t0)))),
+          if (mode == 'browse') yearBox,
+          // round 66: plain date boxes (no empty label space), so they sit on the same line as the other filters
+          if (mode == 'date') DateBox(width: 150, v: one, c: (v) => setState(() => one = v.ifEmpty(t0))),
           if (mode == 'range') ...[
-            SizedBox(width: 160, child: Fld(l: '', t: 'date', v: rng['from'], c: (v) => setState(() => rng = {...rng, 'from': v}))),
+            DateBox(width: 140, v: str(rng['from']), c: (v) => setState(() => rng = {...rng, 'from': v})),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(size: Z.fsSm, color: C.mu))),
-            SizedBox(width: 160, child: Fld(l: '', t: 'date', v: rng['to'], c: (v) => setState(() => rng = {...rng, 'to': v}))),
+            DateBox(width: 140, v: str(rng['to']), c: (v) => setState(() => rng = {...rng, 'to': v})),
           ],
           const SizedBox(width: 12),
           Expanded(child: Align(alignment: Alignment.centerLeft, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'No, party, account, note', maxWidth: 320))),
@@ -345,13 +349,17 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           Btn('Export PDF', icon: 'Download', onTap: exportX),
         ],
       );
-      Widget line(List<Widget> cells, double minCell) => LayoutBuilder(
+      // [slots]: the number of equal places on the row (more than the cells: the last places stay empty, so two rows
+      // of dates line up column by column)
+      Widget line(List<Widget> cells, double minCell, {int? slots}) => LayoutBuilder(
             builder: (_, cs) {
-              final fit = cs.maxWidth / cells.length - 6 >= minCell;
+              final n = math.max(cells.length, slots ?? 0);
+              final fit = cs.maxWidth / n - 6 >= minCell;
+              Widget cell(int i) => i < cells.length ? cells[i] : const SizedBox();
               final r = Row(children: [
-                for (var i = 0; i < cells.length; i++) ...[
+                for (var i = 0; i < n; i++) ...[
                   if (i > 0) const SizedBox(width: 6),
-                  fit ? Expanded(child: cells[i]) : SizedBox(width: minCell, child: cells[i]),
+                  fit ? Expanded(child: cell(i)) : SizedBox(width: minCell, child: cell(i)),
                 ],
               ]);
               return fit ? r : HScroll(thin: true, child: r);
@@ -384,7 +392,13 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           if (mode == 'browse') ...[
             const SizedBox(height: 10),
             line(months, 74),
-            if (dates.isNotEmpty) ...[const SizedBox(height: 8), line(dates, 34)],
+            // round 66: the dates of the month in TWO rows (first half, second half: 1–16 and 17–31 in a 31-day month), lined up in the same columns
+            if (dates.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              line(dates.take((dates.length + 1) ~/ 2).toList(), 40, slots: (dates.length + 1) ~/ 2),
+              const SizedBox(height: 6),
+              line(dates.skip((dates.length + 1) ~/ 2).toList(), 40, slots: (dates.length + 1) ~/ 2),
+            ],
           ],
         ]),
       );
@@ -460,6 +474,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
             child: Padding(padding: const EdgeInsets.only(top: 6), child: Btn('Export PDF', icon: 'Download', onTap: exportX)),
           ),
         const SizedBox(height: 10),
+        // round 66 (desktop app): no Entries / Receipts / Sales / General entries cards (the tabs below show the counts)
+        if (!deskUi(context))
         StatStrip([
             Stat(
               loading: busy && maps(data['rows']).isEmpty,
@@ -496,7 +512,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
                   : 'Total in this tab ${money(asMap(data['summary'])['amount'] ?? 0)}',
             ),
         ]),
-        const SizedBox(height: 14),
+        SizedBox(height: deskUi(context) ? 0 : 14),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

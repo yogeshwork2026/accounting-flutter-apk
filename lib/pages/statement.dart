@@ -95,7 +95,8 @@ class StatementView extends StatefulWidget {
 }
 
 class StatementViewState extends State<StatementView> with Refetch {
-  static const pageSize = 50;
+  // round 66: the desktop "Show N" limit (the phone keeps 50 at a time)
+  static int get pageSize => listSize(50);
   int page = 1;
   String _fk = '';
   bool busy = true;

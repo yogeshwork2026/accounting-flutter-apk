@@ -110,6 +110,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     final loading = busy && lists[tab] == null;
     final table = tab == 'stock'
         ? Tbl(
+          pageRows: true, // round 66: page numbers on the desktop app
             loading: loading,
             empty: 'No product has negative stock',
             onRow: (i) => _open(l[i]),
@@ -127,6 +128,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
             ],
           )
         : Tbl(
+          pageRows: true, // round 66: page numbers on the desktop app
             loading: loading,
             empty: 'Every dealer has a company name, GST number, phone number and email',
             onRow: (i) => _open(l[i]),

@@ -505,6 +505,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
               const SizedBox(height: 20),
               Sec('Cash & bank opening balances list'),
               Tbl(
+                pageRows: true, // round 66: page numbers on the desktop app
                 empty: 'No opening balances saved yet. Enter amount above and tap Save balance.',
                 h: const ['S No', 'Date', 'Account', 'Opening amount (₹)', 'Balance type', 'Actions'],
                 rows: [
@@ -594,7 +595,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   /// round 31: the page of the list worked out from [everyone] (same rules as the server's debtors-creditors report)
   M _localPage() {
     final rows = _rowsOf(gf).where((r) => tab == 'all' || _side(r) == tab).toList();
-    const ps = 30; // round 36: 30 more each time the list nears its end (was 10)
+    final ps = listSize(30); // round 36: 30 more each time the list nears its end (was 10); round 66: desktop "Show N"
     final pages = rows.isEmpty ? 1 : (rows.length / ps).ceil();
     final pg = page.clamp(1, pages);
     final shown = (scrollPaging || phoneLayout) ? rows.take(pg * ps).toList() : rows.skip((pg - 1) * ps).take(ps).toList();
@@ -705,10 +706,14 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     // round 62: counted on the parties the tabs show (search / Type / City-Outer filters applied); each party is in the
     // list once (debtor OR creditor by its net Total balance), so a count is a number of parties
     final shownAll = _rowsOf('');
-    final gCount = <String, int>{};
+    // round 66: a party with GST to receive and Cash to pay (or the other way round) is a debtor AND a creditor (two
+    // rows); a category counts it once
+    final gIds = <String, Set<String>>{};
     for (final r in shownAll) {
-      gCount[_grp(r)] = (gCount[_grp(r)] ?? 0) + 1;
+      (gIds[_grp(r)] ??= {}).add(str(_p(r)['id'] ?? r['id']));
     }
+    final gCount = {for (final e in gIds.entries) e.key: e.value.length};
+    final nParties = {for (final r in shownAll) str(_p(r)['id'] ?? r['id'])}.length;
     final catTabs = TabsBar(
       v: vw == 'cat' && gf.isEmpty ? '#cat' : gf,
       c: (v) => setState(() {
@@ -723,7 +728,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       o: [
         // round 30: no "· 0" counts while the parties are still loading
         ['#cat', 'All categories · ${groups.where((g) => g.isNotEmpty).length}'],
-        ['', busyAll ? 'All parties' : 'All parties · ${shownAll.length}'],
+        ['', busyAll ? 'All parties' : 'All parties · $nParties'],
         for (final g in groups.where((g) => g.isNotEmpty)) [g, busyAll ? g : '$g · ${gCount[g] ?? 0}'],
       ],
     );
@@ -890,7 +895,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                   final r = list[i], p = _p(r);
                   final pay = r['side'] == 'pay';
                   return [
-                    '${i + 1}', // round 21: rows of later pages are added under the first ones
+                    // round 21: rows of later pages are added under the first ones (phone); round 66: desktop S No goes on across pages
+                    (scrollPaging || phoneLayout) ? '${i + 1}' : sno(i, pg, n0(data['pageSize']).toInt()),
                     str(p['code']).ifEmpty('–'),
                     partyWho(db, p['id'] ?? r['id'], str(p['name']), s: str(p['company'])),
                     str(p['type']).ifEmpty(tab == 'recv' ? 'Customer' : 'Supplier'),
@@ -1337,6 +1343,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
         title: 'Orders & invoices with GST in ${r['l']}',
         action: Text('${maps(r['txns']).length} records', style: ts(size: 12, color: C.mu)),
         child: Tbl(
+          pageRows: true, // round 66: page numbers on the desktop app
           // round 21: tap a sale to open its challan, a purchase to open its invoice
           onRow: (i) {
             final t = maps(r['txns'])[i];

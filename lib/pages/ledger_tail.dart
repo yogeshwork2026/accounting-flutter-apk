@@ -7,6 +7,7 @@
 // the pages in between (missing rows). Now the app asks for "the 10 entries before entry X" (GET /reports/ledger
 // ?tail=1 / ?before=<id>): the place never shifts, rows are kept once by their key, and nothing is skipped.
 // The running balance of every row is still worked out by the server over the whole ledger.
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
@@ -26,8 +27,12 @@ class TailRows {
   int total = 0;
   String key = ''; // the filter these rows belong to
 
+  /// round 66 (desktop app): page numbers counted from the latest entry (page 1 = the latest rows)
+  int page = 1, pages = 1;
+  int? _start;
+
   /// how many entries come before the first row shown (for the S No column)
-  int get before => (total - rows.length).clamp(0, 1 << 30);
+  int get before => _start ?? (total - rows.length).clamp(0, 1 << 30);
 
   static String rowKey(M r) => '${r['id']}|${r['side'] ?? ''}|${r['debit']}|${r['credit']}';
 
@@ -36,6 +41,32 @@ class TailRows {
     total = n0(r['total']).toInt();
     hasMore = r['hasMore'] == true;
     cursor = r['cursor'] == null ? null : str(r['cursor']);
+    _start = r['start'] == null ? null : n0(r['start']).toInt();
+  }
+
+  /// round 66 (desktop app): one page of [size] entries, page 1 holding the latest. The rows of the page replace the
+  /// ones shown (nothing is added under them).
+  Future<void> gotoPage(M params, int p, int size, {required String forKey}) async {
+    busy = true;
+    try {
+      final r = await Api.report('ledger', {...params, 'tail': 1, 'page': math.max(1, p), 'pageSize': size, '_fix': 1});
+      if (r is! Map || forKey != key) return;
+      final m = Map<String, dynamic>.from(r);
+      final seen = <String>{};
+      rows = [for (final x in maps(m['rows'])) if (seen.add(rowKey(x))) x];
+      _take(m);
+      if (m['pages'] != null) {
+        pages = math.max(1, n0(m['pages']).toInt());
+        page = n0(m['page']).toInt().clamp(1, pages);
+      } else {
+        // an older server has no page numbers: it sends the latest rows only
+        pages = 1;
+        page = 1;
+      }
+      loaded = true;
+    } finally {
+      busy = false;
+    }
   }
 
   /// the latest [n] entries (first load, a new filter, or again after a change – then as many as were shown)
@@ -48,6 +79,7 @@ class TailRows {
       final seen = <String>{};
       rows = [for (final x in maps(m['rows'])) if (seen.add(rowKey(x))) x];
       _take(m);
+      _start = null;
       loaded = true;
     } finally {
       busy = false;
@@ -190,4 +222,17 @@ List<(M, int)> latestFirst(List<M> rows, {bool groups = false}) {
     for (var i = g.length - 1; i >= 0; i--)
       for (final r in g[i]) (r, i),
   ];
+}
+
+/// round 66 (desktop app): page numbers under a ledger (‹ Previous · 1 2 3 … · Next › and "Show N"); page 1 holds the
+/// latest entries, the last page the oldest ones and the opening balance
+class TailPager extends StatelessWidget {
+  final TailRows t;
+  final void Function(int) onPage;
+  const TailPager({super.key, required this.t, required this.onPage});
+  @override
+  Widget build(BuildContext context) {
+    if (!t.loaded || t.total == 0) return const SizedBox();
+    return Pager(page: t.page, pages: t.pages, total: t.total, onPage: onPage);
+  }
 }

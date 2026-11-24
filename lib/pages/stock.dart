@@ -338,7 +338,7 @@ class _StockPageState extends State<StockPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('products-stocks', {'page': page, 'pageSize': 30, 'category': cf, 'search': q}); // round 36: 30 at a time
+        final r = await Api.report('products-stocks', {'page': page, 'pageSize': listSize(30), 'category': cf, 'search': q}); // round 36: 30 at a time; round 66: desktop "Show N"
         if (still('list', key)) {
           setS(() {
             data = more(data, listOf(r));
@@ -616,7 +616,7 @@ class _StockPageState extends State<StockPage> with Refetch {
               );
             },
           ),
-        if (n0(data['pages']) > 1) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+        if (n0(data['pages']) > 1 || deskLayout) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -753,7 +753,7 @@ class _StockPageState extends State<StockPage> with Refetch {
               if (tax) '',
             ],
           ),
-          if (n0(data['pages']) > 1) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
+          if (n0(data['pages']) > 1 || deskLayout) Pager(page: page0, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p)),
         ]),
       ),
     ]);

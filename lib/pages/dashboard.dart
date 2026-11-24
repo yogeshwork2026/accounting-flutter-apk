@@ -89,7 +89,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final children = <Widget>[
       // round 5: on phone the Refresh and New Challan buttons are gone (pull down / the + menu do the same)
       // round 11: no Refresh / New Challan buttons on the desktop either (the figures reload by themselves; + Create makes a challan)
-      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const []),
+      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const [], compactDates: true), // round 66: From / To on one line (desktop app)
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];
     final dd = d;

@@ -2258,7 +2258,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                 () {
                   final q = rows[i];
                   return [
-                    sno(i, pg, 10),
+                    sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                     Text(str(q['no']), style: ts(w: FontWeight.w600)),
                     str(q['date']),
                     Who(str(q['partyName']).ifEmpty(pname(db, q['party']))),

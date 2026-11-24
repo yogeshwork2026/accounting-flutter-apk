@@ -1256,6 +1256,11 @@ class Tbl extends StatelessWidget {
 
   /// phone cards: the columns shown up front (the rest open with "More details"); default the first four
   final List<String>? cardKeys;
+
+  /// round 66 (desktop app): a list that comes whole from the book is shown a page at a time, with page numbers and
+  /// the "Show N" limit under it. The S No a page gives its rows is kept (it goes on across pages); the footer
+  /// (totals) is the whole list's. The phone shows every row, as before.
+  final bool pageRows;
   const Tbl({
     super.key,
     required this.h,
@@ -1269,6 +1274,7 @@ class Tbl extends StatelessWidget {
     this.onRow,
     this.phoneTable = false,
     this.cardKeys,
+    this.pageRows = false,
   }) : _desk = false;
   const Tbl._desk({
     required this.h,
@@ -1282,7 +1288,7 @@ class Tbl extends StatelessWidget {
     this.onRow,
     this.phoneTable = false,
     this.cardKeys,
-  }) : _desk = true;
+  }) : _desk = true, pageRows = false;
   final bool _desk;
 
   static final _sNoHead = RegExp(r'^(s\.? ?no\.?|#|sr\.? ?no\.?)$', caseSensitive: false);
@@ -1468,6 +1474,7 @@ class Tbl extends StatelessWidget {
   // round 31: no size / fade animation – the new tab's rows (kept in memory) replace the old ones in the same frame,
   // so nothing slides or jumps up and down while switching tabs
   Widget build(BuildContext context) {
+    if (pageRows && deskUi(context)) return _TblPages(t: this);
     if (!_desk && deskUi(context)) return _deskArranged();
     return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
   }
@@ -1747,21 +1754,23 @@ class Seg extends StatelessWidget {
   /// round 10: options shown greyed out that cannot be picked
   final Set<String> off;
   final String? offTip;
-  const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip});
+  /// round 66: the options share the whole width evenly (the phone's Approvals tabs); no empty space at the right
+  final bool fill;
+  const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip, this.fill = false});
   // phone: slides sideways instead of running off the screen
   @override
   Widget build(BuildContext context) =>
-      isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg();
+      fill ? _seg() : (isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg());
 
   Widget _seg() => Container(
     padding: const EdgeInsets.all(3),
     decoration: BoxDecoration(color: C.tabList, borderRadius: BorderRadius.circular(9)),
     child: Row(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
       children: [
-        for (final x in o)
-          Padding(
-            padding: const EdgeInsets.only(right: 2),
+        for (final (i, x) in o.indexed)
+          _wrapFill(Padding(
+            padding: fill ? const EdgeInsets.symmetric(horizontal: 1) : const EdgeInsets.only(right: 2),
             child: Tooltip(
               message: off.contains(x[0]) ? (offTip ?? '') : '',
               child: Hover(
@@ -1790,25 +1799,30 @@ class Seg extends StatelessWidget {
                           Ic(x[2], size: 13, color: dis ? C.ph : (on ? C.tx : C.mu)),
                           const SizedBox(width: 5),
                         ],
-                        Text(
+                        _shrink(Text(
                           x[1],
+                          maxLines: 1,
                           style: ts(
                             w: on ? FontWeight.w600 : FontWeight.w500,
                             ls: 0,
                             height: 1.2,
                             color: dis ? C.ph : null,
                           ),
-                        ),
+                        )),
                       ],
                     ),
                   );
                 },
               ),
             ),
-          ),
+          )),
       ],
     ),
   );
+
+  Widget _wrapFill(Widget w) => fill ? Expanded(child: w) : w;
+  // a label too long for a very narrow screen gets a little smaller instead of being cut
+  Widget _shrink(Widget w) => fill ? Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: w)) : w;
 }
 
 class TabsBar extends StatelessWidget {
@@ -2914,6 +2928,8 @@ class DateBox extends StatelessWidget {
   final bool dis, err;
   final String? min, max;
   final double? width;
+  /// round 66: a slightly smaller box (the Dashboard's From / To on the desktop app)
+  final bool compact;
   const DateBox({
     super.key,
     required this.v,
@@ -2923,6 +2939,7 @@ class DateBox extends StatelessWidget {
     this.min,
     this.max,
     this.width,
+    this.compact = false,
   });
   String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)
       ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}'
@@ -2948,8 +2965,8 @@ class DateBox extends StatelessWidget {
           },
     builder: (h) => Container(
       width: width,
-      height: Z.hIn,
-      padding: const EdgeInsets.only(left: 10, right: 8),
+      height: compact ? Z.hIn - 4 : Z.hIn,
+      padding: compact ? const EdgeInsets.only(left: 8, right: 6) : const EdgeInsets.only(left: 10, right: 8),
       decoration: BoxDecoration(
         color: dis ? C.mutedBg : C.card,
         border: Border.all(color: err ? C.bad : (h ? C.bdInH : C.bdIn)),
@@ -2961,12 +2978,14 @@ class DateBox extends StatelessWidget {
           Expanded(
             child: Text(
               _show(v),
-              style: ts(size: Z.fsSm, color: v.isEmpty ? C.ph : C.tx),
+              style: ts(size: compact ? Z.fsXs : Z.fsSm, color: v.isEmpty ? C.ph : C.tx),
               maxLines: 1,
+              overflow: TextOverflow.clip,
+              softWrap: false,
             ),
           ),
-          const SizedBox(width: 6),
-          Ic('Calendar', size: 14, color: C.tx2),
+          SizedBox(width: compact ? 4 : 6),
+          Ic('Calendar', size: compact ? 12 : 14, color: C.tx2),
         ],
       ),
     ),
@@ -4553,6 +4572,41 @@ class Kbd extends StatelessWidget {
   );
 }
 
+/// round 66: one page of a whole-list [Tbl] on the desktop app (see [Tbl.pageRows])
+class _TblPages extends StatefulWidget {
+  final Tbl t;
+  const _TblPages({required this.t});
+  @override
+  State<_TblPages> createState() => _TblPagesState();
+}
+
+class _TblPagesState extends State<_TblPages> {
+  int page = 1;
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.t, n = t.rows.length, size = Pager.globalSize();
+    final pages = math.max(1, (n / size).ceil());
+    page = page.clamp(1, pages);
+    final from = (page - 1) * size, to = math.min(n, from + size);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Tbl(
+        h: t.h,
+        rows: n == 0 ? t.rows : t.rows.sublist(from, to),
+        foot: t.foot,
+        empty: t.empty,
+        loading: t.loading,
+        minWidth: t.minWidth,
+        maxHeight: t.maxHeight,
+        numCols: t.numCols,
+        onRow: t.onRow == null ? null : (i) => t.onRow!(from + i),
+        phoneTable: t.phoneTable,
+        cardKeys: t.cardKeys,
+      ),
+      if (!t.loading) Pager(page: page, pages: pages, total: n, onPage: (p) => setState(() => page = p)),
+    ]);
+  }
+}
+
 // ───────── pager ─────────
 const PAGE_SIZES = [10, 25, 50, 100];
 
@@ -4561,6 +4615,10 @@ const PAGE_SIZES = [10, 25, 50, 100];
 /// Round 65: the Windows / Linux app shows page numbers (1, 2, 3 · Previous · Next) instead; the phone keeps scrolling.
 bool get scrollPaging => !deskLayout;
 int getPageSize(dynamic prefs) => 0;
+
+/// round 66: the rows one page of a list asks for – the "Show N" limit picked under any desktop list (10 by default);
+/// the phone keeps its own step ([phone]) and loads more as you scroll
+int listSize(int phone) => scrollPaging ? phone : Pager.globalSize();
 
 class Pager extends StatelessWidget {
   final int page, pages, total;
@@ -4606,7 +4664,8 @@ class Pager extends StatelessWidget {
                 '$total records · page $cur / $P',
                 style: ts(size: Z.fsSm, color: C.mu),
               ),
-              if (!noLen) ...[
+              // round 66: every desktop list honours the limit, so "Show N" is always offered there
+              if (!noLen || !scrollPaging) ...[
                 const SizedBox(width: 12),
                 Text(
                   'Show ',
@@ -4616,7 +4675,13 @@ class Pager extends StatelessWidget {
                   width: 74,
                   child: Combo(
                     v: str(size),
-                    c: (v) => onSize(int.parse(v)),
+                    // round 66: a new limit starts again from page 1 (the old page number may not exist any more)
+                    c: (v) {
+                      final n = int.parse(v);
+                      if (n == size) return;
+                      onSize(n);
+                      if (cur != 1) onPage(1);
+                    },
                     o: PAGE_SIZES.map((n) => [str(n), str(n)]).toList(),
                     ns: true,
                   ),
@@ -4907,7 +4972,9 @@ class FilterBar extends StatefulWidget {
   final Widget? lead;
   /// round 47: the filter icon first on a phone (Filter · All / Tax / Cash · Share, or Filter · period · Share · PDF)
   final bool filterFirst;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false});
+  /// round 66 (desktop app, Dashboard): From and To kept together on ONE line, in slightly smaller boxes
+  final bool compactDates;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false, this.compactDates = false});
   @override
   State<FilterBar> createState() => _FilterBarState();
 }
@@ -4921,7 +4988,7 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, children: widget.children);
 }
 
 class _FilterBarView extends StatelessWidget {
@@ -4932,8 +4999,8 @@ class _FilterBarView extends StatelessWidget {
   final VoidCallback reset;
   final M def;
   final Widget? lead;
-  final bool filterFirst;
-  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false}) : _children = children;
+  final bool filterFirst, compactDates;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false}) : _children = children;
   final List<Widget> _children;
   List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
   static bool _phone = false;
@@ -5127,8 +5194,12 @@ class _FilterBarView extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   filterIcon(active),
-                  seg,
+                  // round 66 (Dashboard): a narrow window scrolls the period buttons sideways instead of cutting them
+                  if (compactDates && deskUi(context)) HScroll(thin: true, child: seg) else seg,
                   if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
+                  if (compactDates && deskUi(context))
+                    _compactDates()
+                  else ...[
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -5163,6 +5234,7 @@ class _FilterBarView extends StatelessWidget {
                       ),
                     ],
                   ),
+                  ],
                   if (parties != null && children.isEmpty && !deskUi(context)) partyBox(220),
                 ],
               ),
@@ -5173,6 +5245,23 @@ class _FilterBarView extends StatelessWidget {
     );
   }
 
+  /// round 66 (desktop app, Dashboard): "From [date] To [date]" as one piece, so the two dates never go to separate lines
+  Widget _compactDates() => Row(
+    key: const ValueKey('dash-dates'),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Ic('Calendar', size: 13, color: C.mu),
+      const SizedBox(width: 4),
+      Text('From', style: ts(size: Z.fsXs, color: C.mu)),
+      const SizedBox(width: 4),
+      DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 104, compact: true, max: truthy(v['to']) ? str(v['to']) : null),
+      const SizedBox(width: 8),
+      Text('To', style: ts(size: Z.fsXs, color: C.mu)),
+      const SizedBox(width: 4),
+      DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 104, compact: true, min: truthy(v['from']) ? str(v['from']) : null),
+    ],
+  );
+
   // desktop: the page's own buttons (Refresh, New Challan, Export…) stay on the filter row, at the right
   Widget _withTrail(Widget w, {Widget Function(double)? party}) => party != null
       ? LayoutBuilder(
@@ -5180,7 +5269,8 @@ class _FilterBarView extends StatelessWidget {
             children: [
               Expanded(child: w),
               const SizedBox(width: 8),
-              party((bc.maxWidth * 0.3).clamp(150, 300).toDouble()),
+              // round 66: a little narrower on the Dashboard, so the period, From and To fit on the first row more often
+              party(compactDates ? (bc.maxWidth * 0.24).clamp(150, 240).toDouble() : (bc.maxWidth * 0.3).clamp(150, 300).toDouble()),
             ],
           ),
         )

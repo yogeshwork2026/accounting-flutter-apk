@@ -631,7 +631,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           'group': gf,
           'loc': lf,
           'page': page,
-          'pageSize': 30, // round 36: 30 at a time (was 10)
+          'pageSize': listSize(30), // round 36: 30 at a time (was 10); round 66: the desktop "Show N" limit
         });
         if (still('parties', key)) setS(() => data = more(data, listOf(r)));
       } finally {
@@ -878,7 +878,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           ),
           // round 31: no count text under the All / City / Outer filter
           table,
-          if (n0(data['pages']) > 1)
+          if (n0(data['pages']) > 1 || deskLayout)
             Pager(
               page: n0(data['page']).toInt(),
               pages: n0(data['pages']).toInt(),
@@ -948,7 +948,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             children: [
               if (groups.isNotEmpty) catTabs, // round 20: Area / category tabs
               table,
-              if (vw == 'list' && n0(data['pages']) > 1)
+              if (vw == 'list' && (n0(data['pages']) > 1 || deskLayout))
                 Pager(
                   page: n0(data['page']).toInt(),
                   pages: n0(data['pages']).toInt(),
@@ -1045,6 +1045,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   // round 45: the latest 10 entries first, scrolling up loads the 10 before them (phone and desktop)
   final t = TailRows();
   bool loading = true;
+  String _pk = '';
+  int lp = 1; // round 66: the desktop page shown
   M? get data => t.loaded ? t.meta : null;
   M get _params => {'account': 'P:${widget.id}', 'bill': f == 'ALL' ? '' : f, 'order': 'asc'};
   Future<void> _older() async {
@@ -1215,11 +1217,24 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         ..loaded = false
         ..hasMore = false;
     }
+    // round 66 (desktop app): page numbers (page 1 = the latest entries) with the "Show N" limit; the phone keeps
+    // loading older entries as you scroll. The entries, the GST / Cash split and the balances are the same as before.
+    final paged = deskUi(context);
+    final size = Pager.globalSize();
+    if (key != _pk) {
+      _pk = key;
+      lp = 1;
+    }
     // after a change anywhere the same number of latest entries is loaded again (the view stays where it was)
-    want('ledger', key, () async {
+    want('ledger', paged ? jsonOf([key, lp, size]) : key, () async {
       setS(() => loading = true);
       try {
-        await t.latest(_params, n: math.max(LEDGER_STEP, t.rows.length), forKey: key);
+        if (paged) {
+          await t.gotoPage(_params, lp, size, forKey: key);
+          if (t.page != lp) lp = t.page;
+        } else {
+          await t.latest(_params, n: math.max(LEDGER_STEP, t.rows.length), forKey: key);
+        }
       } finally {
         setS(() => loading = false);
       }
@@ -1321,7 +1336,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
               }(),
           ],
         ),
-        OlderLoader(t: t, onOlder: _older),
+        if (paged) TailPager(t: t, onPage: (p) => setState(() => lp = p)) else OlderLoader(t: t, onOlder: _older),
       ],
     );
   }

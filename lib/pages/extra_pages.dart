@@ -61,7 +61,8 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
   M get db => store.db!;
   M? get nav => widget.a.nav;
   late String a = str(nav?['acct']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
-  String bf = 'ALL', _fk = '';
+  String bf = 'ALL', _fk = '', _pk = '';
+  int lp = 1; // round 66: the desktop page shown
   // round 45: the latest 10 entries first; scrolling up loads the 10 before them (no page numbers, so no repeated or
   // missing rows when entries are added elsewhere)
   final tl = TailRows();
@@ -174,12 +175,25 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         ..hasMore = false;
     }
     final isAll = a == 'ALL', badRange = from.isNotEmpty && to.isNotEmpty && from.compareTo(to) > 0;
+    // round 66 (desktop app): page numbers (page 1 = the latest entries) with the "Show N" limit; the phone keeps
+    // loading older entries as you scroll
+    final paged = deskUi(context);
+    final size = Pager.globalSize();
+    if (fk != _pk) {
+      _pk = fk;
+      lp = 1;
+    }
     if (!badRange) {
       // after a change anywhere the same number of latest entries is loaded again (the view stays where it was)
-      want('led', fk, () async {
+      want('led', paged ? jsonOf([fk, lp, size]) : fk, () async {
         setS(() => busy = true);
         try {
-          await tl.latest(_q, n: math.max(LEDGER_STEP, tl.rows.length), forKey: fk);
+          if (paged) {
+            await tl.gotoPage(_q, lp, size, forKey: fk);
+            if (tl.page != lp) lp = tl.page;
+          } else {
+            await tl.latest(_q, n: math.max(LEDGER_STEP, tl.rows.length), forKey: fk);
+          }
         } finally {
           if (mounted) setS(() => busy = false);
         }
@@ -238,11 +252,11 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
           CardGrid(
             cols: isAll ? 3 : 4,
             children: [
-              if (!isAll) Stat(k: 'Opening', v: crdr(opening), on: () => _reload('all')),
+              if (!isAll) Stat(k: 'Opening', v: crdr(opening), on: () => paged ? setState(() => lp = tl.pages) : _reload('all')),
               Stat(k: 'Debit total', v: money(debit), on: () => ledgerList('debit')),
               Stat(k: 'Credit total', v: money(credit), on: () => ledgerList('credit')),
               if (isAll) Stat(k: 'Difference', v: money(r2(debit - credit)), tone: r2(debit - credit).abs() > 0.005 ? 'bad' : 'ok', on: () => ledgerList('debit')),
-              if (!isAll) Stat(k: 'Closing', v: crdr(closing), tone: 'ok', on: () => _reload(LEDGER_STEP)),
+              if (!isAll) Stat(k: 'Closing', v: crdr(closing), tone: 'ok', on: () => paged ? setState(() => lp = 1) : _reload(LEDGER_STEP)),
             ],
           ),
           const SizedBox(height: 12),
@@ -326,7 +340,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                   ],
             foot: isAll ? null : ['', '', '', '', 'Total (this period)', money(debit), money(credit), crdr(closing)],
           ),
-          OlderLoader(t: tl, onOlder: _older),
+          if (paged) TailPager(t: tl, onPage: (p) => setState(() => lp = p)) else OlderLoader(t: tl, onOlder: _older),
         ],
       ),
     );
@@ -692,6 +706,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
         else
           AppCard(
             child: Tbl(
+              pageRows: true, // round 66: page numbers on the desktop app
               loading: busy,
               empty: 'Nothing unpaid',
               onRow: (i) => openPartyLedger(asMap(rows[i]['p'])['id']), // round 21: tap a party to open its ledger
@@ -904,6 +919,7 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
         const SizedBox(height: 12),
         AppCard(
           child: Tbl(
+            pageRows: true, // round 66: page numbers on the desktop app
             loading: busy,
             empty: 'No bills',
             // round 21: tap a bill to open its Challan Details page

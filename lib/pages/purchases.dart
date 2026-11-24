@@ -1626,7 +1626,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                       final ls = maps(v['items'] ?? v['lines']);
                       final isPending = truthy(v['pend']) && !truthy(v['rej']);
                       return [
-                        sno(i, pg, 10),
+                        sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                         Text.rich(
                           TextSpan(
                             children: [
@@ -1721,6 +1721,7 @@ extension _DeletedTab on _PurchasesPageState {
         ),
       ),
       Tbl(
+        pageRows: true, // round 66: page numbers on the desktop app
         loading: delBusy && del.isEmpty,
         empty: 'No deleted purchases in the last 7 days',
         h: const ['S No', 'Invoice', 'Date', 'Supplier', 'Bill', 'Deleted by', 'Net total', 'Status', ''],

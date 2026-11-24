@@ -449,6 +449,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
         Btn.primary('Add user', icon: 'UserPlus', onTap: addUser),
       ]),
       child: Tbl(
+        pageRows: true, // round 66: page numbers on the desktop app
         h: const ['Name', 'Username', 'Email', 'Role', 'Default godown', ''],
         rows: [
           for (final u in users)
@@ -561,7 +562,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
             rows: [
               for (var i = 0; i < rows.length; i++)
                 [
-                  sno(i, pg, 10),
+                  sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                   str(rows[i]['date']),
                   str(rows[i]['type']),
                   truthy(rows[i]['bill']) ? billTag(str(rows[i]['bill'])) : '',

@@ -391,6 +391,7 @@ class _PendingRequestsState extends State<PendingRequests> with Refetch {
     final l = rows;
     if (widget.compact && l.isEmpty) return const SizedBox();
     final list = Tbl(
+      pageRows: true, // round 66: page numbers on the desktop app
       loading: busy && l.isEmpty,
       empty: 'Nothing waiting for approval',
       h: const ['Date', 'No', 'Party', 'Details', 'Amount', 'By', 'Status', ''],
@@ -727,6 +728,7 @@ class _DeletedEntriesState extends State<DeletedEntries> {
     final l = widget.rows;
     final note = Text('Deleted ${word}s stay here for 7 days, then they are removed for good. They are not in the books. Restore puts one back exactly as it was.', style: ts(size: Z.fsXs, color: C.mu));
     final list = Tbl(
+      pageRows: true, // round 66: page numbers on the desktop app
       loading: widget.loading,
       empty: 'Nothing deleted in the last 7 days',
       h: const ['No', 'Date', 'Party', 'Amount', 'Deleted by', 'Removed for good', 'Status', ''],

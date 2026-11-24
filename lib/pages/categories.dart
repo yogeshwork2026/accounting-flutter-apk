@@ -329,6 +329,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             ]),
           ),
           Tbl(
+            pageRows: true, // round 66: page numbers on the desktop app
             loading: firstLoad,
             empty: 'No categories found',
             h: const ['S No', 'Code', 'Name', 'Type', 'Sub-categories', 'Products', 'Stock qty', 'Stock value', ''],
