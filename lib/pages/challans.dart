@@ -188,8 +188,12 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       children: [
         // round 47: row 1 Filter · All / Tax / Cash · Share; row 2 Search · PDF · New; row 3 the tabs (the same on every
         // list page). The period and the customer are picked from the filter icon.
-        if (widget.newBtn)
-          FilterBar(
+        // round 65: the desktop app shows the two-row bar (All / Tax / Cash · Share · PDF, then Search · period · New)
+        if (widget.newBtn || phone)
+          ...listTop(
+            context,
+            showFilter: widget.newBtn,
+            filter: FilterBar(
             v: fl,
             c: (v) => setState(() => fl = v),
             parties: partiesOf(db).toList(),
@@ -208,15 +212,15 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             ),
             children: [shareBtn(() => _pdf(share: true))],
           ),
-        if (widget.newBtn || phone)
-          phoneSearchRow(
             search: SearchIn(
               v: q,
               c: (v) => setState(() => q = v),
               ph: 'Search number / party / made by / vehicle',
               maxWidth: 1000,
             ),
-            buttons: [if (widget.newBtn) ...[pdfSq(_pdf), sqBtn('Plus', 'New $word', newChallan, primary: true)]],
+            buttons: [if (widget.newBtn) pdfSq(_pdf)],
+            onNew: widget.newBtn ? newChallan : null,
+            newLabel: 'New $word',
           ),
         TabsBar(
           v: tab,

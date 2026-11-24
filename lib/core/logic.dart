@@ -536,7 +536,17 @@ List<M> godownsMineFirst(M db) {
 }
 
 String myGd(M db) => str(godownsMineFirst(db)[0]['id']);
-String gdOf(M db, M x) => truthy(x['gd']) ? str(x['gd']) : str(godowns(db)[0]['id']);
+String gdOf(M db, M x) {
+  if (truthy(x['gd'])) return str(x['gd']);
+  // round 65 (speed): the first godown without copying the whole godown list for every line
+  final l = co(db)['godowns'];
+  if (l is List) {
+    for (final g in l) {
+      if (g is Map) return str(g['id']);
+    }
+  }
+  return str(godowns(db)[0]['id']);
+}
 double stockQty(M db, dynamic pid, [String? gd]) =>
     sum(
       purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend']) && (gd == null || gdOf(db, p) == gd)),
@@ -1849,8 +1859,11 @@ String nextCategoryCode(List<M> cats, [dynamic parentId]) {
   return prefix + (nums.fold<int>(0, math.max) + 1).toString().padLeft(3, '0');
 }
 
-/// round 10: lists keep every loaded page under each other (scroll paging), so the row index is already the S No
-String sno(int i, [int page = 1, int pageSize = 10]) => (i + 1).toString().padLeft(2, '0');
+/// round 10: lists keep every loaded page under each other (scroll paging), so the row index is already the S No.
+/// Round 65: the desktop app shows one page at a time (page numbers), so S No goes on from the pages before.
+String sno(int i, [int page = 1, int pageSize = 10]) => (snoOffset(page, pageSize) + i + 1).toString().padLeft(2, '0');
+/// set by the UI layer: rows before [page] when lists are paged by number (0 when every page is kept under the other)
+int Function(int page, int pageSize) snoOffset = (_, _) => 0;
 
 // ───────────────────────── date ranges, scoping, expenses, P&L ─────────────────────────
 String addDays(String d, int n) {

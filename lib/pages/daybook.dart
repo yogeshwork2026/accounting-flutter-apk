@@ -185,8 +185,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.end,
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          HScroll(
+            thin: true,
             child: Seg(
               v: mode,
               c: (v) => up(() => mode = v),
@@ -302,6 +302,94 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
       ],
     ];
 
+    // round 65 (desktop app): row 1 period type · Year · Search · Export PDF; then the 12 months on ONE row; then the
+    // dates of the month on the next row (each row lined up, scrolling sideways only if the window is very narrow)
+    Widget deskTop(VoidCallback exportX) {
+      final yearBox = SizedBox(
+        width: 120,
+        child: Fld(
+          l: '',
+          ns: true,
+          v: year,
+          c: (y) => setState(() {
+            year = y;
+            month = '';
+            day = '';
+          }),
+          o: years.map((y) => [y, y]).toList(),
+        ),
+      );
+      final row1 = Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Seg(
+            v: mode,
+            c: (v) => setState(() => mode = v),
+            o: const [
+              ['browse', 'Year · Month · Date', 'Calendar'],
+              ['date', 'Single date'],
+              ['range', 'Date range'],
+            ],
+          ),
+          const SizedBox(width: 12),
+          if (mode == 'browse') ...[Text('Year', style: ts(size: Z.fsSm, color: C.mu)), const SizedBox(width: 6), yearBox],
+          if (mode == 'date') SizedBox(width: 170, child: Fld(l: '', t: 'date', v: one, c: (v) => setState(() => one = v.ifEmpty(t0)))),
+          if (mode == 'range') ...[
+            SizedBox(width: 160, child: Fld(l: '', t: 'date', v: rng['from'], c: (v) => setState(() => rng = {...rng, 'from': v}))),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(size: Z.fsSm, color: C.mu))),
+            SizedBox(width: 160, child: Fld(l: '', t: 'date', v: rng['to'], c: (v) => setState(() => rng = {...rng, 'to': v}))),
+          ],
+          const SizedBox(width: 12),
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'No, party, account, note', maxWidth: 320))),
+          const SizedBox(width: 12),
+          Btn('Export PDF', icon: 'Download', onTap: exportX),
+        ],
+      );
+      Widget line(List<Widget> cells, double minCell) => LayoutBuilder(
+            builder: (_, cs) {
+              final fit = cs.maxWidth / cells.length - 6 >= minCell;
+              final r = Row(children: [
+                for (var i = 0; i < cells.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  fit ? Expanded(child: cells[i]) : SizedBox(width: minCell, child: cells[i]),
+                ],
+              ]);
+              return fit ? r : HScroll(thin: true, child: r);
+            },
+          );
+      final months = [
+        for (var i = 0; i < 12; i++)
+          () {
+            final k = _p2(i + 1), n = monthCount(k);
+            return chip(_MON[i], n > 0 ? '$n entr${n == 1 ? 'y' : 'ies'}' : 'No Entry', on: month == k, has: n > 0, w: double.infinity, tap: () => setState(() {
+                  month = month == k ? '' : k;
+                  day = '';
+                }));
+          }(),
+      ];
+      final dates = month.isEmpty
+          ? const <Widget>[]
+          : [
+              for (var i = 1; i <= _lastDay(year, month); i++)
+                () {
+                  final d = '$year-$month-${_p2(i)}', n = n0(days[d]).toInt();
+                  return chip('$i', n > 0 ? '$n' : '–', on: day == d, has: n > 0, today: d == t0, w: double.infinity, tap: () => setState(() => day = day == d ? '' : d));
+                }(),
+            ];
+      return Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          row1,
+          if (mode == 'browse') ...[
+            const SizedBox(height: 10),
+            line(months, 74),
+            if (dates.isNotEmpty) ...[const SizedBox(height: 8), line(dates, 34)],
+          ],
+        ]),
+      );
+    }
+
     void exportX() => csv(
       'day-book-${from.ifEmpty('all')}-${to.ifEmpty('all')}',
       ['Date', 'Type', 'No', 'Party', 'Account', 'Details', 'Amount'],
@@ -362,9 +450,11 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               sqBtn('Download', 'Export PDF', exportX),
             ],
           )
+        else if (deskUi(context))
+          deskTop(exportX)
         else
           ...filterParts(setState),
-        if (!phone)
+        if (!phone && !deskUi(context))
           Align(
             alignment: Alignment.centerRight,
             child: Padding(padding: const EdgeInsets.only(top: 6), child: Btn('Export PDF', icon: 'Download', onTap: exportX)),
@@ -411,8 +501,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
+              HScroll(
+                thin: true,
                 child: TabsBar(
                   v: tab,
                   c: (v) => setState(() => tab = v),

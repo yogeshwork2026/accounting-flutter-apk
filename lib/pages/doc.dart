@@ -2230,13 +2230,15 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, defaults: const {'from': '', 'to': '', 'party': ''}, filterFirst: true, children: [
-        shareBtn(() => _pdf(share: true)),
-        pdfBtn(_pdf),
-      ]),
-      searchNewRow(
-        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search quotation no / party', maxWidth: 1000),
-        tip: 'New quotation',
+      // round 65: two rows on the desktop app
+      ...listTop(
+        context,
+        filter: FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, defaults: const {'from': '', 'to': '', 'party': ''}, filterFirst: true, children: [
+          shareBtn(() => _pdf(share: true)),
+          pdfBtn(_pdf),
+        ]),
+        search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search quotation no / party', maxWidth: 1000),
+        newLabel: 'New quotation',
         onNew: canCreate(me, db, 'quote') ? newQuote : null,
       ),
       if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),

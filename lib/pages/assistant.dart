@@ -63,6 +63,8 @@ class AiChat extends ChangeNotifier {
   // round 30: an attached document (PDF / image / camera photo) waiting for "create a challan from this document"
   M? doc; // {name, pdf?: dataUrl, image?: dataUrl}
   String? docPrompt; // details read from it, shown to the user: nothing goes further until they say yes
+  /// round 65: the other files' entries when "a separate purchase for each file" was asked (sent with the first one)
+  List<dynamic>? docQueue;
   String docKind = '';
   int draftNo = 0;
   // round 37: a photo / PDF picked or taken, waiting above the box so a message can go with it (sent together)
@@ -140,6 +142,7 @@ class AiChat extends ChangeNotifier {
     pending = null;
     doc = null;
     docPrompt = null;
+    docQueue = null; // round 65
     docKind = '';
     stagedAll.clear();
     err = '';
@@ -538,7 +541,9 @@ class AiChat extends ChangeNotifier {
     doc = {
       'name': all.length > 1 ? '${all.length} ${pdf ? 'PDFs' : 'photos'}' : a['name'],
       if (a['pdf'] == true) 'pdf': a['url'] else 'image': a['url'],
-      if (all.length > 1) 'images': [for (final x in all) x['url']], // round 58: the server reads each and makes ONE entry
+      if (all.length > 1) 'images': [for (final x in all) x['url']], // round 58: the server reads each (round 65: one entry, one per file, or asks)
+      if (all.length > 1) 'names': [for (final x in all) str(x['name'])],
+      'text': t, // round 65: what was typed with the files (one / separate entries, which files, bill type, date)
     };
     view = [...view, bubble];
     if (t.isEmpty) {
@@ -574,7 +579,7 @@ class AiChat extends ChangeNotifier {
         if (await _challanDoc(kind, text)) return;
         if (my != _chatNo) return;
       }
-      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': kind, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images']}, timeout: const Duration(seconds: 120)));
+      final res = asMap(await Api.api('/ai/pdf', method: 'POST', body: {'name': d['name'], 'kind': kind, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images'], if (d['names'] != null) 'names': d['names'], 'text': text.isNotEmpty ? text : str(d['text'])}, timeout: const Duration(seconds: 120)));
       if (my != _chatNo) return;
       busy = false;
       // round 37: 'auto' – the server says what the document is (purchase, challan, expense, receipt, payment or 'ask')
@@ -582,8 +587,10 @@ class AiChat extends ChangeNotifier {
       if (str(res['answer']).isNotEmpty || k == 'ask') {
         final a = str(res['answer']).ifEmpty('I could not tell what this document is. Tell me what to make from it.');
         history.add({'role': 'user', 'content': '[Attached ${d['image'] != null ? 'photo' : 'PDF'} ${d['name']}]'});
-        history.add({'role': 'assistant', 'content': a});
-        view = [...shown, {'role': 'bot', 'text': a}];
+        // round 65: several files for different parties – "one entry or one per file?" (the files read are kept on it)
+        history.add({'role': 'assistant', 'content': a, if (res['multi'] is Map) 'multi': res['multi']});
+        if (res['multi'] is Map) doc = null; // the answer (one / separate) goes to the chat, the files read are on the question
+        view = [...shown, {'role': 'bot', 'text': a, if (res['choices'] is List) 'choices': res['choices']}];
         _set();
         _save(my);
         return;
@@ -608,6 +615,8 @@ class AiChat extends ChangeNotifier {
         ];
         docPrompt = str(res['prompt']);
         docKind = k;
+        docQueue = res['queue'] is List && (res['queue'] as List).isNotEmpty ? List<dynamic>.from(res['queue']) : null; // round 65
+        if (str(res['note']).isNotEmpty) view = [...view, {'role': 'info', 'text': str(res['note'])}];
         docYes(''); // round 59: straight into the questions
         return;
       }
@@ -636,6 +645,9 @@ class AiChat extends ChangeNotifier {
       ];
       docPrompt = str(res['prompt']);
       docKind = k;
+      // round 65: "a separate entry for each file" → the other files' entries open one by one after each save
+      docQueue = res['queue'] is List && (res['queue'] as List).isNotEmpty ? List<dynamic>.from(res['queue']) : null;
+      if (str(res['note']).isNotEmpty) view = [...view, {'role': 'info', 'text': str(res['note'])}];
       // round 59: straight into the same step-by-step questions and the final form (nothing is saved before Confirm)
       docYes('');
     } catch (e) {
@@ -669,7 +681,7 @@ class AiChat extends ChangeNotifier {
     if (d == null) return false;
     final my = _chatNo;
     final shown = view;
-    final res = asMap(await Api.api('/ai/challan-doc', method: 'POST', body: {'name': d['name'], 'kind': kind, 'text': text, 'history': history, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images']}, timeout: const Duration(seconds: 150)));
+    final res = asMap(await Api.api('/ai/challan-doc', method: 'POST', body: {'name': d['name'], 'kind': kind, 'text': text, 'history': history, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images'], if (d['names'] != null) 'names': d['names']}, timeout: const Duration(seconds: 150)));
     if (my != _chatNo) return true;
     if (res['fallback'] == true || res['history'] is! List) return false;
     history = List<dynamic>.from(res['history']);
@@ -689,7 +701,9 @@ class AiChat extends ChangeNotifier {
     doc = null;
     final v = said.trim().isEmpty ? view : [...view, {'role': 'user', 'text': said}];
     history.add({'role': 'user', 'content': pr});
-    _call({'history': history}, v); // the workflow opens the filled form + confirm card; saving still needs "yes"
+    final q = docQueue;
+    docQueue = null;
+    _call({'history': history, if (q != null) 'docQueue': q}, v); // the workflow opens the filled form + confirm card; saving still needs "yes"
   }
 
   void docNo(String said) {

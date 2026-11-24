@@ -616,31 +616,44 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
           ),
         ),
         const SizedBox(height: 12),
-        // row 1: All / GST / Cash · City / Outstation
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              Seg(v: bf, c: (v) => setState(() => bf = v), o: _BILL_FILTER),
-              const SizedBox(width: 10),
-              Seg(
-                v: lf,
-                c: (v) => setState(() => lf = v),
-                o: const [
-                  ['', 'All places'],
-                  ['City', 'City'],
-                  ['Outer', 'Outstation'],
-                ],
-              ),
+        ...() {
+          final billSeg = Seg(v: bf, c: (v) => setState(() => bf = v), o: _BILL_FILTER);
+          final locSeg = Seg(
+            v: lf,
+            c: (v) => setState(() => lf = v),
+            o: const [
+              ['', 'All places'],
+              ['City', 'City'],
+              ['Outer', 'Outstation'],
             ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        // row 2: search + Export PDF
-        searchNewRow(
-          SearchIn(v: q, c: (v) => setState(() => q = v), ph: view == 'bills' ? 'Search party / bill no' : 'Search party / mobile / area', maxWidth: 1000),
-          extra: [sqBtn('Download', 'Export PDF', view == 'bills' ? () => _bills.currentState?.exportPdf() : exportParty)],
-        ),
+          );
+          final search = SearchIn(v: q, c: (v) => setState(() => q = v), ph: view == 'bills' ? 'Search party / bill no' : 'Search party / mobile / area', maxWidth: 1000);
+          final pdf = view == 'bills' ? () => _bills.currentState?.exportPdf() : exportParty;
+          // round 65 (desktop app): all the filters and the search on ONE row
+          if (deskUi(context)) {
+            return [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(children: [
+                  billSeg,
+                  const SizedBox(width: 10),
+                  locSeg,
+                  const SizedBox(width: 12),
+                  Expanded(child: search),
+                  const SizedBox(width: 8),
+                  Btn('PDF', icon: 'Download', tip: 'Export PDF', onTap: pdf),
+                ]),
+              ),
+            ];
+          }
+          return [
+            // row 1: All / GST / Cash · City / Outstation
+            HScroll(thin: true, child: Row(children: [billSeg, const SizedBox(width: 10), locSeg])),
+            const SizedBox(height: 10),
+            // row 2: search + Export PDF
+            searchNewRow(search, extra: [sqBtn('Download', 'Export PDF', pdf)]),
+          ];
+        }(),
         // round 46: no cards on Receivables (removed on request)
         if (view == 'bills')
           AppCard(
@@ -941,8 +954,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+      HScroll(
+        thin: true,
         child: TabsBar(
           v: tab,
           c: (v) => setState(() => tab = v),
@@ -961,6 +974,14 @@ class _SettingsPageState extends State<SettingsPage> {
       if (tab == 'printing') const AppCard(title: 'Printing setup', ic: 'Printer', child: PrintSetup()),
     ],
   );
+}
+
+final Map<String, Uint8List> _logoCache = {};
+Uint8List _logoBytes(String img) {
+  final hit = _logoCache[img];
+  if (hit != null) return hit;
+  if (_logoCache.length > 12) _logoCache.remove(_logoCache.keys.first);
+  return _logoCache[img] = base64Decode(img.substring(img.indexOf(',') + 1));
 }
 
 class CompanyProfile extends StatefulWidget {
@@ -1087,7 +1108,9 @@ class _CompanyProfileState extends State<CompanyProfile> {
       Widget? w;
       if (img.startsWith('data:')) {
         try {
-          w = Image.memory(base64Decode(img.substring(img.indexOf(',') + 1)), height: 56, fit: BoxFit.contain);
+          // round 65 (Settings opened slowly): the logo is decoded once and kept, and drawn at thumbnail size – it was
+          // decoded again from text, at full size, on every rebuild (each key press in the profile)
+          w = Image.memory(_logoBytes(img), height: 56, cacheHeight: 112, fit: BoxFit.contain, gaplessPlayback: true);
         } catch (_) {}
       }
       return Container(
@@ -1671,6 +1694,20 @@ class _GodownsState extends State<Godowns> with Refetch {
       if (g is List) setS(() => list = maps(g));
     });
     final phone = isPhone(context);
+    // round 65: the Settings › Godowns hang. "Products in stock" scanned every purchase and challan line once for every
+    // product and every godown (stockQty), on each build and on each key press in the name box. Now one pass of the
+    // stock index (the same figures), counted once per build.
+    final inStock = <String, int>{};
+    {
+      final ix = stockIndex(db);
+      for (final p in maps(db['products'])) {
+        final pid = str(p['id']);
+        for (final g in list) {
+          final gid = str(g['id']);
+          if ((ix['$pid|$gid'] ?? 0) > 0) inStock[gid] = (inStock[gid] ?? 0) + 1;
+        }
+      }
+    }
     return AppCard(
       title: 'Godowns (${list.length})',
       ic: 'Package',
@@ -1699,7 +1736,7 @@ class _GodownsState extends State<Godowns> with Refetch {
                 [
                   sno(i),
                   Text(str(list[i]['name']), style: ts(w: FontWeight.w700)),
-                  '${maps(db['products']).where((p) => stockQty(db, p['id'], str(list[i]['id'])) > 0).length}',
+                  '${inStock[str(list[i]['id'])] ?? 0}',
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

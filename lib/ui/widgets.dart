@@ -283,6 +283,31 @@ class Who extends StatelessWidget {
 // ───────── buttons ─────────
 enum BtnKind { normal, primary, bad }
 
+/// round 65 (desktop app): the buttons inside show as square icons; the button's name (and its tip) shows on hover.
+/// Put around the Action column of a desktop table by [Tbl]; a button with no icon gets one from its name.
+class IconActs extends InheritedWidget {
+  const IconActs({super.key, required super.child});
+  static bool on(BuildContext c) => c.dependOnInheritedWidgetOfExactType<IconActs>() != null;
+  @override
+  bool updateShouldNotify(IconActs old) => false;
+}
+
+/// the icon for a button that has none, from its name (Approve → Check …); null keeps the text
+String? actIconOf(String label) {
+  final l = label.toLowerCase().trim();
+  const m = [
+    ['approve', 'Check'], ['accept', 'Check'], ['edit', 'Pencil'], ['change', 'Pencil'], ['delete', 'Trash'], ['remove', 'Trash'],
+    ['detail', 'Eye'], ['view', 'Eye'], ['open', 'Eye'], ['show', 'Eye'], ['print', 'Printer'], ['pdf', 'Download'], ['download', 'Download'],
+    ['share', 'Share2'], ['ledger', 'BookMarked'], ['restore', 'RotateCcw'], ['return', 'RotateCcw'], ['cancel', 'Ban'], ['reject', 'X'],
+    ['decline', 'X'], ['convert', 'Repeat'], ['receipt', 'ArrowDownLeft'], ['pay', 'Wallet'], ['collect', 'Wallet'], ['copy', 'FileText'],
+    ['duplicate', 'FileText'], ['bilty', 'Truck'], ['stock', 'Layers'], ['history', 'Clock'], ['statement', 'FileText'], ['send', 'Send'],
+  ];
+  for (final x in m) {
+    if (l.startsWith(x[0]) || l.contains(' ${x[0]}')) return x[1];
+  }
+  return null;
+}
+
 class Btn extends StatelessWidget {
   final String? label;
   final String? icon;
@@ -323,10 +348,43 @@ class Btn extends StatelessWidget {
     this.height,
   }) : kind = BtnKind.bad;
 
+  /// round 65: the square icon of a desktop Action column (name on hover)
+  Widget _iconOnly(String ic) {
+    final c = C, dis = onTap == null;
+    final name = (label ?? '').trim();
+    final msg = [if (name.isNotEmpty) name, if (tip != null && tip!.trim().isNotEmpty && tip!.trim() != name) tip!.trim()].join(' – ');
+    final w = Hover(
+      onTap: onTap,
+      cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
+      builder: (h) {
+        final prim = kind == BtnKind.primary, bad = kind == BtnKind.bad;
+        return Opacity(
+          opacity: dis ? .45 : 1,
+          child: Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (bad ? c.badBg : c.mutedBg) : c.card),
+              border: Border.all(color: prim ? (h && !dis ? c.acH : c.ac) : (h && !dis ? (bad ? c.badBd : c.bdInH) : c.bdIn)),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Ic(ic, size: 14, color: prim ? Colors.white : (bad ? c.bad : (h && !dis ? c.tx : c.tx2))),
+          ),
+        );
+      },
+    );
+    return msg.isEmpty ? w : Tooltip(message: msg, waitDuration: const Duration(milliseconds: 250), child: w);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = C;
     final dis = onTap == null;
+    if (!full && IconActs.on(context)) {
+      final ic = icon ?? actIconOf(label ?? '');
+      if (ic != null) return _iconOnly(ic);
+    }
     final w = Hover(
       onTap: onTap,
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
@@ -1211,7 +1269,72 @@ class Tbl extends StatelessWidget {
     this.onRow,
     this.phoneTable = false,
     this.cardKeys,
-  });
+  }) : _desk = false;
+  const Tbl._desk({
+    required this.h,
+    required this.rows,
+    this.foot,
+    this.empty,
+    this.loading = false,
+    this.minWidth,
+    this.maxHeight,
+    this.numCols,
+    this.onRow,
+    this.phoneTable = false,
+    this.cardKeys,
+  }) : _desk = true;
+  final bool _desk;
+
+  static final _sNoHead = RegExp(r'^(s\.? ?no\.?|#|sr\.? ?no\.?)$', caseSensitive: false);
+
+  /// round 65 (desktop app only): the Action column moves from the end to the front (after S No), its buttons show as
+  /// icons with the name on hover (see [IconActs]). Null when the table has no action column.
+  Tbl _deskArranged() {
+    Tbl same() => Tbl._desk(h: h, rows: rows, foot: foot, empty: empty, loading: loading, minWidth: minWidth, maxHeight: maxHeight, numCols: numCols, onRow: onRow, phoneTable: phoneTable, cardKeys: cardKeys);
+    if (h.length < 2) return same();
+    final last = h.length - 1;
+    final lh = _hs(h[last]).trim();
+    if (!(lh.isEmpty || RegExp(r'^actions?$', caseSensitive: false).hasMatch(lh))) return same();
+    // the last column must hold buttons (Details, Print, Edit, Delete …) on at least one row; while the first rows load
+    // a blank last heading is taken as the action column, so the columns do not jump when the rows come
+    var any = rows.isEmpty;
+    for (final r in rows) {
+      if (r.length <= last) continue;
+      final c = r[last];
+      if (c is Widget && c is! Text) {
+        final a = _acts(c);
+        if (a != null && a.isNotEmpty) {
+          any = true;
+          break;
+        }
+      }
+    }
+    if (!any) return same();
+    final to = _sNoHead.hasMatch(_hs(h[0]).trim()) ? 1 : 0;
+    if (to >= last) return same();
+    List<X> move<X>(List<X> l, X Function(X) wrap) {
+      if (l.length <= last) return l;
+      final out = [...l];
+      final x = out.removeAt(last);
+      out.insert(to, wrap(x));
+      return out;
+    }
+
+    int map(int j) => j == last ? to : (j >= to && j < last ? j + 1 : j);
+    return Tbl._desk(
+      h: move<dynamic>(h, (_) => 'Action'),
+      rows: [for (final r in rows) move<dynamic>(r, (c) => c is Widget ? IconActs(child: c) : c)],
+      foot: foot == null ? null : move<dynamic>(foot!, (c) => c),
+      empty: empty,
+      loading: loading,
+      minWidth: minWidth,
+      maxHeight: maxHeight,
+      numCols: numCols == null ? null : {for (final j in numCols!) map(j)},
+      onRow: onRow,
+      phoneTable: phoneTable,
+      cardKeys: cardKeys,
+    );
+  }
 
   static bool _blank(dynamic v) {
     if (v is Text) return _blank(v.data ?? 'x');
@@ -1344,7 +1467,10 @@ class Tbl extends StatelessWidget {
   @override
   // round 31: no size / fade animation – the new tab's rows (kept in memory) replace the old ones in the same frame,
   // so nothing slides or jumps up and down while switching tabs
-  Widget build(BuildContext context) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
+  Widget build(BuildContext context) {
+    if (!_desk && deskUi(context)) return _deskArranged();
+    return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
+  }
 
   Widget _body(BuildContext context, bool stale) {
     final nc = List<bool>.generate(h.length, (j) {
@@ -1439,8 +1565,7 @@ class Tbl extends StatelessWidget {
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           children: trows,
         );
-        table = SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        table = HScroll(
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: math.max(avail - 2, minWidth ?? 0)),
             child: IntrinsicWidth(child: table),
@@ -1527,8 +1652,7 @@ class _BigTableState extends State<_BigTable> {
     final w = widths;
     if (w == null || w.length != widget.head.children.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+      return HScroll(
         child: ConstrainedBox(
           constraints: BoxConstraints(minWidth: widget.minWidth),
           child: IntrinsicWidth(
@@ -1547,8 +1671,7 @@ class _BigTableState extends State<_BigTable> {
     final total = w.fold<double>(0, (a, b) => a + b);
     const chunk = 15;
     final body = widget.body;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return HScroll(
       child: SizedBox(
         width: math.max(total, widget.minWidth),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -1557,6 +1680,60 @@ class _BigTableState extends State<_BigTable> {
             LazyChunk(key: ValueKey('bt$c'), builder: (_) => t(body.sublist(c * chunk, math.min(body.length, (c + 1) * chunk)))),
           if (widget.foot != null) t([widget.foot!]),
         ]),
+      ),
+    );
+  }
+}
+
+/// round 65: a sideways scroll. In the Windows / Linux app its scrollbar is always shown while the content is wider
+/// than the space (it was hidden before, so wide tables looked cut off); a little room is kept under the content so the
+/// bar never covers the last row. Elsewhere (Android) it is the plain sideways scroll as before.
+class HScroll extends StatefulWidget {
+  final Widget child;
+  final bool thin;
+  const HScroll({super.key, required this.child, this.thin = false});
+  @override
+  State<HScroll> createState() => _HScrollState();
+}
+
+class _HScrollState extends State<HScroll> {
+  final sc = ScrollController();
+  bool over = false;
+
+  void _check() {
+    if (!mounted || !sc.hasClients || !sc.position.hasContentDimensions) return;
+    final o = sc.position.maxScrollExtent > 0.5;
+    if (o != over) setState(() => over = o);
+  }
+
+  @override
+  void dispose() {
+    sc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!desktopApp) return SingleChildScrollView(scrollDirection: Axis.horizontal, child: widget.child);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    final room = widget.thin ? 8.0 : 12.0;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        _check();
+        return false;
+      },
+      child: Scrollbar(
+        controller: sc,
+        thumbVisibility: over,
+        trackVisibility: over && !widget.thin,
+        thickness: widget.thin ? 5 : 9,
+        radius: const Radius.circular(8),
+        notificationPredicate: (n) => n.depth == 0 && n.metrics.axis == Axis.horizontal,
+        child: SingleChildScrollView(
+          controller: sc,
+          scrollDirection: Axis.horizontal,
+          child: Padding(padding: EdgeInsets.only(bottom: over ? room : 0), child: widget.child),
+        ),
       ),
     );
   }
@@ -1878,8 +2055,8 @@ class _PhoneTabsState extends State<_PhoneTabs> {
                   children: [for (final x in widget.o) Expanded(child: _tab(x, fill: true))],
                 )
               // a Row in a scroll view (not a ListView): the tabs often sit inside a Wrap, which gives no width limit
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+              : HScroll(
+                  thin: true,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [for (final x in widget.o) _tab(x)],
@@ -4380,7 +4557,9 @@ class Kbd extends StatelessWidget {
 const PAGE_SIZES = [10, 25, 50, 100];
 
 /// round 10: lists load the next page under the rows already shown when you scroll near the end, on phone and desktop
-const bool scrollPaging = true;
+/// round 10: lists load more rows as you scroll (phone and, until round 64, desktop).
+/// Round 65: the Windows / Linux app shows page numbers (1, 2, 3 · Previous · Next) instead; the phone keeps scrolling.
+bool get scrollPaging => !deskLayout;
 int getPageSize(dynamic prefs) => 0;
 
 class Pager extends StatelessWidget {
@@ -4450,7 +4629,7 @@ class Pager extends StatelessWidget {
             runSpacing: 6,
             children: [
               Btn('«', onTap: cur <= 1 ? null : () => onPage(1), tip: 'First page'),
-              Btn('‹ Prev', onTap: cur <= 1 ? null : () => onPage(cur - 1)),
+              Btn('‹ Previous', onTap: cur <= 1 ? null : () => onPage(cur - 1)),
               for (var n = from; n <= to; n++)
                 n == cur ? Btn.primary('$n', onTap: () {}) : Btn('$n', onTap: () => onPage(n)),
               Btn('Next ›', onTap: cur >= P ? null : () => onPage(cur + 1)),
@@ -4984,15 +5163,28 @@ class _FilterBarView extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (parties != null && children.isEmpty) partyBox(220),
+                  if (parties != null && children.isEmpty && !deskUi(context)) partyBox(220),
                 ],
               ),
+              // round 65 (desktop app): the Party box stays on the first row (it shrinks; a long name ends in … and the
+              // full name shows on hover)
+              party: parties != null && children.isEmpty && deskUi(context) ? partyBox : null,
             ),
     );
   }
 
   // desktop: the page's own buttons (Refresh, New Challan, Export…) stay on the filter row, at the right
-  Widget _withTrail(Widget w) => children.isEmpty
+  Widget _withTrail(Widget w, {Widget Function(double)? party}) => party != null
+      ? LayoutBuilder(
+          builder: (_, bc) => Row(
+            children: [
+              Expanded(child: w),
+              const SizedBox(width: 8),
+              party((bc.maxWidth * 0.3).clamp(150, 300).toDouble()),
+            ],
+          ),
+        )
+      : children.isEmpty
       ? w
       : Row(
           children: [
@@ -5001,6 +5193,162 @@ class _FilterBarView extends StatelessWidget {
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: children),
           ],
         );
+}
+
+/// round 65: the top of an entry list (Challan, Sales, Purchases, Quotations, Receipt, Payment …).
+/// Desktop app: [DeskBar], two rows. Everywhere else (the phone, Android tablets, a narrow window): the FilterBar and the
+/// search row exactly as before.
+List<Widget> listTop(
+  BuildContext context, {
+  required FilterBar filter,
+  required Widget search,
+  List<Widget> buttons = const [],
+  VoidCallback? onNew,
+  String newLabel = 'New',
+  bool showFilter = true,
+}) {
+  if (!deskUi(context)) {
+    return [
+      if (showFilter) filter,
+      phoneSearchRow(search: search, buttons: [...buttons, if (onNew != null) sqBtn('Plus', newLabel, onNew, primary: true)]),
+    ];
+  }
+  return [
+    DeskBar(
+      v: filter.v,
+      c: filter.c,
+      parties: filter.parties,
+      defaults: filter.defaults,
+      extraActive: filter.extraActive,
+      onResetExtra: filter.onResetExtra,
+      tabs: filter.lead,
+      actions: [...filter.children, ...buttons],
+      search: search,
+      onNew: onNew,
+      newLabel: newLabel,
+    ),
+  ];
+}
+
+/// round 65 (desktop app): row 1 filter tabs (All / Tax / Cash) · Share (icon) · PDF;
+/// row 2 Search · period dropdown · filters (dates / party) · + New
+class DeskBar extends StatefulWidget {
+  final M v;
+  final void Function(M) c;
+  final List<M>? parties;
+  final M? defaults;
+  final bool extraActive;
+  final VoidCallback? onResetExtra;
+  final Widget? tabs;
+  final List<Widget> actions;
+  final Widget search;
+  final VoidCallback? onNew;
+  final String newLabel;
+  /// round 65: the Challan Report and others put their own choices on row 2 (before the period)
+  final List<Widget> row2;
+  const DeskBar({super.key, required this.v, required this.c, this.parties, this.defaults, this.extraActive = false, this.onResetExtra, this.tabs, this.actions = const [], required this.search, this.onNew, this.newLabel = 'New', this.row2 = const []});
+  @override
+  State<DeskBar> createState() => _DeskBarState();
+}
+
+class _DeskBarState extends State<DeskBar> {
+  late final M def = {for (final k in const ['from', 'to', 'party']) k: str((widget.defaults ?? widget.v)[k])};
+  M get v => widget.v;
+  bool get active => widget.extraActive || str(v['from']) != def['from'] || str(v['to']) != def['to'] || str(v['party']) != def['party'];
+  bool get datesOrParty => str(v['from']) != def['from'] || str(v['to']) != def['to'] || str(v['party']) != def['party'];
+
+  void _open() => openModal((ctx) => _FilterSheet(v: v, c: widget.c, parties: widget.parties, reset: {...v, ...def}, onReset: _reset), title: 'Filters');
+  void _reset() {
+    widget.onResetExtra?.call();
+    widget.c({...v, ...def});
+  }
+
+  /// a Share / PDF button of the page as the desktop shows it: Share as an icon, PDF with its name
+  Widget _act(Widget b) {
+    if (b is SqAct) {
+      final l = '${b.tip} ${b.icon}'.toLowerCase();
+      if (l.contains('pdf') || l.contains('download')) return Btn('PDF', icon: 'Download', tip: b.tip, onTap: b.onTap);
+      if (l.contains('share')) return IconActs(child: Btn('Share', icon: 'Share2', tip: b.tip, onTap: b.onTap));
+      return b;
+    }
+    final acts = _acts(b);
+    if (acts == null || acts.length != 1) return b;
+    final a = acts.first, l = a.label.toLowerCase();
+    if (l.contains('share')) return IconActs(child: Btn('Share', icon: 'Share2', tip: 'Share the filtered list as a PDF (Gmail)', onTap: a.onTap));
+    if (a.icon == 'Download' || l.contains('pdf') || l.contains('download')) return Btn('PDF', icon: 'Download', tip: 'Download the filtered list as a PDF', onTap: a.onTap);
+    return IconActs(child: Btn(a.label, icon: a.icon, kind: a.kind, onTap: a.onTap));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    bool on(String k) {
+      final r = range(k);
+      return str(v['from']) == r[0] && str(v['to']) == r[1];
+    }
+
+    final pk = PRESETS.map((p) => p[0]).firstWhere(on, orElse: () => '');
+    final custom = pk.isEmpty;
+    final dates = '${truthy(v['from']) ? fmtD(v['from']) : '…'} – ${truthy(v['to']) ? fmtD(v['to']) : '…'}';
+    final pid = str(v['party']);
+    final pn = pid.isEmpty || widget.parties == null ? '' : str(widget.parties!.where((p) => eqId(p['id'], pid)).firstOrNull?['name'] ?? '');
+    final period = SizedBox(
+      width: 190,
+      child: Combo(
+        v: custom ? 'custom' : pk,
+        c: (k) {
+          if (k == 'custom') return _open();
+          final r = range(k);
+          widget.c({...v, 'from': r[0], 'to': r[1]});
+        },
+        o: [
+          for (final p in PRESETS) [p[0], p[1]],
+          ['custom', custom ? 'Dates: $dates' : 'Custom dates…'],
+        ],
+        ns: true,
+      ),
+    );
+    final acts = [for (final b in widget.actions) _act(b)];
+    final row1 = Row(
+      children: [
+        if (widget.tabs != null) Flexible(child: HScroll(thin: true, child: widget.tabs!)),
+        const Spacer(),
+        for (var i = 0; i < acts.length; i++) ...[if (i > 0) const SizedBox(width: 8), acts[i]],
+      ],
+    );
+    final row2 = Row(
+      children: [
+        Expanded(child: widget.search),
+        const SizedBox(width: 10),
+        ...widget.row2.expand((w) => [w, const SizedBox(width: 10)]),
+        Tooltip(message: 'Period', child: period),
+        const SizedBox(width: 8),
+        Tooltip(
+          message: pn.isNotEmpty ? 'Filters · Party: $pn' : 'Filters (dates, party)',
+          child: sqBtn('Filter', 'Filters (dates, party)', _open, badge: datesOrParty ? 1 : 0),
+        ),
+        if (active) ...[const SizedBox(width: 8), Btn('Reset', icon: 'RotateCcw', tip: 'Reset filters', onTap: _reset)],
+        if (widget.onNew != null) ...[const SizedBox(width: 10), Btn.primary(widget.newLabel, icon: 'Plus', onTap: widget.onNew)],
+      ],
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row1,
+          Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 8)),
+          row2,
+          if (pn.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(children: [Ic('Users', size: 13, color: C.mu), const SizedBox(width: 6), Text('Party: $pn', style: ts(size: Z.fsXs, color: C.mu))]),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// totals box (.totals)
@@ -5509,6 +5857,10 @@ Widget moreBtn(String title, List<Widget> buttons) {
     acts.addAll(_acts(b) ?? const []);
   }
   if (acts.isEmpty) return const SizedBox(width: 8);
+  // round 65 (desktop app): no ⋮ menu – every action is its own icon, its name on hover
+  if (deskLayout) {
+    return IconActs(child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: buttons));
+  }
   return SizedBox(
     width: 34,
     height: 30,
@@ -5657,7 +6009,20 @@ Widget phoneSearchRow({required Widget search, List<Widget> buttons = const []})
 );
 
 /// round 5: a square outlined icon button for the phone search row
-Widget sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false, int badge = 0}) => Tooltip(
+Widget sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false, int badge = 0}) => SqAct(icon: icon, tip: tip, onTap: onTap, primary: primary, badge: badge);
+
+/// round 65: [sqBtn] as a widget that keeps what it does, so the desktop list top can show it its own way (PDF …)
+class SqAct extends StatelessWidget {
+  final String icon, tip;
+  final VoidCallback? onTap;
+  final bool primary;
+  final int badge;
+  const SqAct({super.key, required this.icon, required this.tip, this.onTap, this.primary = false, this.badge = 0});
+  @override
+  Widget build(BuildContext context) => _sqBtn(icon, tip, onTap, primary: primary, badge: badge);
+}
+
+Widget _sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = false, int badge = 0}) => Tooltip(
   message: tip,
   child: Material(
     color: primary ? C.ac : C.card,

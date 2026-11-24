@@ -20,7 +20,7 @@ import 'package:share_plus/share_plus.dart' as sp;
 
 import '../app/ctl.dart';
 import '../core/logic.dart' show can;
-import 'common.dart' show saveExportFile;
+import 'common.dart' show saveExportFile, gmailShareOn, gmailShareFile;
 
 import '../core/api.dart';
 import '../core/js.dart';
@@ -126,6 +126,8 @@ Future<void> shareBilty(String url, String title) async {
     final ct = r.headers['content-type'] ?? 'image/jpeg';
     final ext = ct.contains('png') ? 'png' : ct.contains('webp') ? 'webp' : 'jpg';
     final name = '${title.replaceAll(RegExp(r'[^A-Za-z0-9-]+'), '_')}.$ext';
+    // round 65 (Windows / Linux app): Share opens Gmail with the photo ready to attach
+    if (gmailShareOn) return await gmailShareFile(name, r.bodyBytes, subject: title);
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows)) {
       await sp.SharePlus.instance.share(sp.ShareParams(files: [sp.XFile.fromData(r.bodyBytes, mimeType: ct, name: name)], fileNameOverrides: [name], text: title));
       return;

@@ -442,6 +442,40 @@ class _AccountStatementPageState extends State<AccountStatementPage> {
 /// a form that slides up from the bottom (phone and desktop)
 Future<R?> openBottomForm<R>(String title, Widget Function(BuildContext ctx, VoidCallback close) build) {
   final w = MediaQuery.sizeOf(rootCtx).width;
+  // round 65 (desktop app): the Add / Edit entry form (Expense, Income, General Entry, Transfer …) opens as a box near
+  // the top of the window, as high as the window allows; from the bottom it sat too low and its end was cut off
+  if (deskLayout) {
+    return showDialog<R>(
+      context: rootCtx,
+      barrierColor: C.overlay,
+      builder: (ctx) {
+        final h = MediaQuery.sizeOf(ctx).height;
+        return Dialog(
+          alignment: Alignment.topCenter,
+          backgroundColor: C.card,
+          insetPadding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: C.bd)),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: w > 900 ? 820 : w, maxHeight: math.max(240, h - 48)),
+            child: FootHost(build: (_, bar) => FormScope(
+              id: ctx,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
+                  child: Row(children: [
+                    Expanded(child: Text(title, style: ts(size: 17, w: FontWeight.w700))),
+                    IconButton(tooltip: 'Close', onPressed: () => Navigator.of(ctx).pop(), icon: Ic('X', size: 22, color: C.mu)),
+                  ]),
+                ),
+                Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 18), child: build(ctx, () => Navigator.of(ctx).pop()))),
+                bar,
+              ]),
+            )),
+          ),
+        );
+      },
+    );
+  }
   return showModalBottomSheet<R>(
     context: rootCtx,
     isScrollControlled: true,

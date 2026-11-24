@@ -12,7 +12,7 @@ import 'pages/dev.dart';
 import 'pages/superadmin_storage.dart' show SuperAdminHome;
 import 'core/api.dart';
 import 'core/js.dart';
-import 'core/logic.dart' show partiesOf;
+import 'core/logic.dart' show partiesOf, snoOffset;
 import 'ui/icons.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -42,6 +42,7 @@ Future<void> main() async {
   ctl.init();
   Toasts.logHook = ctl.log;
   Pager.globalSize = () => Api.pageSizePref() > 0 ? Api.pageSizePref() : 10;
+  snoOffset = (page, ps) => scrollPaging ? 0 : (page < 1 ? 0 : page - 1) * ps; // round 65: S No goes on across desktop pages
   Pager.setGlobalSize = (n) {
     Api.prefs.setInt('pgsz', n);
     store.emitDataChanged(true);

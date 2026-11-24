@@ -178,56 +178,70 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs),
-        // round 40: Export PDF and Print sit in the Daily / Weekly / Monthly row
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Seg(v: per, c: (v) => setState(() => per = v), o: _PER),
-                ),
-              ),
-              const SizedBox(width: 8),
-              sqBtn('Download', 'Export PDF', exp),
-              const SizedBox(width: 8),
-              sqBtn('Printer', 'Print', pdf, primary: true),
+        ...() {
+          final perSeg = Seg(v: per, c: (v) => setState(() => per = v), o: _PER);
+          final billSeg = Seg(
+            v: bf,
+            c: (v) => setState(() => bf = v),
+            o: const [
+              ['ALL', 'All bills'],
+              ['GST', 'Tax challan'],
+              ['CASH', 'Cash challan'],
             ],
-          ),
-        ),
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Seg(
-                v: bf,
-                c: (v) => setState(() => bf = v),
-                o: const [
-                  ['ALL', 'All bills'],
-                  ['GST', 'Tax challan'],
-                  ['CASH', 'Cash challan'],
+          );
+          // round 40: the status box is as high as the search bar (no label above it)
+          final status = Combo(width: 190, ns: true, v: st, c: (v) => setState(() => st = v), o: _ST);
+          final expand = Btn(
+            allOpen ? 'Collapse all' : 'Expand all',
+            icon: allOpen ? 'ChevronDown' : 'ChevronRight',
+            onTap: () => setState(() {
+              if (allOpen) {
+                openK.clear();
+              } else {
+                openK.addAll(G.map((g) => str(g['k'])));
+              }
+            }),
+          );
+          // round 65 (desktop app): two clean rows – the period / dates / party bar above, and here Daily · Weekly ·
+          // Monthly, All / Tax / Cash, status, Expand all, then Export PDF and Print at the right
+          if (deskUi(context)) {
+            return <Widget>[
+              Row(children: [
+                Expanded(
+                  child: HScroll(
+                    thin: true,
+                    child: Row(children: [perSeg, const SizedBox(width: 10), billSeg, const SizedBox(width: 10), status, const SizedBox(width: 10), expand]),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Btn('Export PDF', icon: 'Download', onTap: exp),
+                const SizedBox(width: 8),
+                Btn.primary('Print', icon: 'Printer', onTap: pdf),
+              ]),
+            ];
+          }
+          return <Widget>[
+            // round 40: Export PDF and Print sit in the Daily / Weekly / Monthly row
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(child: HScroll(thin: true, child: perSeg)),
+                  const SizedBox(width: 8),
+                  sqBtn('Download', 'Export PDF', exp),
+                  const SizedBox(width: 8),
+                  sqBtn('Printer', 'Print', pdf, primary: true),
                 ],
               ),
             ),
-            // round 40: the status box is as high as the search bar (no label above it)
-            Combo(width: 190, ns: true, v: st, c: (v) => setState(() => st = v), o: _ST),
-            Btn(
-              allOpen ? 'Collapse all' : 'Expand all',
-              icon: allOpen ? 'ChevronDown' : 'ChevronRight',
-              onTap: () => setState(() {
-                if (allOpen) {
-                  openK.clear();
-                } else {
-                  openK.addAll(G.map((g) => str(g['k'])));
-                }
-              }),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [HScroll(thin: true, child: billSeg), status, expand],
             ),
-          ],
-        ),
+          ];
+        }(),
         const SizedBox(height: 12),
         // round 40: the cards in one row that scrolls sideways
         StatStrip([
@@ -824,8 +838,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     Widget partyTable() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        HScroll(
+          thin: true,
           child: TabsBar(
             v: tab,
             c: (v) => setState(() => tab = v),
@@ -891,7 +905,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       style: ts(w: FontWeight.w700, color: all ? (pay ? C.warn : C.ok) : C.tx),
                     ),
                     // round 48: Ledger, Share and the ⋮ menu (Details, Ledger, Print / PDF, Share); no Change category
-                    Row(
+                    // round 65 (desktop app): every action as its own icon, no ⋮ menu
+                    deskUi(context)
+                        ? Wrap(spacing: 4, runSpacing: 4, children: _partyActs(p['id'] ?? r['id'], partyById(db, p['id'] ?? r['id']) ?? p, pay))
+                        : Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'] ?? r['id'])),

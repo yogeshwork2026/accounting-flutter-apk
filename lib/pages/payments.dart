@@ -385,24 +385,26 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     final other = et?.body(f);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // round 47: row 1 Filter · All / Tax / Cash · Share; row 2 Search · PDF · New; row 3 the tabs
-      FilterBar(
-        v: fl,
-        c: (v) => setState(() => fl = v),
-        parties: custs,
-        extraActive: gf != 'ALL',
-        onResetExtra: () => setState(() => gf = 'ALL'),
-        filterFirst: true,
-        lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
-          ['ALL', 'All'],
-          ['GST', 'Tax'],
-          ['CASH', 'Cash'],
-        ]),
-        children: [shareBtn(() => _pdf(share: true))],
-      ),
-      searchNewRow(
-        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
-        extra: [pdfSq(_pdf)],
-        tip: 'New receipt',
+      // round 65: two rows on the desktop app (All / Tax / Cash · Share · PDF, then Search · period · New receipt)
+      ...listTop(
+        context,
+        filter: FilterBar(
+          v: fl,
+          c: (v) => setState(() => fl = v),
+          parties: custs,
+          extraActive: gf != 'ALL',
+          onResetExtra: () => setState(() => gf = 'ALL'),
+          filterFirst: true,
+          lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+            ['ALL', 'All'],
+            ['GST', 'Tax'],
+            ['CASH', 'Cash'],
+          ]),
+          children: [shareBtn(() => _pdf(share: true))],
+        ),
+        search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
+        buttons: [pdfSq(_pdf)],
+        newLabel: 'New receipt',
         onNew: () => openModal(
             (ctx) => ReceiptForm(done: () {
                   _refetch();
@@ -1050,13 +1052,15 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     final other = et?.body(f);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // round 47: row 1 Filter · period · Share · PDF; row 2 Search · New; row 3 the tabs
-      FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, filterFirst: true, children: [
-        shareBtn(() => _pdf(share: true)),
-        pdfBtn(_pdf),
-      ]),
-      searchNewRow(
-        SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 1000),
-        tip: 'New payment',
+      // round 65: two rows on the desktop app
+      ...listTop(
+        context,
+        filter: FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: sups, filterFirst: true, children: [
+          shareBtn(() => _pdf(share: true)),
+          pdfBtn(_pdf),
+        ]),
+        search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 1000),
+        newLabel: 'New payment',
         onNew: () => openModal(
             (ctx) => PaymentForm(done: () {
                   _refetch();

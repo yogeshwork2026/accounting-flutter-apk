@@ -151,7 +151,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
           search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: tab == 'stock' ? 'Search product' : 'Search dealer'),
           buttons: [sqBtn('Download', 'Export', export)],
         ),
-        SingleChildScrollView(scrollDirection: Axis.horizontal, child: tabs),
+        HScroll(thin: true, child: tabs),
         Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(note, style: ts(size: 12, color: C.mu))),
         if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         if (!loading && l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(tab == 'stock' ? 'No product has negative stock' : 'Every dealer is complete', style: ts(color: C.mu)))),

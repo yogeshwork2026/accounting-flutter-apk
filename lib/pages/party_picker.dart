@@ -308,12 +308,16 @@ class PartyFilterBox extends StatelessWidget {
               Ic('Users', size: 15, color: p == null ? C.mu : C.acIc),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  p == null ? 'All parties' : str(p['name']),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: ts(size: Z.fsSm, w: p == null ? FontWeight.w400 : FontWeight.w600, color: p == null ? C.mu : C.tx),
-                ),
+                child: () {
+                  final t = Text(
+                    p == null ? 'All parties' : str(p['name']),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ts(size: Z.fsSm, w: p == null ? FontWeight.w400 : FontWeight.w600, color: p == null ? C.mu : C.tx),
+                  );
+                  // round 65 (desktop app): the full party name on hover (a long name ends in …)
+                  return p == null || !deskUi(context) ? t : Tooltip(message: str(p['name']), waitDuration: const Duration(milliseconds: 300), child: t);
+                }(),
               ),
               if (p != null)
                 IconButton(

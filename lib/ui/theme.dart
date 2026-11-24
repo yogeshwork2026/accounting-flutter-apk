@@ -232,6 +232,13 @@ TextStyle ts({double? size, FontWeight w = FontWeight.w400, Color? color, double
 
 bool get _touch => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
 
+/// round 65: the Windows / Linux (and macOS) desktop app. The round 65 desktop layout (page numbers, Action column first
+/// with icons, two-row toolbars, visible horizontal scrollbars, Gmail share) is used only here and only in the wide
+/// layout – the Android app (phones and tablets) and a narrow desktop window keep the mobile layout unchanged.
+bool get desktopApp => defaultTargetPlatform == TargetPlatform.windows || defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
+bool deskUi(BuildContext c) => desktopApp && !isPhone(c);
+bool get deskLayout => desktopApp && !phoneLayout;
+
 ThemeData buildTheme() {
   final c = C;
   return ThemeData(

@@ -717,6 +717,10 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         ],
       );
     } else {
+      // round 65 (desktop app): S No · Action · Code · Name · GST due · Cash due · Balance · the other columns
+      // (the Action column itself is moved to the front by the table); the phone keeps its order
+      final desk = deskUi(context);
+      List<X> ord<X>(List<X> l) => desk && l.length >= 13 ? [l[0], l[1], l[2], l[9], l[10], l[11], l[3], l[4], l[5], l[6], l[7], l[8], ...l.sublist(12)] : l;
       table = Tbl(
         loading: busy,
         empty: 'No parties',
@@ -724,7 +728,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         onRow: (i) => openPartyLedger(
           list[i]['id'],
         ), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
-        h: [
+        h: ord<dynamic>([
           'S No',
           'Code',
           'Name',
@@ -733,14 +737,14 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           'Area / category',
           'Address',
           'Mobile',
-          'GST',
+          desk ? 'GST No' : 'GST',
           'GST due',
           'Cash due',
           'Balance',
           if (!isCred) 'Credit',
           '',
-        ],
-        numCols: const {9, 10, 11},
+        ]),
+        numCols: desk ? const {3, 4, 5} : const {9, 10, 11},
         rows: [
           for (var i = 0; i < list.length; i++)
             () {
@@ -753,7 +757,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                 if (n0(p['creditDays']) > 0) '${numStr(n0(p['creditDays']))} days',
               ].join(' · ');
               String dueCell(dynamic x) => n0(x) > 0.005 ? money(x) : (b.abs() > 0.005 ? money(0) : '–');
-              return [
+              return ord<dynamic>([
                 sno(i, n0(data['page'] ?? 1).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? 10).toInt()),
                 cell(str(p['code']).ifEmpty('–').toUpperCase(), 80),
                 ConstrainedBox(
@@ -805,6 +809,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                     if (pd) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
                   ];
                   if (isPhone(context)) return Wrap(spacing: 4, children: acts);
+                  // round 65 (desktop app): every action as its own icon (name on hover), no ⋮ menu
+                  if (desk) return Wrap(spacing: 4, runSpacing: 4, children: acts);
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -815,7 +821,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                     ],
                   );
                 }(),
-              ];
+              ]);
             }(),
         ],
       );

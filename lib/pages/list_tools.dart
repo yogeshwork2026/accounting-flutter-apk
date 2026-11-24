@@ -20,7 +20,7 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../app/ctl.dart';
 import '../ui/widgets.dart';
-import 'common.dart' show listOf;
+import 'common.dart' show listOf, gmailShareOn, gmailSharePdf;
 import 'print.dart' show tablePdfBytes;
 import 'statement.dart' show savePdf;
 
@@ -123,6 +123,9 @@ Future<void> listPdf(String title, List<String> lines, List<String> head, List<L
     if (share) {
       if (Platform.isAndroid || Platform.isIOS) {
         await Printing.sharePdf(bytes: Uint8List.fromList(await make()), filename: '$name.pdf');
+      } else if (gmailShareOn) {
+        // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+        await gmailSharePdf(name, await make(), subject: title);
       } else {
         // desktop has no share sheet: the PDF is saved, ready to attach
         await savePdf(name, make);

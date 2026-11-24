@@ -20,6 +20,7 @@ import '../core/paper.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'common.dart' show gmailShareOn, gmailSharePdf;
 import 'statement.dart' show savePdf;
 
 /// company phone numbers as printed: "98270 12345 / 98270 67890" (round 3: second phone)
@@ -1344,7 +1345,13 @@ Future<void> sendPdf(String name, Future<Uint8List> Function() bytes) async {
   final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
   try {
     final dev = kDebugMode ? Platform.environment['PLY_PDFOUT'] : null;
-    if (dev != null || Platform.isLinux) return await savePdf(file, bytes);
+    if (dev != null) return await savePdf(file, bytes);
+    // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+    if (gmailShareOn) {
+      Toasts.push('Preparing the PDF…', 'info');
+      return await gmailSharePdf(file, await bytes());
+    }
+    if (Platform.isLinux) return await savePdf(file, bytes);
     Toasts.push('Preparing the PDF…', 'info');
     await Printing.sharePdf(bytes: await bytes(), filename: '$file.pdf');
   } catch (e) {
@@ -1694,7 +1701,12 @@ class _PrintFrameState extends State<PrintFrame> {
     setState(() => busy = true);
     try {
       final bytes = await widget.build(pp);
-      await Printing.sharePdf(bytes: bytes, filename: '$file.pdf');
+      // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+      if (gmailShareOn) {
+        await gmailSharePdf(file, bytes);
+      } else {
+        await Printing.sharePdf(bytes: bytes, filename: '$file.pdf');
+      }
     } catch (e) {
       notify('Could not share: $e');
     } finally {

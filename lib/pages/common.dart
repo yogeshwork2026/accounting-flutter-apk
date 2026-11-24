@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
@@ -50,6 +51,11 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
   /// edited row on an earlier page is not left on screen
   dynamic keepPage(dynamic page) {
     final v = store.dataVersion;
+    // round 65: desktop page numbers – an edit or delete keeps you on the page you were on
+    if (!scrollPaging) {
+      _pv = v;
+      return page;
+    }
     if (_pv == -1 || v == _pv) {
       _pv = v;
       return page;
@@ -176,6 +182,66 @@ Future<void> saveExportFile(String file, List<int> bytes, String what) async {
     Toasts.push('$what saved: ${f.path}', 'ok');
   } catch (e) {
     notify('Could not save the $what: $e');
+  }
+}
+
+/// round 65 (Windows / Linux app): Share opens Gmail. The PDF is saved in Downloads, a new Gmail message opens in the
+/// browser (subject and a short note filled in), and the Downloads folder opens with the file picked, so it can be
+/// dragged into the mail. Gmail on the web cannot take an attachment from another program, so this is the one step left.
+bool get gmailShareOn => desktopApp && defaultTargetPlatform != TargetPlatform.macOS && (Platform.isWindows || Platform.isLinux);
+
+/// the Gmail "new message" address with the subject and body filled in
+String gmailComposeUrl({String to = '', String subject = '', String body = ''}) => Uri(
+      scheme: 'https',
+      host: 'mail.google.com',
+      path: '/mail/',
+      queryParameters: {'view': 'cm', 'fs': '1', if (to.isNotEmpty) 'to': to, 'su': subject, 'body': body},
+    ).toString();
+
+/// open a web address or a folder with the computer's own program (default browser / file manager)
+Future<bool> openOnDesktop(String target) async {
+  try {
+    final r = Platform.isWindows
+        ? await Process.run('rundll32', ['url.dll,FileProtocolHandler', target])
+        : await Process.run('xdg-open', [target]);
+    return r.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// show the saved file in the file manager (Windows: the folder with the file picked)
+Future<void> revealOnDesktop(String path) async {
+  try {
+    if (Platform.isWindows) {
+      await Process.run('explorer', ['/select,$path']);
+    } else {
+      await Process.run('xdg-open', [File(path).parent.path]);
+    }
+  } catch (_) {}
+}
+
+Future<void> gmailSharePdf(String name, List<int> bytes, {String? subject, String? body}) {
+  final clean = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('share');
+  return gmailShareFile(clean.toLowerCase().endsWith('.pdf') ? clean : '$clean.pdf', bytes, subject: subject, body: body);
+}
+
+/// any file (PDF, bilty photo …) through Gmail – see [gmailSharePdf]
+Future<void> gmailShareFile(String file, List<int> bytes, {String? subject, String? body}) async {
+  final clean = file.replaceAll(RegExp(r'\.[A-Za-z0-9]+$'), '');
+  try {
+    Directory? dir = await getDownloadsDirectory();
+    dir ??= await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}${Platform.pathSeparator}$file');
+    await f.writeAsBytes(bytes);
+    final co = str(firstSettings(store.db)?['name']);
+    final su = subject ?? clean.replaceAll(RegExp(r'[-_]+'), ' ').trim();
+    final bd = body ?? 'Hello,\n\nPlease find attached $file.\n\nRegards${co.isEmpty ? '' : '\n$co'}';
+    final ok = await openOnDesktop(gmailComposeUrl(subject: su, body: bd));
+    await revealOnDesktop(f.path);
+    Toasts.push(ok ? 'Gmail is open in your browser. Attach $file from Downloads (the folder is open).' : 'PDF saved: ${f.path}. Could not open the browser – open Gmail and attach the file.', ok ? 'ok' : 'info');
+  } catch (e) {
+    notify('Could not share: $e');
   }
 }
 

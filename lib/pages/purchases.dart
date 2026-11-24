@@ -1549,21 +1549,23 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // round 47: row 1 Filter · period · Share · PDF; row 2 Search · New; row 3 the tabs (as on every list page)
-        FilterBar(
-          v: fl,
-          c: (v) => setState(() => fl = v),
-          parties: sups,
-          filterFirst: true,
-          children: [shareBtn(() => _pdf(share: true)), pdfBtn(_pdf)],
-        ),
-        searchNewRow(
-          SearchIn(
+        // round 65: two rows on the desktop app (Share · PDF, then Search · period · New purchase)
+        ...listTop(
+          context,
+          filter: FilterBar(
+            v: fl,
+            c: (v) => setState(() => fl = v),
+            parties: sups,
+            filterFirst: true,
+            children: [shareBtn(() => _pdf(share: true)), pdfBtn(_pdf)],
+          ),
+          search: SearchIn(
             v: q,
             c: (v) => setState(() => q = v),
             ph: 'Search invoice no / supplier / supplier bill',
             maxWidth: 1000,
           ),
-          tip: 'New purchase invoice',
+          newLabel: 'New purchase invoice',
           onNew: () async {
             await openPurchaseForm();
             _refetch();
