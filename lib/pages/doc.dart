@@ -114,6 +114,19 @@ List<List<dynamic>> partyOpts(M db, [String? type]) => partiesOf(db)
 
 M blankLine(M db) => {'pid': '', 'gd': myGd(db), 'uu': '', 'uq': '', 'rm': 'u', 'rv': '', 'gst': ''};
 
+/// round 64: the products that are on exactly one line, with that line's qty (they open ticked on the selection page).
+/// A product on two or more lines is left out: its lines are changed on the form, and ticking it adds one more line.
+Map<String, double> docSingles(List<M> lines) {
+  final n = <String, int>{}, q = <String, double>{};
+  for (final l in lines) {
+    final pid = str(l['pid']);
+    if (pid.isEmpty) continue;
+    n[pid] = (n[pid] ?? 0) + 1;
+    q[pid] = n0(l['uq']).toDouble();
+  }
+  return {for (final e in q.entries) if (n[e.key] == 1) e.key: e.value};
+}
+
 double _fac(M p, dynamic uu) => n0((unitsOf(p).where((u) => u[0] == uu).firstOrNull ?? const [null, 1])[1]).toDouble().ifZero(1);
 
 extension on double {
@@ -1312,7 +1325,7 @@ class _DocFormState extends State<DocForm> {
                 // round 16: a narration on a Sale without challan; round 21: on challans too
                 if (kc)
                   Fld(
-                    l: 'Narration',
+                    l: 'Narration (optional)',
                     v: nar,
                     c: (v) => setState(() => nar = v),
                     ph: kind == 'sale' ? 'e.g. Sold at the counter, delivered by own tempo' : 'e.g. Site delivery, rate as per phone talk',
@@ -1555,25 +1568,17 @@ class _DocFormState extends State<DocForm> {
 
   /// round 17: the product selection page (search, 10 products at a time, more while scrolling). Tapping a product adds
   /// it as a new line and closes the page; the (+) opens it again. [at] = a line whose product is changed instead.
-  /// A product that is already on the document is not added twice: its line is shown instead.
+  /// round 64: the same product may be on the document more than once (e.g. two rates of one product): the "Change
+  /// product" page offers every product, and each line keeps its own Qty and Rate.
   Future<void> addProduct([int? at]) async {
     // round 28: no products before the bill type (Tax Challan / Cash Challan) is picked
     if (bill.isEmpty) return notify(noBillMsg);
-    final added = {
-      for (final l in items)
-        if (truthy(l['pid'])) str(l['pid']),
-    };
     final change = at != null && at < items.length && truthy(items[at]['pid']);
     if (!change) return _addMany();
     // round 28: the pencil / tap on a line opens "Change product" – its product shown selected; unselect it, select another
     final cur = str(items[at]['pid']);
-    final pid = await pickReplacePage(stock: kc, current: cur, added: added.difference({cur}));
+    final pid = await pickReplacePage(stock: kc, current: cur);
     if (pid == null || !mounted) return;
-    final dup = items.indexWhere((l) => str(l['pid']) == pid);
-    if (dup >= 0 && dup != at) {
-      notify('${str(prod(db, pid)['name']).ifEmpty('This product')} is already added – change its Qty or Rate there');
-      return _flash(dup);
-    }
     var i = at < items.length ? at : items.indexWhere((l) => !truthy(l['pid']));
     if (i < 0) {
       setState(() => items = [...items, blankLine(db)]);
@@ -1586,23 +1591,22 @@ class _DocFormState extends State<DocForm> {
   /// round 22: tick several products on the selection page (each with its quantity) and add them all at once
   /// round 24: the products already on the form open ticked with their quantity; what is changed there (+ / −, typed,
   /// taken off) is changed on the form too, so the two always show the same quantity
+  /// round 64: a product on two or more lines is not ticked on the page (its lines are changed on the form); ticking it
+  /// there adds one more line of it
   Future<void> _addMany() async {
-    final pre = <String, double>{};
-    for (final l in items) {
-      if (truthy(l['pid'])) pre[str(l['pid'])] = n0(l['uq']).toDouble();
-    }
+    final pre = docSingles(items);
     final got = await pickProductsPage(stock: kc, pre: pre);
     if (got == null || !mounted) return;
     final want = {for (final (pid, q) in got) pid: q};
     // products taken off on the selection page leave the form
     for (var i = items.length - 1; i >= 0; i--) {
       final pid = str(items[i]['pid']);
-      if (pid.isNotEmpty && !want.containsKey(pid)) removeLine(i);
+      if (pre.containsKey(pid) && !want.containsKey(pid)) removeLine(i);
     }
     var changed = 0, added = 0;
     final done = <int>[];
     for (final (pid, q) in got) {
-      final at = items.indexWhere((l) => str(l['pid']) == pid);
+      final at = pre.containsKey(pid) ? items.indexWhere((l) => str(l['pid']) == pid) : -1;
       if (at >= 0) {
         // already on the form: the quantity from the selection page
         if (n0(items[at]['uq']) != q) {
@@ -1640,6 +1644,18 @@ class _DocFormState extends State<DocForm> {
     Future.delayed(const Duration(milliseconds: 1800), () {
       if (mounted && hi == i) setState(() => hi = null);
     });
+  }
+
+  /// round 64: the same product once more, as a new line under this one (its own Qty and Rate)
+  void copyLine(int i) {
+    if (i >= items.length || !truthy(items[i]['pid'])) return;
+    final l = items[i];
+    setState(() {
+      items = [...items]..insert(i + 1, {...l, 'uq': '', 'rv': l['rv']});
+      lineKeys.clear();
+    });
+    notify('${str(prod(db, l['pid'])['name']).ifEmpty('Product')} added again – enter its Qty', 'ok');
+    _flash(i + 1);
   }
 
   void removeLine(int i) => setState(() {
@@ -1724,6 +1740,18 @@ class _DocFormState extends State<DocForm> {
                   child: Tooltip(
                     message: 'Change product',
                     child: Ic('Pencil', size: 16, color: C.acIc),
+                  ),
+                ),
+              ),
+              // round 64: the same product once more (a second line, e.g. at another rate)
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => copyLine(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 2, 2, 4),
+                  child: Tooltip(
+                    message: 'Add this product again',
+                    child: Ic('PlusCircle', size: 16, color: C.acIc),
                   ),
                 ),
               ),
@@ -1976,6 +2004,11 @@ class _DocFormState extends State<DocForm> {
                   ),
                 ),
               ),
+              if (truthy(it['pid']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 26, right: 6),
+                  child: Btn('', icon: 'PlusCircle', tip: 'Add this product again', onTap: () => copyLine(i)),
+                ),
               if (items.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 26),

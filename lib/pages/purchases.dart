@@ -19,7 +19,7 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'party_picker.dart';
 import 'entry_tabs.dart' show PendingRequests;
-import 'doc.dart' show blankLine, relLine, gdName;
+import 'doc.dart' show blankLine, relLine, gdName, docSingles;
 import 'product_picker.dart' show pickProductsPage, pickReplacePage;
 import '../ui/icons.dart';
 import 'parties.dart' show PartyForm, saveParty;
@@ -666,7 +666,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                 ),
                 // round 16
                 Fld(
-                  l: 'Narration',
+                  l: 'Narration (optional)',
                   v: h['nar'],
                   c: (v) => set('nar', v),
                   ph: 'e.g. Goods for the Sharma site, transport paid by supplier',
@@ -957,11 +957,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
   }
 
   /// round 32: tick products (with their quantity) on the selection page, the same page as a challan
+  /// round 64: the same product may be on the purchase more than once. A product on one line opens ticked (as before);
+  /// a product on two or more lines is changed on the form, and ticking it on the page adds one more line of it.
   Future<void> _addMany() async {
-    final pre = <String, double>{
-      for (final l in lines)
-        if (truthy(l['pid'])) str(l['pid']): n0(l['uq']).toDouble(),
-    };
+    final pre = docSingles(lines);
     final got = await pickProductsPage(stock: true, pre: pre);
     if (got == null || !mounted) return;
     final want = {for (final (pid, q) in got) pid: q};
@@ -969,15 +968,28 @@ class _PurchaseFormState extends State<PurchaseForm> {
       final keep = <M>[];
       for (final l in lines) {
         final pid = str(l['pid']);
-        if (pid.isEmpty || !want.containsKey(pid)) continue;
+        if (pid.isEmpty) continue;
+        if (!pre.containsKey(pid)) {
+          keep.add(l); // a product on several lines stays as it is
+          continue;
+        }
+        if (!want.containsKey(pid)) continue;
         final q = want[pid]!;
         keep.add(n0(l['uq']) == q ? l : _withQty(l, numStr(q)));
       }
       for (final (pid, q) in got) {
-        if (!keep.any((l) => str(l['pid']) == pid)) keep.add(_lineFor(pid, q));
+        if (!pre.containsKey(pid)) keep.add(_lineFor(pid, q));
       }
       lines = keep.isEmpty ? [blankLine(db)] : keep;
     });
+  }
+
+  /// round 64: the same product once more, as a new line under this one (its own Qty and rate)
+  void _copyLine(int i) {
+    if (i >= lines.length || !truthy(lines[i]['pid'])) return;
+    final l = lines[i];
+    setState(() => lines = [...lines]..insert(i + 1, {...l, 'uq': '', 'totRate': ''}));
+    notify('${str(prod(db, l['pid'])['name']).ifEmpty('Product')} added again – enter its Qty', 'ok');
   }
 
   /// round 44: a new qty → Total rate = Qty × Per rate. Only when no per rate is known yet, a total already typed stays
@@ -993,10 +1005,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
   Future<void> _change(int i) async {
     final cur = str(lines[i]['pid']);
     if (cur.isEmpty) return _addMany();
-    final added = {for (final l in lines) if (truthy(l['pid'])) str(l['pid'])}..remove(cur);
-    final pid = await pickReplacePage(stock: true, current: cur, added: added);
+    // round 64: any product, also one already on another line
+    final pid = await pickReplacePage(stock: true, current: cur);
     if (pid == null || !mounted || pid == cur) return;
-    if (added.contains(pid)) return notify('${str(prod(db, pid)['name'])} is already on this purchase');
     ln(i, 'pid', pid);
   }
 
@@ -1105,7 +1116,11 @@ class _PurchaseFormState extends State<PurchaseForm> {
               : null;
           final del = Padding(
             padding: const EdgeInsets.only(top: 26),
-            child: Btn.bad('', icon: 'Trash', tip: 'Remove line', onTap: () => setState(() => lines = lines.length > 1 ? ([...lines]..removeAt(i)) : [blankLine(db)])),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Btn('', icon: 'PlusCircle', tip: 'Add this product again', onTap: () => _copyLine(i)),
+              const SizedBox(width: 6),
+              Btn.bad('', icon: 'Trash', tip: 'Remove line', onTap: () => setState(() => lines = lines.length > 1 ? ([...lines]..removeAt(i)) : [blankLine(db)])),
+            ]),
           );
           if (phone) {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

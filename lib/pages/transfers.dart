@@ -103,7 +103,7 @@ class _TransferFormState extends State<TransferForm> {
           Fld(l: 'To account (receiving)', req: true, v: f['to'], c: (v) => set('to', v), o: opts.where((o) => o[0] != f['from']).toList(), ph: 'Select account…', e: e('to')),
         ]),
         // round 41: no Category on a transfer (an old transfer keeps the category it was saved with)
-        Fld(l: 'Note', v: f['nar'], c: (v) => set('nar', v), ph: 'e.g. Cash deposited in HDFC'),
+        Fld(l: 'Note (optional)', v: f['nar'], c: (v) => set('nar', v), ph: 'e.g. Cash deposited in HDFC'),
         const SizedBox(height: 8),
         PinnedFoot(child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8, children: [
           if (!isPhone(context)) Text('Ctrl + S = save', style: ts(size: 12, color: C.mu)),
@@ -289,6 +289,18 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
 
 // ───────────────────────── General Entry ─────────────────────────
 const GE_MODES = ['Cash', 'Bank transfer', 'UPI', 'Cheque', 'NEFT / RTGS', 'Adjustment', 'Other'];
+
+/// round 64: what each Mode means on a General Entry. The Mode is a record of how the parties settled between
+/// themselves; a General Entry never moves the shop's own Cash or Bank, whatever the Mode.
+String geModeHint(String m) => switch (m) {
+      'Adjustment' => 'Book adjustment only – no money moved. Only the ledgers below change.',
+      'Cash' => 'The parties settled in cash between themselves. Your Cash balance does not change.',
+      '' => 'How the parties settled. Your Cash and Bank do not change.',
+      _ => 'Paid by $m between the parties. Your Cash and Bank do not change.',
+    };
+
+/// round 64: the kinds of a To line – a party, an expense category or an income category
+bool geHeadKind(dynamic k) => k == 'expense' || k == 'income';
 M _geBlank() => {'date': today(), 'from': '', 'to': '', 'amt': '', 'mode': 'Cash', 'ref': '', 'nar': ''};
 
 /// receivable / payable of every party (same figures as Debtors & Creditors): { id: { recv: {t,g,c}, pay: {t,g,c} } }
@@ -328,14 +340,14 @@ List<M> geLinesOf(M? v) {
   if (ls.isNotEmpty) {
     return [
       for (final l in ls)
-        str(l['kind']) == 'expense' || (str(l['to']).isEmpty && str(l['head']).isNotEmpty)
-            ? {'kind': 'expense', 'to': '', 'head': str(l['head']), 'amt': numStr(n0(l['amt']))}
+        geHeadKind(str(l['kind'])) || (str(l['to']).isEmpty && str(l['head']).isNotEmpty)
+            ? {'kind': str(l['kind']) == 'income' ? 'income' : 'expense', 'to': '', 'head': str(l['head']), 'amt': numStr(n0(l['amt']))}
             : {'kind': 'party', 'to': str(l['to']), 'head': '', 'amt': numStr(n0(l['amt']))},
     ];
   }
-  if (str(v['kind']) == 'expense' || (str(v['to']).isEmpty && str(v['head']).isNotEmpty)) {
+  if (geHeadKind(str(v['kind'])) || (str(v['to']).isEmpty && str(v['head']).isNotEmpty)) {
     return [
-      {'kind': 'expense', 'to': '', 'head': str(v['head']), 'amt': str(v['amt'] ?? '')},
+      {'kind': str(v['kind']) == 'income' ? 'income' : 'expense', 'to': '', 'head': str(v['head']), 'amt': str(v['amt'] ?? '')},
     ];
   }
   if (str(v['to']).isEmpty && v['id'] == null) return [];
@@ -373,7 +385,8 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     return l.isNotEmpty ? l : [_key({'from': '', 'amt': ''})];
   }
 
-  /// the bottom section – To parties and expense categories
+  /// the bottom section – To parties, expense categories and income categories
+  /// round 64: a new entry starts with no line: Add Party / Add Expense / Add Income open the line that is wanted
   late List<M> lines = _start();
   List<M> _start() {
     if (widget.devLines != null) {
@@ -382,7 +395,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     final l = geLinesOf(init).map(_key).toList();
     if (l.isNotEmpty) return l;
     return [
-      if (widget.devKind == 'expense') _key({'kind': 'expense', 'to': '', 'head': '', 'amt': ''}) else _key({'kind': 'party', 'to': '', 'head': '', 'amt': ''}),
+      if (widget.devKind == 'expense' || widget.devKind == 'income') _key({'kind': widget.devKind, 'to': '', 'head': '', 'amt': ''}),
     ];
   }
 
@@ -490,11 +503,11 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
     final seenP = <String>{}, seenH = <String>{};
     for (var i = 0; i < lines.length; i++) {
       final l = lines[i];
-      if (l['kind'] == 'expense') {
+      if (geHeadKind(l['kind'])) {
         final h = str(l['head']);
         if (h.isEmpty) {
-          e['l$i'] = 'Select the expense category';
-        } else if (!seenH.add(h.toLowerCase())) {
+          e['l$i'] = 'Select the ${l['kind']} category';
+        } else if (!seenH.add('${l['kind']}|${h.toLowerCase()}')) {
           e['l$i'] = 'This category is already on another line';
         } else if (!(n0(l['amt']) > 0)) {
           e['l$i'] = 'Amount must be more than 0';
@@ -512,7 +525,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         }
       }
     }
-    if (lines.isEmpty) e['left'] = 'Add a To party or an expense';
+    if (lines.isEmpty) e['left'] = 'Add a party, an expense or an income';
     setState(() => err = e);
     return e.isEmpty;
   }
@@ -531,12 +544,12 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           Padding(
             padding: const EdgeInsets.fromLTRB(0, 8, 0, 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('From parties: ${money(fromTotal)}\nTo parties / Expenses: ${money(toTotal)}', style: ts(size: 14, height: 1.6, w: FontWeight.w600)),
+              Text('From parties: ${money(fromTotal)}\nTo parties / Expenses / Income: ${money(toTotal)}', style: ts(size: 14, height: 1.6, w: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
                   topShort
                       ? 'The From parties are ${money(d)} less. Add a From party for ${money(d)}, or change an amount.'
-                      : 'The To parties / Expenses are ${money(d)} less. Add a To party or an expense for ${money(d)}, or change an amount.',
+                      : 'The To parties / Expenses / Income are ${money(d)} less. Add a party, an expense or an income for ${money(d)}, or change an amount.',
                   style: ts(size: 14, height: 1.5)),
               const SizedBox(height: 6),
               Text('The general entry is created only when both totals are the same.', style: ts(size: 12.5, color: C.mu)),
@@ -548,6 +561,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
               Btn.primary('From party for ${money(d)}', icon: 'Users', onTap: () => Navigator.of(ctx).pop('from'))
             else ...[
               Btn('Expense for ${money(d)}', icon: 'TrendingDown', onTap: () => Navigator.of(ctx).pop('expense')),
+              Btn('Income for ${money(d)}', icon: 'TrendingUp', onTap: () => Navigator.of(ctx).pop('income')),
               Btn.primary('To party for ${money(d)}', icon: 'Users', onTap: () => Navigator.of(ctx).pop('party')),
             ],
           ]),
@@ -555,7 +569,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       ),
     );
     if (r == 'from') addFrom(d);
-    if (r == 'party' || r == 'expense') addLine(r!, d);
+    if (r == 'party' || r == 'expense' || r == 'income') addLine(r!, d);
   }
 
   Future<void> save() async {
@@ -566,7 +580,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       final id = init?['id'];
       final ls = [
         for (final l in lines)
-          l['kind'] == 'expense' ? {'kind': 'expense', 'head': str(l['head']), 'amt': r2(n0(l['amt']))} : {'kind': 'party', 'to': str(l['to']), 'amt': r2(n0(l['amt']))},
+          geHeadKind(l['kind']) ? {'kind': l['kind'], 'head': str(l['head']), 'amt': r2(n0(l['amt']))} : {'kind': 'party', 'to': str(l['to']), 'amt': r2(n0(l['amt']))},
       ];
       final fs = [for (final x in froms) {'from': str(x['from']), 'amt': r2(n0(x['amt']))}];
       final body = {
@@ -579,7 +593,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         'lines': ls,
       }..remove(id == null ? 'id' : '_');
       final r = id == null ? await Api.transfers.create(body) : await Api.transfers.update(str(id), body);
-      final what = [for (final l in ls) l['kind'] == 'expense' ? '${l['head']} (expense) ${money(l['amt'])}' : '${name(l['to'])} ${money(l['amt'])}'].join(', ');
+      final what = [for (final l in ls) geHeadKind(l['kind']) ? '${l['head']} (${l['kind']}) ${money(l['amt'])}' : '${name(l['to'])} ${money(l['amt'])}'].join(', ');
       final who = fs.length == 1 ? name(fs.first['from']) : [for (final x in fs) '${name(x['from'])} ${money(x['amt'])}'].join(', ');
       final no = str(asMap(r)['base']).ifEmpty(str(asMap(r)['no']));
       if (asMap(r)['pending'] != true) notify('${id == null ? 'Saved' : 'Updated'} general entry $no: $who → $what', 'ok');
@@ -588,7 +602,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         setState(() {
           f = {..._geBlank(), 'date': f['date'], 'mode': f['mode'], 'cat': f['cat']};
           froms = [_key({'from': '', 'amt': ''})];
-          lines = [_key({'kind': 'party', 'to': '', 'head': '', 'amt': ''})];
+          lines = [];
           err = {};
         });
       }
@@ -613,13 +627,13 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       final h = await Api.headsGet();
       if (h is Map) setS(() => heads = Map<String, dynamic>.from(h));
     });
-    final pIdx = _of('party'), hIdx = _of('expense');
+    final pIdx = _of('party'), hIdx = _of('expense'), iIdx = _of('income');
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
           Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
-          Fld(l: 'Mode', ns: true, v: f['mode'], c: (v) => s('mode', v), o: GE_MODES.map((m) => [m, m]).toList()),
+          Fld(l: 'Mode', ns: true, v: f['mode'], c: (v) => s('mode', v), o: GE_MODES.map((m) => [m, m]).toList(), hint: geModeHint(str(f['mode']))),
           Fld(l: 'Reference (cheque / UTR no)', v: f['ref'], c: (v) => s('ref', v), noCaps: true, noCheck: true),
         ]),
         // round 60: top – the parties the amount comes from
@@ -633,26 +647,29 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           total: fromTotal,
           totalLabel: 'From total',
         ),
-        // bottom – the parties and expenses it goes to
+        // bottom – the parties, expenses and incomes it goes to (round 64: nothing until one of the three is picked)
         _box(
-          'To parties / Expenses',
-          'Who receives how much',
+          'To parties / Expenses / Income',
+          'Where the amount goes',
           'CornerDownRight',
           [
             for (final i in pIdx) _lineRow(i),
             if (hIdx.isNotEmpty && pIdx.isNotEmpty) const Divider(height: 14),
             for (final i in hIdx) _lineRow(i),
+            if (iIdx.isNotEmpty && (pIdx.isNotEmpty || hIdx.isNotEmpty)) const Divider(height: 14),
+            for (final i in iIdx) _lineRow(i),
           ],
           Wrap(spacing: 8, runSpacing: 6, children: [
-            Btn('Add party', icon: 'Plus', sm: true, onTap: () => addLine('party')),
-            Btn('Add expense', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense')),
+            Btn('Add Party', icon: 'Users', sm: true, onTap: () => addLine('party')),
+            Btn('Add Expense', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense')),
+            Btn('Add Income', icon: 'TrendingUp', sm: true, onTap: () => addLine('income')),
           ]),
-          lines.isEmpty ? 'Nothing yet – add a party or an expense' : null,
+          lines.isEmpty ? str(err['left']).ifEmpty('Pick where the amount goes: Add Party, Add Expense or Add Income') : null,
           total: toTotal,
           totalLabel: 'To total',
         ),
         _matchBar(),
-        Fld(l: 'Narration', v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Paid on our behalf for the March bill', noCheck: true),
+        Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Paid on our behalf for the March bill', noCheck: true),
         const SizedBox(height: 6),
         if (memo)
           _note([Text('This entry was saved before balances were linked, so it stays a record only and does not change any balance.', style: ts(size: 12.5, color: C.mu))])
@@ -668,7 +685,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           const SizedBox(height: 6),
           _note([
             Text(
-                'One entry. Saving lowers what each From party owes you by its own amount (${bill == 'GST' ? 'GST' : 'Cash'} account, one line in its ledger), lowers what you owe each To party by its own amount, and adds each expense to its category. Cash and Bank do not change.',
+                'One entry, in the ${bill == 'GST' ? 'GST' : 'Cash'} account of each party. Party: lowers what the From party owes you and what you owe the To party (or makes the To party owe you). Expense: the From party paid your expense – it lowers what they owe you and the expense lowers profit. Income: the amount is taken from the From party into income – it lowers what you owe them (on a customer it is a charge that raises what they owe) and adds to profit. Cash and Bank never change, whatever the Mode.',
                 style: ts(size: 12.5, color: C.mu)),
             for (final x in froms)
               if (after(x['from'], 'recv', -1, n0(x['amt'])) case final y?)
@@ -676,6 +693,15 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
             for (final i in pIdx)
               if (after(lines[i]['to'], 'pay', -1, n0(lines[i]['amt'])) case final y?)
                 Padding(padding: const EdgeInsets.only(top: 2), child: Text('${name(lines[i]['to'])} to pay: ${money(y[0])} → ${money(y[1])}', style: ts(size: 12.5, w: FontWeight.w600))),
+            // round 64: what the income lines do (profit up by their total; the From party is debited)
+            if (iIdx.isNotEmpty) ...[
+              Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Profit goes up by ${money(r2(sum([for (final i in iIdx) lines[i]], (l) => n0(l['amt']))))} (income: ${[for (final i in iIdx) str(lines[i]['head']).ifEmpty('category not picked')].join(', ')}).',
+                      style: ts(size: 12.5, w: FontWeight.w600, color: C.ok))),
+              for (final w in geIncomeWarnings())
+                Padding(padding: const EdgeInsets.only(top: 2), child: Text(w, style: ts(size: 12.5, w: FontWeight.w600, color: C.warn))),
+            ],
           ]),
         ],
         const SizedBox(height: 10),
@@ -686,6 +712,32 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
         ])),
       ]),
     );
+  }
+
+  /// round 64: the From parties whose money goes to an income line: what it does to them. The journals pair the From
+  /// parties with the lines in order (as the server does), so this follows the same order.
+  List<String> geIncomeWarnings() {
+    final out = <String>[];
+    final F = [for (final x in froms) [str(x['from']), n0(x['amt'])]];
+    var a = 0;
+    final got = <String, double>{};
+    for (final l in lines) {
+      var left = n0(l['amt']);
+      while (left > 0.005 && a < F.length) {
+        final take = (F[a][1] as double) < left ? F[a][1] as double : left;
+        if (l['kind'] == 'income' && str(F[a][0]).isNotEmpty) got[str(F[a][0])] = r2((got[str(F[a][0])] ?? 0) + take);
+        F[a][1] = r2((F[a][1] as double) - take);
+        left = r2(left - take);
+        if ((F[a][1] as double) <= 0.005) a++;
+      }
+    }
+    for (final e in got.entries) {
+      final pay = n0(asMap(asMap(b[e.key])['pay'])['t']);
+      out.add(pay > 0.005
+          ? '${name(e.key)}: ${money(e.value)} to income – what you owe them goes ${money(pay)} → ${money(r2(pay - e.value) < 0 ? 0 : r2(pay - e.value))}${pay < e.value - 0.005 ? ' (then they owe you ${money(r2(e.value - pay))})' : ''}.'
+          : '${name(e.key)}: ${money(e.value)} to income – you do not owe them now, so this is charged to them and raises what they owe you by ${money(e.value)}.');
+    }
+    return out;
   }
 
   /// round 60: From total · To total · Difference, and what to do about a difference
@@ -707,7 +759,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 22, runSpacing: 6, children: [
           cell('From parties total', money(fromTotal)),
-          cell('To parties / Expenses total', money(toTotal)),
+          cell('To parties / Expenses / Income total', money(toTotal)),
           cell('Difference', money(d.abs()), tone),
         ]),
         if (ok)
@@ -716,8 +768,8 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           const SizedBox(height: 6),
           Text(
             d > 0
-                ? 'To parties / Expenses are ${money(d)} less than the From parties. The entry cannot be saved until both totals are the same.'
-                : 'From parties are ${money(-d)} less than the To parties / Expenses. The entry cannot be saved until both totals are the same.',
+                ? 'To parties / Expenses / Income are ${money(d)} less than the From parties. The entry cannot be saved until both totals are the same.'
+                : 'From parties are ${money(-d)} less than the To parties / Expenses / Income. The entry cannot be saved until both totals are the same.',
             style: ts(size: 12.5, w: FontWeight.w600, color: tone),
           ),
           const SizedBox(height: 6),
@@ -725,6 +777,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
             if (d > 0) ...[
               Btn('To party for ${money(d)}', icon: 'Users', sm: true, onTap: () => addLine('party', d)),
               Btn('Expense for ${money(d)}', icon: 'TrendingDown', sm: true, onTap: () => addLine('expense', d)),
+              Btn('Income for ${money(d)}', icon: 'TrendingUp', sm: true, onTap: () => addLine('income', d)),
             ] else
               Btn('From party for ${money(-d)}', icon: 'Users', sm: true, onTap: () => addFrom(-d)),
           ]),
@@ -816,24 +869,26 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   /// one To line: a To party (or an expense category), its amount and remove; on a phone the party takes the full
   /// width and the amount goes under it
   Widget _lineRow(int i) {
-    final l = lines[i], exp = l['kind'] == 'expense';
+    final l = lines[i], exp = geHeadKind(l['kind']), inc = l['kind'] == 'income';
     final pos = _of(str(l['kind'])).indexOf(i) + 1;
+    final hk = inc ? 'incCats' : 'expCats';
     final Widget who = exp
         ? Fld(
-            l: 'Expense',
+            l: inc ? 'Income' : 'Expense',
             req: true,
             ns: true,
             v: str(l['head']),
             c: (v) => sl(i, 'head', v),
             e: str(err['l$i']),
             o: [
-              ['', 'Select the expense category'],
-              ...asList(heads['expCats']).map((c) => [str(c), str(c)]),
+              ['', 'Select the ${inc ? 'income' : 'expense'} category'],
+              ...asList(heads[hk]).map((c) => [str(c), str(c)]),
             ],
+            hint: inc ? 'Taken from the From party into income – adds to profit' : null,
             onNew: () async {
-              final h = await addCategory(heads, 'Expense');
+              final h = await addCategory(heads, inc ? 'Income' : 'Expense');
               if (h != null && mounted) {
-                final x = asList(h['expCats']).map(str).toList();
+                final x = asList(h[hk]).map(str).toList();
                 setState(() {
                   heads = h;
                   if (x.isNotEmpty) lines[i] = {...lines[i], 'head': x.last};
@@ -857,13 +912,13 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
             e: str(err['l$i']).isEmpty ? null : str(err['l$i']),
             hint: _sideHint(l['to'], 'pay'));
     final amtF = Fld(l: 'Amount (₹)', t: 'number', req: true, v: l['amt'], c: (v) => sl(i, 'amt', v), hint: n0(l['amt']) > 0 ? money(n0(l['amt'])) : null);
-    final del = lines.length > 1
-        ? Btn.bad('', icon: 'Trash', sm: true, tip: exp ? 'Remove this expense' : 'Remove this party', onTap: () => setState(() {
+    final del = lines.isNotEmpty
+        ? Btn.bad('', icon: 'Trash', sm: true, tip: inc ? 'Remove this income' : exp ? 'Remove this expense' : 'Remove this party', onTap: () => setState(() {
               lines.removeAt(i);
               err.removeWhere((k, _) => k.startsWith('l'));
             }))
         : null;
-    return _row('gel${l['k']}', Text(exp ? 'E$pos' : '$pos.', style: ts(color: C.mu, w: FontWeight.w600)), who, amtF, del);
+    return _row('gel${l['k']}', Text(inc ? 'I$pos' : exp ? 'E$pos' : '$pos.', style: ts(color: C.mu, w: FontWeight.w600)), who, amtF, del);
   }
 
   Widget _note(List<Widget> c) => Container(

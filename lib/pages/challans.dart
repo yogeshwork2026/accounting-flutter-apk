@@ -1089,7 +1089,7 @@ class _ApproveFormState extends State<ApproveForm> {
                   if (f['mode'] == 'Cheque')
                     Fld(l: 'Cheque no', req: true, v: f['chq'], c: (v) => setState(() => f['chq'] = v), width: 150),
                   Fld(
-                    l: 'Note',
+                    l: 'Note (optional)',
                     v: f['note'],
                     c: (v) => setState(() => f['note'] = v),
                     ph: 'UPI ref / remarks (optional)',
@@ -1466,7 +1466,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
                 ),
                 SizedBox(
                   width: 200,
-                  child: Fld(l: 'Note', v: add[i]['note'], c: (v) => setA(i, 'note', v), ph: 'UPI ref / remarks'),
+                  child: Fld(l: 'Note (optional)', v: add[i]['note'], c: (v) => setA(i, 'note', v), ph: 'UPI ref / remarks'),
                 ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),

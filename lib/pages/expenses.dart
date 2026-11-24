@@ -388,7 +388,7 @@ class _GeneralCreateState extends State<GeneralCreate> {
                   hint: 'Add categories or switch Direct / Indirect on the Expenses page'),
             Fld(l: kind == 'Income' ? 'Received in' : 'From account', height: Z.hPay, ns: true, v: f['mode'], c: (v) => set('mode', v), o: M_),
             if (kind == 'Transfer') Fld(l: 'To account', v: f['to'], c: (v) => set('to', v), o: M_.where((a) => a[0] != f['mode']).toList()),
-            Fld(l: 'Narration', v: f['nar'], c: (v) => set('nar', v), ph: kind == 'Expense' ? 'e.g. Freight paid by PhonePe' : kind == 'Income' ? 'e.g. Commission received' : 'e.g. Cash deposited in bank'),
+            Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => set('nar', v), ph: kind == 'Expense' ? 'e.g. Freight paid by PhonePe' : kind == 'Income' ? 'e.g. Commission received' : 'e.g. Cash deposited in bank'),
           ]),
           Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 10),

@@ -782,9 +782,17 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
 
 /// a general entry's journal. Round 45: a Party to Expense entry too (Dr Expense with the expense category, Cr the
 /// party, ref GE-…) – the same rule as the server's engine.isGE
+/// round 64: an Income line of a general entry too (Dr the From party / Cr Income with the income category, ref GE-…)
 bool isGE(M v) =>
-    v['type'] == 'Journal' && (v['cat'] == 'General entry' || (v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-') && str(v['cr']).toLowerCase().startsWith('p:')));
+    v['type'] == 'Journal' &&
+    (v['cat'] == 'General entry' ||
+        (v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-') && str(v['cr']).toLowerCase().startsWith('p:')) ||
+        (v['cr'] == 'Income' && str(v['ref']).startsWith('GE-') && str(v['dr']).toLowerCase().startsWith('p:')));
 bool isExpenseGE(M v) => v['type'] == 'Journal' && v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-');
+bool isIncomeGE(M v) => v['type'] == 'Journal' && v['cr'] == 'Income' && str(v['ref']).startsWith('GE-');
+
+/// round 64: the From party of a general entry journal (an income line debits it; the other lines credit it)
+String geFromAcc(M v) => str(isIncomeGE(v) ? v['dr'] : v['cr']);
 
 /// round 50: a purchase line's value before GST and its GST from the total typed. Inclusive: the total already has
 /// the GST inside it (₹1,180 at 18% = ₹1,000 + ₹180), nothing is added. Exclusive: the total is before GST and the GST

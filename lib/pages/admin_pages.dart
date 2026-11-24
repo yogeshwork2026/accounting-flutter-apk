@@ -538,7 +538,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
             Fld(l: 'Debit account', req: true, v: f['dr'], c: (v) => setState(() => f['dr'] = v), o: A),
             Fld(l: 'Credit account', req: true, v: f['cr'], c: (v) => setState(() => f['cr'] = v), o: A),
             Fld(l: 'Amount', t: 'number', req: true, v: f['amt'], c: (v) => setState(() => f['amt'] = v)),
-            Fld(l: 'Narration', v: f['nar'], c: (v) => setState(() => f['nar'] = v)),
+            Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => setState(() => f['nar'] = v)),
           ]),
           Align(alignment: Alignment.centerLeft, child: Btn.primary('Post entry', icon: 'Send', onTap: post)),
         ]),

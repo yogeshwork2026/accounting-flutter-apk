@@ -1038,8 +1038,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     // round 60: one entry can have several From parties too; a To line taken from two From parties has two journals
     final sFrom = <String, double>{}, sTo = <String, M>{};
     for (final x in split) {
-      sFrom[str(x['cr'])] = r2((sFrom[str(x['cr'])] ?? 0) + n0(x['amt']));
-      final k = isExpenseGE(x) ? 'E|${str(x['cat'])}' : str(x['dr']);
+      sFrom[geFromAcc(x)] = r2((sFrom[geFromAcc(x)] ?? 0) + n0(x['amt']));
+      final k = isExpenseGE(x) ? 'E|${str(x['cat'])}' : isIncomeGE(x) ? 'I|${str(x['cat'])}' : str(x['dr']);
       final y = sTo[k];
       sTo[k] = y == null ? {...x} : {...y, 'amt': r2(n0(y['amt']) + n0(x['amt']))};
     }
@@ -1073,11 +1073,11 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['To account', acc(db, v['dr'])],
       ] else if (ge && isSplit) ...[
         // round 60: the From parties and the To parties / expenses are in the tables below
-        if (sFrom.length > 1) ['From parties', '${sFrom.length} parties · see below'] else ['From party', acc(db, v['cr'])],
-        ['To parties / Expenses', '${toLs.length} line${toLs.length == 1 ? '' : 's'} · see below'],
+        if (sFrom.length > 1) ['From parties', '${sFrom.length} parties · see below'] else ['From party', acc(db, geFromAcc(v))],
+        ['To parties / Expenses / Income', '${toLs.length} line${toLs.length == 1 ? '' : 's'} · see below'],
       ] else if (ge) ...[
-        ['From party', acc(db, v['cr'])],
-        if (isExpenseGE(v)) ['Expense', str(v['cat']).ifEmpty('–')] else ['To party', acc(db, v['dr'])],
+        ['From party', acc(db, geFromAcc(v))],
+        if (isExpenseGE(v)) ['Expense', str(v['cat']).ifEmpty('–')] else if (isIncomeGE(v)) ['Income', str(v['cat']).ifEmpty('–')] else ['To party', acc(db, v['dr'])],
       ] else ...[
         ['Debit', acc(db, v['dr'])],
         ['Credit', acc(db, v['cr'])],
@@ -1146,7 +1146,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         // round 50: the complete distribution of a split general entry – each party and expense with its amount
         if (isSplit)
           _sec(
-            'To parties / Expenses of $no',
+            'To parties / Expenses / Income of $no',
             Tbl(
               h: const ['#', 'To party / expense', 'Type', 'Amount'],
               numCols: const {3},
@@ -1154,14 +1154,14 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 for (var i = 0; i < toLs.length; i++)
                   [
                     '${i + 1}',
-                    isExpenseGE(toLs[i]) ? str(toLs[i]['cat']).ifEmpty('Expense') : acc(db, toLs[i]['dr']),
-                    isExpenseGE(toLs[i]) ? 'Expense' : 'Party',
+                    isExpenseGE(toLs[i]) ? str(toLs[i]['cat']).ifEmpty('Expense') : isIncomeGE(toLs[i]) ? str(toLs[i]['cat']).ifEmpty('Income') : acc(db, toLs[i]['dr']),
+                    isExpenseGE(toLs[i]) ? 'Expense' : isIncomeGE(toLs[i]) ? 'Income' : 'Party',
                     money(toLs[i]['amt']),
                   ],
               ],
-              foot: ['', sFrom.length > 1 ? 'To total' : 'Total from ${acc(db, v['cr'])}', '', money(splitTotal)],
+              foot: ['', sFrom.length > 1 ? 'To total' : 'Total from ${acc(db, geFromAcc(v))}', '', money(splitTotal)],
               // a party line opens that party's ledger (only its own amount is there)
-              onRow: (i) => isExpenseGE(toLs[i]) ? null : openPartyLedger(str(toLs[i]['dr']).substring(2)),
+              onRow: (i) => isExpenseGE(toLs[i]) || isIncomeGE(toLs[i]) ? null : openPartyLedger(str(toLs[i]['dr']).substring(2)),
             ),
             ic: 'Users',
           ),

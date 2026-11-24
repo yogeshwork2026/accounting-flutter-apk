@@ -120,19 +120,29 @@ class AiChat extends ChangeNotifier {
   bool get off => configLoaded && config['enabled'] == false;
 
   void newChat({bool silent = false}) {
-    _chatNo++;
+    _resetChat();
     history = [];
-    busy = false;
     view = [
       {'role': 'bot', 'text': _WELCOME},
     ];
     sessionId = null;
+    if (!silent) _set();
+  }
+
+  /// round 64: everything that belongs to one conversation is dropped when another one starts or is opened – the
+  /// attached photo / PDF, the details read from it and waiting for "yes", the files above the box, an open
+  /// confirmation card, an error. Before, opening a chat from History kept the photo and the read details of the
+  /// chat that was open, so "yes" / "create challan" there used the other chat's document. Any answer still on its
+  /// way for the old chat is dropped (_chatNo).
+  void _resetChat() {
+    _chatNo++;
+    busy = false;
     pending = null;
     doc = null;
     docPrompt = null;
+    docKind = '';
     stagedAll.clear();
     err = '';
-    if (!silent) _set();
   }
 
   void putDraft(String t) {
@@ -354,7 +364,10 @@ class AiChat extends ChangeNotifier {
     if (!ref && !justAttached) return null;
     if (list && !ref) return null;
     if (RegExp(r'\bpurchase|\bkharid|\bkhareed|\bstock\b|\bmaal\s*(aaya|aya|aayi|liya)|\bsupplier|\bcreditor').hasMatch(l)) return 'purchase';
-    if (RegExp(r'\bchallan|\bsale\b|\bbech|\bbikri|\bcustomer|\bdebtor').hasMatch(l)) return 'challan';
+    // round 64: a quotation / a sale (Sales page, without challan) from the document too
+    if (RegExp(r'\bquot(e|ation)s?\b|\bestimates?\b').hasMatch(l)) return 'quotation';
+    if (!RegExp(r'\bchallan').hasMatch(l) && RegExp(r'\bsales?\b').hasMatch(l)) return 'sale';
+    if (RegExp(r'\bchallan|\bbech|\bbikri|\bcustomer|\bdebtor').hasMatch(l)) return 'challan';
     // round 37: "add this", "entry kar do", "isko save karo", "expense me daal do" → the AI works out what it is
     if (RegExp(r'\b(add|enter|entry|save|record|daal|dal|daalo|dalo|bana|banao|create|insert|fill|bhar|bharo|form|expense|kharcha|kharch|receipt|payment|jama)\b').hasMatch(l)) return 'auto';
     return 'ask';
@@ -395,7 +408,15 @@ class AiChat extends ChangeNotifier {
   /// "create a challan from this document / photo", "is bill se purchase banao" → 'challan' | 'purchase'
   static String? docAsk(String t) {
     final l = t.toLowerCase();
-    final kind = RegExp(r'\bpurchase\b|\bkharid').hasMatch(l) ? 'purchase' : RegExp(r'\bchallan|\bsale\b|\bbill banao').hasMatch(l) ? 'challan' : null;
+    final kind = RegExp(r'\bpurchase\b|\bkharid').hasMatch(l)
+        ? 'purchase'
+        : RegExp(r'\bquot(e|ation)s?\b|\bestimates?\b').hasMatch(l)
+            ? 'quotation' // round 64
+            : RegExp(r'\bchallan|\bbill banao').hasMatch(l)
+                ? 'challan'
+                : RegExp(r'\bsales?\b').hasMatch(l)
+                    ? 'sale' // round 64: Sales page (without challan)
+                    : null;
     if (kind == null) return null;
     final ref = RegExp(r'\b(this|that|attached|uploaded|above|document|doc|photo|pic|picture|image|pdf|file|scan|isse|is se|ise|iss|in|is)\b').hasMatch(l) && RegExp(r'\b(from|se|using|with|of|is|isse)\b').hasMatch(l);
     return ref ? kind : null;
@@ -549,7 +570,7 @@ class AiChat extends ChangeNotifier {
     final shown = view;
     try {
       // round 57: a challan (or a document the AI has to work out) goes through the challan flow first
-      if (kind == 'challan' || kind == 'auto') {
+      if (kind == 'challan' || kind == 'auto' || kind == 'quotation' || kind == 'sale') {
         if (await _challanDoc(kind, text)) return;
         if (my != _chatNo) return;
       }
@@ -728,7 +749,21 @@ class AiChat extends ChangeNotifier {
   }
 
   // ── saved conversations (same table as the website) ──
-  Future<void> _save(int my) async {
+  // round 64: one save at a time per chat – a second answer that came before the first save finished used to save
+  // the same chat again as another conversation (it had no id yet)
+  Future<void>? _saving;
+  Future<void> _save(int my) {
+    final prev = _saving;
+    final f = () async {
+      if (prev != null) await prev.catchError((_) {});
+      if (my != _chatNo) return;
+      await _save0(my);
+    }();
+    _saving = f;
+    return f;
+  }
+
+  Future<void> _save0(int my) async {
     if (!view.any((m) => m['role'] == 'user')) return;
     final first = str(view.firstWhere((m) => m['role'] == 'user')['text']).ifEmpty('Conversation');
     final title = first.length > 36 ? '${first.substring(0, 34)}…' : first;
@@ -764,18 +799,19 @@ class AiChat extends ChangeNotifier {
   }
 
   Future<void> open(M s) async {
+    // round 64: the conversation is always read again from the server, so it is exactly as it was last saved (the
+    // History list keeps a copy from when it was loaded, which can be older)
     var v = s['view'], h = s['history'];
-    if (v is! List || v.isEmpty) {
-      try {
-        final full = asMap(await Api.api('/ai/conversations/${s['id']}'));
+    try {
+      final full = asMap(await Api.api('/ai/conversations/${s['id']}'));
+      if (full['view'] is List && (full['view'] as List).isNotEmpty) {
         v = full['view'];
         h = full['history'];
-      } catch (e) {
-        return notify(_errText(e));
       }
+    } catch (e) {
+      if (v is! List || v.isEmpty) return notify(_errText(e));
     }
-    _chatNo++;
-    busy = false;
+    _resetChat();
     history = h is List ? List<dynamic>.from(h) : [];
     view = v is List && v.isNotEmpty
         ? maps(v)
@@ -783,8 +819,6 @@ class AiChat extends ChangeNotifier {
             {'role': 'bot', 'text': _WELCOME},
           ];
     sessionId = str(s['id']);
-    pending = null;
-    err = '';
     _set();
   }
 
@@ -1949,7 +1983,16 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     widget.form['_lines'] = lines;
   }
 
-  List<M> get missing => fields.where((f) => f['req'] == true && f['type'] != 'items' && (v[str(f['key'])] ?? '').trim().isEmpty).toList();
+  /// round 64: a field sent with [when] (General Entry: To party / Expense category / Income category) shows only while
+  /// that other field has one of the listed values (Entry type = Party / Expense / Income)
+  bool _vis(M f) {
+    final w = f['when'];
+    if (w is! Map) return true;
+    final cur = (v[str(w['key'])] ?? '').trim().toLowerCase();
+    return (w['values'] is List ? (w['values'] as List) : const []).any((x) => str(x).toLowerCase() == cur);
+  }
+
+  List<M> get missing => fields.where((f) => _vis(f) && f['req'] == true && f['type'] != 'items' && (v[str(f['key'])] ?? '').trim().isEmpty).toList();
 
   // ── round 59: the final form (any module): Qty, Rate, Amount per line, Total Qty and Total; Confirm saves ──
   bool get fin => widget.form['final'] == true;
@@ -2001,7 +2044,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     widget.form['_done'] = true;
     updateKeepAlive();
     AiChat.i.confirmForm(widget.form, {
-      'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): (v[str(f['key'])] ?? '').trim()},
+      'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): _vis(f) ? (v[str(f['key'])] ?? '').trim() : ''},
       'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
       if (incSwitch) 'inc': inc, // round 63
     });
@@ -2080,7 +2123,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
               ],
             ),
             const SizedBox(height: 8),
-            for (final f in fields)
+            for (final f in fields.where(_vis))
               if (str(f['type']) == 'items') _itemsEditor(f, products, dis, changed.contains('items')) else _field(f, dis, changed.contains(str(f['key']))),
             if (!dis && fin) ...[
               if (problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(problems.first, style: ts(size: 12, color: C.bad))),
@@ -2175,15 +2218,6 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             Text('${lines.where((l) => str(l['product']).isNotEmpty).length} line(s)', style: ts(size: 11.5, color: C.mu)),
           ]),
           const SizedBox(height: 6),
-          // round 63: Inclusive (default) / Exclusive GST, like the manual Challan form
-          if (fin && gstBill && incSwitch)
-            IgnorePointer(
-              ignoring: dis,
-              child: gstIncChoice(inc, (x) => setState(() {
-                    inc = x;
-                    widget.form['_inc'] = x;
-                  })),
-            ),
           if (!narrow)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
@@ -2194,6 +2228,19 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             Align(
               alignment: Alignment.centerLeft,
               child: Padding(padding: const EdgeInsets.only(top: 2), child: Btn('Add More Product', icon: 'Plus', sm: true, onTap: _addLine, tip: 'Add another product line')),
+            ),
+          // round 63: Inclusive (default) / Exclusive GST, like the manual Challan form
+          // round 64: under all the products, just above the totals (it used to be above the products)
+          if (fin && gstBill && incSwitch)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: IgnorePointer(
+                ignoring: dis,
+                child: gstIncChoice(inc, (x) => setState(() {
+                      inc = x;
+                      widget.form['_inc'] = x;
+                    })),
+              ),
             ),
           if (fin) _totals(),
           if (showErr) Padding(padding: const EdgeInsets.only(top: 4), child: Text(err, style: ts(size: 12, color: C.bad))),

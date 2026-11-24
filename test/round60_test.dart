@@ -88,11 +88,14 @@ void main() {
     ]);
     final top = t.getTopLeft(find.textContaining('From parties', findRichText: true).first).dy, bottom = t.getTopLeft(find.textContaining('To parties / Expenses', findRichText: true).first).dy;
     expect(top < bottom, true);
-    expect(find.text('Add expense'), findsOneWidget);
-    expect(find.text('Add party'), findsNWidgets(2)); // one in each section
+    // round 64: the To side offers Add Party / Add Expense / Add Income; the From side keeps its Add party
+    expect(find.text('Add Expense'), findsOneWidget);
+    expect(find.text('Add Income'), findsOneWidget);
+    expect(find.text('Add Party'), findsOneWidget);
+    expect(find.text('Add party'), findsOneWidget);
     expect(find.text('From total: ₹1,500.00'), findsOneWidget);
     expect(find.text('To total: ₹1,100.00'), findsOneWidget);
-    expect(find.textContaining('To parties / Expenses are ₹400.00 less'), findsOneWidget);
+    expect(find.textContaining('To parties / Expenses / Income are ₹400.00 less'), findsOneWidget);
     // no single Amount field above the sections any more
     expect(find.text('Amount (₹) *').evaluate().length, 4);
     // the bar offers the difference; a new To party line gets it and the totals match
@@ -123,7 +126,7 @@ void main() {
     ], lines: const [
       {'kind': 'party', 'to': 'b', 'amt': '600'},
     ]);
-    await t.tap(find.text('Add expense'));
+    await t.tap(find.text('Add Expense'));
     await t.pump(const Duration(milliseconds: 100));
     expect(find.byWidgetPredicate((w) => w is TextField && w.controller?.text == '400'), findsOneWidget);
     expect(find.text('Both totals match – the entry can be saved.'), findsOneWidget);
