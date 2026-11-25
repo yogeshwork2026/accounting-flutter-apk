@@ -27,7 +27,15 @@ import 'payments.dart' show ReceiptForm, PaymentForm, openEditRcpt, openEditPay,
 import 'list_tools.dart';
 import 'print.dart' show openPrint, openVoucherPrint, shareDoc;
 import 'statement.dart' show openBottomForm;
-import 'transfers.dart' show TransferForm, GeneralEntryForm, geLinesOf, geFromsOf;
+import 'transfers.dart' show TransferForm, GeneralEntryForm, geLinesOf, geFromsOf, geFromText, geLineText, geJLinesOf;
+
+/// round 69: a Debit / Credit general entry (saved, or a request waiting for approval)
+bool _isJ(M e) => truthy(e['journal']) || e['dr'] is List || e['cr'] is List;
+String _jName(M db, M l) => switch (str(l['kind'])) {
+      'party' => '${pname(db, l['to'])}${str(l['bill']).isEmpty ? '' : ' (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})'}', // round 70
+      'bank' => acc(db, l['acct']),
+      _ => '${str(l['head'])} (${l['kind']})',
+    };
 
 /// the modules that get these tabs, and the word for one entry
 const ENTRY_TAB_WORD = {
@@ -218,7 +226,9 @@ String entryWho(String module, M e) {
     'expense' || 'income' => str(e['cat']).ifEmpty(module == 'expense' ? 'Expense' : 'Income'),
     'transfer' => [a(e['cr']), a(e['dr'])].where((x) => x.isNotEmpty).join(' → '),
     // round 50: the lines can be parties and expense categories
-    'general' => [[for (final x in geFromsOf(e)) pname(db, x['from'])].join(', '), [for (final l in geLinesOf(e)) l['kind'] == 'expense' ? '${l['head']} (expense)' : pname(db, l['to'])].join(', ')].where((x) => x.isNotEmpty).join(' → '),
+    // round 68: From expense lines and income lines by their category
+    'general' when _isJ(e) => 'Dr ${[for (final l in geJLinesOf(e).where((l) => l['side'] == 'dr')) _jName(db, l)].join(', ')} / Cr ${[for (final l in geJLinesOf(e).where((l) => l['side'] == 'cr')) _jName(db, l)].join(', ')}',
+    'general' => [[for (final x in geFromsOf(e)) geFromText(db, x)].join(', '), [for (final l in geLinesOf(e)) geLineText(db, l)].join(', ')].where((x) => x.isNotEmpty).join(' → '),
     'quote' => pname(db, e['party']),
     _ => a(e['cr'] ?? e['dr']),
   };
@@ -500,6 +510,20 @@ String pname0(dynamic pid) {
 List<List<String>> entryLines(String module, M v, {List<M> parts = const []}) {
   final db = store.db ?? {};
   String a(dynamic x) => truthy(x) ? acc(db, x) : '–';
+  if (module == 'general' && _isJ(v)) {
+    // round 69: the Credit lines, then the Debit lines, each with its amount
+    final ls = geJLinesOf(v), t = r2(sum(ls.where((l) => l['side'] == 'dr'), (l) => n0(l['amt'])));
+    return [
+      ['Date', fmtD(v['date'])],
+      if (truthy(v['no'])) ['Entry no', str(v['no'])],
+      for (final (i, l) in ls.where((l) => l['side'] == 'cr').indexed) ['${i + 1}. Credit (Cr) – To', '${_jName(db, l)} · ${money(n0(l['amt']))}'],
+      for (final (i, l) in ls.where((l) => l['side'] == 'dr').indexed) ['${i + 1}. Debit (Dr) – By', '${_jName(db, l)} · ${money(n0(l['amt']))}'],
+      ['Total', 'Dr ${money(t)} = Cr ${money(t)}'],
+      if (truthy(v['bill'])) ['Account', str(BILLS[v['bill']] ?? v['bill'])],
+      if (truthy(v['cat'])) ['Group', str(v['cat'])],
+      ['Narration', str(v['nar']).ifEmpty('–')],
+    ];
+  }
   if (module == 'general') {
     // round 60: the From parties on top, then the To parties / expenses, each with its amount
     final lines = geLinesOf(v), fs = geFromsOf(v);
@@ -508,18 +532,20 @@ List<List<String>> entryLines(String module, M v, {List<M> parts = const []}) {
       ['Date', fmtD(v['date'])],
       if (truthy(v['no'])) ['Entry no', str(v['no'])],
       if (fs.length > 1)
-        for (var i = 0; i < fs.length; i++) ['${i + 1}. From party', '${pname(db, fs[i]['from'])} · ${money(n0(fs[i]['amt']))}']
+        for (var i = 0; i < fs.length; i++) ['${i + 1}. From ${fs[i]['kind'] == 'expense' ? 'expense' : 'party'}', '${geFromText(db, fs[i])} · ${money(n0(fs[i]['amt']))}']
+      else if (fs.length == 1 && fs.first['kind'] == 'expense')
+        ['From expense', geFromText(db, fs.first)]
       else
         ['From party', pname(db, v['from'])],
       ['Amount', money(truthy(v['amt']) ? v['amt'] : tot)],
       if (lines.length > 1)
         for (var i = 0; i < lines.length; i++)
           [
-            '${i + 1}. ${lines[i]['kind'] == 'expense' ? 'Expense' : 'To party'}',
-            '${lines[i]['kind'] == 'expense' ? str(lines[i]['head']) : pname(db, lines[i]['to'])} · ${money(n0(lines[i]['amt']))}',
+            '${i + 1}. ${lines[i]['kind'] == 'expense' ? 'Expense' : lines[i]['kind'] == 'income' ? 'Income' : 'To party'}',
+            '${lines[i]['kind'] == 'expense' || lines[i]['kind'] == 'income' ? str(lines[i]['head']) : pname(db, lines[i]['to'])} · ${money(n0(lines[i]['amt']))}',
           ]
       else if (lines.isNotEmpty)
-        lines.first['kind'] == 'expense' ? ['Expense', str(lines.first['head'])] : ['To party', pname(db, lines.first['to'])],
+        lines.first['kind'] == 'expense' ? ['Expense', str(lines.first['head'])] : lines.first['kind'] == 'income' ? ['Income', str(lines.first['head'])] : ['To party', pname(db, lines.first['to'])],
       if (truthy(v['bill'])) ['Account', str(BILLS[v['bill']] ?? v['bill'])],
       if (truthy(v['cat'])) ['Group', str(v['cat'])],
       ['Narration', str(v['nar']).ifEmpty('–')],

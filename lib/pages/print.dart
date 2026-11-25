@@ -282,6 +282,8 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
     if (gst) ['GST on rates', inc ? 'Inclusive' : 'Exclusive'],
     // round 38: discount on the products (the lines above are before it)
     if (k0.disc > 0.004) ['Discount${n0(doc['discPct']) > 0 ? ' (${numStr(n0(doc['discPct']))}%)' : ''}', '- ${money(r2(k0.disc * kk))}'],
+    // round 69: a Claim is added to the products
+    if (k0.disc < -0.004) ['Claim${n0(doc['discPct']) > 0 ? ' (${numStr(n0(doc['discPct']))}%)' : ''}', '+ ${money(r2(-k0.disc * kk))}'],
     [gst ? 'Taxable value' : 'Sub total', money(k.taxable)],
     if (gst && k.cgst > 0) ...[
       ['CGST', money(k.cgst)],

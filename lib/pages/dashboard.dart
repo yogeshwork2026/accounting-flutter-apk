@@ -106,7 +106,11 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
       final rSplit = dd['receiptSplit'] is Map ? asMap(dd['receiptSplit']) : {'Cash': kindSum('Receipt', (v) => str(v['dr']), 'Cash'), 'Bank': kindSum('Receipt', (v) => str(v['dr']), 'Bank')};
       final pSplit = dd['paymentSplit'] is Map ? asMap(dd['paymentSplit']) : {'Cash': kindSum('Payment', (v) => str(v['cr']), 'Cash'), 'Bank': kindSum('Payment', (v) => str(v['cr']), 'Bank')};
-      final profitVal = n0(dd['profit']);
+      // round 68: the net profit of the period (profit on sales − expenses + incomes, General Entry lines included);
+      // an older server sends only the profit on sales
+      final hasNet = dd['netProfit'] != null;
+      final salesProfit = n0(dd['profit']);
+      final profitVal = hasNet ? n0(dd['netProfit']) : salesProfit;
       final gstOut = n0(dd['gstOutput'] ?? asMap(dd['gst'])['output']), gstIn = n0(dd['gstInput'] ?? asMap(dd['gst'])['input']);
       final gstNet = dd['gstNet'] != null ? n0(dd['gstNet']) : (asMap(dd['gst'])['net'] != null ? n0(asMap(dd['gst'])['net']) : r2(gstOut - gstIn));
       final pendCount = n0(dd['pendChallans'] ?? challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['direct']) && (party.isEmpty || eqId(c['party'], party))).length).toInt();
@@ -162,8 +166,16 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
             return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
           }(), page: stockTilePage()),
-          tile('Total profit', money(profitVal),
-              ic: 'TrendingUp', tone: profitVal < -0.005 ? 'bad' : 'ok', sub: sale != 0 ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales' : 'Gross profit on sales', page: 'Reports', extra: {'tab': 'pl'}),
+          tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
+              ic: 'TrendingUp',
+              tone: profitVal < -0.005 ? 'bad' : 'ok',
+              sub: hasNet
+                  ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
+                  : sale != 0
+                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
+                  : 'Gross profit on sales',
+              page: 'Reports',
+              extra: {'tab': 'pl'}),
         ]),
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
         if (pa.isNotEmpty) ...[

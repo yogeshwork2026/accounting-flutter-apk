@@ -546,12 +546,26 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       return;
     final h = challansOf(store.db!).where((x) => x['id'] == c['id']).firstOrNull;
     if (h == null) return notify('This challan is not loaded yet — please refresh the page');
+    var edit = false;
     final done = await openModal<bool>(
-      (ctx) => ApproveForm(c: h),
+      (ctx) => ApproveForm(
+        c: h,
+        // round 70: the admin reviews the challan here and can change any detail (rate, GST Inclusive / Exclusive …)
+        onEdit: () {
+          edit = true;
+          Navigator.of(ctx).pop(false);
+        },
+      ),
       title: 'Approve ${truthy(h['direct']) ? 'sale' : 'challan'} ${c['no']}',
       maxWidth: 560,
     );
     if (done == true) _refetch();
+    if (edit) {
+      await _edit(h, false);
+      // back to the approval with the changed challan (when it is still waiting)
+      final n = challansOf(store.db!).where((x) => eqId(x['id'], c['id'])).firstOrNull;
+      if (n != null && n['status'] == 'Pending' && mounted) await _approve(store.db!, n);
+    }
   }
 
   /// round 36: the admin deletes a challan. A Pending / Approved one goes to the Deleted tab (7 days): the server takes
@@ -665,7 +679,9 @@ class ApproveForm extends StatefulWidget {
   final M c;
   /// screenshots only: start on "Collect payment now" with this approval date
   final String? devDate;
-  const ApproveForm({super.key, required this.c, this.devDate});
+  /// round 70: "Edit details" – closes the approval and opens the challan form (rates, GST Inclusive / Exclusive …)
+  final VoidCallback? onEdit;
+  const ApproveForm({super.key, required this.c, this.devDate, this.onEdit});
   @override
   State<ApproveForm> createState() => _ApproveFormState();
 }
@@ -876,6 +892,22 @@ class _ApproveFormState extends State<ApproveForm> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.onEdit != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Review the challan. To change a rate${b == 'GST' ? ', GST ${truthy(c['inc']) ? 'Inclusive' : 'Exclusive'}' : ''} or any other detail, edit it first.',
+                    style: ts(size: Z.fsSm, color: C.mu),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Btn('Edit details', icon: 'Pencil', sm: true, onTap: widget.onEdit),
+              ],
+            ),
+          ),
         if (noRate.isNotEmpty)
           Container(
             margin: const EdgeInsets.only(bottom: 10),

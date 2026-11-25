@@ -366,6 +366,10 @@ class AiChat extends ChangeNotifier {
     final list = RegExp(r'\b(show|list|dikhao|dikha|pending|today|aaj|report|ledger|balance)\b').hasMatch(l);
     if (!ref && !justAttached) return null;
     if (list && !ref) return null;
+    // round 67: a receipt / payment / transfer slip (UPI screenshot, cheque, deposit slip …) → that entry's questions
+    if (RegExp(r'\b(transfer|contra|deposit|withdraw|nikala|nikalo)\b').hasMatch(l) || RegExp(r'\bcash\b.*\bbank\b.*\bjama\b').hasMatch(l)) return 'transfer';
+    if (RegExp(r'\b(receipt|rasid|raseed|received|jama)\b').hasMatch(l) && !RegExp(r'\b(challan|purchase|quotation|sale)\b').hasMatch(l)) return 'receipt';
+    if (RegExp(r'\b(payment|paid|chukaya)\b').hasMatch(l) && !RegExp(r'\b(challan|purchase|quotation|sale)\b').hasMatch(l)) return 'payment';
     if (RegExp(r'\bpurchase|\bkharid|\bkhareed|\bstock\b|\bmaal\s*(aaya|aya|aayi|liya)|\bsupplier|\bcreditor').hasMatch(l)) return 'purchase';
     // round 64: a quotation / a sale (Sales page, without challan) from the document too
     if (RegExp(r'\bquot(e|ation)s?\b|\bestimates?\b').hasMatch(l)) return 'quotation';
@@ -596,8 +600,8 @@ class AiChat extends ChangeNotifier {
         return;
       }
       final sm = asMap(res['summary']);
-      if (const ['expense', 'receipt', 'payment'].contains(k)) {
-        final what = {'expense': 'Expense', 'receipt': 'Receipt (money received)', 'payment': 'Payment (money paid)'}[k]!;
+      if (const ['expense', 'receipt', 'payment', 'transfer'].contains(k)) {
+        final what = {'expense': 'Expense', 'receipt': 'Receipt (money received)', 'payment': 'Payment (money paid)', 'transfer': 'Transfer (Contra)'}[k]!;
         final who = str(sm['party']).ifEmpty(str(sm['partyRead']));
         view = [
           ...shown,
@@ -605,7 +609,7 @@ class AiChat extends ChangeNotifier {
             'role': 'info',
             'text': '🔎 **Details read from ${str(sm['file']).ifEmpty(str(d['name']))}**\n'
                 'It looks like: **$what**'
-                '${who.isNotEmpty ? ' · ${k == 'expense' ? 'Paid to' : k == 'receipt' ? 'From' : 'To'}: **$who**' : ''}'
+                '${who.isNotEmpty ? ' · ${k == 'expense' ? 'Paid to' : k == 'receipt' ? 'From' : k == 'transfer' ? 'Accounts' : 'To'}: **$who**' : ''}'
                 '${n0(sm['total']) > 0 ? ' · Amount **${money(n0(sm['total']))}**' : ''}'
                 '${str(sm['date']).isNotEmpty ? ' · Date ${sm['date']}' : ''}${str(sm['mode']).isNotEmpty ? ' · ${sm['mode']}' : ''}'
                 '${str(sm['note']).isNotEmpty ? '\n${sm['note']}' : ''}'

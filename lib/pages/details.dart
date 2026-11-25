@@ -1038,12 +1038,24 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     // round 60: one entry can have several From parties too; a To line taken from two From parties has two journals
     final sFrom = <String, double>{}, sTo = <String, M>{};
     for (final x in split) {
-      sFrom[geFromAcc(x)] = r2((sFrom[geFromAcc(x)] ?? 0) + n0(x['amt']));
+      sFrom[geFromKey(x)] = r2((sFrom[geFromKey(x)] ?? 0) + n0(x['amt'])); // round 68: a From expense by its category
       final k = isExpenseGE(x) ? 'E|${str(x['cat'])}' : isIncomeGE(x) ? 'I|${str(x['cat'])}' : str(x['dr']);
       final y = sTo[k];
       sTo[k] = y == null ? {...x} : {...y, 'amt': r2(n0(y['amt']) + n0(x['amt']))};
     }
     final toLs = sTo.values.toList();
+    // round 69: a Debit / Credit entry – its Dr and Cr accounts, each with its amount
+    final jv = ge && split.isNotEmpty && split.any(isJournalGE);
+    final jDr = <String, double>{}, jCr = <String, double>{};
+    if (jv) {
+      for (final x in split) {
+        // round 70: a party line says which of its ledgers it went to (GST or Cash)
+        String w(String a) => a.startsWith('P:') ? ' (${str(x['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})' : '';
+        final d = geAccName(db, str(x['dr']), x['cat']) + w(str(x['dr'])), c = geAccName(db, str(x['cr']), x['cat']) + w(str(x['cr']));
+        jDr[d] = r2((jDr[d] ?? 0) + n0(x['amt']));
+        jCr[c] = r2((jCr[c] ?? 0) + n0(x['amt']));
+      }
+    }
     final rows = <List<dynamic>>[
       ['Type', lbl],
       [type == 'Expense' || type == 'Income' ? 'Voucher no' : 'Entry no', no],
@@ -1071,12 +1083,15 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       ] else if (type == 'Contra') ...[
         ['From account', acc(db, v['cr'])],
         ['To account', acc(db, v['dr'])],
+      ] else if (jv) ...[
+        ['Credit (Cr) – To', [for (final e in jCr.entries) '${e.key} ${money(e.value)}'].join(', ')],
+        ['Debit (Dr) – By', [for (final e in jDr.entries) '${e.key} ${money(e.value)}'].join(', ')],
       ] else if (ge && isSplit) ...[
         // round 60: the From parties and the To parties / expenses are in the tables below
-        if (sFrom.length > 1) ['From parties', '${sFrom.length} parties · see below'] else ['From party', acc(db, geFromAcc(v))],
+        if (sFrom.length > 1) ['From parties / Expenses', '${sFrom.length} lines · see below'] else [isFromExpenseGE(v) ? 'From expense' : 'From party', geFromName(db, v)],
         ['To parties / Expenses / Income', '${toLs.length} line${toLs.length == 1 ? '' : 's'} · see below'],
       ] else if (ge) ...[
-        ['From party', acc(db, geFromAcc(v))],
+        [isFromExpenseGE(v) ? 'From expense' : 'From party', geFromName(db, v)],
         if (isExpenseGE(v)) ['Expense', str(v['cat']).ifEmpty('–')] else if (isIncomeGE(v)) ['Income', str(v['cat']).ifEmpty('–')] else ['To party', acc(db, v['dr'])],
       ] else ...[
         ['Debit', acc(db, v['dr'])],
@@ -1125,15 +1140,30 @@ class _DetailPageState extends State<DetailPage> with Refetch {
               : 'Repeat',
         ),
         _kv('Details', rows),
-        // round 60: the From parties of the entry, each with its amount
-        if (isSplit && sFrom.length > 1)
+        // round 69: the Credit and Debit lines of a Dr / Cr entry
+        if (jv)
           _sec(
-            'From parties of $no',
+            'Debit / Credit of $no',
             Tbl(
-              h: const ['#', 'From party', 'Amount'],
+              h: const ['Side', 'Account', 'Debit', 'Credit'],
+              numCols: const {2, 3},
+              rows: [
+                for (final e in jCr.entries) ['Cr – To', e.key, '', money(e.value)],
+                for (final e in jDr.entries) ['Dr – By', e.key, money(e.value), ''],
+              ],
+              foot: ['', 'Total', money(splitTotal), money(splitTotal)],
+            ),
+            ic: 'Repeat',
+          ),
+        // round 60: the From parties of the entry, each with its amount
+        if (!jv && isSplit && sFrom.length > 1)
+          _sec(
+            'From parties / Expenses of $no',
+            Tbl(
+              h: const ['#', 'From party / expense', 'Amount'],
               numCols: const {2},
               rows: [
-                for (final (i, e) in sFrom.entries.indexed) ['${i + 1}', acc(db, e.key), money(e.value)],
+                for (final (i, e) in sFrom.entries.indexed) ['${i + 1}', geFromKeyName(db, e.key), money(e.value)],
               ],
               foot: ['', 'From total', money(splitTotal)],
               onRow: (i) {
@@ -1144,7 +1174,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             ic: 'Users',
           ),
         // round 50: the complete distribution of a split general entry – each party and expense with its amount
-        if (isSplit)
+        if (isSplit && !jv)
           _sec(
             'To parties / Expenses / Income of $no',
             Tbl(
@@ -1159,7 +1189,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                     money(toLs[i]['amt']),
                   ],
               ],
-              foot: ['', sFrom.length > 1 ? 'To total' : 'Total from ${acc(db, geFromAcc(v))}', '', money(splitTotal)],
+              foot: ['', sFrom.length > 1 ? 'To total' : 'Total from ${geFromName(db, v)}', '', money(splitTotal)],
               // a party line opens that party's ledger (only its own amount is there)
               onRow: (i) => isExpenseGE(toLs[i]) || isIncomeGE(toLs[i]) ? null : openPartyLedger(str(toLs[i]['dr']).substring(2)),
             ),

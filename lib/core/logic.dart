@@ -443,19 +443,24 @@ double discBase(M c) {
   return r2(sum(maps(c['items']), (i) => n0(i['qty']) * n0(i['rate']) * (g ? 1 + n0(i['gst']) / 100 : 1)).abs());
 }
 
+/// round 69: a Claim ('claim': true) is the same amount / % ADDED to the products, so its share is negative (the
+/// rates go up by it, the GST is worked out on the amount after it) – the same as the server's engine.discF
 double discF(M c) {
   if (truthy(c['ret'])) return 0;
-  final p = n0(c['discPct']), a = n0(c['disc']);
-  if (p > 0) return math.min(100, p) / 100;
+  final p = n0(c['discPct']), a = n0(c['disc']), cl = truthy(c['claim']);
+  if (p > 0) return (cl ? -p : math.min(100, p)) / 100;
   final b = discBase(c);
-  return a > 0 && b > 0 ? math.min(1, a / b).toDouble() : 0;
+  return a > 0 && b > 0 ? (cl ? -a / b : math.min(1, a / b).toDouble()) : 0;
 }
+
+/// round 69: the Discount / Claim box as a label: 'Discount' or 'Claim'
+String discWord(M c) => truthy(c['claim']) ? 'Claim' : 'Discount';
 
 double discAmt(M c) => r2(discBase(c) * discF(c));
 
 /// the lines the totals are worked out on: the products (less the discount) plus the delivery charge as one more line
 List<M> calcItems(M c) => [
-  if (discF(c) > 0)
+  if (discF(c) != 0)
     for (final i in maps(c['items'])) {...i, 'rate': n0(i['rate']) * (1 - discF(c))}
   else
     ...maps(c['items']),
@@ -793,16 +798,29 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
 /// a general entry's journal. Round 45: a Party to Expense entry too (Dr Expense with the expense category, Cr the
 /// party, ref GE-…) – the same rule as the server's engine.isGE
 /// round 64: an Income line of a general entry too (Dr the From party / Cr Income with the income category, ref GE-…)
-bool isGE(M v) =>
-    v['type'] == 'Journal' &&
-    (v['cat'] == 'General entry' ||
-        (v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-') && str(v['cr']).toLowerCase().startsWith('p:')) ||
-        (v['cr'] == 'Income' && str(v['ref']).startsWith('GE-') && str(v['dr']).toLowerCase().startsWith('p:')));
+/// round 69: every journal with a GE- number is a general entry line (the Dr / Cr form posts party, expense, income and
+/// bank / cash journals) – the same rule as the server's engine.isGE
+bool isGE(M v) => v['type'] == 'Journal' && (v['cat'] == 'General entry' || str(v['ref']).startsWith('GE-'));
+
+/// round 69: a journal of a Debit / Credit general entry (its narration says "(Dr/Cr)")
+bool isJournalGE(M v) => isGE(v) && str(v['nar']).contains('(Dr/Cr)');
+
+/// round 69: an account of a journal line as a name: an expense / income by its category
+String geAccName(M db, String a, dynamic cat) => a == 'Expense' || a == 'Income' ? '${str(cat).ifEmpty(a)} (${a.toLowerCase()})' : acc(db, a);
 bool isExpenseGE(M v) => v['type'] == 'Journal' && v['dr'] == 'Expense' && str(v['ref']).startsWith('GE-');
 bool isIncomeGE(M v) => v['type'] == 'Journal' && v['cr'] == 'Income' && str(v['ref']).startsWith('GE-');
 
+/// round 68: a From → Expense line of a general entry (Dr the To party / Cr Expense with the From category, ref GE-…).
+/// The expense goes down, so profit goes up.
+bool isFromExpenseGE(M v) => v['type'] == 'Journal' && v['cr'] == 'Expense' && str(v['ref']).startsWith('GE-') && str(v['dr']).toLowerCase().startsWith('p:');
+
 /// round 64: the From party of a general entry journal (an income line debits it; the other lines credit it)
 String geFromAcc(M v) => str(isIncomeGE(v) ? v['dr'] : v['cr']);
+
+/// round 68: the From side of a journal as a key (a From expense is kept apart per category) and as a name
+String geFromKey(M v) => isFromExpenseGE(v) ? 'Expense|${str(v['cat'])}' : geFromAcc(v);
+String geFromKeyName(M db, String k) => k.startsWith('Expense|') ? '${k.substring(8).ifEmpty('Expense')} (expense)' : acc(db, k);
+String geFromName(M db, M v) => geFromKeyName(db, geFromKey(v));
 
 /// round 50: a purchase line's value before GST and its GST from the total typed. Inclusive: the total already has
 /// the GST inside it (₹1,180 at 18% = ₹1,000 + ₹180), nothing is added. Exclusive: the total is before GST and the GST
@@ -1048,7 +1066,7 @@ M challanPayments(M db, M doc) {
       if (isGE(v)) {
         rows.add({
           'kind': 'ge',
-          'label': 'General entry · ${str(v['ref'])} (${isExpenseGE(v) ? 'paid for ${str(v['cat']).ifEmpty('an expense')}' : 'paid to ${pname(db, str(v['dr']).substring(2))}'})$cp',
+          'label': 'General entry · ${str(v['ref'])} (${isExpenseGE(v) ? 'paid for ${str(v['cat']).ifEmpty('an expense')}' : isFromExpenseGE(v) ? 'expense ${str(v['cat']).ifEmpty('–')} charged' : 'paid to ${pname(db, str(v['dr']).substring(2))}'})$cp',
           'amt': x['amt'],
         });
         continue;
@@ -1264,16 +1282,18 @@ List<M> ledgerVs(M db, String a, [String? bill]) {
       final y = seen[gd]!;
       y['amt'] = r2(n0(y['amt']) + n0(v['amt']));
       final fs = y['froms'] as List<M>;
-      final f = fs.where((z) => z['cr'] == v['cr']).firstOrNull;
+      // round 68: a From expense (Cr Expense) is kept apart per category
+      final fc = v['cr'] == 'Expense' || v['cr'] == 'Income' ? str(v['cat']) : ''; // round 69: Income too
+      final f = fs.where((z) => z['cr'] == v['cr'] && str(z['cat']) == fc).firstOrNull;
       if (f != null) {
         f['amt'] = r2(n0(f['amt']) + n0(v['amt']));
       } else {
-        fs.add({'cr': v['cr'], 'amt': v['amt']});
+        fs.add({'cr': v['cr'], 'amt': v['amt'], if (fc.isNotEmpty) 'cat': fc});
       }
       continue;
     }
     if (gd != null) {
-      final x = {...v, 'froms': <M>[{'cr': v['cr'], 'amt': v['amt']}]};
+      final x = {...v, 'froms': <M>[{'cr': v['cr'], 'amt': v['amt'], if ((v['cr'] == 'Expense' || v['cr'] == 'Income') && str(v['cat']).isNotEmpty) 'cat': v['cat']}]};
       out.add(x);
       seen[gd] = x;
       continue;

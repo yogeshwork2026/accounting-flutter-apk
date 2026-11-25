@@ -88,11 +88,10 @@ void main() {
     ]);
     final top = t.getTopLeft(find.textContaining('From parties', findRichText: true).first).dy, bottom = t.getTopLeft(find.textContaining('To parties / Expenses', findRichText: true).first).dy;
     expect(top < bottom, true);
-    // round 64: the To side offers Add Party / Add Expense / Add Income; the From side keeps its Add party
-    expect(find.text('Add Expense'), findsOneWidget);
+    // round 64: the To side offers Add Party / Add Expense / Add Income; round 68: the From side Add Party / Add Expense
+    expect(find.text('Add Expense'), findsNWidgets(2));
     expect(find.text('Add Income'), findsOneWidget);
-    expect(find.text('Add Party'), findsOneWidget);
-    expect(find.text('Add party'), findsOneWidget);
+    expect(find.text('Add Party'), findsNWidgets(2));
     expect(find.text('From total: ₹1,500.00'), findsOneWidget);
     expect(find.text('To total: ₹1,100.00'), findsOneWidget);
     expect(find.textContaining('To parties / Expenses / Income are ₹400.00 less'), findsOneWidget);
@@ -111,7 +110,7 @@ void main() {
     ], lines: const [
       {'kind': 'party', 'to': 'b', 'amt': '1200'},
     ]);
-    expect(find.textContaining('From parties are ₹200.00 less'), findsOneWidget);
+    expect(find.textContaining('The From side is ₹200.00 less'), findsOneWidget); // round 68 wording
     await t.tap(find.text('Save entry'));
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Totals do not match'), findsOneWidget);
@@ -126,7 +125,7 @@ void main() {
     ], lines: const [
       {'kind': 'party', 'to': 'b', 'amt': '600'},
     ]);
-    await t.tap(find.text('Add Expense'));
+    await t.tap(find.text('Add Expense').last); // round 68: the To side's (the From side has one too)
     await t.pump(const Duration(milliseconds: 100));
     expect(find.byWidgetPredicate((w) => w is TextField && w.controller?.text == '400'), findsOneWidget);
     expect(find.text('Both totals match – the entry can be saved.'), findsOneWidget);

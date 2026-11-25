@@ -242,6 +242,8 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false, String qty 
       // round 16: the delivery charge is part of the taxable value (GST is worked out on it too)
       // round 38: the discount given on the products (the taxable value below is after it)
       if (k.disc > 0.004) ['Discount${bill == 'GST' && inc ? ' (on rates incl. GST)' : ''}', '− ${money(k.disc)}'],
+      // round 69: a Claim is added to the products
+      if (k.disc < -0.004) ['Claim${bill == 'GST' && inc ? ' (on rates incl. GST)' : ''}', '+ ${money(-k.disc)}'],
       if (k.dlv > 0) ...[
         ['Products', money(r2(k.taxable - k.dlv))],
         ['Freight amount', money(k.dlv)],
@@ -765,7 +767,9 @@ class _DocFormState extends State<DocForm> {
       ? numStr(n0(init!['disc']))
       : '';
   late String discMode = n0(init?['discPct']) > 0 ? '%' : '₹';
-  M discFields() => kc && n0(disc) > 0 ? (discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}) : {};
+  // round 69: the tab above the box – Discount (taken off, the default) or Claim (added to the total)
+  late bool claim = truthy(init?['claim']);
+  M discFields() => kc && n0(disc) > 0 ? {...(discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}), if (claim) 'claim': true} : {};
 
   // round 41: the GST bill amount and the Cash part of an approved Tax challan can be changed here (the admin). They
   // always add up to the challan total; the Cash part is what is stored (the challan's STP), as at approval.
@@ -801,7 +805,7 @@ class _DocFormState extends State<DocForm> {
 
   bool get _hasContent => party.isNotEmpty || items.any((l) => truthy(l['pid'])) || nar.trim().isNotEmpty || vehicle.trim().isNotEmpty || driver.trim().isNotEmpty || dlv.trim().isNotEmpty || disc.trim().isNotEmpty;
 
-  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'project': project, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'disc': disc, 'discMode': discMode, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
+  M _draftData() => {'date': date, 'driver': driver, 'vehicle': vehicle, 'project': project, 'paper': paper, 'bill': bill, 'party': party, 'dlv': dlv, 'disc': disc, 'discMode': discMode, 'claim': claim, 'nar': nar, 'ov': ov, 'inc': inc, 'items': items};
 
   void _draftWrite() {
     _draftT?.cancel();
@@ -845,6 +849,7 @@ class _DocFormState extends State<DocForm> {
     dlv = str(g['dlv']);
     disc = str(g['disc']);
     discMode = str(g['discMode']) == '%' ? '%' : '₹';
+    claim = g['claim'] == true;
     nar = str(g['nar']);
     ov = g['ov'] is bool ? g['ov'] as bool : null;
     if (g['inc'] is bool) inc = g['inc'] as bool;
@@ -1104,6 +1109,7 @@ class _DocFormState extends State<DocForm> {
         c.addAll(dlvFields(ok));
         c.remove('disc');
         c.remove('discPct');
+        c.remove('claim');
         c.addAll(discFields());
         c['nar'] = nar.trim(); // round 21: challans have a narration too
         // round 41: the Cash part typed here (0 = the whole challan is the GST bill); a Cash challan has none
@@ -1494,7 +1500,10 @@ class _DocFormState extends State<DocForm> {
   String discErr(List<M> ok, bool gst) {
     if (disc.trim().isEmpty) return '';
     final v = double.tryParse(disc.trim());
-    if (v == null || v < 0) return 'Enter a valid discount, or leave it empty';
+    final w = claim ? 'claim' : 'discount';
+    if (v == null || v < 0) return 'Enter a valid $w, or leave it empty';
+    // round 69: a Claim is added to the total, so it has no upper limit
+    if (claim) return '';
     if (discMode == '%' && v > 100) return 'Discount cannot be more than 100%';
     final b = discBase({'bill': bill, if (gst && incOn) 'inc': true, 'items': ok});
     if (discMode == '₹' && v > b + 0.005) return 'Discount cannot be more than the products total ${money(b)}';
@@ -1511,6 +1520,10 @@ class _DocFormState extends State<DocForm> {
         ? null
         : a > 0
         ? 'Discount ${money(a)} on products ${money(b)}${gst ? ' · GST is worked out on the amount after discount' : ''}'
+        : a < 0
+        ? 'Claim + ${money(-a)} added to products ${money(b)}${gst ? ' · GST is worked out on the amount after the claim' : ''}'
+        : claim
+        ? 'Optional · added to the products (not the freight)${gst && incOn ? ', on the rates incl. GST' : ''}'
         : 'Optional · off the products (not the freight)${gst && incOn ? ', on the rates incl. GST' : ''}';
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -1518,12 +1531,25 @@ class _DocFormState extends State<DocForm> {
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
-          child: Row(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            // round 69: two tabs above the one box – Claim (+ to the total) and Discount (− from it, the default)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Seg(
+                v: claim ? 'claim' : 'disc',
+                c: (v) => setState(() => claim = v == 'claim'),
+                o: const [
+                  ['claim', 'Claim'],
+                  ['disc', 'Discount'],
+                ],
+              ),
+            ),
+            Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Fld(
-                  l: discMode == '%' ? 'Discount (%)' : 'Discount (₹)',
+                  l: '${claim ? 'Claim' : 'Discount'} ${discMode == '%' ? '(%)' : '(₹)'}',
                   t: 'number',
                   v: hasProducts ? disc : '',
                   dis: !hasProducts,
@@ -1548,6 +1574,7 @@ class _DocFormState extends State<DocForm> {
               ),
             ],
           ),
+          ]),
         ),
       ),
     );
