@@ -65,6 +65,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   final Set<String> _gone = {}; // round 37: deleted here, hidden until the server list comes back
   final Set<String> _back = {}; // round 37: restored here, left out of the Deleted tab at once
   String _shownView = ''; // round 37: the tab / filters whose rows are on screen
+  double? _keepAt; // round 71: the Pending list's scroll position when Approve was tapped
   int _shownPage = 0, _shownDv = -1, _shownReload = -1;
 
   // round 34: a filter brought from the Dashboard goes INTO the normal filter bar (dates, party, bill type), so it
@@ -99,7 +100,10 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       // tab before its page 1 has come (that answer was then dropped and the list stayed empty)
       data = {...data, 'page': 1, 'pages': 1};
     }
-    page = keepPage(page);
+    // round 71: the Pending tab keeps the rows it has loaded after an approve / any save (they are fetched again below),
+    // so the list does not shrink back to its first page and the screen stays where it was
+    final kp = keepPage(page);
+    if (tab != 'pending') page = kp;
     final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
     // the page number is left out: a list that loads more rows as it scrolls goes back to page 1 after a change,
     // and that is still a refresh of the same rows
@@ -110,6 +114,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       final dv = store.dataVersion, rl = reload;
       final refresh = view == _shownView && (page == _shownPage || dv != _shownDv || rl != _shownReload);
       if (!refresh) setS(() => busy = true);
+      // round 71: where the Pending list was scrolled to (put back once the new rows are in)
+      final pos = tab == 'pending' && refresh ? Scrollable.maybeOf(context)?.position : null;
+      final at = _keepAt ?? (pos != null && pos.hasPixels ? pos.pixels : null);
       final status = tab == 'all' || tab == 'deleted'
           ? null
           : tab == 'pending'
@@ -118,8 +125,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           ? 'Approved'
           : tab;
       try {
-        final d = await Api.challans.list({
-          'page': page,
+        Future<M> one(int p) async => listOf(await Api.challans.list({
+          'page': p,
           'pageSize': widget.pageSize,
           'status': status,
           'search': q,
@@ -129,14 +136,36 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'bill': billF,
           'direct': widget.sales ? 'true' : 'false',
           if (tab == 'deleted') 'deleted': 'true', // round 36
-        });
+          if (tab == 'pending' && !widget.sales) 'order': 'oldest', // round 71: oldest at the top, the latest at the bottom
+        }));
+        M d;
+        if (tab == 'pending' && refresh && page > 1 && (scrollPaging || phoneLayout)) {
+          // round 71: a refresh of a Pending list scrolled down: every page on screen again, in one swap
+          final parts = await Future.wait([for (var p = 1; p <= page; p++) one(p)]);
+          d = {...parts.last, 'page': 1, 'rows': [for (final x in parts) ...maps(x['rows'])]};
+          final ps = n0(parts.first['pageSize']).toInt();
+          final pages = n0(parts.last['pages']).toInt();
+          d = {...d, 'page': math.min(page, math.max(pages, 1)), if (ps > 0) 'pageSize': ps};
+        } else {
+          d = await one(page);
+        }
         if (still('list', key)) setS(() {
-          data = more(data, listOf(d));
+          data = d['rows'] is List && tab == 'pending' && refresh && page > 1 && (scrollPaging || phoneLayout) ? d : more(data, d);
           _shownView = view;
           _shownPage = page;
           _shownDv = dv;
           _shownReload = rl;
         });
+        // round 71: back to the same place on the Pending list (no jump to the top after an approve)
+        if (tab == 'pending' && at != null && still('list', key)) {
+          _keepAt = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final p = mounted ? Scrollable.maybeOf(context)?.position : null;
+            if (p == null || !p.hasPixels) return;
+            final y = at.clamp(0.0, p.maxScrollExtent);
+            if ((p.pixels - y).abs() > 1) p.jumpTo(y);
+          });
+        }
         // round 31: the other tabs' first page is fetched quietly once, so switching tabs shows them at once
         // (round 37: not again after every action – that was 3 more calls each time)
         if (!refresh && page == 1 && q.trim().isEmpty && tab != 'deleted')
@@ -152,6 +181,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
                 'to': to,
                 'bill': billF,
                 'direct': widget.sales ? 'true' : 'false',
+                if (st == 'Pending' && !widget.sales) 'order': 'oldest',
               }).ignore();
       } finally {
         if (still('list', key)) setS(() => busy = false);
@@ -546,6 +576,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       return;
     final h = challansOf(store.db!).where((x) => x['id'] == c['id']).firstOrNull;
     if (h == null) return notify('This challan is not loaded yet — please refresh the page');
+    // round 71: remember where the Pending list is, so the refresh after the approval comes back to it
+    final sp = Scrollable.maybeOf(context)?.position;
+    if (tab == 'pending' && sp != null && sp.hasPixels) _keepAt = sp.pixels;
     var edit = false;
     final done = await openModal<bool>(
       (ctx) => ApproveForm(
@@ -560,6 +593,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       maxWidth: 560,
     );
     if (done == true) _refetch();
+    if (done != true && !edit) _keepAt = null; // closed without approving: nothing to come back to
     if (edit) {
       await _edit(h, false);
       // back to the approval with the changed challan (when it is still waiting)
