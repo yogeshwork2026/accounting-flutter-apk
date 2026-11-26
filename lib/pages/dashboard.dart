@@ -6,6 +6,7 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
+import '../ui/theme.dart' show isPhone;
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
@@ -95,7 +96,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final dd = d;
     if (dd == null) {
       children.add(Column(children: [
-        for (final n in [4, 4, 5]) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
+        for (final n in [4, 5, 5]) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -132,6 +133,17 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final pendC = cn['challan'] is Map ? n0(asMap(cn['challan'])['pending']).toInt() : pendCount;
       final compC = cn['challan'] is Map ? n0(asMap(cn['challan'])['completed']).toInt() : compCount;
       final pa = asMap(dd['pendingActions']);
+      // round 72/75: Capital = Assets − Liabilities (admin), the name next to the value; tap = Capital Details
+      Widget? capTile;
+      if (isAdmin(ctl.me) && dd['capital'] is Map) {
+        final cp = asMap(dd['capital']), v = n0(cp['value']), nm = str(cp['name']);
+        capTile = tile(nm.isEmpty ? 'Capital' : 'Capital · $nm', money(v),
+            ic: 'Scale',
+            tone: v < -0.005 ? 'bad' : 'ok',
+            sub: 'Assets ${money(cp['assets'])} − Liabilities ${money(cp['liabilities'])}${nm.isEmpty ? '\nTap to see the details and add a name' : ''}',
+            page: 'Capital',
+            extra: {'to': to});
+      }
       children.addAll([
         CardGrid(cols: 4, equal: true, children: [
           tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),
@@ -140,7 +152,47 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'}),
         ]),
         const SizedBox(height: 14),
-        // round 47: Receipt and Payment first, above Outstanding receivable / payable (same card size and spacing)
+        // round 75: desktop – 4 / 5 / 5 cards (Receipt, Payment, Outstanding ×2, Cash in hand · Bank, Net GST, Stock, Net
+        // profit, Capital); phone – two to a row with Capital right next to Net profit
+        if (!isPhone(context)) ...[
+        CardGrid(cols: 5, minW: 170, equal: true, children: [
+          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Outstanding receivable', money(totalRecv),
+              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? 'GST ${money(r['gst'])} · Cash ${money(r['cash'])}' : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
+          tile('Outstanding payable', money(totalPay),
+              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? 'GST ${money(py['gst'])} · Cash ${money(py['cash'])}' : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
+          tile('Cash in hand', money(dd['cash']),
+              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current cash balance', page: 'Ledger', extra: {'acct': 'Cash'}),
+        ]),
+        const SizedBox(height: 14),
+        CardGrid(cols: capTile != null ? 5 : 4, minW: 170, equal: true, children: [
+          tile('Bank balance', fmtBank(bBal),
+              ic: 'Landmark',
+              tone: bBal < -0.005 ? 'bad' : null,
+              sub: bks.length > 1 ? '${bks.length} bank accounts' : (bks.isNotEmpty && truthy(bks[0]['name']) ? acc(db, bks[0]['id']) : (bks.length == 1 ? '1 bank account' : 'No bank accounts')),
+              page: 'Bank Details'),
+          tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
+              ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
+          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
+            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
+            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
+            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
+            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
+          }(), page: stockTilePage()),
+          tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
+              ic: 'TrendingUp',
+              tone: profitVal < -0.005 ? 'bad' : 'ok',
+              sub: hasNet
+                  ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
+                  : sale != 0
+                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
+                  : 'Gross profit on sales',
+              page: 'Reports',
+              extra: {'tab': 'pl'}),
+          if (capTile != null) capTile,
+        ]),
+        ] else ...[
         CardGrid(cols: 4, equal: true, children: [
           tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
           tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
@@ -176,21 +228,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
                   : 'Gross profit on sales',
               page: 'Reports',
               extra: {'tab': 'pl'}),
+          if (capTile != null) capTile,
         ]),
-        // round 72: Capital = Assets − Liabilities (admin), the name next to the value; tap = Capital Details
-        if (isAdmin(ctl.me) && dd['capital'] is Map) ...[
-          const SizedBox(height: 14),
-          () {
-            final cp = asMap(dd['capital']), v = n0(cp['value']), nm = str(cp['name']);
-            return CardGrid(cols: 4, equal: true, children: [
-              tile(nm.isEmpty ? 'Capital' : 'Capital · $nm', money(v),
-                  ic: 'Scale',
-                  tone: v < -0.005 ? 'bad' : 'ok',
-                  sub: 'Assets ${money(cp['assets'])} − Liabilities ${money(cp['liabilities'])}${nm.isEmpty ? '\nTap to see the details and add a name' : ''}',
-                  page: 'Capital',
-                  extra: {'to': to}),
-            ]);
-          }(),
         ],
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
         if (pa.isNotEmpty) ...[

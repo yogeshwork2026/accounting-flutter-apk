@@ -315,7 +315,6 @@ class _PurchaseFormState extends State<PurchaseForm> {
         if (!truthy(l['pid']) || prod(db, l['pid']).isNotEmpty) {...l},
     ];
     lines = ls.isEmpty ? [blankLine(db)] : ls;
-    if (g['roAuto'] is bool) roAuto = g['roAuto'] as bool;
     _draftAgo = Drafts.ago(g['_at']);
     _draftLast = _dj(_draftData());
   }
@@ -370,8 +369,10 @@ class _PurchaseFormState extends State<PurchaseForm> {
   }
 
   /// round 27: the round off is worked out by itself (to the nearest rupee, as on challans). Typing in the box takes
-  /// over; "Auto round off" goes back. An invoice opened for editing keeps the round off it was saved with.
-  late bool roAuto = widget.init == null;
+  /// over; "Auto round off" goes back.
+  /// round 75: there is no Round off box any more (round 32), so the round off is ALWAYS worked out again – on Add, Edit
+  /// and Approve – and what the totals show is exactly what is saved (an edit kept the old round off before)
+  late bool roAuto = true;
   void set(String k, String v) =>
       setState(() => h = (k == 'sup' || k == 'bill') ? autoMode({...h, k: v}) : {...h, k: v});
 

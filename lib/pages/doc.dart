@@ -779,7 +779,8 @@ class _DocFormState extends State<DocForm> {
   double get cashPart => splitOn ? r2(n0(cashTxt)) : 0;
 
   /// round 21: new challans and sales are rounded to whole rupees; a challan made before round 21 keeps its exact total
-  bool get roundOn => kc && (init == null || truthy(init!['ro']));
+  // round 75: a challan / sale is always rounded (Add and Edit) – the preview and the saved challan are the same
+  bool get roundOn => kc;
   bool? ov;
   late List<M> items;
   // round 11: rates typed including GST (default for a new document); an older GST challan opens as Exclusive
@@ -1112,6 +1113,7 @@ class _DocFormState extends State<DocForm> {
         c.remove('claim');
         c.addAll(discFields());
         c['nar'] = nar.trim(); // round 21: challans have a narration too
+        c['ro'] = true; // round 75: Edit rounds off like Add (the preview shows it)
         // round 41: the Cash part typed here (0 = the whole challan is the GST bill); a Cash challan has none
         if (splitOn) c['stp'] = cashPart;
         if (bill != 'GST' && n0(c['stp']) > 0) c['stp'] = 0;

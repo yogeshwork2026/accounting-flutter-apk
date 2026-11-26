@@ -244,8 +244,10 @@ class DataLayer {
         'dep': v['dep'],
         'ob': normKey(v['ob']),
       };
+  /// round 75: what a challan sends to the server (a test checks that a Claim goes with it)
+  static M challanBody(M c) => _challanBody(c);
   static M _challanBody(M c) => {
-        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'okAt', 'from', 'driver', 'vehicle', 'project', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'dlv', 'dlvGst', 'disc', 'discPct', 'nar', 'ro', 'items']) k: c[k],
+        for (final k in ['id', 'no', 'date', 'at', 'party', 'bill', 'inter', 'status', 'paid', 'by', 'byId', 'okBy', 'okOn', 'okAt', 'from', 'driver', 'vehicle', 'project', 'direct', 'paperNo', 'ret', 'stp', 'inc', 'dlv', 'dlvGst', 'disc', 'discPct', 'claim', 'nar', 'ro', 'items']) k: c[k], // round 75: + claim (a Claim was saved as a Discount)
       };
   static M _quoteBody(M q) => {
         for (final k in ['id', 'no', 'date', 'party', 'bill', 'inter', 'status', 'validTill', 'terms', 'notes', 'by', 'inc', 'items']) k: q[k],
