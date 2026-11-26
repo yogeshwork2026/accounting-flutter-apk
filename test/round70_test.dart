@@ -95,25 +95,24 @@ void main() {
     expect(find.text('Cash only (GST not available)'), findsOneWidget);
   });
 
-  testWidgets('GST party against a Cash party is refused before saving', (t) async {
+  testWidgets('round 73: GST party against a Cash party is no longer refused', (t) async {
     await open(t, const JournalEntryForm(devLines: [
       {'side': 'dr', 'kind': 'party', 'to': 'b', 'bill': 'GST', 'amt': '100'},
       {'side': 'cr', 'kind': 'party', 'to': 'a', 'bill': 'CASH', 'amt': '100'},
     ]));
-    await t.tap(find.text('Save entry'));
     await t.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('₹100.00 cannot be posted'), findsOneWidget);
+    expect(find.textContaining('cannot be posted'), findsNothing);
   });
 
   test('the pairing rule (same as the server)', () {
     M l(String side, String kind, String bill, num amt) => {'side': side, 'kind': kind, 'bill': bill, 'amt': amt};
     expect(geJOk(l('dr', 'party', 'GST', 1), l('cr', 'bank', '', 1)), isTrue);
-    expect(geJOk(l('dr', 'party', 'GST', 1), l('cr', 'party', 'CASH', 1)), isFalse);
+    expect(geJOk(l('dr', 'party', 'GST', 1), l('cr', 'party', 'CASH', 1)), isTrue); // round 73
     expect(geJOk(l('dr', 'expense', 'CASH', 1), l('cr', 'party', 'CASH', 1)), isTrue);
     expect(geJOk(l('dr', 'expense', 'CASH', 1), l('cr', 'income', 'CASH', 1)), isFalse);
     // Dr Sharma (GST) 600 + Freight 400 / Cr HDFC 600 + Verma (Cash) 400 → all of it pairs
     expect(geJUnpaired([l('dr', 'party', 'GST', 600), l('dr', 'expense', 'CASH', 400)], [l('cr', 'bank', '', 600), l('cr', 'party', 'CASH', 400)]), 0);
-    expect(geJUnpaired([l('dr', 'party', 'GST', 600)], [l('cr', 'party', 'CASH', 600)]), 600);
+    expect(geJUnpaired([l('dr', 'party', 'GST', 600)], [l('cr', 'party', 'CASH', 600)]), 0); // round 73: GST ↔ Cash allowed
   });
 
   test('saved lines keep their GST / Cash; older lines take the entry bill; Pending shows the ledger', () {

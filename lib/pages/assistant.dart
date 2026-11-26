@@ -27,6 +27,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
+import 'transfers.dart' show JournalEntryForm;
 
 const _WELCOME = "👋 **Welcome to your AI Accounting Assistant!**\nAsk me about your stock, challans, parties, payments and reports, or tell me what to create. I only help with this app.";
 // round 33: only the 3–4 most useful chips (the server sends the ones this user may use, in this order)
@@ -326,6 +327,15 @@ class AiChat extends ChangeNotifier {
     final v = [...view, {'role': 'user', 'text': '✔ Confirm'}];
     view = v;
     _call({'history': history, 'confirm': {'source': 'wf', 'wf': form['wf'], 'edits': edits}}, v);
+  }
+
+  /// round 73: an entry saved from the manual form shown in the chat (General Entry) – the chat notes it
+  void savedByForm(String text) {
+    pending = null;
+    history.add({'role': 'assistant', 'content': text});
+    view = [...view, {'role': 'bot', 'text': text}];
+    _set();
+    _save(_chatNo);
   }
 
   void confirmNo([String? said]) {
@@ -2034,12 +2044,21 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
   bool get incOn => gstBill && incSwitch && inc;
   // round 72: a purchase's Other expenses box – part of the taxable value, GST on it at the highest GST % of the products
   double get otherExp => fields.any((f) => str(f['key']) == 'otherExp') ? n0((v['otherExp'] ?? '').replaceAll(',', '')) : 0;
+  // round 73: the Claim discount box (purchase) / Discount / Claim box (challan) – ₹ amount or a %, as the manual forms
+  String get _discRaw => fields.any((f) => str(f['key']) == 'disc') ? (v['disc'] ?? '').replaceAll(RegExp(r'[₹,\s]'), '') : '';
+  double get discPct => _discRaw.endsWith('%') ? n0(_discRaw.substring(0, _discRaw.length - 1)) : 0;
+  double get discAmt => _discRaw.endsWith('%') ? 0 : n0(_discRaw);
+  bool get discOn => discPct > 0 || discAmt > 0;
+  bool get claimOn => str(v['discType']).toLowerCase().startsWith('claim');
+  double get cashForParty => fields.any((f) => str(f['key']) == 'stp') ? n0((v['stp'] ?? '').replaceAll(',', '')) : 0;
   Calc get k => calc({
         'bill': gstBill ? 'GST' : 'CASH',
         if (otherExp > 0) 'dlv': otherExp,
         if (otherExp > 0 && gstBill) 'dlvGst': filled.fold(0.0, (a, l) => n0(l['gst']) > a ? n0(l['gst']) : a),
         if (incOn) 'inc': true,
         if (roOn) 'ro': true,
+        if (discPct > 0) 'discPct': discPct else if (discAmt > 0) 'disc': discAmt,
+        if (discOn && claimOn) 'claim': true,
         'items': [
           for (final l in filled) {'qty': n0(l['qty']), 'rate': incOn ? n0(l['rate']) / (1 + n0(l['gst']) / 100) : n0(l['rate']), 'gst': gstBill ? n0(l['gst']) : 0},
         ],
@@ -2111,10 +2130,43 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         _syncItems();
       });
 
+  /// round 73: General Entry – the manual Credit / Debit form itself, filled in from the chat
+  Widget _journal(M j, bool dis) => Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: dis ? C.mutedBg : C.card, border: Border.all(color: dis ? C.bd : C.ac.withValues(alpha: .45)), borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(str(widget.form['title']), style: ts(size: 14.5, w: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(tt('Sab kuch check kijiye, badal sakte hain, phir Save entry dabaiye.', 'Check everything (you can change any line), then press Save entry.'), style: ts(size: 12, color: C.mu)),
+          const SizedBox(height: 8),
+          if (done)
+            Text(widget.form['_cancelled'] == true ? tt('Cancel kiya – kuch save nahi hua.', 'Cancelled – nothing was saved.') : tt('✓ Save ho gaya', '✓ Saved'), style: ts(size: 13, w: FontWeight.w600, color: widget.form['_cancelled'] == true ? C.mu : C.ok))
+          else
+            IgnorePointer(
+              ignoring: dis,
+              child: JournalEntryForm(
+                init: {'date': str(j['date']), 'nar': str(j['nar']), 'cr': asList(j['cr']), 'dr': asList(j['dr'])},
+                onSaved: (r) {
+                  final m = asMap(r), no = str(m['base']).ifEmpty(str(m['no']));
+                  setState(() => done = true);
+                  widget.form['_done'] = true;
+                  updateKeepAlive();
+                  AiChat.i.savedByForm(m['pending'] == true
+                      ? tt('✅ General entry approval ke liye bhej di (Pending).', '✅ General entry sent for approval (Pending).')
+                      : tt('✅ General entry $no save ho gayi.', '✅ General entry $no saved.'));
+                },
+                onCancel: _cancelFinal,
+              ),
+            ),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final dis = !widget.active || done || widget.onSend == null;
+    if (fin && widget.form['journal'] is Map) return _journal(asMap(widget.form['journal']), dis);
     final changed = asList(widget.form['changed']).map(str).toSet();
     final products = asList(widget.form['products']).map(str).toList();
     final miss = missing.length;
@@ -2282,11 +2334,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(children: [
         row(tt('Total Qty', 'Total Qty'), '${numStr(totalQty)}$qtyUnit'),
+        if (discOn && k.disc.abs() > 0.004) row(claimOn ? tt('Claim', 'Claim') : (str(widget.form['module']) == 'Purchase' ? tt('Claim discount', 'Claim discount') : tt('Discount', 'Discount')), '${claimOn ? '+' : '−'} ${money(k.disc.abs())}'),
         if (otherExp > 0) row(tt('Other expenses', 'Other expenses'), money(otherExp)),
         row(gstBill ? tt('Taxable amount', 'Taxable amount') : tt('Amount', 'Amount'), money(k.taxable)),
         if (gstBill && k.tax > 0) row(incOn ? 'GST (incl.)' : 'GST', money(k.tax)),
         if (k.ro.abs() > 0.004) row(tt('Round off', 'Round off'), '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'),
         row(tt('Total', 'Total'), money(k.total), bold: true),
+        if (cashForParty > 0) row(tt('Cash for party (bill me nahi)', 'Cash for party (not part of the bill)'), money(cashForParty)),
         if (rateOptional && filled.any((l) => str(l['rate']).trim().isEmpty))
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(tt('Khali rate approval ke time daala jayega (approval rate 0 par nahi hoga).', 'A blank rate is added at approval (a challan is never approved at rate 0).'), style: ts(size: 11.5, color: C.mu))),
       ]),

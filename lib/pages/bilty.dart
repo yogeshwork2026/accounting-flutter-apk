@@ -129,7 +129,7 @@ Future<void> shareBilty(String url, String title) async {
     // round 65 (Windows / Linux app): Share opens Gmail with the photo ready to attach
     if (gmailShareOn) return await gmailShareFile(name, r.bodyBytes, subject: title);
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows)) {
-      await sp.SharePlus.instance.share(sp.ShareParams(files: [sp.XFile.fromData(r.bodyBytes, mimeType: ct, name: name)], fileNameOverrides: [name], text: title));
+      await sp.SharePlus.instance.share(sp.ShareParams(files: [sp.XFile.fromData(r.bodyBytes, mimeType: ct, name: name)], fileNameOverrides: [name])); // round 73: the photo only, no text under it
       return;
     }
     await saveExportFile(name, r.bodyBytes, 'Bilty photo');

@@ -1077,8 +1077,8 @@ String geJBillW(dynamic b) => str(b).toUpperCase() == 'GST' ? 'GST' : 'Cash';
 
 /// round 70: two lines can share one journal when they are not both expense / income and their bills agree (a bank
 /// line goes with anything) – the same rule as the server
-bool geJOk(M d, M c) =>
-    !(geJHead(d['kind']) && geJHead(c['kind'])) && (str(d['kind']) == 'bank' || str(c['kind']) == 'bank' || geJLineBill(d) == geJLineBill(c));
+/// round 73: GST ↔ Cash works both ways – only two expense / income lines cannot share a journal
+bool geJOk(M d, M c) => !(geJHead(d['kind']) && geJHead(c['kind']));
 String geJLineBill(M l) => str(l['kind']) == 'bank' ? '' : geJHead(l['kind']) ? 'CASH' : (str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'CASH');
 
 /// the amount that cannot be posted (max flow over the allowed Dr–Cr pairs, in paise); 0 = every rupee pairs
@@ -1240,7 +1240,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
       final left = geJUnpaired([for (final i in _of('dr')) lines[i]], [for (final i in _of('cr')) lines[i]]);
       if (left > 0.005) {
         e['tot'] =
-            '${money(left)} cannot be posted: a GST party line can only go against a GST party line or a bank / cash account, and a Cash party, expense or income line against a Cash party line or a bank / cash account. Change GST / Cash on a party line or add a bank line.';
+            '${money(left)} cannot be posted: an expense or income line needs a party or a bank / cash account on the other side. Add a party or a bank line.';
       }
     }
     setState(() => err = e);
@@ -1311,7 +1311,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
           decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-                'Tally rules: every line is posted by the nature of its account. Party: Debit = owes you more / you owe less, Credit = the other way. Expense: Debit raises it (profit down), Credit lowers it (profit up). Income: Credit raises it (profit up), Debit lowers it. Bank / Cash: Debit = money in, Credit = money out. A party line goes to the GST or the Cash ledger of the party, as picked on the line; expense and income lines are Cash only. A GST line goes against a GST line or a bank, a Cash line against a Cash line or a bank.',
+                'Tally rules: every line is posted by the nature of its account. Party: Debit = owes you more / you owe less, Credit = the other way. Expense: Debit raises it (profit down), Credit lowers it (profit up). Income: Credit raises it (profit up), Debit lowers it. Bank / Cash: Debit = money in, Credit = money out. A party line goes to the GST or the Cash ledger of the party, as picked on the line; expense and income lines are Cash only. GST and Cash lines can go against each other in both directions (GST to Cash, Cash to GST).',
                 style: ts(size: 12.5, color: C.mu)),
             if (lines.any((l) => geJHead(l['kind'])))
               Padding(
