@@ -48,6 +48,7 @@ dependencies:
   ffi: ^2.1.0
   hugeicons: 4.4.0
   image_picker: ^1.2.4
+  image: ^4.3.0 # round 74: photos made smaller before they are sent to the AI
   crop_your_image: ^2.0.1
   share_plus: ^13.3.1
 

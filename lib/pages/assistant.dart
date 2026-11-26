@@ -13,7 +13,9 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -363,7 +365,12 @@ class AiChat extends ChangeNotifier {
   /// true right after a document is attached (the next message is about it, whatever it says)
   bool get _justAttached {
     for (var k = view.length - 1; k >= 0; k--) {
-      if (view[k]['role'] == 'user') return view[k]['att'] != null || str(view[k]['text']).startsWith('📷 ') || str(view[k]['text']).startsWith('📄 ');
+      // round 74: only a photo / PDF sent WITHOUT words waits for the next message; one sent with words ("read this")
+      // was answered already, so a later "hello" is a normal chat message and the photo is not sent again
+      if (view[k]['role'] == 'user') {
+        final tx = str(view[k]['text']).trim();
+        return (view[k]['att'] != null && tx.isEmpty) || tx.startsWith('📷 ') || tx.startsWith('📄 ');
+      }
     }
     return false;
   }
@@ -372,6 +379,8 @@ class AiChat extends ChangeNotifier {
   /// 'challan', 'ask' (a question about it: "isme kya hai", "maine image diya na") or null (not about the document)
   static String? docIntent(String t, {bool justAttached = false}) {
     final l = t.toLowerCase();
+    // round 74: a greeting / thanks / ok is never about the document (the photo is not sent again for it)
+    if (RegExp(r'^\s*(hi+|hello+|hey+|hii+|namaste|namaskar|thanks?|thank\s*you|thx|ok+|okay|theek\s*hai|thik\s*hai|accha|acha|good\s*(morning|evening|night)|bye)\s*[.!?]*\s*$').hasMatch(l)) return null;
     final ref = RegExp(r'\b(this|that|it|attached|uploaded|above|document|doc|photo|pic|picture|image|img|pdf|file|scan|bill|invoice|isme|is\s*me|isse|is\s*se|ise|iss|diya|di|bheja|bheji|dekho|dekh|padho|padh|read|check)\b').hasMatch(l);
     final list = RegExp(r'\b(show|list|dikhao|dikha|pending|today|aaj|report|ledger|balance)\b').hasMatch(l);
     if (!ref && !justAttached) return null;
@@ -448,7 +457,7 @@ class AiChat extends ChangeNotifier {
     String mime;
     try {
       if (camera) {
-        final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2200, imageQuality: 85);
+        final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 80); // round 74: smaller = faster
         if (x == null) return;
         name = 'Photo ${istNow().hour.toString().padLeft(2, '0')}:${istNow().minute.toString().padLeft(2, '0')}';
         bytes = await x.readAsBytes();
@@ -478,8 +487,17 @@ class AiChat extends ChangeNotifier {
 
   /// round 37: keep the picked file above the box (with a small preview) until Send
   Future<void> stage(String name, List<int> bytes, String mime) async {
-    if (bytes.length > 10 * 1024 * 1024) return notify('The file is larger than 10 MB');
     if (bytes.isEmpty) return notify('The file is empty');
+    // round 74: a big photo from the gallery is made smaller (1600 px, JPEG 80) before it is sent – a phone photo of
+    // 3–8 MB becomes about 300 KB, so it uploads and is read much faster (and stays under the web server's limits)
+    if (mime != 'application/pdf' && bytes.length > 600 * 1024) {
+      final small = await shrinkPhoto(Uint8List.fromList(bytes));
+      if (small != null) {
+        bytes = small;
+        mime = 'image/jpeg';
+      }
+    }
+    if (bytes.length > 10 * 1024 * 1024) return notify('The file is larger than 10 MB');
     final b = Uint8List.fromList(bytes);
     final pdf = mime == 'application/pdf';
     final kb = (b.length / 1024).round();
@@ -503,6 +521,17 @@ class AiChat extends ChangeNotifier {
       stagedAll.remove(one);
     }
     _set();
+  }
+
+  /// round 74: a photo made at most 1600 px on its longer side, JPEG quality 80 (in a background isolate); null when it
+  /// cannot be read or would not get smaller
+  static Future<Uint8List?> shrinkPhoto(Uint8List bytes) async {
+    try {
+      final out = await compute(_shrinkJpeg, bytes);
+      return out != null && out.length < bytes.length ? out : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// a small PNG copy of a photo for the chat bubble (kept in the saved conversation; the full photo stays in memory)
@@ -3154,4 +3183,14 @@ class _PickListState extends State<PickList> {
       ]),
     );
   }
+}
+
+/// round 74: decode → turn upright → at most 1600 px → JPEG 80 (runs in an isolate)
+Uint8List? _shrinkJpeg(Uint8List bytes) {
+  final src = img.decodeImage(bytes);
+  if (src == null) return null;
+  var im = img.bakeOrientation(src);
+  final long = im.width > im.height ? im.width : im.height;
+  if (long > 1600) im = im.width >= im.height ? img.copyResize(im, width: 1600) : img.copyResize(im, height: 1600);
+  return Uint8List.fromList(img.encodeJpg(im, quality: 80));
 }
