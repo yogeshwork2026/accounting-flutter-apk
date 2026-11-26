@@ -1613,8 +1613,8 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
                     admin
-                        ? 'Purchases entered by other users wait here. Stock, the supplier balance and reports change only after you accept one. Alter to correct it first, or reject it.'
-                        : 'Your purchase entries wait here until the admin accepts or rejects them. Until then they do not change stock, balances or reports.',
+                        ? 'Purchases entered by other users and by the AI Assistant wait here, whatever their bill date (the period above does not hide them). Stock, the supplier balance and reports change only after you accept one. Alter to correct it first, or reject it.'
+                        : 'Your purchase entries wait here, whatever their bill date, until the admin accepts or rejects them. Until then they do not change stock, balances or reports.',
                     style: ts(size: Z.fsXs, color: C.mu),
                   ),
                 ),

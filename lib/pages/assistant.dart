@@ -3084,9 +3084,11 @@ class _PickListState extends State<PickList> {
   List<String> get shown {
     final words = q.text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9.\u0900-\u097f]+'), ' ').trim().split(' ').where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return all;
+    // round 77: spaces and case do not matter – "ved416", "VED 416", "ved 416" all find "VED 416"
+    final sq = words.join();
     final hit = all.where((n) {
       final l = n.toLowerCase();
-      return words.every(l.contains);
+      return words.every(l.contains) || l.replaceAll(RegExp(r'[^a-z0-9.\u0900-\u097f]+'), '').contains(sq);
     }).toList();
     hit.sort((a, b) {
       final sa = a.toLowerCase().startsWith(words.first) ? 0 : 1, sb = b.toLowerCase().startsWith(words.first) ? 0 : 1;
