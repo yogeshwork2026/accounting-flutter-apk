@@ -145,10 +145,18 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           't': 'Liabilities',
           'h': ['Item', 'Amount'],
           'rows': [
-            ['Capital', m(cap)],
-            ['Sundry creditors', m(Cc)],
-            ['GST payable', m(gstPay)],
-            ['Profit (retained)', m(F['profit'])]
+            // round 72: the profit of the earlier financial years is carried to capital; only this year's profit is "Profit"
+            if (r['profitPrev'] != null) ...[
+              ['Capital (incl. profit of earlier years ${m(r['profitPrev'])})', m(cap + n0(r['profitPrev']))],
+              ['Sundry creditors', m(Cc)],
+              ['GST payable', m(gstPay)],
+              ['Profit – this financial year', m(r['profitYear'])],
+            ] else ...[
+              ['Capital', m(cap)],
+              ['Sundry creditors', m(Cc)],
+              ['GST payable', m(gstPay)],
+              ['Profit (retained)', m(F['profit'])],
+            ],
           ],
           'foot': ['Total liabilities', m(cap + Cc + gstPay + n0(F['profit']))]
         }

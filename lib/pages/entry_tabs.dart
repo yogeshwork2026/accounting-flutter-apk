@@ -26,6 +26,7 @@ import 'doc.dart' show openDoc;
 import 'payments.dart' show ReceiptForm, PaymentForm, openEditRcpt, openEditPay, openRcptView, openPayView, rcptRow;
 import 'list_tools.dart';
 import 'print.dart' show openPrint, openVoucherPrint, shareDoc;
+import 'purchases.dart' show openPurchaseForm;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm, geLinesOf, geFromsOf, geFromText, geLineText, geJLinesOf;
 
@@ -281,6 +282,8 @@ class _PendingRequestsState extends State<PendingRequests> with Refetch {
   bool get admin => isAdmin(ctl.me);
   String get word => ENTRY_TAB_WORD[widget.module] ?? (widget.module == 'purchase' ? 'purchase' : widget.module == 'sales' ? 'sale' : 'challan');
   bool get full => ENTRY_TAB_WORD.containsKey(widget.module); // View / Edit / Print with the module's own forms
+  // round 72: Edit also opens a Manager's waiting purchase edit in the Purchase form
+  bool get canEdit => full || widget.module == 'purchase';
 
   void _changed() {
     setS(() => reload++);
@@ -359,7 +362,7 @@ class _PendingRequestsState extends State<PendingRequests> with Refetch {
     final id = str(b['batch']);
     if (working.contains(id)) return SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: C.ac));
     final mine = str(b['userId']) == str(ctl.me?['id']);
-    final edit = full && (admin || mine) && str(b['action']) != 'delete';
+    final edit = canEdit && (admin || mine) && str(b['action']) != 'delete';
     return Wrap(spacing: 6, runSpacing: 6, children: [
       Btn('View', icon: 'Eye', sm: true, onTap: () => _view(b)),
       if (edit) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(b)),
@@ -367,7 +370,8 @@ class _PendingRequestsState extends State<PendingRequests> with Refetch {
       if (full) Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => _print(b, share: true)),
       if (admin) Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(b)),
       if (admin) Btn.bad('Reject', icon: 'X', sm: true, onTap: () => _reject(b)),
-      if (!admin && mine) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete this request (nothing was saved)', onTap: () => _cancel(b)),
+      // round 72: the Admin can Delete a waiting request too (nothing of it is saved)
+      if (admin || mine) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete this request (nothing was saved)', onTap: () => _cancel(b)),
     ]);
   }
 
@@ -629,8 +633,13 @@ Future<void> editRequest(String module, M d) async {
   final target = str(m['targetId']);
   // a new entry: the form makes a new one (no id); an edit: the saved entry with the requested changes
   final M v = add ? ({...data}..remove('id')) : {...now, ...data, 'id': target};
-  final title = add ? 'Edit new ${ENTRY_TAB_WORD[module]} (waiting for approval)' : 'Edit ${ENTRY_TAB_WORD[module]} (waiting for approval)';
+  final word = ENTRY_TAB_WORD[module] ?? module;
+  final title = add ? 'Edit new $word (waiting for approval)' : 'Edit $word (waiting for approval)';
   switch (module) {
+    // round 72: a Manager's edit of a purchase – the Purchase form with the requested values over the saved purchase
+    case 'purchase':
+      if (target.isEmpty || purchaseInvoices(store.db!).every((p) => p['key'] != target)) return notify('This purchase is not there any more');
+      await openPurchaseForm(init: {'key': target, 'id': target}, over: data, title: 'Edit purchase (waiting for approval)');
     case 'expense' || 'income':
       await openBottomForm(title, (ctx, close) => HeadEntryForm(kind: module == 'income' ? 'Income' : 'Expense', init: v, onSaved: (_) => close(), onCancel: close));
     case 'transfer':

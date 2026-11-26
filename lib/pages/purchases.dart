@@ -141,17 +141,32 @@ String billStatus(num tot, num bal) => bal <= 0.005
     ? 'Unpaid'
     : 'Partly paid';
 
-Future<void> openPurchaseForm({M? init, bool forApproval = false}) => openModal(
-  (ctx) => PurchaseForm(init: init, forApproval: forApproval),
-  title: init != null ? 'Alter purchase invoice ${init['no']}' : 'New purchase invoice',
+/// round 72: [over] – a Manager's waiting edit of this purchase (the Pending tab's Edit): the form opens with the
+/// requested values over the saved purchase
+Future<void> openPurchaseForm({M? init, bool forApproval = false, M? over, String? title}) => openModal(
+  (ctx) => PurchaseForm(init: init, forApproval: forApproval, over: over),
+  title: title ?? (init != null ? 'Alter purchase invoice ${init['no']}' : 'New purchase invoice'),
   page: true,
   wide: true,
 );
 
+/// round 72: a saved purchase with a waiting edit's values (the PUT body: supplierId, billNo, date, bill, items …)
+M purchaseWithRequest(M v, M o) {
+  final items = maps(o['items'] ?? o['lines']);
+  return {
+    ...v,
+    for (final k in const ['date', 'billNo', 'nar', 'bill', 'inc', 'dlv', 'dlvGst', 'disc', 'discPct', 'stp', 'mode']) if (o.containsKey(k)) k: o[k],
+    if (truthy(o['supplierId'] ?? o['sup'])) 'sup': o['supplierId'] ?? o['sup'],
+    if (o.containsKey('roundOff') || o.containsKey('round')) 'round': o['roundOff'] ?? o['round'],
+    if (items.isNotEmpty) 'lines': [for (final l in items) {...l, 'pid': l['pid'] ?? l['productId'], 'amt': l['amt'] ?? l['amount'], 'gst': l['gst'] ?? l['gstRate'] ?? 0}],
+  };
+}
+
 class PurchaseForm extends StatefulWidget {
   final M? init;
   final bool forApproval;
-  const PurchaseForm({super.key, this.init, this.forApproval = false});
+  final M? over; // round 72
+  const PurchaseForm({super.key, this.init, this.forApproval = false, this.over});
   @override
   State<PurchaseForm> createState() => _PurchaseFormState();
 }
@@ -182,7 +197,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
     super.initState();
     final init = widget.init;
     v0 = init != null ? purchaseInvoices(db).where((v) => v['key'] == (init['key'] ?? init['id'])).firstOrNull : null;
-    final v = v0;
+    final o = widget.over;
+    final v = v0 == null || o == null ? v0 : purchaseWithRequest(v0!, o);
     if (v != null) {
       final r = payRowsOf(v).map((x) => <String, dynamic>{'m': x['m'], 'amt': numStr(x['amt'])}).toList();
       h = {
@@ -413,7 +429,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       return n0(l['totRate']) > 0 ? r2(n0(l['totRate'])) : r2(n0(q['qty']) * n0(q['rate']));
     }
 
-    // round 55: Claim discount (as on a challan) – a ₹ amount or a % off the products (not the freight), on the rates as
+    // round 55: Claim discount (as on a challan) – a ₹ amount or a % off the products (not the other expenses), on the rates as
     // typed; every product line comes down by the same share, so its value and its GST come down together
     final discBase0 = r2(sum(okL, typedOf)), discV = n0(h['disc']), discPctOn = h['discMode'] == '%';
     final discErr0 = str(h['disc']).trim().isEmpty
@@ -494,7 +510,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       final cfpT = str(h['stp']).trim();
       if (cfpT.isNotEmpty && !(double.tryParse(cfpT) != null && n0(cfpT) >= 0)) return notify('Enter a valid cash amount for the party, or leave it empty');
       final dlvT = str(h['dlv']).trim();
-      if (dlvT.isNotEmpty && !(double.tryParse(dlvT) != null && n0(dlvT) >= 0)) return notify('Enter a valid freight amount, or leave it empty');
+      if (dlvT.isNotEmpty && !(double.tryParse(dlvT) != null && n0(dlvT) >= 0)) return notify('Enter a valid other expenses amount, or leave it empty');
       final admin = me?['role'] == 'admin';
       final bn = str(h['billNo']).trim();
       // the purchase on credit: no payment rows, nothing paid now (the Payment page pays it later)
@@ -784,7 +800,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                       // round 53: products and freight, as on a challan
                       if (dlvA > 0) ...[
                         ['Products', money(gross)],
-                        ['Freight amount', money(dlvA)],
+                        ['Other expenses', money(dlvA)],
                       ],
                       ['Gross value (without GST)', money(r2(gross + dlvA))],
                       if (gstBill)
@@ -845,7 +861,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
     );
   }
 
-  /// round 55: Claim discount – the same box as the challan's Discount (₹ or %), off the products (not the freight)
+  /// round 55: Claim discount – the same box as the challan's Discount (₹ or %), off the products (not the other expenses)
   Widget _claimDisc(double base, double amt, String err, bool incOn, bool hasProd) {
     final hint = !hasProd
         ? 'Add at least one product before entering a discount'
@@ -853,7 +869,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         ? null
         : amt > 0
         ? 'Discount ${money(amt)} on products ${money(base)}${str(h['bill']) == 'GST' ? ' · GST is worked out on the amount after discount' : ''}'
-        : 'Optional · off the products (not the freight)${incOn ? ', on the rates incl. GST' : ''}';
+        : 'Optional · off the products (not the other expenses)${incOn ? ', on the rates incl. GST' : ''}';
     final pct = h['discMode'] == '%';
     return _greyBox(Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -935,13 +951,13 @@ class _PurchaseFormState extends State<PurchaseForm> {
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: phoneLayout ? double.infinity : 420),
             child: Fld(
-              l: 'Freight amount (₹)',
+              l: 'Other expenses (₹)',
               t: 'number',
               v: hasProd ? str(h['dlv']) : '',
               dis: !hasProd,
               c: (v) => setState(() => h = {...h, 'dlv': v}),
               ph: hasProd ? '0.00' : 'Add a product first',
-              hint: hasProd ? hint : 'Add at least one product before entering the freight amount',
+              hint: hasProd ? hint : 'Add at least one product before entering other expenses',
               noCheck: true,
             ),
           ),
@@ -1236,7 +1252,7 @@ Future<void> openPurchaseView(M v) {
       if (n0(full['dlv']) > 0)
         [
           '',
-          'Freight amount',
+          'Other expenses',
           '',
           '',
           '',

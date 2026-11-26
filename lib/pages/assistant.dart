@@ -2032,8 +2032,12 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
   bool get roOn => widget.form['ro'] == true;
   late bool inc = widget.form['_inc'] is bool ? widget.form['_inc'] as bool : widget.form['inc'] != false;
   bool get incOn => gstBill && incSwitch && inc;
+  // round 72: a purchase's Other expenses box – part of the taxable value, GST on it at the highest GST % of the products
+  double get otherExp => fields.any((f) => str(f['key']) == 'otherExp') ? n0((v['otherExp'] ?? '').replaceAll(',', '')) : 0;
   Calc get k => calc({
         'bill': gstBill ? 'GST' : 'CASH',
+        if (otherExp > 0) 'dlv': otherExp,
+        if (otherExp > 0 && gstBill) 'dlvGst': filled.fold(0.0, (a, l) => n0(l['gst']) > a ? n0(l['gst']) : a),
         if (incOn) 'inc': true,
         if (roOn) 'ro': true,
         'items': [
@@ -2278,6 +2282,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(children: [
         row(tt('Total Qty', 'Total Qty'), '${numStr(totalQty)}$qtyUnit'),
+        if (otherExp > 0) row(tt('Other expenses', 'Other expenses'), money(otherExp)),
         row(gstBill ? tt('Taxable amount', 'Taxable amount') : tt('Amount', 'Amount'), money(k.taxable)),
         if (gstBill && k.tax > 0) row(incOn ? 'GST (incl.)' : 'GST', money(k.tax)),
         if (k.ro.abs() > 0.004) row(tt('Round off', 'Round off'), '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'),

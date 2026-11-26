@@ -21,6 +21,7 @@ const TABS = {
     'Dashboard',
     'Approvals', // round 45: a Manager's changes wait here for the Admin
     'Pending Actions', // round 45: opened from the Dashboard (negative stock, incomplete dealers)
+    'Capital', // round 72: opened from the Dashboard's Capital card
     'Day Book',
     'AI Assistant',
     'Quotations',

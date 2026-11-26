@@ -14,7 +14,7 @@ final ctl = AppCtl();
 const NO_ACCESS = 'You do not have permission to access this feature.';
 
 const ICONS = {
-  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle',
+  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale',
   'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
   'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
@@ -22,14 +22,14 @@ const ICONS = {
   'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
 };
 const TINTS = {
-  'Approvals': 'amber', 'Pending Actions': 'rose',
+  'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green',
   'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
   'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
 };
 const DESC = {
-  'Approvals': 'Managers\' changes waiting for the admin – they count only after approval', 'Pending Actions': 'Negative stock and dealers with missing details',
+  'Approvals': 'Managers\' changes waiting for the admin – they count only after approval', 'Pending Actions': 'Negative stock and dealers with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital',
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
@@ -57,7 +57,7 @@ const GROUPS = [
   ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
   ['Administration', ['Users', 'Activity Log', 'Settings']],
 ];
-const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers', 'Pending Actions']; // round 25: AI Assistant is in the menu now
+const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers', 'Pending Actions', 'Capital']; // round 25: AI Assistant is in the menu now
 final VIEW0 = [...TABS['admin']!, 'Products', 'Stock'];
 
 String label(String t) {

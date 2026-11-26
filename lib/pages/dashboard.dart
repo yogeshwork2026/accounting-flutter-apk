@@ -177,6 +177,21 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
               page: 'Reports',
               extra: {'tab': 'pl'}),
         ]),
+        // round 72: Capital = Assets − Liabilities (admin), the name next to the value; tap = Capital Details
+        if (isAdmin(ctl.me) && dd['capital'] is Map) ...[
+          const SizedBox(height: 14),
+          () {
+            final cp = asMap(dd['capital']), v = n0(cp['value']), nm = str(cp['name']);
+            return CardGrid(cols: 4, equal: true, children: [
+              tile(nm.isEmpty ? 'Capital' : 'Capital · $nm', money(v),
+                  ic: 'Scale',
+                  tone: v < -0.005 ? 'bad' : 'ok',
+                  sub: 'Assets ${money(cp['assets'])} − Liabilities ${money(cp['liabilities'])}${nm.isEmpty ? '\nTap to see the details and add a name' : ''}',
+                  page: 'Capital',
+                  extra: {'to': to}),
+            ]);
+          }(),
+        ],
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
         if (pa.isNotEmpty) ...[
           const SizedBox(height: 18),

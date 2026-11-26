@@ -23,6 +23,7 @@ import 'assistant.dart';
 import 'approvals.dart';
 import 'pending_actions.dart';
 import 'entry_tabs.dart';
+import 'capital.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -33,6 +34,7 @@ final Map<String, PageBuilder> _views = {
   // round 45: a Manager's changes waiting for the Admin; the Dashboard's Pending Actions
   'Approvals': (a) => ApprovalsPage(a),
   'Pending Actions': (a) => PendingActionsPage(a),
+  'Capital': (a) => CapitalPage(a), // round 72: Dashboard › Capital card
   // round 25: the AI Assistant (same backend as the website)
   'AI Assistant': (a) => AssistantPage(a),
   'Categories': (a) => CategoriesPage(a),

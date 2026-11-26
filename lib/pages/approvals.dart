@@ -11,7 +11,8 @@ import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
-import 'entry_tabs.dart' show entryLines, pname0;
+import 'entry_tabs.dart' show entryLines, pname0, editRequest;
+import '../core/store.dart' show DataLayer;
 
 const _STATUS = [
   ['Pending', 'Waiting'],
@@ -56,6 +57,36 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
   Future<void> _cancel(M b) async {
     if (!await askConfirm('Cancel this request?\n\n${str(b['summary'])}', title: 'Cancel request', okText: 'Cancel request')) return;
     await _act(b, 'cancel', okMsg: 'Request cancelled');
+  }
+
+  // round 72: Edit and Delete on the Waiting tab (Admin) for Purchase, Receipt, Payment, Transfer and General Entry (and
+  // Expense, Income, Quotation, which have the same forms). Edit opens the module's own form filled with the request;
+  // the Admin's save goes into the books and closes the request. Delete drops the request: nothing of it is saved.
+  static const editable = {'purchase', 'receipt', 'payment', 'transfer', 'general', 'expense', 'income', 'quote'};
+
+  Future<void> _edit(M b) async {
+    final id = str(b['batch']);
+    M? d;
+    try {
+      d = asMap(await Api.api('/approvals/$id'));
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not open this request');
+      return;
+    }
+    if (!mounted) return;
+    Api.replaces = id;
+    try {
+      await editRequest(str(b['module']), d);
+    } finally {
+      Api.replaces = null;
+      await DataLayer.whenSaved();
+      if (mounted) setState(() => reload++);
+    }
+  }
+
+  Future<void> _delete(M b) async {
+    if (!await askConfirm('Delete this request?\n\n${str(b['summary'])}\n\nNothing of it is saved in the books. ${str(b['by']).ifEmpty('The manager')} sees it as deleted.', title: 'Delete request', okText: 'Delete')) return;
+    await _act(b, 'cancel', okMsg: 'Request deleted – nothing was saved');
   }
 
   Future<void> _act(M b, String what, {M? body, required String okMsg}) async {
@@ -103,10 +134,13 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
     final view = Btn('View', icon: 'Eye', sm: true, tip: 'View the full request', onTap: () => _view(b));
     if (str(b['status']) != 'Pending') return Wrap(spacing: 6, runSpacing: 6, children: [view]);
     if (working.contains(id)) return SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: C.ac));
+    final ed = admin && editable.contains(str(b['module']));
     return Wrap(spacing: 6, runSpacing: 6, children: [
       view,
+      if (ed && str(b['action']) != 'delete') Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this request in its form', onTap: () => _edit(b)),
       if (admin) Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(b)),
       if (admin) Btn.bad('Reject', icon: 'X', sm: true, onTap: () => _reject(b)),
+      if (ed) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete this request (nothing is saved)', onTap: () => _delete(b)),
       if (!admin) Btn.bad('Cancel', icon: 'X', sm: true, onTap: () => _cancel(b)),
     ]);
   }
