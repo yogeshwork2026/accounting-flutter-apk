@@ -545,6 +545,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   String _mod(M c) => truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-') ? 'sales' : 'challan';
 
   Future<void> _edit(M c, bool approved) async {
+    // round 78: a save still on its way finishes first, so the form opens with the latest data of the challan
+    await DataLayer.whenSaved();
     final db = store.db!;
     final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
     if (h == null) return notify('Reload the page and try again');
@@ -556,11 +558,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
 
   /// round 37: after an action the store already says "data changed" once, which reloads this list once. Only when
   /// nothing changed in the store (the action did not touch the book) is the list asked again here.
+  /// round 78: the list is always loaded again once the save has reached the server. Before, a save bumped the store
+  /// first (the list reloaded at once, before the server had the change) and no second load followed, so the Pending
+  /// list kept the old amount / lines until the page was opened again.
   void _refetch() async {
-    final v = store.dataVersion;
     await DataLayer.whenSaved();
     await Future<void>.delayed(Duration.zero);
-    if (store.dataVersion == v) setS(() => reload++);
+    Api.clearCache();
+    setS(() => reload++);
     ctl.fetchAlerts();
   }
 
