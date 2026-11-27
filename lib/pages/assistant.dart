@@ -334,6 +334,9 @@ class AiChat extends ChangeNotifier {
   /// round 73: an entry saved from the manual form shown in the chat (General Entry) – the chat notes it
   void savedByForm(String text) {
     pending = null;
+    for (final m in view) {
+      if (m['form'] is Map) (m['form'] as Map)['_done'] = true;
+    }
     history.add({'role': 'assistant', 'content': text});
     view = [...view, {'role': 'bot', 'text': text}];
     _set();
@@ -1545,7 +1548,7 @@ class _Bubble extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 6),
                     child: Text('↓ Form updated below', style: ts(size: 12, color: C.mu)),
                   ),
-                if (m['form'] != null) ChatForm(key: ObjectKey(m['form']), form: asMap(m['form']), active: formActive, onSend: onSend),
+                if (m['form'] != null) ChatForm(key: ObjectKey(m['form']), form: m['form'] is Map<String, dynamic> ? m['form'] as Map<String, dynamic> : asMap(m['form']), active: formActive, onSend: onSend),
                 if (m['cform'] != null) ChallanFormCard(key: ObjectKey(m['cform']), form: _live(m), active: formActive && onSend != null, onCancel: () => onSend?.call('Cancel Changes'), onConfirm: (d) => AiChat.i.confirmChallan(d)),
               ],
             ),
@@ -2019,7 +2022,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       final n = _lc.length;
       _lc.add((TextEditingController(text: n < lines.length ? lines[n]['qty'] : ''), TextEditingController(text: n < lines.length ? lines[n]['rate'] : '')));
     }
-    return _lc[i];
+    final pair = _lc[i];
+    if (i < lines.length) {
+      final q = str(lines[i]['qty']), r = str(lines[i]['rate']);
+      if (pair.$1.text != q && q.isNotEmpty) pair.$1.text = q;
+      if (pair.$2.text != r && r.isNotEmpty) pair.$2.text = r;
+    }
+    return pair;
   }
 
   @override
@@ -2169,7 +2178,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           const SizedBox(height: 4),
           Text(tt('Sab kuch check kijiye, badal sakte hain, phir Save entry dabaiye.', 'Check everything (you can change any line), then press Save entry.'), style: ts(size: 12, color: C.mu)),
           const SizedBox(height: 8),
-          if (done)
+          if (done || widget.form['_done'] == true)
             Text(widget.form['_cancelled'] == true ? tt('Cancel kiya – kuch save nahi hua.', 'Cancelled – nothing was saved.') : tt('✓ Save ho gaya', '✓ Saved'), style: ts(size: 13, w: FontWeight.w600, color: widget.form['_cancelled'] == true ? C.mu : C.ok))
           else
             IgnorePointer(
@@ -2229,6 +2238,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             for (final f in fields.where(_vis))
               if (str(f['type']) == 'items') _itemsEditor(f, products, dis, changed.contains('items')) else _field(f, dis, changed.contains(str(f['key']))),
             if (!dis && fin) ...[
+              if (fields.any((f) => str(f['type']) == 'items')) _totals(),
               if (problems.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(problems.first, style: ts(size: 12, color: C.bad))),
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -2272,9 +2282,18 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
 
   Widget _field(M f, bool dis, bool chg) {
     final k = str(f['key']), type = str(f['type']);
-    final val = v[k] ?? '';
-    final showErr = str(f['error']).isNotEmpty && val.trim().isNotEmpty && val.trim() == (init[k] ?? '').trim();
+    final rawVal = v[k] ?? '';
     final opts = asList(f['options']).map((o) => o is List ? [str(o.isNotEmpty ? o[0] : ''), str(o.length > 1 ? o[1] : o[0])] : [str(o), str(o)]).toList();
+    String val = rawVal;
+    if (type == 'select' && rawVal.isNotEmpty && !opts.any((o) => o[0] == rawVal)) {
+      final ci = opts.where((o) => o[0].toLowerCase() == rawVal.toLowerCase()).firstOrNull;
+      if (ci != null) {
+        val = ci[0];
+      } else {
+        opts.insert(0, [rawVal, rawVal]);
+      }
+    }
+    final showErr = str(f['error']).isNotEmpty && val.trim().isNotEmpty && val.trim() == (init[k] ?? '').trim();
     final label = str(f['label']);
     final t = switch (type) {
       'date' => 'date',
@@ -2297,7 +2316,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         noCheck: true,
         t: type == 'select' ? null : t,
         o: type == 'select' ? opts : null,
-        ph: type == 'select' ? 'Select ${label.toLowerCase()}' : str(f['hint']), // the hint is the placeholder (not shown twice)
+        ph: val.trim().isNotEmpty ? '' : (type == 'select' ? 'Select ${label.toLowerCase()}' : str(f['hint'])), // no placeholder when value exists
         e: showErr ? str(f['error']) : null,
         hint: !showErr && type == 'select' && str(f['hint']).isNotEmpty ? str(f['hint']) : null,
         c: (x) => setState(() => v[k] = x),
@@ -2345,7 +2364,6 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
                     })),
               ),
             ),
-          if (fin) _totals(),
           if (showErr) Padding(padding: const EdgeInsets.only(top: 4), child: Text(err, style: ts(size: 12, color: C.bad))),
         ]);
       }),
@@ -2474,7 +2492,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     style: ts(size: 13.5),
     decoration: InputDecoration(
       isDense: true,
-      hintText: hint ?? ph,
+      hintText: c.text.trim().isNotEmpty ? '' : (hint ?? ph),
       hintStyle: ts(size: 13, color: C.ph),
       // the label stays in sight after a number is typed
       prefixText: ph == 'Rate' ? 'Rate ₹ ' : '$ph ',

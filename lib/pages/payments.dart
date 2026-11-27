@@ -892,6 +892,20 @@ class _PaymentFormState extends State<PaymentForm> {
       ...BILL_KEYS.where((b) => ob(b) > 0.005).map((b) => ['OB:$b', 'Opening balance – ${BILLS[b]} account · due ${money(ob(b))}']),
       ...open.map((i) => ['I:${i['no']}', '${i['no']}${truthy(i['billNo']) ? ' (bill ${i['billNo']})' : ''} · due ${money(i['bal'])}']),
     ];
+    final bTot = party.isNotEmpty ? bal(db, 'P:$party') : 0.0;
+    final bGst = party.isNotEmpty ? bal(db, 'P:$party', 'GST') : 0.0;
+    final bCash = party.isNotEmpty ? bal(db, 'P:$party', 'CASH') : 0.0;
+    String balTag(double b) => b < -0.005 ? 'payable ${money(-b)}' : b > 0.005 ? 'receivable ${money(b)}' : '₹0.00';
+    final acctOpts = ACCT.map((x) {
+      if (party.isEmpty) return x;
+      final b = x[0] == 'GST' ? bGst : bCash;
+      return [x[0], '${x[1]} · ${balTag(b)}'];
+    }).toList();
+    final partyHint = party.isEmpty
+        ? null
+        : '${bTot > 0.005 ? 'Receivable ${money(bTot)}' : 'Payable now ${money((-bTot).clamp(0.0, double.infinity))}'} · GST ${balTag(bGst)} · Cash ${balTag(bCash)}';
+    final totalOpenInv = r2(sum(open, (i) => n0(i['bal'])));
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: against == 'ACC' ? 4 : 3, children: [
         PartyBox(
@@ -900,10 +914,26 @@ class _PaymentFormState extends State<PaymentForm> {
             title: 'Select supplier',
             prefer: 'Supplier',
             v: party,
-            c: (v) => setState(() {
-                  f = {...f, 'party': v, 'against': 'ACC', 'rows': <M>[{'m': '', 'amt': ''}]};
-                }),
-            hint: party.isNotEmpty ? 'Payable now ${money((-bal(db, 'P:$party')).clamp(0, double.infinity))}' : null),
+            c: (v) {
+              final sd2 = v.isNotEmpty ? supplierDues(db, v) : <String, dynamic>{'inv': <String, double>{}, 'ob': <String, double>{}};
+              final inv2 = sd2['inv'] as Map<String, double>;
+              final ob2 = sd2['ob'] as Map<String, double>;
+              final open2 = v.isNotEmpty
+                  ? (PI.where((i) => eqId(i['sup'], v) && (inv2[str(i['no'])] ?? 0) > 0.005).toList()
+                    ..sort((a, b) => str(a['date']).compareTo(str(b['date']))))
+                  : <M>[];
+              final defAgainst = open2.isNotEmpty
+                  ? 'I:${open2.first['no']}'
+                  : (ob2['GST'] ?? 0) > 0.005
+                      ? 'OB:GST'
+                      : (ob2['CASH'] ?? 0) > 0.005
+                          ? 'OB:CASH'
+                          : 'ACC';
+              setState(() {
+                f = {...f, 'party': v, 'against': defAgainst, 'rows': <M>[{'m': '', 'amt': ''}]};
+              });
+            },
+            hint: partyHint),
         Fld(
             l: 'Against',
             req: true,
@@ -911,8 +941,14 @@ class _PaymentFormState extends State<PaymentForm> {
             v: against,
             c: (v) => setState(() => f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]}),
             o: againstOpts,
-            hint: party.isNotEmpty && open.isEmpty ? 'No unpaid purchase invoices' : 'Pick the purchase invoice this payment is for'),
-        if (against == 'ACC') Fld(l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: ACCT),
+            hint: lim != null
+                ? 'Against amount: ${money(lim)}'
+                : party.isNotEmpty && open.isEmpty
+                    ? 'No unpaid purchase invoices'
+                    : party.isNotEmpty
+                        ? '${open.length} unpaid invoice(s) · total ${money(totalOpenInv)}'
+                        : 'Pick the purchase invoice this payment is for'),
+        if (against == 'ACC') Fld(l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: acctOpts),
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
       ]),
       const SizedBox(height: 6),

@@ -1479,14 +1479,44 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   }
 
   Future<void> accept(M v) async {
-    double? stp;
-    final inv = purchaseInvoices(store.db!).where((x) => x['key'] == (v['key'] ?? v['id']) || (truthy(v['no']) && x['no'] == v['no'])).firstOrNull ?? v;
-    // round 55: every purchase with a supplier – the cash for party amount entered on the purchase, which the admin can change
-    if (truthy(inv['sup'])) {
-      stp = await askPurchaseCash(inv);
-      if (stp == null) return;
+    final db = store.db!;
+    final key = str(v['id'] ?? v['key']);
+    final inv = purchaseInvoices(db).where((x) => x['key'] == key || (truthy(v['no']) && x['no'] == v['no'])).firstOrNull ?? v;
+    final ls = maps(inv['lines'] ?? v['items'] ?? v['lines']);
+    final hasSup = truthy(inv['sup']);
+    final hasMissingRate = ls.any((l) => n0(l['qty']) > 0 && n0(l['amt']) <= 0);
+    M? res;
+    if (hasSup || ls.isNotEmpty || hasMissingRate) {
+      res = await askPurchaseApproval(inv, ls);
+      if (res == null) return;
     }
-    final ok = await store.save((d) => acceptPurchase(d, str(v['id'] ?? v['key']), str(ctl.me?['name']), stp: stp));
+    final stp = hasSup && res != null ? n0(res['stp']) : null;
+    final newRates = res != null && res['rates'] is List ? (res['rates'] as List).map((x) => n0(x)).toList() : <double>[];
+    final ok = await store.save((d) {
+      if (newRates.isNotEmpty) {
+        final gst = str(inv['bill']) == 'GST';
+        final inc = truthy(inv['inc']);
+        final rows = purchasesOf(d).where((p) => (truthy(p['inv']) ? str(p['inv']) : 'L${p['id']}') == key).toList();
+        for (var i = 0; i < rows.length && i < newRates.length; i++) {
+          final p = rows[i];
+          final q = n0(p['qty']), r = newRates[i];
+          if (q > 0 && r > 0) {
+            final typed = r2(q * r);
+            final g = gst ? n0(p['gst']) : 0.0;
+            final m = purchaseLineMath(typed, g, gst && inc);
+            p['amt'] = m.amt;
+            p['tax'] = gst ? m.tax : 0.0;
+          }
+        }
+        if (rows.isNotEmpty) {
+          final dlvA = math.max(0.0, n0(rows[0]['dlv'])), dlvG = gst ? n0(rows[0]['dlvGst']) : 0.0;
+          final gross = r2(sum(rows, (p) => n0(p['amt'])) + dlvA);
+          final tax = r2(sum(rows, (p) => n0(p['tax'])) + r2(dlvA * dlvG / 100));
+          rows[0]['round'] = roundOffOf(r2(gross + tax));
+        }
+      }
+      acceptPurchase(d, key, str(ctl.me?['name']), stp: stp);
+    });
     if (ok) notify('Saved – purchase ${v['no']} accepted. Stock and supplier balance updated');
     _refetch();
   }
@@ -1784,58 +1814,137 @@ extension _DeletedTab on _PurchasesPageState {
 String purchaseGodown(M db, M v) => gdName(db, v['gd']);
 
 
-/// round 52/55: Approve purchase – the Cash for party amount (entered on the purchase; the admin can change it here).
-/// It goes to the supplier's Cash balance and ledger and does NOT change the purchase bill total.
-/// Answers the cash amount (0 = none), or null when cancelled.
-Future<double?> askPurchaseCash(M v) {
-  final tot = r2(n0(v['total']));
+/// round 52/55: Approve purchase – compare product rates against DB rate, enter missing rates, and set Cash for party.
+Future<double?> askPurchaseCash(M v) => askPurchaseApproval(v, const []).then((r) => r == null ? null : n0(r['stp']));
+
+Future<M?> askPurchaseApproval(M v, List<M> ls) {
+  final db = store.db!;
+  final gst = str(v['bill']) == 'GST', inc = truthy(v['inc']);
+  final hasSup = truthy(v['sup']);
   final ctl0 = TextEditingController(text: n0(v['stp']) > 0 ? numStr(n0(v['stp'])) : '');
-  final who = truthy(v['sup']) && store.db != null ? pname(store.db!, v['sup']) : 'the supplier';
-  return showDialog<double>(
+  final rateCtls = [
+    for (final l in ls)
+      TextEditingController(
+        text: n0(l['qty']) > 0 && n0(l['amt']) > 0
+            ? numStr(r2((gst && inc ? n0(l['amt']) + n0(l['tax']) : n0(l['amt'])) / n0(l['qty'])))
+            : '',
+      ),
+  ];
+  final who = hasSup ? pname(db, v['sup']) : 'the supplier';
+  return showDialog<M>(
     context: rootCtx,
     barrierColor: C.overlay,
     builder: (ctx) => StatefulBuilder(builder: (ctx, ss) {
-      final t = ctl0.text.trim(), cash = r2(n0(t)), bad = t.isNotEmpty && (double.tryParse(t) == null || cash < 0);
-      Widget row(String k, String v, {bool b = false, Color? c}) => Padding(
+      final t = ctl0.text.trim(), cash = r2(n0(t)), badCash = hasSup && t.isNotEmpty && (double.tryParse(t) == null || cash < 0);
+      var gross = 0.0, tax = 0.0, missingRate = false;
+      for (var i = 0; i < ls.length; i++) {
+        final l = ls[i], q = n0(l['qty']), r = n0(rateCtls[i].text);
+        if (q > 0 && !(r > 0)) missingRate = true;
+        final g = gst ? n0(l['gst'] ?? l['gstRate']) : 0.0;
+        final m = purchaseLineMath(r2(q * r), g, gst && inc);
+        gross = r2(gross + m.amt);
+        tax = r2(tax + (gst ? m.tax : 0.0));
+      }
+      final dlvA = math.max(0.0, n0(v['dlv'])), dlvG = gst ? n0(v['dlvGst']) : 0.0;
+      gross = r2(gross + dlvA);
+      tax = r2(tax + r2(dlvA * dlvG / 100));
+      final tot = r2(gross + tax + roundOffOf(r2(gross + tax)));
+      Widget row(String k, String val, {bool b = false, Color? c}) => Padding(
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(children: [
               Expanded(child: Text(k, style: ts(color: C.mu, w: b ? FontWeight.w700 : FontWeight.w500))),
-              Text(v, style: ts(w: FontWeight.w700, color: c, size: b ? 15 : null)),
+              Text(val, style: ts(w: FontWeight.w700, color: c, size: b ? 15 : null)),
             ]),
           );
       return ModalBox(
         title: 'Approve purchase ${str(v['no'])}',
-        maxWidth: 440,
+        maxWidth: 560,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 6),
+          if (ls.isNotEmpty) ...[
+            Text('Product rates (vs DB rate)', style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.tx2)),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(
+                child: Column(children: [
+                  for (var i = 0; i < ls.length; i++)
+                    () {
+                      final l = ls[i], pid = str(l['pid'] ?? l['productId']), p = prod(db, pid);
+                      final q = n0(l['qty']), r = n0(rateCtls[i].text);
+                      final dbRate = avg(db, pid) > 0 ? r2(avg(db, pid)) : r2(n0(p['obRate']));
+                      final diff = r > 0 && dbRate > 0 ? r2(r - dbRate) : 0.0;
+                      final cmp = !(r > 0)
+                          ? 'Missing rate — enter rate'
+                          : dbRate <= 0
+                              ? 'No DB rate yet'
+                              : diff.abs() < 0.01
+                                  ? 'Same as DB (${money(dbRate)})'
+                                  : diff > 0
+                                      ? '+${money(diff)} vs DB (${money(dbRate)})'
+                                      : '−${money(-diff)} vs DB (${money(dbRate)})';
+                      final cmpCol = !(r > 0) ? C.bad : diff.abs() < 0.01 || dbRate <= 0 ? C.ok : C.warn;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: C.hd, border: Border.all(color: !(r > 0) ? C.badBd : C.bd), borderRadius: BorderRadius.circular(8)),
+                        child: Row(children: [
+                          Expanded(
+                            flex: 3,
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(str(p['name']).ifEmpty('Product'), style: ts(size: 13, w: FontWeight.w600)),
+                              Text('${numStr(q)} ${str(p['unit'])} · $cmp', style: ts(size: 11.5, color: cmpCol)),
+                            ]),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 115,
+                            child: Fld(
+                              l: 'Rate (₹)',
+                              t: 'number',
+                              v: rateCtls[i].text,
+                              c: (x) => ss(() => rateCtls[i].text = x),
+                              ph: dbRate > 0 ? numStr(dbRate) : '0.00',
+                            ),
+                          ),
+                        ]),
+                      );
+                    }(),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
           row('Purchase bill total', money(tot), b: true),
-          const SizedBox(height: 8),
-          Fld(
-            l: 'Cash for party (₹)',
-            t: 'number',
-            v: ctl0.text,
-            c: (x) => ss(() => ctl0.text = x),
-            ph: '0',
-            autoFocus: true,
-            e: bad ? 'Enter a valid amount, or leave it empty' : null,
-            hint: 'Added to $who\'s Cash balance',
-          ),
-          const SizedBox(height: 4),
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
-            child: Column(children: [
-              row('Purchase bill (${str(v['bill']) == 'GST' ? 'GST' : 'Cash'} account)', money(tot)),
-              row('Cash for party (Cash account)', money(bad ? 0 : cash)),
-            ]),
-          ),
-          const SizedBox(height: 6),
-          Text('The cash amount is a separate entry in the party\'s ledger. It does not change the purchase bill or its total.', style: ts(size: 12, color: C.mu)),
+          if (hasSup) ...[
+            const SizedBox(height: 8),
+            Fld(
+              l: 'Cash for party (₹)',
+              t: 'number',
+              v: ctl0.text,
+              c: (x) => ss(() => ctl0.text = x),
+              ph: '0',
+              e: badCash ? 'Enter a valid amount, or leave it empty' : null,
+              hint: 'Added to $who\'s Cash balance',
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+              child: Column(children: [
+                row('Purchase bill (${str(v['bill']) == 'GST' ? 'GST' : 'Cash'} account)', money(tot)),
+                row('Cash for party (Cash account)', money(badCash ? 0 : cash)),
+              ]),
+            ),
+            const SizedBox(height: 6),
+            Text('The cash amount is a separate entry in the party\'s ledger. It does not change the purchase bill or its total.', style: ts(size: 12, color: C.mu)),
+          ],
+          if (missingRate)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('Enter rate (> 0) for all items to approve.', style: ts(size: 12, color: C.bad))),
           const SizedBox(height: 14),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             Btn('Cancel', onTap: () => Navigator.of(ctx).pop(null)),
             const SizedBox(width: 10),
-            Btn.primary('Approve', icon: 'Check', onTap: bad ? null : () => Navigator.of(ctx).pop(cash)),
+            Btn.primary('Approve', icon: 'Check', onTap: (badCash || missingRate) ? null : () => Navigator.of(ctx).pop({'stp': cash, 'rates': [for (final c in rateCtls) r2(n0(c.text))]})),
           ]),
         ]),
       );

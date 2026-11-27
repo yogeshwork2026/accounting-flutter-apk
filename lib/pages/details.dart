@@ -498,6 +498,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Made by', str(v['by'])],
           if (truthy(v['okBy'])) [st == 'Rejected' ? 'Rejected by' : 'Accepted by', str(v['okBy'])],
           ['Payment', payLabel(db, v)],
+          if (n0(v['dlv']) > 0) ['Other expenses', '${money(v['dlv'])}${gst && n0(v['dlvGst']) > 0 ? ' + ${numStr(n0(v['dlvGst']))}% GST' : ''}'],
+          if (n0(v['disc']) > 0 || n0(v['discPct']) > 0)
+            ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : money(v['disc'])],
+          if (n0(v['stp']) > 0) ['Cash for party', '${money(v['stp'])} (Cash account, not part of bill)'],
           if (truthy(v['nar'])) ['Narration', str(v['nar'])],
         ]),
         _sec(
@@ -530,10 +534,14 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                   constraints: const BoxConstraints(maxWidth: 340),
                   child: Totals([
                     if (totalQtyText(db, ls).isNotEmpty) totalQtyRow(totalQtyText(db, ls)), // round 44 / 45: bold, first
+                    if (n0(v['discPct']) > 0 || n0(v['disc']) > 0)
+                      ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : '− ${money(v['disc'])}'],
+                    if (n0(v['dlv']) > 0) ['Other expenses', money(v['dlv'])],
                     [gst ? 'Taxable value' : 'Sub total', money(taxable)],
                     if (gst) ['GST', money(tax)],
                     if (n0(v['round']).abs() > 0.004) ['Round off', money(n0(v['round']))],
                     ['Total', money(total), true],
+                    if (n0(v['stp']) > 0) ['Cash for party (not in bill)', money(v['stp'])],
                   ]),
                 ),
               ),
@@ -1032,7 +1040,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     final m = RegExp(r'^(GE-\d+)-\d+$').firstMatch(no);
     final group = ge && m != null ? (vouchersOf(db).where((x) => isGE(x) && str(x['ref']).startsWith('${m.group(1)}-')).toList()..sort((a, b) => str(a['ref']).compareTo(str(b['ref'])))) : <M>[];
     // round 50: the lines of one split general entry (one GE number, one journal per line)
-    final split = ge && no.isNotEmpty ? geSplitOf(db, no, str(v['bill'])) : <M>[];
+    final allSplit = ge && no.isNotEmpty ? geSplitOf(db, no) : <M>[];
+    final split = allSplit.any(isJournalGE) ? allSplit : (ge && no.isNotEmpty ? geSplitOf(db, no, str(v['bill'])) : <M>[]);
     final isSplit = split.length > 1;
     final splitTotal = r2(sum(split, (x) => n0(x['amt'])));
     // round 60: one entry can have several From parties too; a To line taken from two From parties has two journals
@@ -1045,9 +1054,36 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     }
     final toLs = sTo.values.toList();
     // round 69: a Debit / Credit entry – its Dr and Cr accounts, each with its amount
-    final jv = ge && split.isNotEmpty && split.any(isJournalGE);
+    final geRow = asMap(v['ge']);
+    final geCr = maps(geRow['cr'] ?? v['cr']), geDr = maps(geRow['dr'] ?? v['dr']);
+    final hasGeLines = ge && (geCr.isNotEmpty || geDr.isNotEmpty);
+    final jv = hasGeLines || (ge && split.isNotEmpty && split.any(isJournalGE));
     final jDr = <String, double>{}, jCr = <String, double>{};
-    if (jv) {
+    double geTotal = splitTotal;
+    bool geSplit = isSplit;
+    if (hasGeLines) {
+      String geLineName(M l) {
+        final k = str(l['kind']);
+        if (k == 'party') {
+          final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+          return '${pname(db, l['to'])} ($bl)';
+        }
+        if (k == 'bank') return acc(db, l['acct']);
+        return '${str(l['head'])} ($k)';
+      }
+
+      for (final l in geCr) {
+        final nm = geLineName(l);
+        jCr[nm] = r2((jCr[nm] ?? 0) + n0(l['amt']));
+      }
+      for (final l in geDr) {
+        final nm = geLineName(l);
+        jDr[nm] = r2((jDr[nm] ?? 0) + n0(l['amt']));
+      }
+      final tCr = r2(sum(geCr, (l) => n0(l['amt']))), tDr = r2(sum(geDr, (l) => n0(l['amt'])));
+      geTotal = tCr > 0 ? tCr : tDr;
+      geSplit = true;
+    } else if (jv) {
       for (final x in split) {
         // round 70: a party line says which of its ledgers it went to (GST or Cash)
         String w(String a) => a.startsWith('P:') ? ' (${str(x['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})' : '';
@@ -1063,7 +1099,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       [
         'Amount',
         Text(
-          money(isSplit ? splitTotal : v['amt']),
+          money(geSplit ? geTotal : v['amt']),
           style: ts(
             w: FontWeight.w700,
             color: type == 'Income'
@@ -1097,7 +1133,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         ['Debit', acc(db, v['dr'])],
         ['Credit', acc(db, v['cr'])],
       ],
-      if (truthy(v['bill'])) ['Account', str(BILLS[v['bill']] ?? v['bill'])],
+      if (!jv && truthy(v['bill'])) ['Account', str(BILLS[v['bill']] ?? v['bill'])],
       ['Cheque no', str(v['chq'])],
       // round 50: a split entry shows its own narration (not the first line's journal text)
       ['Narration', isSplit ? str(v['nar']).split(' · ').skip(1).join(' · ') : str(v['nar'])],
@@ -1110,9 +1146,9 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           no.ifEmpty(lbl),
           '${fmtD(v['date'])} · $lbl',
           [
-            if (truthy(v['bill'])) billTag(str(v['bill'])),
+            if (!jv && truthy(v['bill'])) billTag(str(v['bill'])),
             toneTag(
-              money(isSplit ? splitTotal : v['amt']),
+              money(geSplit ? geTotal : v['amt']),
               type == 'Income'
                   ? 'ok'
                   : type == 'Expense'
@@ -1151,7 +1187,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 for (final e in jCr.entries) ['Cr – To', e.key, '', money(e.value)],
                 for (final e in jDr.entries) ['Dr – By', e.key, money(e.value), ''],
               ],
-              foot: ['', 'Total', money(splitTotal), money(splitTotal)],
+              foot: ['', 'Total', money(geSplit ? geTotal : splitTotal), money(geSplit ? geTotal : splitTotal)],
             ),
             ic: 'Repeat',
           ),

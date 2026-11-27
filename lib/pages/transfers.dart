@@ -1166,7 +1166,8 @@ class JournalEntryForm extends StatefulWidget {
   final VoidCallback? onCancel;
   final String cat;
   final List<M>? devLines; // development / tests: lines filled on open
-  const JournalEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.cat = '', this.devLines});
+  final bool aiPending;
+  const JournalEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.cat = '', this.devLines, this.aiPending = false});
   @override
   State<JournalEntryForm> createState() => _JournalEntryFormState();
 }
@@ -1267,6 +1268,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         'cat': str(f['cat']),
         'dr': [for (final i in _of('dr')) out(lines[i])],
         'cr': [for (final i in _of('cr')) out(lines[i])],
+        if (widget.aiPending && id == null) '_ai': true,
       }..remove(id == null ? 'id' : '_');
       final r = id == null ? await Api.transfers.create(body) : await Api.transfers.update(str(id), body);
       final no = str(asMap(r)['base']).ifEmpty(str(asMap(r)['no']));
@@ -1608,7 +1610,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
         sub: '${rows.length} entr${rows.length == 1 ? 'y' : 'ies'} · tap one to open it',
         h: const ['No', 'Date', 'To party', 'From party', 'Amount', 'Narration'],
         rows: [for (final r in rows) [str(r['no']), fmtD(r['date']), str(r['fromName']), str(r['toName']), money(r['amt']), cut(str(r['nar']).ifEmpty('–'), 200)]],
-        taps: [for (final r in rows) () => openDetail('entry', geVoucher(db, r))],
+        taps: [for (final r in rows) () => openDetail('entry', {...geVoucher(db, r), 'ge': r})],
         foot: ['', '', '', 'Total', money(sum(rows, (r) => n0(r['amt']))), ''],
         empty: 'No general entries');
   }
@@ -1675,7 +1677,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
               loading: busy,
               empty: 'No general entries in this period',
               // round 38: tap an entry to open its details (all parties paid, when it paid several)
-              onRow: (i) => openDetail('entry', geVoucher(db, rows[i])),
+              onRow: (i) => openDetail('entry', {...geVoucher(db, rows[i]), 'ge': rows[i]}),
               h: const ['#', 'No', 'Date', 'To party', 'From party', 'Amount', 'Mode', 'Reference', 'Narration', ''],
               rows: [
                 for (var i = 0; i < rows.length; i++)

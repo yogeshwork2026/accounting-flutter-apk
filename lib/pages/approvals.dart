@@ -41,6 +41,85 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
   bool get admin => isAdmin(ctl.me);
 
   Future<void> _approve(M b) async {
+    if (str(b['module']) == 'general') {
+      M? det;
+      try {
+        det = asMap(await Api.api('/approvals/${b['batch']}'));
+      } catch (_) {}
+      final parts = det != null ? maps(det['parts']) : <M>[];
+      final data = parts.isNotEmpty ? asMap(parts.first['data']) : asMap(det?['entry']);
+      final cr = maps(data['cr']), dr = maps(data['dr']);
+      if (cr.isNotEmpty || dr.isNotEmpty) {
+        final db = store.db ?? {};
+        String lineDesc(M l) {
+          final k = str(l['kind']);
+          if (k == 'party') {
+            final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+            return '${pname(db, l['to'])} ($bl)';
+          }
+          if (k == 'bank') return acc(db, l['acct']);
+          return '${str(l['head'])} ($k)';
+        }
+
+        final totCr = sum(cr, (l) => n0(l['amt'])), totDr = sum(dr, (l) => n0(l['amt']));
+        final ok = await showDialog<bool>(
+          context: rootCtx,
+          barrierColor: C.overlay,
+          builder: (ctx) => ModalBox(
+            title: 'Approve General Entry',
+            maxWidth: 540,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Text('Approve this general entry by ${str(b['by'])}?${truthy(data['date']) ? ' · ${fmtD(data['date'])}' : ''}', style: ts(size: 13, color: C.mu)),
+              const SizedBox(height: 10),
+              Text('Credit (Cr.) – To', style: ts(size: 12.5, w: FontWeight.w700, color: C.tx2)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+                child: Column(children: [
+                  for (final l in cr)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(children: [Expanded(child: Text(lineDesc(l), style: ts(size: 13, w: FontWeight.w600))), Text(money(l['amt']), style: ts(size: 13, w: FontWeight.w700, color: C.bad))]),
+                    ),
+                ]),
+              ),
+              const SizedBox(height: 8),
+              Text('Debit (Dr.) – By', style: ts(size: 12.5, w: FontWeight.w700, color: C.tx2)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+                child: Column(children: [
+                  for (final l in dr)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(children: [Expanded(child: Text(lineDesc(l), style: ts(size: 13, w: FontWeight.w600))), Text(money(l['amt']), style: ts(size: 13, w: FontWeight.w700, color: C.acTx))]),
+                    ),
+                ]),
+              ),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: Text('Total (Cr = Dr)', style: ts(size: 13, w: FontWeight.w700))),
+                Text('${money(totCr)} = ${money(totDr)}', style: ts(size: 13.5, w: FontWeight.w700)),
+              ]),
+              if (truthy(data['nar'])) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Narration: ${str(data['nar'])}', style: ts(size: 12, color: C.mu))),
+              const SizedBox(height: 6),
+              Text('It is saved in the books now: balances and ledgers change.', style: ts(size: 12, color: C.mu)),
+              const SizedBox(height: 12),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
+                const SizedBox(width: 8),
+                Btn.primary('Approve', icon: 'Check', onTap: () => Navigator.of(ctx).pop(true)),
+              ]),
+            ]),
+          ),
+        );
+        if (ok != true) return;
+        await _act(b, 'approve', okMsg: 'Approved – saved in the books');
+        return;
+      }
+    }
     if (!await askConfirm('Approve this change by ${str(b['by'])}?\n\n${str(b['summary'])}\n\nIt is saved in the books now: stock, balances and ledgers change.',
         title: 'Approve', okText: 'Approve', danger: false)) {
       return;
