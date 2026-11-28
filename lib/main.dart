@@ -88,6 +88,7 @@ Future<void> main() async {
     store.load(onAuthFail: ctl.logout);
     ctl.fetchAlerts();
     ctl.refreshMe(); // permissions may have changed since the last sign-in
+    ctl.startLive(); // round 81: live chat / alerts, push token
   }
   // back in front (phone unlocked, window focused) → latest data from the server
   AppLifecycleListener(onResume: () {

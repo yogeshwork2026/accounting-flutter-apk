@@ -24,6 +24,8 @@ const TABS = {
     'Capital', // round 72: opened from the Dashboard's Capital card
     'Day Book',
     'AI Assistant',
+    'Pending Orders', // round 81: Dashboard › Pending Orders group chat (every user)
+    'SPH Orders', // round 81: Dashboard › SPH Orders group chat (every user)
     'Quotations',
     'Challans',
     'Sales',
@@ -56,6 +58,8 @@ const TABS = {
   'manager': [
     'Dashboard',
     'AI Assistant',
+    'Pending Orders',
+    'SPH Orders',
     'Challans',
     'Sales',
     'Quotations',
@@ -156,7 +160,7 @@ bool waitsForApproval(M? u, String mod) => !isAdmin(u) && APPROVAL_MODULES.conta
 
 List<String> pagesOf(M u, [M? db]) {
   if (isAdmin(u)) return TABS['admin']!;
-  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant'};
+  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', 'Pending Orders', 'SPH Orders'}; // round 81: the order chats for every user
   for (final m in R45_MODULES) {
     if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
   }

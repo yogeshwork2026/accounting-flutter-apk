@@ -1,7 +1,10 @@
 // App-wide state: who is logged in, the open page, appearance (theme / density / font), alerts.
 // Port of the state that lives in App.jsx.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/api.dart';
+import '../core/live.dart';
+import '../core/push.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
@@ -14,7 +17,7 @@ final ctl = AppCtl();
 const NO_ACCESS = 'You do not have permission to access this feature.';
 
 const ICONS = {
-  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale',
+  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale', 'Pending Orders': 'MessageCircle', 'SPH Orders': 'MessageCircle',
   'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
   'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
@@ -22,14 +25,16 @@ const ICONS = {
   'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
 };
 const TINTS = {
-  'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green',
+  'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green', 'Pending Orders': 'teal', 'SPH Orders': 'purple',
   'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
   'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
 };
 const DESC = {
-  'Approvals': 'Managers\' changes waiting for the admin – they count only after approval', 'Pending Actions': 'Negative stock and dealers with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital',
+  'Approvals': 'Managers\' changes waiting for the admin – they count only after approval',
+  'Pending Orders': 'Group chat of all Admins and Managers – send orders, Dispatch one to make its challan',
+  'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Pending Actions': 'Negative stock and dealers with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital',
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
@@ -246,9 +251,13 @@ class AppCtl extends ChangeNotifier {
     store.load(onAuthFail: logout);
     fetchAlerts();
     refreshMe();
+    startLive();
   }
 
   Future<void> logout() async {
+    await Push.stop(); // round 81: no more pushes for this login on this phone
+    Live.stop();
+    orderInfo = {};
     await Api.logout();
     me = null;
     store.clear();
@@ -279,12 +288,78 @@ class AppCtl extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ── round 81: Pending Orders / SPH Orders ──
+  /// {groups: {pending: {count, unread, title}, sph: {…, party}}} for the Dashboard cards
+  M orderInfo = {};
+  StreamSubscription<LiveEvent>? _liveSub;
+  static const ORDER_PAGES = {'pending': 'Pending Orders', 'sph': 'SPH Orders'};
+
+  /// the live connection, the phone's push token and the order chat counts (after login / at start)
+  void startLive() {
+    if (me == null || isSuper) return;
+    _liveSub ??= Live.events.listen(_onLive);
+    Live.start();
+    Push.onOpen = openFromPush;
+    Push.start();
+    loadOrderInfo();
+  }
+
+  Future<void> loadOrderInfo() async {
+    if (me == null || isSuper) return;
+    try {
+      final d = await Api.api('/order-chat/info');
+      orderInfo = d is Map ? Map<String, dynamic>.from(d) : {};
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// a tapped push notification: the group chat at that message, or the Approvals page
+  void openFromPush(M d) {
+    if (me == null) return;
+    final page = str(d['page']).isNotEmpty ? str(d['page']) : (ORDER_PAGES[str(d['grp'])] ?? '');
+    if (page.isEmpty || !allowed().contains(page)) return;
+    go(page, {if (str(d['msg']).isNotEmpty) 'msg': str(d['msg']), 'back': 'Dashboard'});
+  }
+
+  void _onLive(LiveEvent e) {
+    if (me == null) return;
+    final d = e.data;
+    if (e.type == 'hello') {
+      // (re)connected: whatever happened meanwhile
+      loadOrderInfo();
+      fetchAlerts();
+    } else if (e.type == 'alerts') {
+      fetchAlerts();
+      if (isAdmin(me)) Push.desktop('Approval needed', 'A manager\'s change is waiting for your approval');
+    } else if (e.type == 'chat') {
+      final t = str(d['type']);
+      if (t == 'new' || t == 'gone') loadOrderInfo();
+      if (t != 'new') return;
+      final m = asMap(d['msg']);
+      if (str(m['userId']) == str(me?['id'])) return;
+      fetchAlerts();
+      final page = ORDER_PAGES[str(d['grp'])] ?? 'Pending Orders';
+      final body = orderPreview(m);
+      if (tab != page) Toasts.push('$page · ${str(m['userName'])}: $body', 'info');
+      Push.desktop('$page · ${str(m['userName'])}', body);
+    }
+  }
+
   /// activity log: every green "Saved / Done / Received" message is stored with the user and the time
   void log(String msg) {
     final u = me;
     if (u == null) return;
     Api.api('/logs', method: 'POST', body: {'at': now(), 'uid': u['id'], 'by': u['name'], 'role': u['role'], 'msg': msg}).catchError((_) => null);
   }
+}
+
+/// round 81: one line for a chat message (toast, bell): "📷 Photo: text", "📄 order.pdf", or the text
+String orderPreview(M m) {
+  final k = str(m['kind']), f = asMap(m['file']);
+  final t = str(m['text']).replaceAll(RegExp(r'\s+'), ' ').trim();
+  final head = k == 'image' ? '📷 Photo' : k == 'doc' ? '📄 ${str(f['name']).ifEmpty('Document')}' : '';
+  final s = [head, t].where((x) => x.isNotEmpty).join(': ');
+  return s.length > 120 ? '${s.substring(0, 118)}…' : s;
 }
 
 /// round 30: the fonts a user can pick (Appearance) – key → (name shown, font family)

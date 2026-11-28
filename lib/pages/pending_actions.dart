@@ -1,6 +1,7 @@
 // Round 45: Pending Actions (opened from the bottom of the Dashboard). Two tabs, each with Export:
 //   Negative Stock      – products whose stock is below zero (the whole stock, or one godown)
-//   Incomplete Dealers  – customers and suppliers without a company name, GST number, phone number or email
+//   Incomplete Dealers  – customers and suppliers without a company name, GST number, phone number, email,
+//                         date of birth or anniversary date (round 82)
 // The lists come from GET /api/reports/pending-actions and are worked out from the same book as the Stock page.
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
@@ -52,6 +53,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
   }
 
   String _qty(M r) => '${numStr(n0(r['qty']))} ${str(r['unit'])}'.trim();
+  String _d(dynamic v) => truthy(v) ? fmtD(str(v)) : '';
   String _gd(M r) => maps(r['godowns']).map((g) => '${g['name']}: ${numStr(n0(g['qty']))}').join(', ');
 
   Future<void> export() async {
@@ -61,8 +63,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         for (final r in l) [str(r['code']), str(r['name']), str(r['category']), n0(r['qty']), str(r['unit']), _gd(r)],
       ]);
     } else {
-      await csv('incomplete-dealers', ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Missing'], [
-        for (final r in l) [str(r['code']), str(r['name']), str(r['type']), str(r['company']), str(r['gst']), str(r['mobile']), str(r['email']), asList(r['missing']).map(str).join(', ')],
+      await csv('incomplete-dealers', ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'], [
+        for (final r in l) [str(r['code']), str(r['name']), str(r['type']), str(r['company']), str(r['gst']), str(r['mobile']), str(r['email']), _d(r['dob']), _d(r['anniversary']), asList(r['missing']).map(str).join(', ')],
       ]);
     }
   }
@@ -106,7 +108,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     );
     final note = tab == 'stock'
         ? 'Products whose stock has gone below zero. Check the challans and purchases of these products, or adjust the stock.'
-        : 'Customers and suppliers with a missing company name, GST number, phone number or email. Tap one to open it and fill in the details.';
+        : 'Customers and suppliers with a missing company name, GST number, phone number, email, date of birth or anniversary date. Tap one to open it and fill in the details.';
     final loading = busy && lists[tab] == null;
     final table = tab == 'stock'
         ? Tbl(
@@ -130,9 +132,9 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         : Tbl(
           pageRows: true, // round 66: page numbers on the desktop app
             loading: loading,
-            empty: 'Every dealer has a company name, GST number, phone number and email',
+            empty: 'Every dealer has all details filled in',
             onRow: (i) => _open(l[i]),
-            h: const ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Missing'],
+            h: const ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'],
             rows: [
               for (final r in l)
                 [
@@ -143,6 +145,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
                   str(r['gst']).ifEmpty('–'),
                   str(r['mobile']).ifEmpty('–'),
                   str(r['email']).ifEmpty('–'),
+                  _d(r['dob']).ifEmpty('–'),
+                  _d(r['anniversary']).ifEmpty('–'),
                   Text(asList(r['missing']).map(str).join(', '), style: ts(size: 12.5, color: C.bad, w: FontWeight.w600)),
                 ],
             ],

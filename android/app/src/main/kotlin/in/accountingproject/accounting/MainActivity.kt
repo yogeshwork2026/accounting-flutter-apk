@@ -1,6 +1,12 @@
-package `in`.plywoodaccounts.plywood_accounts
+package `in`.accountingproject.accounting
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
@@ -19,9 +25,78 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
     private val voiceRequest = 4711
+    // round 81: push notifications (see PushService.kt and lib/core/push.dart)
+    private var pushChannel: MethodChannel? = null
+    private var initialPush: Map<String, String>? = null
+
+    companion object {
+        private var current: MainActivity? = null
+        fun sendToDart(method: String, arg: Any?) {
+            Handler(Looper.getMainLooper()).post { current?.pushChannel?.invokeMethod(method, arg) }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        initialPush = pushData(intent)
+        super.onCreate(savedInstanceState)
+        current = this
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel("orders", "Orders & approvals", NotificationManager.IMPORTANCE_HIGH)
+            ch.description = "Pending Orders, SPH Orders and approvals"
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        }
+    }
+
+    override fun onDestroy() {
+        if (current === this) current = null
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val d = pushData(intent)
+        if (d != null) pushChannel?.invokeMethod("onTap", d)
+    }
+
+    // the data of the tapped notification (type, grp, msg, page), or null for a normal start
+    private fun pushData(i: Intent?): Map<String, String>? {
+        val b = i?.extras ?: return null
+        if (!b.containsKey("msg") && !b.containsKey("page")) return null
+        val out = HashMap<String, String>()
+        for (k in listOf("type", "grp", "msg", "page", "batch")) b.getString(k)?.let { out[k] = it }
+        return out
+    }
+
+    private fun askNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 4712)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Round 81: FCM token and tapped notifications. Firebase is only there when google-services.json was in the build.
+        pushChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "plywood/push").also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitial" -> {
+                        result.success(initialPush)
+                        initialPush = null
+                    }
+                    "getToken" -> {
+                        if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
+                            result.error("NO_FIREBASE", "Firebase is not set up in this build (android/app/google-services.json missing)", null)
+                        } else {
+                            askNotifyPermission()
+                            com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { t ->
+                                if (t.isSuccessful) result.success(t.result) else result.error("NO_TOKEN", t.exception?.message, null)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         // Round 40: "Export PDF" saves the file straight into the phone's Downloads folder (no share sheet, no preview).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "plywood/files").setMethodCallHandler { call, result ->
             if (call.method != "saveDownload") {

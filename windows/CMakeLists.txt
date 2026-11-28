@@ -32,6 +32,10 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# round 82: old Windows PCs crashed at start in MSVCP140.dll (0xc0000005) because their Visual C++ runtime (e.g. 14.34)
+# is older than the compiler on the build machine. This keeps std::mutex compatible with older runtimes …
+add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
@@ -106,3 +110,13 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# round 82: … and ships the Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll …) next to
+# plywood_accounts.exe, so the app uses these new copies and not the old ones in C:\Windows\System32. Any setup that
+# packs the whole Release folder therefore works on old and new Windows.
+if(MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_PREFIX}")
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Runtime)
+  set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
+  include(InstallRequiredSystemLibraries)
+endif()

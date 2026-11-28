@@ -6,7 +6,7 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
-import '../ui/theme.dart' show isPhone;
+import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
@@ -54,6 +54,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final from = str(fl['from']), to = str(fl['to']), party = str(fl['party']);
     want('today', '', () async {
       await DataLayer.whenSaved();
+      ctl.loadOrderInfo(); // round 83: today's order counts (they change when a challan is approved)
       final x = await Api.report('day-book', {'tab': 'all', 'from': today(), 'to': today(), 'pageSize': 1});
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());
     });
@@ -91,6 +92,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       // round 5: on phone the Refresh and New Challan buttons are gone (pull down / the + menu do the same)
       // round 11: no Refresh / New Challan buttons on the desktop either (the figures reload by themselves; + Create makes a challan)
       FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const [], compactDates: true), // round 66: From / To on one line (desktop app)
+      // round 81: the two order group chats, for every user (Admins and Managers)
+      _orderCards(context),
+      const SizedBox(height: 14),
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];
     final dd = d;
@@ -239,7 +243,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
                 ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
-                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone or email', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
             if (n0(cn['approvals']) > 0)
               tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: 'bad', sub: 'Managers\' changes – they count after approval', page: 'Approvals'),
           ]),
@@ -248,6 +252,65 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     }
     // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  /// round 81: Pending Orders / SPH Orders – how many orders wait in each group and how many are new for this user
+  // round 83: Pending Orders / SPH Orders – today's counts only: Dispatch Pending · Pending Challans · Created Challans
+  Widget _orderCards(BuildContext context) {
+    final g = asMap(ctl.orderInfo['groups']);
+    final phone = isPhone(context);
+    Widget card(String page, String key, String tint) {
+      final x = asMap(g[key]), t = asMap(x['today']);
+      final loaded = x.isNotEmpty;
+      Widget num(String l, String k, Color fg) => Expanded(
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: phone ? 6 : 10, vertical: phone ? 7 : 9),
+              decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                loaded
+                    ? Text('${n0(t[k]).toInt()}', style: ts(size: phone ? 18 : 22, w: FontWeight.w800, color: fg, height: 1.1))
+                    : const Skel(24, h: 20),
+                const SizedBox(height: 2),
+                Text(l, maxLines: 2, style: ts(size: phone ? 10.5 : 11.5, color: C.mu, w: FontWeight.w500, height: 1.2)),
+              ]),
+            ),
+          );
+      return Container(
+        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), boxShadow: C.sh),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => ctl.go(page, {'back': 'Dashboard'}),
+            child: Container(
+              padding: EdgeInsets.all(phone ? 12 : 16),
+              decoration: BoxDecoration(border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(14)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  Tile('MessageCircle', c: tint, box: phone ? 30 : 34, icon: phone ? 15 : 17, radius: 9),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(page, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 13.5 : 15, w: FontWeight.w700))),
+                  Text('Today', style: ts(size: 11, color: C.mu, w: FontWeight.w600)),
+                ]),
+                SizedBox(height: phone ? 10 : 12),
+                Row(children: [
+                  num('Dispatch Pending', 'dispatchPending', C.warn),
+                  const SizedBox(width: 8),
+                  num('Pending Challans', 'pendingChallans', C.bad),
+                  const SizedBox(width: 8),
+                  num('Created Challans', 'created', C.ok),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return CardGrid(cols: 2, equal: true, children: [
+      card('Pending Orders', 'pending', 'purple'),
+      card('SPH Orders', 'sph', 'rose'),
+    ]);
   }
 }
 

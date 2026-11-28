@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "in.plywoodaccounts.plywood_accounts"
+    namespace = "in.accountingproject.accounting"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "in.plywoodaccounts.plywood_accounts"
+        applicationId = "in.accountingproject.accounting"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -46,4 +46,20 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// round 81: Firebase Cloud Messaging (push notifications). Put the google-services.json of your Firebase project
+// (Android app with package name in.accountingproject.accounting) in this folder (android/app/). Without it the
+// APK builds and works as before, only without push notifications.
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:34.6.0"))
+    implementation("com.google.firebase:firebase-messaging")
+}
+// round 82: put the real google-services.json here (it is in .gitignore; google-services.example.json shows the shape). Without
+// it (or with the example copied by mistake) the plugin is not applied and the APK builds without push.
+val gsj = file("google-services.json")
+if (gsj.exists() && !gsj.readText().contains("DUMMY")) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("Push notifications off: android/app/google-services.json not found (see APP_ROUND82_CHECKLIST.md)")
 }

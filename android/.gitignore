@@ -12,3 +12,7 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# round 83: Firebase config – never push it to git (GitHub build gets it from the secret GOOGLE_SERVICES_JSON)
+google-services.json
+app/google-services.json

@@ -3,6 +3,8 @@ import 'package:hugeicons/hugeicons.dart';
 
 const Map<String, List<List<dynamic>>> kHuge = {
   'LayoutDashboard': HugeIcons.strokeRoundedDashboardSquare01,
+  'MessageCircle': HugeIcons.strokeRoundedBubbleChat, // round 81: Pending Orders / SPH Orders
+  'Paperclip': HugeIcons.strokeRoundedAttachment01,
   'Users': HugeIcons.strokeRoundedUserMultiple,
   'Package': HugeIcons.strokeRoundedPackageOpen,
   'FileText': HugeIcons.strokeRoundedFile01,

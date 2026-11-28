@@ -796,6 +796,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['State', str(p['state'])],
           ['Pincode', str(p['pincode'])],
           ['City / Outer', str(p['loc'])],
+          ['Date of birth', truthy(p['dob']) ? fmtD(str(p['dob'])) : ''], // round 82
+          ['Anniversary', truthy(p['anniversary']) ? fmtD(str(p['anniversary'])) : ''],
         ]),
         _partyDocs(cust),
       ],

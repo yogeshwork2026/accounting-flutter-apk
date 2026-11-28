@@ -89,11 +89,11 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "in.plywoodaccounts" "\0"
+            VALUE "CompanyName", "in.accountingproject" "\0"
             VALUE "FileDescription", "plywood_accounts" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "plywood_accounts" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 in.plywoodaccounts. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 in.accountingproject. All rights reserved." "\0"
             VALUE "OriginalFilename", "plywood_accounts.exe" "\0"
             VALUE "ProductName", "plywood_accounts" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

@@ -24,6 +24,7 @@ import 'approvals.dart';
 import 'pending_actions.dart';
 import 'entry_tabs.dart';
 import 'capital.dart';
+import 'order_chat.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -35,6 +36,9 @@ final Map<String, PageBuilder> _views = {
   'Approvals': (a) => ApprovalsPage(a),
   'Pending Actions': (a) => PendingActionsPage(a),
   'Capital': (a) => CapitalPage(a), // round 72: Dashboard › Capital card
+  // round 81: Dashboard › Pending Orders / SPH Orders group chats
+  'Pending Orders': (a) => OrderChatPage(a, grp: 'pending'),
+  'SPH Orders': (a) => OrderChatPage(a, grp: 'sph'),
   // round 25: the AI Assistant (same backend as the website)
   'AI Assistant': (a) => AssistantPage(a),
   'Categories': (a) => CategoriesPage(a),

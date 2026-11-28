@@ -188,6 +188,8 @@ class _PartyFormState extends State<PartyForm> {
       'loc': 'City',
       'creditLimit': '',
       'creditDays': '',
+      'dob': '',
+      'anniversary': '',
       ...?init,
       'group': str(init?['group']).ifEmpty(str(init?['area'])),
       'code': str(init?['code']).ifEmpty(nextPartyCode(partiesOf(db), defaultType)),
@@ -199,7 +201,7 @@ class _PartyFormState extends State<PartyForm> {
       'obCSide': str(k['side']).ifEmpty(str(init?['obCSide']).ifEmpty(def)),
       'obCBank': viaOf(k, init?['obCBank']),
     };
-    for (final x in ['creditLimit', 'creditDays']) {
+    for (final x in ['creditLimit', 'creditDays', 'dob', 'anniversary']) {
       f[x] = f[x] == null ? '' : str(f[x]);
     }
   }
@@ -271,6 +273,8 @@ class _PartyFormState extends State<PartyForm> {
       'group': str(f['group']).trim(),
       'creditLimit': str(f['creditLimit']).isEmpty ? '' : num0(f['creditLimit']),
       'creditDays': str(f['creditDays']).isEmpty ? '' : num0(f['creditDays']),
+      'dob': str(f['dob']),
+      'anniversary': str(f['anniversary']),
     });
   }
 
@@ -330,6 +334,27 @@ class _PartyFormState extends State<PartyForm> {
                 v: f['email'],
                 c: (v) => s('email', v),
                 ph: 'Optional · name@example.com',
+              ),
+              // round 82: optional dates (shown under Incomplete dealers while empty)
+              Fld(
+                l: 'Date of birth',
+                t: 'date',
+                v: f['dob'],
+                c: (v) => s('dob', v),
+                minDate: '1900-01-01',
+                maxDate: today(),
+                clearable: true,
+                hint: 'Optional',
+              ),
+              Fld(
+                l: 'Anniversary date',
+                t: 'date',
+                v: f['anniversary'],
+                c: (v) => s('anniversary', v),
+                minDate: '1900-01-01',
+                maxDate: today(),
+                clearable: true,
+                hint: 'Optional',
               ),
             ],
           ),

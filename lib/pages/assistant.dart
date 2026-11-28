@@ -22,7 +22,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show money, numStr, istNow, istOf, partiesOf, productsOf, calc, Calc;
+import '../core/logic.dart' show money, numStr, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc;
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
@@ -49,8 +49,24 @@ String _errText(Object e) => e is ApiError ? (e.auth ? 'Session expired — plea
 
 // ───────────────────────── chat state (kept while other pages are open) ─────────────────────────
 class AiChat extends ChangeNotifier {
-  AiChat._();
+  AiChat._() : dispatch = null;
   static final i = AiChat._();
+
+  /// round 81: a chat of its own for one Dispatch from Pending Orders / SPH Orders (the main chat is not touched).
+  /// Every call carries {msgId}; the server makes the challan of that message (Pending; SPH party fixed) and says so
+  /// in `dispatched`. `dispatchLost`: someone else has it now / it was already dispatched.
+  AiChat.forDispatch(M this.dispatch);
+  final M? dispatch;
+  void Function(M info)? onDispatched, onLost;
+
+  /// the chat of the nearest AiChatScope (the Dispatch sheet), else the main one
+  static AiChat of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AiChatScope>()?.chat ?? i;
+
+  void _dispatchResult(M res) {
+    if (dispatch == null) return;
+    if (res['dispatched'] is Map) onDispatched?.call(asMap(res['dispatched']));
+    if (res['dispatchLost'] is Map) onLost?.call(asMap(res['dispatchLost']));
+  }
 
   List<M> view = [
     {'role': 'bot', 'text': _WELCOME},
@@ -91,6 +107,10 @@ class AiChat extends ChangeNotifier {
 
   /// called when the page opens: a different user than last time gets a fresh chat
   void attach() {
+    if (dispatch != null) {
+      if (!configLoaded) loadConfig();
+      return;
+    }
     final uid = str(ctl.me?['id']);
     if (_forUser != uid) {
       _forUser = uid;
@@ -192,6 +212,7 @@ class AiChat extends ChangeNotifier {
           body: {
             ...body,
             'history': [...asList(body['history'])],
+            if (dispatch != null) 'dispatch': dispatch,
           },
           timeout: const Duration(seconds: 120),
         ),
@@ -242,7 +263,8 @@ class AiChat extends ChangeNotifier {
       busy = false;
       _set();
       _save(my);
-      if (nav.isNotEmpty && ctl.allowed().contains(nav)) {
+      _dispatchResult(res); // round 81
+      if (dispatch == null && nav.isNotEmpty && ctl.allowed().contains(nav)) {
         ctl.go(nav, {'back': 'AI Assistant'});
       }
     } catch (e) {
@@ -727,8 +749,16 @@ class AiChat extends ChangeNotifier {
     if (d == null) return false;
     final my = _chatNo;
     final shown = view;
-    final res = asMap(await Api.api('/ai/challan-doc', method: 'POST', body: {'name': d['name'], 'kind': kind, 'text': text, 'history': history, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images'], if (d['names'] != null) 'names': d['names']}, timeout: const Duration(seconds: 150)));
+    final res = asMap(await Api.api('/ai/challan-doc', method: 'POST', body: {'name': d['name'], 'kind': kind, 'text': text, 'history': history, if (d['pdf'] != null) 'data': d['pdf'], if (d['image'] != null) 'image': d['image'], if (d['images'] != null) 'images': d['images'], if (d['names'] != null) 'names': d['names'], if (dispatch != null) 'dispatch': dispatch}, timeout: const Duration(seconds: 150)));
     if (my != _chatNo) return true;
+    if (res['dispatchLost'] is Map) {
+      _dispatchResult(res);
+      doc = null;
+      view = [...shown, ...maps(res['messages']).map(_msgOf)];
+      busy = false;
+      _set();
+      return true;
+    }
     if (res['fallback'] == true || res['history'] is! List) return false;
     history = List<dynamic>.from(res['history']);
     doc = null;
@@ -898,7 +928,11 @@ class AiChat extends ChangeNotifier {
 // ───────────────────────── the page ─────────────────────────
 class AssistantPage extends StatefulWidget {
   final PageArgs a;
-  const AssistantPage(this.a, {super.key});
+  /// round 81: the Dispatch sheet of Pending Orders / SPH Orders shows this page with its own chat and title
+  final AiChat? chat;
+  final String? title, subtitle;
+  final VoidCallback? onClose;
+  const AssistantPage(this.a, {super.key, this.chat, this.title, this.subtitle, this.onClose});
   @override
   State<AssistantPage> createState() => _AssistantPageState();
 }
@@ -911,7 +945,8 @@ class _AssistantPageState extends State<AssistantPage> {
       return false;
     }
   }();
-  final chat = AiChat.i;
+  late final AiChat chat = widget.chat ?? AiChat.i;
+  bool get _embedded => widget.chat != null;
   final input = TextEditingController();
   final focus = FocusNode();
   final scroll = ScrollController();
@@ -927,7 +962,7 @@ class _AssistantPageState extends State<AssistantPage> {
     super.initState();
     chat.attach();
     chat.addListener(_changed);
-    AiChat.devPickDate = _pickDate;
+    if (!_embedded) AiChat.devPickDate = _pickDate;
     _draft = chat.draftNo;
     focus.onKeyEvent = (n, e) {
       // desktop: Enter sends, Shift + Enter makes a new line
@@ -1058,7 +1093,22 @@ class _AssistantPageState extends State<AssistantPage> {
       dis: chat.busy,
       size: 18,
     );
-    final header = Padding(
+    final header = _embedded
+        ? Padding(
+            padding: EdgeInsets.only(bottom: phone ? 6 : 10),
+            child: Row(children: [
+              const Tile('Wand', c: 'purple', box: 36, icon: 17),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(widget.title ?? 'AI Assistant', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 16, w: FontWeight.w700)),
+                  if (widget.subtitle != null) Text(widget.subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
+                ]),
+              ),
+              if (widget.onClose != null) IconBtn('X', tip: 'Close', size: 20, box: 36, onTap: widget.onClose),
+            ]),
+          )
+        : Padding(
       padding: EdgeInsets.only(bottom: phone ? 8 : 14),
       child: Row(
         children: [
@@ -1347,20 +1397,31 @@ class _AssistantPageState extends State<AssistantPage> {
         ],
       ),
     );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(phone ? 0 : 22, phone ? 8 : 18, phone ? 0 : 22, phone ? 0 : 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: phone ? 10 : 0),
-            child: header,
-          ),
-          Expanded(child: card),
-        ],
+    return AiChatScope(
+      chat: chat,
+      child: Padding(
+        padding: _embedded ? EdgeInsets.fromLTRB(phone ? 0 : 14, 4, phone ? 0 : 14, phone ? 0 : 14) : EdgeInsets.fromLTRB(phone ? 0 : 22, phone ? 8 : 18, phone ? 0 : 22, phone ? 0 : 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: phone ? 10 : 0),
+              child: header,
+            ),
+            Expanded(child: card),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// round 81: which chat the cards inside the page use (the Dispatch sheet has its own)
+class AiChatScope extends InheritedWidget {
+  final AiChat chat;
+  const AiChatScope({super.key, required this.chat, required super.child});
+  @override
+  bool updateShouldNotify(AiChatScope old) => old.chat != chat;
 }
 
 // ───────────────────────── pieces ─────────────────────────
@@ -1549,7 +1610,7 @@ class _Bubble extends StatelessWidget {
                     child: Text('↓ Form updated below', style: ts(size: 12, color: C.mu)),
                   ),
                 if (m['form'] != null) ChatForm(key: ObjectKey(m['form']), form: m['form'] is Map<String, dynamic> ? m['form'] as Map<String, dynamic> : asMap(m['form']), active: formActive, onSend: onSend),
-                if (m['cform'] != null) ChallanFormCard(key: ObjectKey(m['cform']), form: _live(m), active: formActive && onSend != null, onCancel: () => onSend?.call('Cancel Changes'), onConfirm: (d) => AiChat.i.confirmChallan(d)),
+                if (m['cform'] != null) ChallanFormCard(key: ObjectKey(m['cform']), form: _live(m), active: formActive && onSend != null, onCancel: () => onSend?.call('Cancel Changes'), onConfirm: (d) => AiChat.of(context).confirmChallan(d)),
               ],
             ),
     );
@@ -2122,7 +2183,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     setState(() => done = true);
     widget.form['_done'] = true;
     updateKeepAlive();
-    AiChat.i.confirmForm(widget.form, {
+    AiChat.of(context).confirmForm(widget.form, {
       'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): _vis(f) ? (v[str(f['key'])] ?? '').trim() : ''},
       'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
       if (incSwitch) 'inc': inc, // round 63
@@ -2180,6 +2241,9 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           const SizedBox(height: 8),
           if (done || widget.form['_done'] == true)
             Text(widget.form['_cancelled'] == true ? tt('Cancel kiya – kuch save nahi hua.', 'Cancelled – nothing was saved.') : tt('✓ Save ho gaya', '✓ Saved'), style: ts(size: 13, w: FontWeight.w600, color: widget.form['_cancelled'] == true ? C.mu : C.ok))
+          // round 80: a form that is no longer the open one shows its lines only – never the Save / Cancel buttons
+          else if (dis)
+            _journalLines(j)
           else
             IgnorePointer(
               ignoring: dis,
@@ -2190,7 +2254,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
                   setState(() => done = true);
                   widget.form['_done'] = true;
                   updateKeepAlive();
-                  AiChat.i.savedByForm(m['pending'] == true
+                  AiChat.of(context).savedByForm(m['pending'] == true
                       ? tt('✅ General entry approval ke liye bhej di (Pending).', '✅ General entry sent for approval (Pending).')
                       : tt('✅ General entry $no save ho gayi.', '✅ General entry $no saved.'));
                 },
@@ -2199,6 +2263,28 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             ),
         ]),
       );
+
+  Widget _journalLines(M j) {
+    final db = store.db ?? {};
+    String nm(M l) {
+      final k = str(l['kind']);
+      if (k == 'party') return '${pname(db, l['to'])} (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})';
+      if (k == 'bank') return acc(db, l['acct']);
+      return '${str(l['head'])} ($k)';
+    }
+
+    Widget side(String label, List<M> ls) => Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: ts(size: 12, w: FontWeight.w700, color: C.mu)),
+            for (final l in ls) Text('${nm(l)} · ${money(l['amt'])}', style: ts(size: 13)),
+          ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      side('Credit (Cr.)', maps(j['cr'])),
+      side('Debit (Dr.)', maps(j['dr'])),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2539,7 +2625,7 @@ class _ConfirmCard extends StatelessWidget {
     final danger = p['danger'] == true;
     final details = asList(p['details']).map((x) => asList(x).map(str).toList()).where((x) => x.length >= 2).toList();
     final warnings = asList(p['warnings']).map(str).where((x) => x.isNotEmpty).toList();
-    final chat = AiChat.i;
+    final chat = AiChat.of(context);
     return Container(
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .48),
       decoration: BoxDecoration(
@@ -2669,7 +2755,7 @@ class _HistoryBox extends StatelessWidget {
   const _HistoryBox({required this.close});
   @override
   Widget build(BuildContext context) {
-    final chat = AiChat.i;
+    final chat = AiChat.of(context);
     return ListenableBuilder(
       listenable: chat,
       builder: (_, __) => Column(

@@ -1,0 +1,20 @@
+{
+  "_note": "EXAMPLE ONLY (not used). Put the real file next to it as google-services.json: google-services.json from Firebase (Android app, package in.accountingproject.accounting). Keep the same name and place: android/app/google-services.json",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "your-firebase-project-id",
+    "storage_bucket": "your-firebase-project-id.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+        "android_client_info": { "package_name": "in.accountingproject.accounting" }
+      },
+      "oauth_client": [],
+      "api_key": [ { "current_key": "DUMMY" } ],
+      "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+    }
+  ],
+  "configuration_version": "1"
+}

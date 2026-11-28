@@ -2540,6 +2540,9 @@ class Fld extends StatefulWidget {
   final void Function()? onNew;
   /// round 36: optional box height (payment-method rows use Z.hPay)
   final double? height;
+  /// round 82: for t: 'date' – the earliest date the calendar offers (e.g. a date of birth) and a clear (×) button
+  final String? minDate, maxDate;
+  final bool clearable;
   const Fld({
     super.key,
     required this.l,
@@ -2565,6 +2568,9 @@ class Fld extends StatefulWidget {
     this.remote,
     this.onNew,
     this.height,
+    this.minDate,
+    this.maxDate,
+    this.clearable = false,
   });
   @override
   State<Fld> createState() => _FldState();
@@ -2736,7 +2742,7 @@ class _FldState extends State<Fld> {
   Widget _input(bool err, bool good) {
     final t = widget.t;
     if (t == 'date') {
-      return DateBox(v: str(widget.v), c: widget.c, dis: widget.dis, err: err);
+      return DateBox(v: str(widget.v), c: widget.c, dis: widget.dis, err: err, min: widget.minDate, max: widget.maxDate, clearable: widget.clearable);
     }
     final multi = t == 'textarea';
     final field = TextField(
@@ -2930,6 +2936,8 @@ class DateBox extends StatelessWidget {
   final double? width;
   /// round 66: a slightly smaller box (the Dashboard's From / To on the desktop app)
   final bool compact;
+  /// round 82: shows a small × that empties an optional date
+  final bool clearable;
   const DateBox({
     super.key,
     required this.v,
@@ -2940,6 +2948,7 @@ class DateBox extends StatelessWidget {
     this.max,
     this.width,
     this.compact = false,
+    this.clearable = false,
   });
   String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)
       ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}'
@@ -2984,6 +2993,10 @@ class DateBox extends StatelessWidget {
               softWrap: false,
             ),
           ),
+          if (clearable && !dis && v.isNotEmpty) ...[
+            GestureDetector(onTap: () => c(''), child: Ic('X', size: compact ? 12 : 14, color: C.tx2)),
+            const SizedBox(width: 6),
+          ],
           SizedBox(width: compact ? 4 : 6),
           Ic('Calendar', size: compact ? 12 : 14, color: C.tx2),
         ],

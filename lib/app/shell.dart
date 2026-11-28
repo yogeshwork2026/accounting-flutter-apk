@@ -800,7 +800,9 @@ class _ShellState extends State<Shell> {
 
   Widget _alertRow(M a, List<String> tabs, VoidCallback close) {
     final t = str(a['type']), cat = str(a['category']);
-    final icon = (t == 'pending_challan' || cat == 'challan')
+    final icon = (t == 'chat_message' || cat == 'chat')
+        ? 'MessageCircle' // round 81: a Pending Orders / SPH Orders message – a tap opens the group at that message
+        : (t == 'pending_challan' || cat == 'challan')
         ? 'Clock'
         : (t == 'pending_purchase' || cat == 'purchase')
         ? 'ShoppingCart'
@@ -938,7 +940,8 @@ class _ShellState extends State<Shell> {
       );
     }
     // round 25: the AI Assistant fills the page (its own scrolling chat + the message box at the bottom)
-    if (denied == null && view != null && cur == 'AI Assistant') {
+    // round 81: so do the Pending Orders / SPH Orders group chats
+    if (denied == null && view != null && (cur == 'AI Assistant' || cur == 'Pending Orders' || cur == 'SPH Orders')) {
       return Container(
         color: C.bg,
         child: KeyedSubtree(key: ValueKey('ai|${ctl.pageKey}'), child: view(PageArgs(nav: nav))),
