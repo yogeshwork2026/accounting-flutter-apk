@@ -166,7 +166,7 @@ class _LoginScreenState extends State<LoginScreen> {
               alignment: Alignment.center,
               child: const Ic('Package', size: 17, color: Colors.white)),
           const SizedBox(width: 10),
-          Text('Plywood Accounts', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
+          Text('Accounting', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
         ]),
         const SizedBox(height: 18),
         Text('Stock, billing and books —\nall in one place.', style: ts(size: 22, w: FontWeight.w700, color: Colors.white, ls: -.4, height: 1.2)),
@@ -270,7 +270,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: const Ic('Package', size: 21, color: Colors.white)),
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text('Plywood Accounts', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
+              Expanded(child: Text('Accounting', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
               IconButton(
                   tooltip: 'Toggle theme',
                   onPressed: () => ctl.setDark(!ctl.dark),

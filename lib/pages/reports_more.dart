@@ -13,7 +13,7 @@ import 'parties.dart' show openPartyLedger, partyLedgerPdf;
 import 'details.dart';
 import 'print.dart';
 
-String _coName(M db) => str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+String _coName(M db) => str(firstSettings(db)?['name']).ifEmpty('Accounting');
 
 Widget _chev(bool open, String label, {Widget? extra}) => Row(
   mainAxisSize: MainAxisSize.min,

@@ -1012,7 +1012,7 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
   }
 
   final gstB = n0(pb['gst']), cashB = n0(pb['cash']), totB = pb.containsKey('total') ? n0(pb['total']) : n0(r['closing']);
-  final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+  final co = str(firstSettings(db)?['name']).ifEmpty('Accounting');
   final nG = all.where((x) => str(x['bill']) == 'GST').length, nC = all.length - nG;
   final addr = [p['address'], p['city'], p['state'], p['pincode']].map(str).map((x) => x.trim()).where((x) => x.isNotEmpty).toSet().join(', ');
   final cols = ledgerPdfCols(all);

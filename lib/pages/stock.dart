@@ -883,7 +883,7 @@ class _PhoneAdjustState extends State<_PhoneAdjust> {
 /// round 10: share the stock of a product, a category or the listed products as a PDF (like an invoice).
 /// Sq.ft products show sq.ft (and the pieces it makes), every other product its own unit; no cost or value is printed.
 Future<void> shareStockPdf(M db, String title, List<M> products, double Function(M p) qtyOf, {String? sub}) async {
-  final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+  final co = str(firstSettings(db)?['name']).ifEmpty('Accounting');
   String stockTxt(M p) {
     final n = qtyOf(p);
     final (q, u) = stockShow(p, n);

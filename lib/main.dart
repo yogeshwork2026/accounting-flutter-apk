@@ -1,4 +1,4 @@
-// Plywood Accounts – pure Flutter client (Windows / Linux desktop and Android) for the same backend as the React web app.
+// Accounting – pure Flutter client (Windows / Linux desktop and Android) for the same backend as the React web app.
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -109,7 +109,7 @@ class PlywoodApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([ctl, store]),
         builder: (_, __) => MaterialApp(
-          title: 'Plywood Accounts',
+          title: 'Accounting',
           debugShowCheckedModeBanner: false,
           navigatorKey: navKey,
           theme: buildTheme(),

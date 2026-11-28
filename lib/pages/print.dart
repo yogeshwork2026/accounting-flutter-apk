@@ -161,7 +161,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   final co = coForBill(co0, billOf(doc));
   final theme = await _pdfTheme();
   final logo = await _logo(co);
-  final company = str(co['name']).ifEmpty('Plywood Accounts');
+  final company = str(co['name']).ifEmpty('Accounting');
   final party = partyById(db, doc['party']) ?? {};
   final b = billOf(doc), gst = b == 'GST', k0 = calc(doc), ret = truthy(doc['ret']);
   // the cash part adds up to exactly the STP amount (the paise left over show as round off)
@@ -697,7 +697,7 @@ Future<void> openVoucherPrint({
       final co = coForBill(co0, 'GST');
       final theme = await _pdfTheme();
       final logo = await _logo(co);
-      final company = str(co['name']).ifEmpty('Plywood Accounts');
+      final company = str(co['name']).ifEmpty('Accounting');
       const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), hd = PdfColor.fromInt(0xFFF1F5F9);
       pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) =>
           pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
@@ -1382,7 +1382,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
   final co = coForBill(co0, 'GST');
   final theme = await _pdfTheme();
   final logo = await _logo(co);
-  final company = str(co['name']).ifEmpty('Plywood Accounts');
+  final company = str(co['name']).ifEmpty('Accounting');
   const grey = PdfColor.fromInt(0xFF64748B),
       line = PdfColor.fromInt(0xFFCBD5E1),
       hd = PdfColor.fromInt(0xFFF1F5F9),

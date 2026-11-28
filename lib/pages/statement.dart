@@ -111,7 +111,7 @@ class StatementViewState extends State<StatementView> with Refetch {
   }
 
   List<String> _lines(M x) {
-    final co = str(firstSettings(store.db)?['name']).ifEmpty('Plywood Accounts');
+    final co = str(firstSettings(store.db)?['name']).ifEmpty('Accounting');
     final from = str(widget.q['from']), to = str(widget.q['to']);
     final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}'].join(' · ');
     return [

@@ -53,7 +53,7 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
       ]);
     }
     final r = R!;
-    final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts'), asOn = 'Position as on ${to.ifEmpty('today')}';
+    final co = str(firstSettings(db)?['name']).ifEmpty('Accounting'), asOn = 'Position as on ${to.ifEmpty('today')}';
     final P = asMap(r['pnl']), F = asMap(r['fin']), S = asMap(r['sales']);
     String m(dynamic v) => money(v);
     List<String> col(String k, [String Function(dynamic)? fn]) {
@@ -318,7 +318,9 @@ class _UsersPageState extends State<UsersPage> with Refetch {
   void perms(M u) {
     final saved = asList(u['perms']).map(str).toList();
     // a list saved before round 45 is shown as the rights the server gave it when it moved the user
-    final on = <String>{...(saved.contains(R45) ? saved : r45Default()).where((p) => p != R45)};
+    final on = <String>{...(saved.contains(R45) ? saved : r45Default()).where((p) => p != R45 && p != R84)};
+    // round 84: Dashboard cards – ticked until the Admin saves them once (as before)
+    if (!saved.contains(R84)) on.addAll([for (final c in ORDER_CARDS) 'v.${c[0]}']);
     final keys = [for (final m in R45_MODULES) m[0] as String];
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -330,11 +332,15 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 const Expanded(child: Sec('Modules')),
                 LinkBtn('Default', onTap: () => ss(() => on
                   ..clear()
-                  ..addAll(r45Default().where((p) => p != R45)))),
+                  ..addAll(r45Default().where((p) => p != R45))
+                  ..addAll([for (final c in ORDER_CARDS) 'v.${c[0]}']))),
                 Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Select all', onTap: () => ss(() {
                       for (final k in keys) {
                         for (final a in R45_ACTS) on.add('${a[0]}.$k');
+                      }
+                      for (final c in ORDER_CARDS) {
+                        on.add('v.${c[0]}');
                       }
                     })),
                 Text(' · ', style: ts(color: C.mu)),
@@ -347,12 +353,34 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 onChange: (k, act, v) => ss(() => v ? on.add('$act.$k') : on.remove('$act.$k')),
               ),
               const SizedBox(height: 14),
+              const Sec('Dashboard Card Permissions'),
+              for (final c in ORDER_CARDS)
+                InkWell(
+                  onTap: () => ss(() => on.contains('v.${c[0]}') ? on.remove('v.${c[0]}') : on.add('v.${c[0]}')),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(children: [
+                      Checkbox(value: on.contains('v.${c[0]}'), onChanged: (v) => ss(() => v == true ? on.add('v.${c[0]}') : on.remove('v.${c[0]}'))),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(c[2], style: ts(size: 13.5, w: FontWeight.w600)),
+                          Text(c[3], style: ts(size: 12, color: C.mu)),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                ),
+              const SizedBox(height: 14),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
                 const SizedBox(width: 8),
                 Btn.primary('Save permissions', icon: 'Save', onTap: () async {
                   final p = [
                     R45,
+                    R84,
+                    for (final c in ORDER_CARDS)
+                      if (on.contains('v.${c[0]}')) 'v.${c[0]}',
                     for (final k in keys)
                       for (final a in R45_ACTS)
                         if (on.contains('${a[0]}.$k')) '${a[0]}.$k',

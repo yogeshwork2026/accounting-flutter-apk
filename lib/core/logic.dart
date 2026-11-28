@@ -131,6 +131,20 @@ List<String> _permsOf(M? u) {
   return p.contains(R45) ? p : r45Default();
 }
 
+/// round 84: the Dashboard cards Pending Orders / SPH Orders – a View tick each on Users › Permissions. A Manager whose
+/// permissions were not saved since round 84 (no 'r84' marker) keeps both, as before.
+const R84 = 'r84';
+const ORDER_CARDS = [
+  ['orderPending', 'pending', 'View Pending Challan', 'Allow the manager to view and open the Pending Challan card (Pending Orders chat)'],
+  ['orderSph', 'sph', 'View SPH Orders', 'Allow the manager to view and open the SPH Orders card'],
+];
+bool canOrder(M? u, String grp) {
+  if (u == null || isAdmin(u)) return true;
+  final p = asList(u['perms']).map(str).toList();
+  if (!p.contains(R84)) return true;
+  return p.contains('v.${grp == 'sph' ? 'orderSph' : 'orderPending'}');
+}
+
 /// may [u] do [act] ('a' add, 'v' view, 'e' edit, 'd' delete) in module [mod]?
 bool can(M? u, String mod, String act) => u == null || isAdmin(u) || _permsOf(u).contains('$act.$mod');
 
@@ -160,7 +174,7 @@ bool waitsForApproval(M? u, String mod) => !isAdmin(u) && APPROVAL_MODULES.conta
 
 List<String> pagesOf(M u, [M? db]) {
   if (isAdmin(u)) return TABS['admin']!;
-  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', 'Pending Orders', 'SPH Orders'}; // round 81: the order chats for every user
+  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', if (canOrder(u, 'pending')) 'Pending Orders', if (canOrder(u, 'sph')) 'SPH Orders'}; // round 81/84: the order chats (Dashboard card ticks)
   for (final m in R45_MODULES) {
     if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
   }

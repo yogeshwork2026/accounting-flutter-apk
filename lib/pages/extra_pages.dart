@@ -137,7 +137,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
       }
     } catch (_) {}
     final isAll = a == 'ALL';
-    final co = str(firstSettings(db)?['name']).ifEmpty('Plywood Accounts');
+    final co = str(firstSettings(db)?['name']).ifEmpty('Accounting');
     final name = isAll ? 'All accounts' : acc(db, a);
     final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'Cash account'].join(' · ');
     final op = n0(top['opening']), cl = n0(top['closing']);

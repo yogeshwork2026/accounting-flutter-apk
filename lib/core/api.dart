@@ -228,7 +228,7 @@ class Api {
       return deepCopy(await run);
     }
     // a write shows the app-wide "working" loader until the server answers
-    final show = method != 'GET' && !RegExp(r'^/(logs|ai)\b').hasMatch(path);
+    final show = method != 'GET' && !RegExp(r'^/(logs|ai|order-chat|push)\b').hasMatch(path); // round 86: chats save in the background (no "Saving" loader)
     if (show) busy.value++;
     try {
       return await rawApi(path, method: method, body: body, params: params, timeout: timeout);
@@ -321,7 +321,9 @@ class Api {
   static int cacheGen = 0;
   static final _cache = <String, _Hit>{};
   static final _inflight = <String, Future<dynamic>>{};
-  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|notifications|users/me|rev)\b').hasMatch(path);
+  // round 86: order chats and push are always asked live (their writes do not move the book's change number, so a copy
+  // kept here was shown with old counts / old messages)
+  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|notifications|users/me|rev|order-chat|push)\b').hasMatch(path);
   static void clearCache() {
     cacheGen++;
     _cache.clear();

@@ -10,6 +10,7 @@ import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../pages/order_chat.dart' show OrderChatCache;
 
 final store = AppStore();
 final ctl = AppCtl();
@@ -257,6 +258,7 @@ class AppCtl extends ChangeNotifier {
   Future<void> logout() async {
     await Push.stop(); // round 81: no more pushes for this login on this phone
     Live.stop();
+    OrderChatCache.clear(); // round 84
     orderInfo = {};
     await Api.logout();
     me = null;
@@ -304,13 +306,26 @@ class AppCtl extends ChangeNotifier {
     loadOrderInfo();
   }
 
-  Future<void> loadOrderInfo() async {
+  Future<void> loadOrderInfo({bool prefetch = true}) async {
     if (me == null || isSuper) return;
     try {
       final d = await Api.api('/order-chat/info');
       orderInfo = d is Map ? Map<String, dynamic>.from(d) : {};
       notifyListeners();
+      // round 84: the chats this user may open are loaded in the background, so they open without a loader
+      if (prefetch) {
+        for (final g in asMap(orderInfo['groups']).keys) {
+          OrderChatCache.prefetch(str(g));
+        }
+      }
     } catch (_) {}
+  }
+
+  // round 86: the Dashboard counts follow every change at once (many changes in a row → one call)
+  Timer? _countsT;
+  void _countsSoon() {
+    _countsT?.cancel();
+    _countsT = Timer(const Duration(milliseconds: 300), () => loadOrderInfo(prefetch: false));
   }
 
   /// a tapped push notification: the group chat at that message, or the Approvals page
@@ -331,9 +346,14 @@ class AppCtl extends ChangeNotifier {
     } else if (e.type == 'alerts') {
       fetchAlerts();
       if (isAdmin(me)) Push.desktop('Approval needed', 'A manager\'s change is waiting for your approval');
+    } else if (e.type == 'rev') {
+      // round 86: another phone changed the shop's data (a challan made / approved …) → this app's copy is checked
+      // now, not at the next 30-second check, so the Challans › Pending list shows it at once
+      Api.checkRev(force: true);
+      if (d['challan'] == true) _countsSoon();
     } else if (e.type == 'chat') {
       final t = str(d['type']);
-      if (t == 'new' || t == 'gone') loadOrderInfo();
+      if (t == 'new' || t == 'gone' || t == 'counts' || t == 'state') _countsSoon();
       if (t != 'new') return;
       final m = asMap(d['msg']);
       if (str(m['userId']) == str(me?['id'])) return;

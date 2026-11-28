@@ -111,7 +111,7 @@ Future<void> listPdf(String title, List<String> lines, List<String> head, List<L
                   ? 'Total (${rows.length})'
                   : '',
           ];
-    final co = str(firstSettings(store.db)?['name']).ifEmpty('Plywood Accounts');
+    final co = str(firstSettings(store.db)?['name']).ifEmpty('Accounting');
     final all = [co, title, ...lines.where((l) => l.isNotEmpty), '${rows.length} entr${rows.length == 1 ? 'y' : 'ies'} · made ${fmtD(today())}'];
     // each column as wide as its longest value (a date or an amount never breaks over two lines)
     final flex = [

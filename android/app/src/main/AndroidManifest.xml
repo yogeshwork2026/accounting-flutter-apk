@@ -6,7 +6,7 @@
     <!-- round 81: push notifications (Pending Orders / SPH Orders, approvals) – Android 13+ asks the user once -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
-        android:label="Plywood Accounts"
+        android:label="Accounting"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"

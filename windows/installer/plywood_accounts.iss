@@ -5,11 +5,11 @@
 
 [Setup]
 AppId={{6C1C7F3A-9B2E-4E7B-8C41-2A3F5D6E7B81}
-AppName=Plywood Accounts
+AppName=Accounting
 AppVersion=1.0.0
-AppPublisher=Plywood Accounts
-DefaultDirName={autopf}\Plywood Accounts
-DefaultGroupName=Plywood Accounts
+AppPublisher=Accounting
+DefaultDirName={autopf}\Accounting
+DefaultGroupName=Accounting
 DisableProgramGroupPage=yes
 OutputDir=..\..\build\windows\installer
 OutputBaseFilename=plywood-accounts-windows-setup
@@ -29,9 +29,9 @@ Source: "..\..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ign
 Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
-Name: "{group}\Plywood Accounts"; Filename: "{app}\plywood_accounts.exe"
-Name: "{autodesktop}\Plywood Accounts"; Filename: "{app}\plywood_accounts.exe"; Tasks: desktopicon
+Name: "{group}\Accounting"; Filename: "{app}\plywood_accounts.exe"
+Name: "{autodesktop}\Accounting"; Filename: "{app}\plywood_accounts.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing Microsoft Visual C++ runtime..."; Flags: waituntilterminated
-Filename: "{app}\plywood_accounts.exe"; Description: "{cm:LaunchProgram,Plywood Accounts}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\plywood_accounts.exe"; Description: "{cm:LaunchProgram,Accounting}"; Flags: nowait postinstall skipifsilent

@@ -9,6 +9,7 @@
 // • SPH Orders: the challan is always for the fixed SPH party – the AI does not ask for the party there.
 // • A notification (bell / push) opens the group at that message and highlights it.
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -21,6 +22,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../app/ctl.dart';
+import 'assistant.dart' show PickList;
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/live.dart';
@@ -30,7 +32,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/voice_dialog.dart' show listenDesktop;
 import '../ui/widgets.dart';
-import 'assistant.dart' show AiChat, AssistantPage, showImagePreview;
+import 'assistant.dart' show AiChat, showImagePreview;
 import 'common.dart';
 
 const ORDER_GROUPS = {'Pending Orders': 'pending', 'SPH Orders': 'sph'};
@@ -99,6 +101,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
   void initState() {
     super.initState();
     party = str(asMap(asMap(ctl.orderInfo['groups'])[grp])['party']);
+    // round 84: open at once with the messages loaded before (refreshed quietly below)
+    final c = OrderChatCache.of(grp);
+    if (c != null && str(widget.a.nav?['msg']).isEmpty) {
+      rows = maps(c['rows']);
+      more = c['more'] == true;
+      party = str(c['party']).ifEmpty(party);
+      loading = false;
+    }
     sub = Live.events.listen(_onLive);
     scroll.addListener(() {
       final b = !scroll.hasClients || scroll.offset < 80;
@@ -130,8 +140,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
   }
 
   Future<void> _load({String around = ''}) async {
+    // round 84: no loading screen – what the chat had stays on screen while it refreshes quietly
     setState(() {
-      loading = true;
+      loading = rows.isEmpty;
       err = '';
     });
     try {
@@ -140,6 +151,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       more = d['more'] == true;
       party = str(asMap(d['group'])['party']).ifEmpty(party);
       loading = false;
+      if (around.isEmpty) OrderChatCache.put(grp, rows, more, party);
       if (around.isNotEmpty) {
         if (rows.any((r) => r['id'] == around)) {
           hi = around;
@@ -157,7 +169,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       if (!mounted) return;
       setState(() {
         loading = false;
-        err = e is ApiError ? e.message : 'Could not load the chat: $e';
+        if (rows.isEmpty) err = e is ApiError ? e.message : 'Could not load the chat: $e';
       });
     }
   }
@@ -204,12 +216,17 @@ class _OrderChatPageState extends State<OrderChatPage> {
     if (t == 'new') {
       final m = asMap(d['msg']);
       if (rows.any((r) => r['id'] == m['id'])) return;
+      // my own message that is still shown as "Sending…" → replaced by the real one
+      final tmp = str(m['userId']) == myId ? rows.where((r) => r['sending'] == true && str(r['text']) == str(m['text'])).firstOrNull : null;
       setState(() {
-        rows = [...rows, m];
+        rows = [...rows.where((r) => tmp == null || r['id'] != tmp['id']), m];
         if (!_atBottom && str(m['userId']) != myId) _newBelow = true;
       });
       if (_atBottom || str(m['userId']) == myId) WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
       _markRead();
+    } else if (t == 'state' || (t == 'unlock' && d['msg'] is Map)) {
+      _put(asMap(d['msg'])); // round 84: Working… / Pending / challan number, the same for everybody
+      _watchDone(asMap(d['msg']));
     } else if (t == 'lock' || t == 'unlock') {
       final id = str(d['id']);
       setState(() {
@@ -221,6 +238,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
     } else if (t == 'gone') {
       final id = str(d['id']);
       final had = rows.any((r) => r['id'] == id);
+      if (_mine.remove(id) && str(d['reason']) == 'dispatched') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
       setState(() => rows = rows.where((r) => r['id'] != id).toList());
       if (had && str(d['reason']) == 'dispatched' && str(d['by']) != str(ctl.me?['name'])) {
         notify('${str(d['by']).ifEmpty('A member')} dispatched an order → challan ${str(d['challanNo'])} (Pending)', 'info');
@@ -235,7 +253,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
   }
 
   // ── sending ──
-  // round 83: the mic of the input bar – speak, the words go into the box to check / edit, then Send
+  // round 83/84: the mic of the input bar – speak, and the words are sent as a message at once
   bool listening = false;
   Future<void> _voice() async {
     if (listening || sending) return;
@@ -244,10 +262,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
       final said = Voice.isDesktop ? await listenDesktop(prompt: 'Speak the order') : await Voice.listen(prompt: 'Speak the order');
       final t = (said ?? '').trim();
       if (t.isNotEmpty && mounted) {
+        // round 84: what was heard is sent at once (no Send press needed)
         final old = input.text.trim();
         input.text = old.isEmpty ? t : '$old $t';
-        input.selection = TextSelection.collapsed(offset: input.text.length);
-        focus.requestFocus();
+        await _send();
       }
     } on VoiceError catch (e) {
       notify(e.message);
@@ -258,27 +276,46 @@ class _OrderChatPageState extends State<OrderChatPage> {
     }
   }
 
+  // round 85: the message shows at once (no spinner on the Send button); the server call runs in the background
   Future<void> _send() async {
     final t = input.text.trim();
     final f = staged;
-    if ((t.isEmpty && f == null) || sending) return;
-    setState(() => sending = true);
+    if (t.isEmpty && f == null) return;
+    final tmp = 'tmp-${DateTime.now().microsecondsSinceEpoch}';
+    final local = <String, dynamic>{
+      'id': tmp, 'grp': grp, 'userId': myId, 'userName': str(ctl.me?['name']), 'kind': f == null ? 'text' : (str(f['mime']).startsWith('image/') ? 'image' : 'doc'),
+      'text': t, if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'size': (f['bytes'] as Uint8List).length},
+      'createdAt': DateTime.now().toUtc().toIso8601String(), 'sending': true,
+    };
+    if (f != null) OrderFiles._cache[tmp] = f['bytes'] as Uint8List;
+    setState(() {
+      rows = [...rows, local];
+      input.clear();
+      staged = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
+    if (!isPhone(context)) focus.requestFocus();
     try {
       final body = <String, dynamic>{
         'text': t,
         if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'data': 'data:${f['mime']};base64,${base64Encode(f['bytes'] as Uint8List)}'},
       };
       final m = asMap(await Api.api('/order-chat/$grp/messages', method: 'POST', body: body, timeout: const Duration(seconds: 120)));
-      input.clear();
-      staged = null;
       if (f != null && m['id'] != null) OrderFiles._cache[str(m['id'])] = f['bytes'] as Uint8List;
-      if (!rows.any((r) => r['id'] == m['id'])) rows = [...rows, m];
-      WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
+      if (!mounted) return;
+      setState(() {
+        final have = rows.any((r) => r['id'] == m['id']); // the live event came first
+        rows = [for (final r in rows) if (r['id'] == tmp) ...(have ? const <M>[] : [m]) else r];
+      });
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        rows = rows.where((r) => r['id'] != tmp).toList();
+        if (input.text.isEmpty) input.text = t;
+        staged ??= f;
+      });
       notify(e is ApiError ? e.message : 'Could not send: $e');
     }
-    if (mounted) setState(() => sending = false);
-    if (!isPhone(context)) focus.requestFocus();
   }
 
   Future<void> _attach({bool camera = false}) async {
@@ -341,11 +378,43 @@ class _OrderChatPageState extends State<OrderChatPage> {
   Future<void> _delete(M m) async {
     final yes = await confirmBox('Delete this message?', 'It is removed from $title for everyone.');
     if (!yes) return;
+    final before = rows;
+    setState(() => rows = rows.where((r) => r['id'] != m['id']).toList()); // round 85: gone at once
     try {
       await Api.api('/order-chat/messages/${m['id']}', method: 'DELETE');
-      setState(() => rows = rows.where((r) => r['id'] != m['id']).toList());
     } catch (e) {
+      if (mounted) setState(() => rows = before);
       notify(e is ApiError ? e.message : 'Could not delete');
+    }
+  }
+
+  // round 85: change the text of a message (the sender or the admin; not once it has its challan). A Pending order
+  // then shows "Try Again" – pressing it sends the new text to the AI.
+  Future<void> _edit(M m) async {
+    final c = TextEditingController(text: str(m['text']));
+    final t = await openModal<String>(
+      (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(controller: c, autofocus: true, minLines: 2, maxLines: 8, style: ts(size: 14), decoration: InputDecoration(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)), hintText: 'Message')),
+        const SizedBox(height: 14),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
+          const SizedBox(width: 8),
+          Btn.primary('Save', icon: 'Save', onTap: () => Navigator.of(ctx).pop(c.text.trim())),
+        ]),
+      ]),
+      title: 'Edit message',
+      maxWidth: 520,
+    );
+    if (t == null || t == str(m['text']).trim()) return;
+    if (t.isEmpty && m['file'] == null) return notify('Type the message');
+    final pend = dState(m) == 'pending';
+    _put({...m, 'text': t, 'edited': true, if (pend) 'dispatch': {...asMap(m['dispatch']), 'status': 'retry'}});
+    try {
+      final d = asMap(await Api.api('/order-chat/messages/${m['id']}', method: 'PUT', body: {'text': t}));
+      _put(d);
+    } catch (e) {
+      _put(m);
+      notify(e is ApiError ? e.message : 'Could not save the change');
     }
   }
 
@@ -375,9 +444,45 @@ class _OrderChatPageState extends State<OrderChatPage> {
     }
   }
 
-  Future<void> _dispatch(M m) => startDispatch(m, grp, party: party, onChange: (fn) {
-        if (mounted) setState(fn);
-      }, rows: () => rows, setRows: (v) => rows = v);
+  // round 84: Dispatch runs on the server. The button turns into "Working…" for everybody at once; when the AI needs
+  // something the order becomes "Pending" and a tap opens its conversation.
+  void _put(M msg) {
+    final id = str(msg['id']);
+    if (id.isEmpty || !mounted) return;
+    setState(() => rows = [for (final r in rows) if (r['id'] == id) msg else r]);
+  }
+
+  // round 86: the orders this member sent to the AI – when one stops at Pending, its AI thread opens by itself
+  final Set<String> _mine = {};
+  bool _threadOpen = false;
+  void _watchDone(M msg) {
+    final id = str(msg['id']);
+    if (!_mine.contains(id)) return;
+    final s = dState(msg);
+    if (s == 'working' || s.isEmpty) return;
+    _mine.remove(id);
+    if (s == 'pending' && mounted && !_threadOpen && (ModalRoute.of(context)?.isCurrent ?? true)) _thread(msg);
+  }
+
+  Future<void> _dispatch(M m) async {
+    final st = dState(m);
+    if (st == 'pending') return _thread(m);
+    if (st == 'working' || st == 'done' || str(m['id']).startsWith('tmp-')) return;
+    _mine.add(str(m['id']));
+    _put({...m, 'dispatch': {'status': 'working', 'by': str(ctl.me?['name'])}});
+    try {
+      final d = asMap(await Api.api('/order-chat/messages/${str(m['id'])}/dispatch', method: 'POST', body: {}));
+      if (d['msg'] is Map) _put(asMap(d['msg']));
+      if (str(d['status']) == 'pending' && mounted) {
+        _mine.remove(str(m['id']));
+        _thread(m);
+      }
+    } catch (e) {
+      _put(m);
+      notify(e is ApiError ? e.message : 'Could not start the dispatch: $e');
+      _load();
+    }
+  }
 
   // ── drawing ──
   String _day(String ymd0) {
@@ -405,16 +510,38 @@ class _OrderChatPageState extends State<OrderChatPage> {
     final img = str(m['kind']) == 'image' && f != null;
     final id = str(m['id']);
     final light = hi == id;
-    final canDelete = (mine || isAdmin(ctl.me)) && lock == null;
+    final canDelete = (mine || isAdmin(ctl.me)) && lock == null && dState(m) != 'done' && dState(m) != 'working' && m['sending'] != true;
     final maxW = phone ? MediaQuery.sizeOf(context).width * .82 : 520.0;
-    final dispatchBtn = lock == null
-        ? _SmallBtn(icon: 'Truck', label: 'Dispatch', primary: true, onTap: () => _dispatch(m))
-        : _SmallBtn(icon: 'Lock', label: lockedByMe ? 'You are dispatching' : '${str(lock['name']).ifEmpty('Someone')} is dispatching${lock['saving'] == true ? ' (saving)' : ''}', onTap: null);
+    final ds = asMap(m['dispatch']), dst = str(ds['status']);
+    final Widget dispatchBtn = dst == 'done'
+        ? InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _thread(m),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(color: C.okBg, border: Border.all(color: C.okBd), borderRadius: BorderRadius.circular(10)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text('✅ Challan ${str(ds['challanNo'])}', style: ts(size: 12.5, w: FontWeight.w700, color: C.ok)),
+                Text('ID ${str(ds['challanId']).split('-').first.toUpperCase()} · by ${str(ds['by']).ifEmpty('–')}', style: ts(size: 11, color: C.mu)),
+              ]),
+            ),
+          )
+        : dst == 'working'
+            ? _SmallBtn(icon: 'Clock', label: lockedByMe || str(ds['by']) == str(ctl.me?['name']) ? 'Working…' : 'Working… (${str(ds['by']).ifEmpty('someone')})', onTap: null)
+            : dst == 'pending'
+                ? _SmallBtn(icon: 'AlertTriangle', label: 'Pending', warn: true, onTap: () => _dispatch(m), tip: str(ds['note']).replaceAll('**', '').ifEmpty('Open to see what is missing'))
+                : dst == 'retry'
+                    ? _SmallBtn(icon: 'RotateCcw', label: 'Try Again', primary: true, onTap: () => _dispatch(m), tip: 'The message was changed – send it to the AI again')
+                : m['sending'] == true
+                    ? _SmallBtn(icon: 'Clock', label: 'Sending…', onTap: null)
+                : lock == null
+                    ? _SmallBtn(icon: 'Truck', label: 'Dispatch', primary: true, onTap: () => _dispatch(m))
+                    : _SmallBtn(icon: 'Lock', label: lockedByMe ? 'You are dispatching' : '${str(lock['name']).ifEmpty('Someone')} is dispatching', onTap: null);
     final body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Row(mainAxisSize: MainAxisSize.min, children: [
         Flexible(child: Text(mine ? 'You' : str(m['userName']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12.5, w: FontWeight.w700, color: mine ? C.acTx : C.vio))),
         const SizedBox(width: 8),
-        Text(istTime(m['createdAt']), style: ts(size: 11, color: C.mu)),
+        Text(istTime(m['createdAt']) + (m['edited'] == true ? ' · edited' : ''), style: ts(size: 11, color: C.mu)),
       ]),
       if (img) ...[
         const SizedBox(height: 6),
@@ -442,11 +569,12 @@ class _OrderChatPageState extends State<OrderChatPage> {
       ],
       if (str(m['text']).isNotEmpty) ...[
         const SizedBox(height: 4),
-        SelectableText(str(m['text']), style: ts(size: 14, height: 1.35)),
+        SelectableText(str(m['text']), style: ts(size: 14, height: 1.35), onTap: () => _thread(m)),
       ],
       const SizedBox(height: 8),
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         dispatchBtn,
+        if (canDelete) _SmallBtn(icon: 'Pencil', label: phone ? '' : 'Edit', onTap: () => _edit(m), tip: 'Edit this message'),
         if (canDelete) _SmallBtn(icon: 'Trash', label: phone ? '' : 'Delete', onTap: () => _delete(m), tip: 'Delete this message'),
       ]),
     ]);
@@ -463,9 +591,19 @@ class _OrderChatPageState extends State<OrderChatPage> {
           borderRadius: BorderRadius.only(topLeft: const Radius.circular(14), topRight: const Radius.circular(14), bottomLeft: Radius.circular(mine ? 14 : 4), bottomRight: Radius.circular(mine ? 4 : 14)),
           border: Border.all(color: light ? C.warn : (lock != null ? C.bdIn : C.bd), width: light ? 2 : 1),
         ),
-        child: body,
+        child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => _thread(m), child: body), // round 85: tap → its AI thread
       ),
     );
+  }
+
+  Future<void> _thread(M m) async {
+    if (str(m['id']).startsWith('tmp-') || _threadOpen) return;
+    _threadOpen = true;
+    try {
+      await openDispatchThread(context, m, grp);
+    } finally {
+      _threadOpen = false;
+    }
   }
 
   @override
@@ -483,8 +621,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
       items.add(_bubble(m, phone));
     }
     keys.removeWhere((k, _) => !rows.any((r) => r['id'] == k));
+    if (!loading && err.isEmpty) OrderChatCache.put(grp, rows, more, party);
     final list = loading
-        ? const Center(child: Loader(label: 'Loading messages…'))
+        ? const SizedBox.expand()
         : err.isNotEmpty
             ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(err, style: ts(color: C.bad)), const SizedBox(height: 8), Btn('Try again', onTap: () => _load())]))
             : rows.isEmpty
@@ -719,23 +858,23 @@ class _OrderImage extends StatelessWidget {
 
 class _SmallBtn extends StatelessWidget {
   final String icon, label;
-  final bool primary;
+  final bool primary, warn;
   final VoidCallback? onTap;
   final String? tip;
-  const _SmallBtn({required this.icon, required this.label, this.primary = false, this.onTap, this.tip});
+  const _SmallBtn({required this.icon, required this.label, this.primary = false, this.warn = false, this.onTap, this.tip});
   @override
   Widget build(BuildContext context) {
     final off = onTap == null;
-    final fg = off ? C.mu : (primary ? Colors.white : C.tx2);
+    final fg = off ? C.mu : (primary || warn ? Colors.white : C.tx2);
     final w = InkWell(
       borderRadius: BorderRadius.circular(99),
       onTap: onTap,
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: label.isEmpty ? 8 : 11, vertical: 5),
         decoration: BoxDecoration(
-          color: off ? C.mutedBg : (primary ? C.ac : C.card),
+          color: off ? C.mutedBg : (warn ? C.warn : primary ? C.ac : C.card),
           borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: off ? C.bd : (primary ? C.ac : C.bdIn)),
+          border: Border.all(color: off ? C.bd : (warn ? C.warn : primary ? C.ac : C.bdIn)),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Ic(icon, size: 14, color: fg, stroke: 2),
@@ -776,113 +915,334 @@ Future<bool> confirmBox(String title, String text) async {
   return r == true;
 }
 
-// ───────────────────────── Dispatch → AI Assistant ─────────────────────────
-/// Dispatch one message: hold it (the others' buttons go off at once), open the AI Assistant in a sheet with the
-/// message, keep the hold alive while the sheet is open, and let it go when the sheet closes without a challan.
-Future<void> startDispatch(M m, String grp, {String party = '', required void Function(VoidCallback fn) onChange, required List<M> Function() rows, required void Function(List<M>) setRows}) async {
-  final id = str(m['id']);
-  M start;
-  try {
-    start = asMap(await Api.api('/order-chat/messages/$id/dispatch', method: 'POST', body: {}));
-  } catch (e) {
-    notify(e is ApiError ? e.message : 'Could not start the dispatch: $e');
-    return;
-  }
-  final fixed = str(asMap(start['party'])['name']).ifEmpty(party);
-  onChange(() => setRows([for (final r in rows()) r['id'] == id ? {...r, 'lock': asMap(start['msg'])['lock']} : r]));
-  final chat = AiChat.forDispatch({'msgId': id});
-  var done = false, lost = false;
-  final secs = n0(start['lockSeconds']).toInt();
-  final every = Duration(seconds: secs > 30 ? (secs / 3).floor().clamp(10, 25) : 20);
-  final ping = Timer.periodic(every, (_) async {
+// ───────────────────────── round 84: Dispatch on the server ─────────────────────────
+/// the chats of both groups, kept between visits: a chat opens at once with what it had and refreshes quietly
+class OrderChatCache {
+  static final Map<String, M> _c = {};
+  static M? of(String grp) => _c[grp];
+  static void put(String grp, List<M> rows, bool more, String party) => _c[grp] = {'rows': rows, 'more': more, 'party': party};
+  static void clear() => _c.clear();
+  /// loads a group's last messages in the background (after login / when the Dashboard cards come)
+  static Future<void> prefetch(String grp) async {
+    if (_c.containsKey(grp)) return;
     try {
-      await Api.api('/order-chat/messages/$id/dispatch/ping', method: 'POST', body: {});
-    } catch (e) {
-      if (e is ApiError && e.status == 409 || e is ApiError && e.status == 410) {
-        lost = true;
-        notify(e.message);
-      }
-    }
-  });
-  BuildContext? sheetCtx;
-  void close() {
-    final c = sheetCtx;
-    if (c != null && c.mounted && Navigator.of(c).canPop()) Navigator.of(c).pop();
+      final d = asMap(await Api.api('/order-chat/$grp/messages', params: {'limit': 80}));
+      _c.putIfAbsent(grp, () => {'rows': maps(d['rows']), 'more': d['more'] == true, 'party': str(asMap(d['group'])['party'])});
+    } catch (_) {}
   }
+}
 
-  chat.onDispatched = (info) {
-    done = true;
-    ping.cancel();
-    onChange(() => setRows(rows().where((r) => r['id'] != id).toList()));
-    notify('Challan ${str(info['challanNo'])} created (Pending) ✅ – the order is removed from the chat', 'ok');
-    Future.delayed(const Duration(milliseconds: 1600), close);
-  };
-  chat.onLost = (info) {
-    lost = true;
-    ping.cancel();
-  };
+/// the state of a message's Dispatch: '' (not pressed) | working | pending | done
+String dState(M m) => str(asMap(m['dispatch'])['status']);
 
-  // what the AI gets first: the text, or the photo / PDF (same as attaching it in the AI Assistant)
-  Future<void> kick() async {
-    final f = asMap(m['file']);
-    if (m['file'] is Map && _readable(m)) {
-      try {
-        final b = await OrderFiles.bytes(id);
-        await chat.stage(str(f['name']).ifEmpty('order'), b, str(f['mime']));
-      } catch (e) {
-        notify(e is ApiError ? e.message : 'Could not load the file: $e');
-      }
-    } else if (m['file'] is Map) {
-      chat.view = [...chat.view, {'role': 'info', 'text': '📄 **${str(f['name'])}** – the AI can read photos and PDFs only. Type the order details below (party, products, qty).'}];
-    }
-    chat.send(dispatchPrompt(m, grp, party: fixed));
-  }
-
-  final who = str(m['userName']);
-  final sub = grp == 'sph'
-      ? 'Order from $who · Customer: ${fixed.ifEmpty('SPH 31/10/2026')} (fixed) · saved as Pending'
-      : 'Order from $who · the AI asks only what is missing · saved as Pending';
-  Widget page(BuildContext ctx) {
-    sheetCtx = ctx;
-    return AssistantPage(const PageArgs(), chat: chat, title: 'Dispatch → Challan', subtitle: sub, onClose: () => Navigator.of(ctx).pop());
-  }
-
-  WidgetsBinding.instance.addPostFrameCallback((_) => kick());
-  final phone = MediaQuery.sizeOf(rootCtx).width < 700;
+/// the AI conversation of one order (Pending: what is missing; answer it and the server goes on)
+Future<void> openDispatchThread(BuildContext context, M m, String grp) async {
+  final phone = MediaQuery.sizeOf(context).width < 700;
+  final w = _DispatchThread(id: str(m['id']), grp: grp, from: str(m['userName']), msg: m);
   if (phone) {
     await showModalBottomSheet(
-      context: rootCtx,
+      context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      isDismissible: true,
-      enableDrag: false, // the chat scrolls inside; close with ✕ or Back
       backgroundColor: C.card,
-      barrierColor: C.overlay,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-        child: SizedBox(height: MediaQuery.sizeOf(ctx).height * .9, child: Padding(padding: const EdgeInsets.only(top: 10), child: page(ctx))),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      // round 86: the input sits above the phone's navigation bar (and above the keyboard while typing)
+      builder: (ctx) {
+        final mq = MediaQuery.of(ctx);
+        final kb = mq.viewInsets.bottom;
+        final below = kb > 0 ? kb : mq.viewPadding.bottom + 12;
+        return Padding(
+          padding: EdgeInsets.only(bottom: below),
+          child: SizedBox(height: math.min(mq.size.height * .9, mq.size.height - mq.viewPadding.top - below - 8), child: w),
+        );
+      },
     );
   } else {
     await showDialog(
-      context: rootCtx,
-      barrierColor: C.overlay,
-      barrierDismissible: false,
+      context: context,
       builder: (ctx) => Dialog(
         backgroundColor: C.card,
         insetPadding: const EdgeInsets.all(24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        child: SizedBox(width: 760, height: MediaQuery.sizeOf(ctx).height * .86, child: Padding(padding: const EdgeInsets.only(top: 12), child: page(ctx))),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: SizedBox(width: 680, height: math.min(760, MediaQuery.sizeOf(ctx).height - 48), child: w),
       ),
     );
   }
-  ping.cancel();
-  if (!done && !lost) {
-    // closed without a challan → the order is free again for everyone
+}
+
+class _DispatchThread extends StatefulWidget {
+  final String id, grp, from;
+  final M msg;
+  const _DispatchThread({required this.id, required this.grp, required this.from, required this.msg});
+  static final Map<String, M> cache = {}; // round 85: a thread opens at once with what it showed last time
+  @override
+  State<_DispatchThread> createState() => _DispatchThreadState();
+}
+
+class _DispatchThreadState extends State<_DispatchThread> {
+  M st = {};
+  bool busy = false, listening = false;
+  String err = '';
+  final input = TextEditingController();
+  final scroll = ScrollController();
+  final focus = FocusNode();
+  StreamSubscription<LiveEvent>? sub;
+
+  String get status => str(st['status']);
+
+  @override
+  void initState() {
+    super.initState();
+    // round 85: no loader – the last known state (or the message itself) shows at once, the server answer follows
+    final ds = asMap(widget.msg['dispatch']);
+    st = _DispatchThread.cache[widget.id] ?? {'status': str(ds['status']), 'challanNo': ds['challanNo'], 'challanId': ds['challanId'], 'view': const []};
+    // round 85: desktop – Enter sends, Shift+Enter makes a new line
+    focus.onKeyEvent = (n, e) {
+      if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && !isPhone(context)) {
+        Future.delayed(const Duration(milliseconds: 40), () {
+          if (mounted) _send();
+        });
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    };
+    _get();
+    sub = Live.events.listen((e) {
+      if (e.type == 'chat' && str(e.data['id']) == widget.id && (str(e.data['type']) == 'state' || str(e.data['type']) == 'unlock' || str(e.data['type']) == 'gone') && !busy) _get();
+    });
+  }
+
+  @override
+  void dispose() {
+    sub?.cancel();
+    input.dispose();
+    focus.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void _end() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (scroll.hasClients) scroll.animateTo(scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      });
+
+  Future<void> _get() async {
     try {
-      await Api.api('/order-chat/messages/$id/dispatch/release', method: 'POST', body: {});
-    } catch (_) {}
-    onChange(() => setRows([for (final r in rows()) r['id'] == id ? {...r, 'lock': null} : r]));
+      final d = asMap(await Api.api('/order-chat/messages/${widget.id}/dispatch'));
+      if (!mounted) return;
+      _DispatchThread.cache[widget.id] = d;
+      setState(() {
+        st = d;
+        err = '';
+      });
+      _end();
+    } catch (e) {
+      if (mounted) setState(() => err = e is ApiError ? e.message : 'Could not load: $e');
+    }
+  }
+
+  // Dispatch / Try Again from inside the thread (an order not sent to the AI yet, or changed after Pending)
+  Future<void> _start() async {
+    setState(() => st = {...st, 'status': 'working'});
+    try {
+      final d = asMap(await Api.api('/order-chat/messages/${widget.id}/dispatch', method: 'POST', body: {}));
+      if (mounted) setState(() => st = {...st, ...d});
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not start: $e');
+      _get();
+    }
+  }
+
+  Future<void> _reply(M body) async {
+    if (busy || status == 'working' || status == 'done') return;
+    setState(() {
+      busy = true;
+      st = {...st, 'status': 'working', 'view': [...asList(st['view']), {'role': 'user', 'text': str(body['label']).ifEmpty(str(body['text'])).ifEmpty(body['confirm'] == true ? '✅ Save as shown' : '🔄 Try again'), 'by': 'You'}], 'choices': null};
+    });
+    _end();
+    try {
+      final d = asMap(await Api.api('/order-chat/messages/${widget.id}/dispatch/reply', method: 'POST', body: body, timeout: const Duration(seconds: 240)));
+      if (!mounted) return;
+      _DispatchThread.cache[widget.id] = d;
+      setState(() => st = d);
+      if (str(d['status']) == 'done') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not send: $e');
+      await _get();
+    } finally {
+      if (mounted) setState(() => busy = false);
+      _end();
+    }
+  }
+
+  void _send() {
+    final t = input.text.trim();
+    if (t.isEmpty) return;
+    input.clear();
+    _reply({'text': t});
+  }
+
+  Future<void> _voice() async {
+    if (listening) return;
+    setState(() => listening = true);
+    try {
+      final said = Voice.isDesktop ? await listenDesktop(prompt: 'Speak your answer') : await Voice.listen(prompt: 'Speak your answer');
+      final t = (said ?? '').trim();
+      if (t.isNotEmpty && mounted) _reply({'text': t}); // round 84: sent as soon as it is heard
+    } on VoiceError catch (e) {
+      notify(e.message);
+    } catch (_) {
+      notify('Could not hear you. Please try again or type.');
+    } finally {
+      if (mounted) setState(() => listening = false);
+    }
+  }
+
+  Widget _line(M v) {
+    final me = str(v['role']) == 'user';
+    final t = str(v['text']).replaceAll('**', '');
+    return Align(
+      alignment: me ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 520),
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
+        decoration: BoxDecoration(
+          color: me ? C.acSoft : C.mutedBg,
+          borderRadius: BorderRadius.only(topLeft: const Radius.circular(14), topRight: const Radius.circular(14), bottomLeft: Radius.circular(me ? 14 : 4), bottomRight: Radius.circular(me ? 4 : 14)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(me ? str(v['by']).ifEmpty('Order') : 'AI', style: ts(size: 11.5, w: FontWeight.w700, color: me ? C.acTx : C.vio)),
+          const SizedBox(height: 2),
+          SelectableText(t, style: ts(size: 13.5, height: 1.35)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final view = maps(st['view']);
+    final choices = asList(st['choices']).whereType<List>().toList();
+    final working = status == 'working' || busy;
+    final done = status == 'done';
+    final head = Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
+      child: Row(children: [
+        Tile('Truck', c: widget.grp == 'sph' ? 'rose' : 'purple', box: 34, icon: 17, radius: 9),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Dispatch → Challan', style: ts(size: 15, w: FontWeight.w700)),
+            Text('Order from ${widget.from} · ${widget.grp == 'sph' ? 'SPH Orders' : 'Pending Orders'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
+          ]),
+        ),
+        IconBtn('X', tip: 'Close', onTap: () => Navigator.of(context).pop()),
+      ]),
+    );
+    final banner = done
+        ? Container(
+            margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: C.okBg, border: Border.all(color: C.okBd), borderRadius: BorderRadius.circular(10)),
+            child: Text('✅ Challan ${str(st['challanNo'])} created · ID ${str(st['challanId']).split('-').first.toUpperCase()} · Pending approval', style: ts(size: 13.5, w: FontWeight.w700, color: C.ok)),
+          )
+        : const SizedBox.shrink();
+    final first = <String, dynamic>{'role': 'user', 'by': widget.from, 'text': str(widget.msg['text']).ifEmpty(str(asMap(widget.msg['file'])['name']))};
+    final notYet = status.isEmpty || status == 'retry';
+    final list = Expanded(
+      child: err.isNotEmpty && view.isEmpty
+          ? Center(child: Text(err, style: ts(color: C.bad)))
+          : ListView(
+              controller: scroll,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              children: [
+                if (view.isEmpty) _line(first),
+                for (final v in view) _line(v),
+                // round 86: party / product not understood → the whole list to search and pick (parties: Debtors / Creditors)
+                if (!working && !done && status == 'pending' && st['pick'] is Map)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: PickList(
+                      key: ValueKey('pick-${widget.id}-${view.length}'),
+                      kind: str(asMap(st['pick'])['kind']),
+                      open: false,
+                      grouped: true,
+                      hi: RegExp(r'\b(chuniye|kijiye|bataiye|likhiye|naam|ki|ka|hai)\b').hasMatch(str(view.isNotEmpty ? view.last['text'] : '')),
+                      names: asMap(st['pick'])['names'] is List ? asList(asMap(st['pick'])['names']).map(str).toList() : null,
+                      onPick: (n) => _reply({'text': n, 'label': n}),
+                    ),
+                  ),
+                if (notYet && !working)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(status == 'retry' ? 'The message was changed. Press Try Again to make its challan with the new text.' : 'Press Dispatch to make the challan of this order.', style: ts(size: 13, color: C.mu)),
+                  ),
+                if (working)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(children: [
+                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 10),
+                      Text('Working… ${str(st['by']).isNotEmpty && !busy ? '(${str(st['by'])})' : ''}', style: ts(size: 13, color: C.mu)),
+                    ]),
+                  ),
+              ],
+            ),
+    );
+    final actions = (!working && !done)
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              if (notYet) _SmallBtn(icon: status == 'retry' ? 'RotateCcw' : 'Truck', label: status == 'retry' ? 'Try Again' : 'Dispatch', primary: true, onTap: _start),
+              // the AI's suggestions – one tap answers
+              for (final c in choices) _SmallBtn(icon: 'Check', label: str(c.first), onTap: () => _reply({'text': str(c.length > 1 ? c[1] : c[0]), 'label': str(c.first)})),
+              if (st['canSave'] == true) _SmallBtn(icon: 'Save', label: 'Save as shown', primary: true, onTap: () => _reply({'confirm': true})),
+            ]),
+          )
+        : const SizedBox.shrink();
+    final bar = done || notYet
+        ? const SizedBox.shrink()
+        : Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bd))),
+            child: Row(children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(color: C.bg, border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(20)),
+                  child: TextField(
+                    controller: input,
+                    focusNode: focus,
+                    enabled: !working,
+                    minLines: 1,
+                    maxLines: 4,
+                    style: ts(size: 14),
+                    decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: 'Type what is missing…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ListenableBuilder(
+                listenable: input,
+                builder: (_, __) {
+                  final mic = input.text.trim().isEmpty && Voice.available;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: working ? null : (mic ? _voice : _send),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(color: working ? C.ac.withValues(alpha: .45) : (listening ? C.bad : C.ac), borderRadius: BorderRadius.circular(20)),
+                      alignment: Alignment.center,
+                      child: Ic(mic ? 'Mic' : 'Send', size: 17, color: Colors.white, stroke: 2),
+                    ),
+                  );
+                },
+              ),
+            ]),
+          );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, banner, list, actions, bar]);
   }
 }

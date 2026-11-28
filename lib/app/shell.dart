@@ -366,7 +366,7 @@ class _ShellState extends State<Shell> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            co.isEmpty ? 'Plywood Accounts' : co,
+                            co.isEmpty ? 'Accounting' : co,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ts(size: 12.5, w: FontWeight.w600, ls: -.1, height: 1.2), // round 31: a little smaller
@@ -1086,7 +1086,7 @@ class _ShellState extends State<Shell> {
   // phone: a native-style navigation drawer, with the signed-in user at the top and the account options at the bottom
   Widget _phoneDrawer(String cur) {
     final me = ctl.me!;
-    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Plywood Accounts');
+    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Accounting');
     final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Sales': n0(ctl.alertSummary['pendingSales']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
     final groups = _groups();
     void close() => setState(() => menuOpen = false);
@@ -1286,7 +1286,7 @@ class _ShellState extends State<Shell> {
 
   Widget _phoneBar(String cur) {
     final atHome = cur == ctl.home() || cur.isEmpty;
-    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Plywood Accounts');
+    final co = str(asMap(firstSettings(store.db))['name']).ifEmpty('Accounting');
     final total = n0(ctl.alertSummary['totalAlerts']).toInt();
     final title = ctl.denied != null ? label(ctl.denied!) : (atHome ? co : label(cur));
     Widget act(String ic, String tip, VoidCallback onTap, {int badge = 0}) => IconButton(

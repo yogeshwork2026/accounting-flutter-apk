@@ -51,11 +51,11 @@ class DataLayer {
           return <String, dynamic>{...p, 'obQty': ob != null ? ob['qty'] : (p['obQty'] ?? 0), 'obRate': ob != null ? ob['rate'] : (p['obRate'] ?? 0), 'obAmt': ob != null ? ob['amt'] : (p['obAmt'] ?? 0)};
         }).toList();
         var settings = maps(full['settings']);
-        if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Plywood Accounts', 'banks': [], 'godowns': []}];
+        if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Accounting', 'banks': [], 'godowns': []}];
         for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo']) {
           if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
         }
-        if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Plywood Accounts';
+        if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';
         final data = <String, dynamic>{
           'parties': maps(full['parties']),
           'cats': maps(full['cats']),
@@ -150,7 +150,7 @@ class DataLayer {
     final s0 = <String, dynamic>{
       'id': 'co',
       'ver': 7,
-      'name': truthy(company['name']) ? company['name'] : 'Plywood Accounts',
+      'name': truthy(company['name']) ? company['name'] : 'Accounting',
       'address': str(company['address']),
       'phone': str(company['phone']),
       'phone2': str(company['phone2']),

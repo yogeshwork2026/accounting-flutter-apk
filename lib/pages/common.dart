@@ -161,7 +161,7 @@ Future<void> csv(String name, List<dynamic> head, List<List<dynamic>> rows) asyn
     final body = [
       for (final r in rows) [for (var c = 0; c < w; c++) c < r.length ? cell(r[c], c) : ''],
     ];
-    final co = str(firstSettings(store.db)?['name']).ifEmpty('Plywood Accounts');
+    final co = str(firstSettings(store.db)?['name']).ifEmpty('Accounting');
     final title = name.replaceAll(RegExp(r'[-_]+'), ' ').trim();
     final pretty = title.isEmpty ? 'Export' : title[0].toUpperCase() + title.substring(1);
     await savePdf(name, () => tablePdfBytes(pretty, [co, pretty, '${rows.length} row${rows.length == 1 ? '' : 's'} · ${fmtD(today())}'], h, body, right: numCol));

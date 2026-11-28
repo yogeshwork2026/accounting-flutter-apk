@@ -30,6 +30,9 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> with Refetch {
   late M fl = _kept ?? {'from': range('month')[0], 'to': range('month')[1], 'party': ''};
   M? d;
+  String dashErr = ''; // round 84
+  int _retry = 0;
+  static final Map<String, M> _lastDash = {};
   int? todayCount;
   bool refreshing = false;
 
@@ -58,11 +61,32 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final x = await Api.report('day-book', {'tab': 'all', 'from': today(), 'to': today(), 'pageSize': 1});
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());
     });
-    final key = jsonOf([from, to, party]);
+    final key = jsonOf([from, to, party, _retry]);
+    // round 84: the Dashboard never waits on a loader forever – the last figures show at once, a slow or failed call
+    // is given up after a while and tried again, and a failure shows a Retry instead of an endless skeleton
+    final ck = jsonOf([str(ctl.me?['id']), str(ctl.me?['shopId']), from, to, party]);
+    if (d == null && _lastDash[ck] != null) d = _lastDash[ck];
     want('dash', key, () async {
-      await DataLayer.whenSaved();
-      final x = await Api.report('dashboard', {'from': from, 'to': to, 'party': party});
-      if (still('dash', key) && x is Map) setS(() => d = Map<String, dynamic>.from(x));
+      try {
+        await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {});
+      } catch (_) {}
+      try {
+        final x = await Api.report('dashboard', {'from': from, 'to': to, 'party': party}).timeout(const Duration(seconds: 45));
+        if (x is Map && (still('dash', key) || d == null)) {
+          final m = Map<String, dynamic>.from(x);
+          _lastDash[ck] = m;
+          setS(() {
+            d = m;
+            dashErr = '';
+          });
+        }
+      } catch (e) {
+        if (!mounted) return;
+        setS(() => dashErr = e is ApiError ? e.message : 'The dashboard is taking too long to load');
+        Future.delayed(const Duration(seconds: 6), () {
+          if (mounted && d == null) setS(() => _retry++);
+        });
+      }
     });
 
     // round 54: Negative stock / Incomplete dealers – one item opens its Edit page straight away; several open the list,
@@ -98,7 +122,19 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];
     final dd = d;
-    if (dd == null) {
+    if (dd == null && dashErr.isNotEmpty) {
+      children.add(Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(12), border: Border.all(color: C.bdCard)),
+        child: Row(children: [
+          Expanded(child: Text('$dashErr. Trying again…', style: ts(size: 13, color: C.mu))),
+          Btn('Retry', icon: 'RotateCcw', sm: true, onTap: () => setState(() {
+                dashErr = '';
+                _retry++;
+              })),
+        ]),
+      ));
+    } else if (dd == null) {
       children.add(Column(children: [
         for (final n in [4, 5, 5]) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
       ]));
@@ -255,25 +291,24 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
   }
 
   /// round 81: Pending Orders / SPH Orders – how many orders wait in each group and how many are new for this user
-  // round 83: Pending Orders / SPH Orders – today's counts only: Dispatch Pending · Pending Challans · Created Challans
+  // round 83/84: two cards in ONE row – Pending Challan (left) and SPH Orders (right), today's counts only:
+  // Dispatch Pending · Pending Challan · Created Challan. A card the user may not see (permission) is not shown.
   Widget _orderCards(BuildContext context) {
     final g = asMap(ctl.orderInfo['groups']);
     final phone = isPhone(context);
-    Widget card(String page, String key, String tint) {
+    final me = ctl.me;
+    Widget card(String title, String page, String key, String tint) {
       final x = asMap(g[key]), t = asMap(x['today']);
       final loaded = x.isNotEmpty;
-      Widget num(String l, String k, Color fg) => Expanded(
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: phone ? 6 : 10, vertical: phone ? 7 : 9),
-              decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(10)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                loaded
-                    ? Text('${n0(t[k]).toInt()}', style: ts(size: phone ? 18 : 22, w: FontWeight.w800, color: fg, height: 1.1))
-                    : const Skel(24, h: 20),
-                const SizedBox(height: 2),
-                Text(l, maxLines: 2, style: ts(size: phone ? 10.5 : 11.5, color: C.mu, w: FontWeight.w500, height: 1.2)),
-              ]),
-            ),
+      // round 85: one row per count – label on the left, number on the right
+      Widget num(String l, String k, Color fg) => Padding(
+            padding: EdgeInsets.symmetric(vertical: phone ? 3 : 4),
+            child: Row(children: [
+              Container(width: 7, height: 7, decoration: BoxDecoration(color: fg, borderRadius: BorderRadius.circular(9))),
+              SizedBox(width: phone ? 6 : 8),
+              Expanded(child: Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 11.5 : 12.5, color: C.tx2, w: FontWeight.w500))),
+              loaded ? Text('${n0(t[k]).toInt()}', style: ts(size: phone ? 14 : 16, w: FontWeight.w800, color: fg)) : const Skel(18, h: 14),
+            ]),
           );
       return Container(
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), boxShadow: C.sh),
@@ -283,23 +318,19 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             borderRadius: BorderRadius.circular(14),
             onTap: () => ctl.go(page, {'back': 'Dashboard'}),
             child: Container(
-              padding: EdgeInsets.all(phone ? 12 : 16),
+              padding: EdgeInsets.all(phone ? 9 : 14),
               decoration: BoxDecoration(border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(14)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
                 Row(children: [
-                  Tile('MessageCircle', c: tint, box: phone ? 30 : 34, icon: phone ? 15 : 17, radius: 9),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(page, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 13.5 : 15, w: FontWeight.w700))),
-                  Text('Today', style: ts(size: 11, color: C.mu, w: FontWeight.w600)),
+                  Tile('MessageCircle', c: tint, box: phone ? 24 : 30, icon: phone ? 12 : 15, radius: 8),
+                  SizedBox(width: phone ? 6 : 9),
+                  Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 12.5 : 14.5, w: FontWeight.w700))),
                 ]),
-                SizedBox(height: phone ? 10 : 12),
-                Row(children: [
-                  num('Dispatch Pending', 'dispatchPending', C.warn),
-                  const SizedBox(width: 8),
-                  num('Pending Challans', 'pendingChallans', C.bad),
-                  const SizedBox(width: 8),
-                  num('Created Challans', 'created', C.ok),
-                ]),
+                SizedBox(height: phone ? 4 : 6),
+                // round 86: two counts – orders still to be dispatched, and their challans still waiting for approval
+                num('Dispatch Remaining', 'dispatchPending', C.warn),
+                Divider(height: 1, color: C.bd),
+                num('Pending Challan', 'pendingChallans', C.bad),
               ]),
             ),
           ),
@@ -307,9 +338,15 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       );
     }
 
-    return CardGrid(cols: 2, equal: true, children: [
-      card('Pending Orders', 'pending', 'purple'),
-      card('SPH Orders', 'sph', 'rose'),
+    // round 84: the cards follow the permission (the server sends only the groups this user may open)
+    final showP = canOrder(me, 'pending') && (g.isEmpty || g.containsKey('pending'));
+    final showS = canOrder(me, 'sph') && (g.isEmpty || g.containsKey('sph'));
+    if (!showP && !showS) return const SizedBox.shrink();
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (showP) Expanded(child: card('Pending Challan', 'Pending Orders', 'pending', 'purple')),
+      if (showP && showS) SizedBox(width: phone ? 8 : 14),
+      if (showS) Expanded(child: card('SPH Orders', 'SPH Orders', 'sph', 'rose')),
+      if (showP != showS) const Expanded(child: SizedBox.shrink()),
     ]);
   }
 }

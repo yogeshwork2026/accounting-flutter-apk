@@ -3135,7 +3135,8 @@ class PickList extends StatefulWidget {
   final bool open, hi;
   final void Function(String name) onPick;
   final List<String>? names; // the list to show (tests, or kind 'list'); else the app's own records
-  const PickList({super.key, required this.kind, required this.open, required this.onPick, this.hi = true, this.names});
+  final bool grouped; // round 86 (AI thread of the order chats): parties split into All / Debtors / Creditors tabs
+  const PickList({super.key, required this.kind, required this.open, required this.onPick, this.hi = true, this.names, this.grouped = false});
   static const page = 30; // round 59: 30 rows at a time, "Load more" / scrolling to the end brings the next 30
   @override
   State<PickList> createState() => _PickListState();
@@ -3185,7 +3186,11 @@ class _PickListState extends State<PickList> {
     super.dispose();
   }
 
+  String seg = ''; // round 86: '' all, 'Debtor', 'Creditor' (grouped party list only)
+  List<String> get base => seg.isEmpty ? all : all.where((n) => tag[n] == seg).toList();
+
   List<String> get shown {
+    final all = base;
     final words = q.text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9.\u0900-\u097f]+'), ' ').trim().split(' ').where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return all;
     // round 77: spaces and case do not matter – "ved416", "VED 416", "ved 416" all find "VED 416"
@@ -3254,6 +3259,26 @@ class _PickListState extends State<PickList> {
             ),
           ),
         ]),
+        if (widget.grouped && party && widget.kind == 'party' && tag.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 6, children: [
+              for (final s in const [['', 'All'], ['Debtor', 'Debtors'], ['Creditor', 'Creditors']])
+                ChoiceChip(
+                  label: Text('${s[1]} (${s[0].isEmpty ? all.length : all.where((n) => tag[n] == s[0]).length})', style: ts(size: 12, w: FontWeight.w600, color: seg == s[0] ? Colors.white : C.tx2)),
+                  selected: seg == s[0],
+                  showCheckmark: false,
+                  selectedColor: C.ac,
+                  backgroundColor: C.mutedBg,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() {
+                    seg = s[0];
+                    open = true;
+                    shownN = PickList.page;
+                  }),
+                ),
+            ]),
+          ),
         if (show) ...[
           Divider(height: 8, color: C.bd),
           if (list.isEmpty)
