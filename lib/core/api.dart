@@ -61,7 +61,25 @@ class Api {
     }
   }
 
-  static Map<String, String> _headers() => {'Content-Type': 'application/json', if (_token != null) 'Authorization': 'Bearer $_token', if (saveBatch != null) 'X-Save-Batch': saveBatch!};
+  static Map<String, String> _headers([String method = 'GET', String path = '']) {
+    // round 87: Alter (Approvals page) and the Party Ledger's Edit – only the writes of the entry's own form
+    final w = method != 'GET' && path.isNotEmpty && !RegExp(r'^/(approvals|logs|ai|auth|order-chat|push)\b').hasMatch(path);
+    return {
+      'Content-Type': 'application/json',
+      if (_token != null) 'Authorization': 'Bearer $_token',
+      if (saveBatch != null) 'X-Save-Batch': saveBatch!,
+      if (w && alters != null) 'X-Approval-Alter': alters!,
+      if (w && alters == null && viaApproval) 'X-Approval-Request': '1',
+    };
+  }
+
+  /// round 87: a waiting request is being altered on the Approvals page (its batch id). Every write of the form is sent
+  /// with X-Approval-Alter: the server changes that request instead of the books; the Admin then approves it.
+  static String? alters;
+  /// round 87: how many writes changed a waiting request (Alter) – the Approvals page asks "Approve now?" after one
+  static int altered = 0;
+  /// round 87: the Admin edits an entry from the Party Ledger – the change waits on the Approvals page
+  static bool viaApproval = false;
 
   /// round 45: the calls of one save carry the same id, so the server keeps a Manager's change together on the
   /// Approvals page (a receipt and the challans it clears are approved as one)
@@ -113,7 +131,7 @@ class Api {
     if (kDebugMode && (int.tryParse(Platform.environment['PLY_SLOW'] ?? '') ?? 0) > 0) await Future.delayed(Duration(milliseconds: int.parse(Platform.environment['PLY_SLOW']!)));
     http.Response r;
     try {
-      final req = http.Request(method, uri)..headers.addAll(_headers());
+      final req = http.Request(method, uri)..headers.addAll(_headers(method, path));
       // round 39: ask "changed since this copy?" – the server answers 304 (nothing sent) when it did not
       if (tag?.sent != null) req.headers['If-None-Match'] = tag!.sent!;
       if (body != null) req.body = jsonOf(body);
@@ -160,8 +178,10 @@ class Api {
     // round 45: a Manager's change that waits for the Admin is not in the books yet – it is not put into the app's copy
     if (method != 'GET' && r.headers['x-approval'] == 'pending') {
       queued++;
-      // one note per save (a save may send several calls)
-      if (DateTime.now().difference(_queuedAt) > const Duration(seconds: 3)) scheduleMicrotask(() => onQueued?.call());
+      final alt = r.headers['x-approval-altered'] == '1';
+      if (alt) altered++;
+      // one note per save (a save may send several calls); an Alter has its own note on the Approvals page
+      if (!alt && DateTime.now().difference(_queuedAt) > const Duration(seconds: 3)) scheduleMicrotask(() => onQueued?.call());
       _queuedAt = DateTime.now();
       clearCache();
       changes.add('api-write');

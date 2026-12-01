@@ -11,7 +11,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
-import 'doc.dart' show docTotals;
+import 'doc.dart' show docTotals, openDoc;
 import 'parties.dart' show openPartyLedger;
 import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
@@ -20,7 +20,8 @@ import 'books.dart' show HeadEntryForm;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm;
 import 'print.dart' show openPrint;
-import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel;
+import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel, openPurchaseForm;
+import '../core/store.dart' show DataLayer;
 
 /// kind: challan | sale | quote | debtor | creditor | product | receipt | payment
 Future<void> openDetail(String kind, M row) {
@@ -120,6 +121,112 @@ Future<void> openTxn(M row) async {
   }
   if (type == 'Opening') return notify('Opening balance – there is no challan behind this entry');
   notify('Nothing more to open for this ${type.isEmpty ? 'entry' : type.toLowerCase()}');
+}
+
+/// round 87: the Admin's Edit on a Party Ledger entry. The entry's own edit form opens (a receipt, payment, purchase,
+/// expense, income or transfer; a challan / sale or a general entry opens its details, with their own Edit button).
+/// Everything saved meanwhile waits on the Approvals page (Api.viaApproval): the ledger changes only when the Admin
+/// approves it there, through the same save code, so every balance is worked out again as for any other save.
+Future<void> editLedgerTxn(M row) async {
+  if (_ledgerEditing) return; // a second tap while the first one is opening
+  _ledgerEditing = true;
+  try {
+    await DataLayer.whenSaved();
+    await _editLedgerTxn(row);
+  } finally {
+    _ledgerEditing = false;
+  }
+}
+
+bool _ledgerEditing = false;
+
+/// round 88: the entry behind a ledger line – from the app's book, else from the server (round 87 looked only in the
+/// app's book, so an entry not loaded there did nothing on Edit)
+Future<M?> _ledgerVoucher(M row) async {
+  final v = vouchersOf(store.db!).where((x) => eqId(x['id'], row['id'])).firstOrNull;
+  if (v != null) return v;
+  if (!truthy(row['id'])) return null;
+  try {
+    final r = await Api.vouchers.get(str(row['id']));
+    if (r is Map && r['id'] != null) return asMap(r);
+  } catch (_) {}
+  return null;
+}
+
+Future<void> _editLedgerTxn(M row) async {
+  final db = store.db!, type = str(row['type']), ref = str(row['ref']).trim();
+  if (type == 'Opening') return notify('Opening balance – change it on the party (Edit party) or Payments › Opening Balance');
+  Api.viaApproval = true;
+  try {
+    // Sale / Sale Return → the Sale (or Challan) edit page, as on the Sales / Challans page
+    if (type == 'Sale' || type == 'Sale Return' || RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) {
+      final v = await _ledgerVoucher(row);
+      final chId = str(row['ch']).ifEmpty(str(v?['ch']));
+      M? h = chId.isEmpty ? null : challansOf(db).where((z) => eqId(z['id'], chId)).firstOrNull;
+      h ??= challansOf(db).where((z) => ref.isNotEmpty && str(z['no']) == ref).firstOrNull;
+      if (h == null && chId.isNotEmpty) {
+        try {
+          final r = await Api.challans.get(chId);
+          if (r is Map && r['id'] != null && r['deleted'] != true) h = asMap(r);
+        } catch (_) {}
+      }
+      if (h == null && ref.isNotEmpty) {
+        try {
+          final r = await Api.challans.list({'search': ref, 'page': 1, 'pageSize': 10});
+          h = maps(r is Map ? (r['rows'] ?? r['data']) : r).where((z) => str(z['no']) == ref).firstOrNull;
+        } catch (_) {}
+      }
+      if (h == null) return notify('The challan / sale behind this entry was not found');
+      if (challansOf(db).any((r) => truthy(r['ret']) && eqId(r['ret'], h!['id']) && !truthy(r['deleted']))) {
+        return notify('This challan has a sale return. Delete the return first, then edit the challan.');
+      }
+      return await openDoc(truthy(h['direct']) || ref.toUpperCase().startsWith('SALE-') ? 'sale' : 'challan', init: h);
+    }
+    // Purchase → the Purchase edit page (the same form as Purchases › Edit)
+    if (type == 'Purchase' || ref.toUpperCase().startsWith('PUR-')) {
+      M? pi;
+      try {
+        final r = await Api.purchases.list({'search': ref, 'page': 1, 'pageSize': 10});
+        pi = maps(r is Map ? (r['rows'] ?? r['data']) : r).where((i) => str(i['no']) == ref).firstOrNull;
+      } catch (_) {}
+      pi ??= purchaseInvoices(db).where((i) => str(i['no']) == ref).firstOrNull;
+      if (pi == null) return notify('Purchase $ref was not found');
+      final ls = maps(pi['items'] ?? pi['lines']);
+      return await openPurchaseForm(init: {...pi, 'key': pi['id'] ?? pi['key'], 'lines': ls});
+    }
+    // General entry (GE-…) → the General Entry form
+    if (ref.toUpperCase().startsWith('GE-')) {
+      final v = await _ledgerVoucher(row);
+      M? g = v?['ge'] is Map ? asMap(v!['ge']) : null;
+      if (g == null) {
+        try {
+          final r = await Api.transfers.list({'search': ref, 'page': 1, 'pageSize': 20});
+          g = maps(r is Map ? r['rows'] : r).where((x) => str(x['no']) == ref).firstOrNull;
+        } catch (_) {}
+      }
+      if (g == null) return notify('General entry $ref was not found');
+      final ge = g;
+      return await openBottomForm('Edit general entry $ref', (ctx, close) => GeneralEntryForm(init: ge, onSaved: (_) => close(), onCancel: close));
+    }
+    final v = await _ledgerVoucher(row);
+    if (v == null) return notify('This ${type.isEmpty ? 'entry' : type.toLowerCase()} was not found – pull down to reload and try again');
+    switch (str(v['type']).ifEmpty(type)) {
+      case 'Receipt':
+        return await openEditRcpt(rcptRow(v, allocations(db)));
+      case 'Payment':
+        return await openEditPay(v);
+      case 'Expense' || 'Income':
+        final t = str(v['type']).ifEmpty(type);
+        return await openBottomForm('Edit ${t.toLowerCase()}', (ctx, close) => HeadEntryForm(kind: t, init: v, onSaved: (_) => close(), onCancel: close));
+      case 'Contra':
+        return await openBottomForm('Edit transfer', (ctx, close) => TransferForm(init: v, onSaved: close, onCancel: close));
+    }
+    // anything else (a journal …): its details, with their own Edit
+    await openTxn(row);
+  } finally {
+    await DataLayer.whenSaved();
+    Api.viaApproval = false;
+  }
 }
 
 /// round 38: a card (or a total) opens this page: the entries behind it, each one tappable to its own details

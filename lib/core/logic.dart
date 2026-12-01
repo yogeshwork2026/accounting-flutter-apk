@@ -1382,9 +1382,11 @@ double availToPay(M db, String mode) {
   return b != null && b['kind'] == 'OD' && n0(b['odLimit']) > 0 ? r2(b0 + n0(b['odLimit'])) : b0;
 }
 
+/// the bank accounts that can pay [amt] (balance, plus the OD limit). Round 87: an OD (overdraft) account is always
+/// in the list, whatever the amount; [keep] (the account an entry being edited already uses) stays too.
 List<M> banksThatCanPay(M db, dynamic amt, [dynamic keep]) =>
     banks(db)
-        .where((b) => b['id'] == keep || availToPay(db, str(b['id'])) >= math.max(0.01, r2(n0(amt))) - 0.005)
+        .where((b) => b['id'] == keep || str(b['kind']) == 'OD' || availToPay(db, str(b['id'])) >= math.max(0.01, r2(n0(amt))) - 0.005)
         .toList();
 String checkPayBalance(M db, String? mode, dynamic amt) {
   final needed = r2(n0(amt));

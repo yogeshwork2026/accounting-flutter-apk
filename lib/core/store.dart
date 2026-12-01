@@ -488,6 +488,8 @@ class DataLayer {
 }
 
 const APPROVAL_SENT = 'Sent to the admin for approval ⏳ It will count once the admin approves it.';
+/// round 87: the Admin's own edit from the Party Ledger
+const APPROVAL_SENT_ADMIN = 'Sent to Approvals ⏳ The ledger changes once you approve it on the Approvals page.';
 
 /// The live book for the logged-in user (React's useStore): db, up(fn), replace, error.
 class AppStore extends ChangeNotifier {
@@ -618,7 +620,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> load({void Function()? onAuthFail}) async {
     DataLayer.onNote = (m) => toast?.call(m);
-    Api.onQueued = () => toast?.call(APPROVAL_SENT);
+    Api.onQueued = () => toast?.call(Api.viaApproval ? APPROVAL_SENT_ADMIN : APPROVAL_SENT);
     DataLayer.onError = (e) {
       toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
     };

@@ -1390,6 +1390,15 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     );
   }
 
+  /// round 87: the Bank / Cash accounts a line may pick (see [banksThatCanPay])
+  List<String> _bankOpts(String side, M l) {
+    final all = moneyAccts(db);
+    if (side != 'cr' || !(n0(l['amt']) > 0)) return all;
+    final keep = str(l['acct']);
+    final ok = {'Cash', for (final b in banksThatCanPay(db, l['amt'], keep)) str(b['id'])};
+    return all.where((a) => a == keep || ok.contains(a) || !banks(db).any((b) => str(b['id']) == a)).toList();
+  }
+
   Widget _line(int i) {
     final l = lines[i], side = str(l['side']), kind = str(l['kind']);
     final e = str(err['l$i']).isEmpty ? null : str(err['l$i']);
@@ -1406,7 +1415,9 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
           e: str(err['l$i']),
           o: [
             const ['', 'Select the bank / cash account'],
-            for (final a in moneyAccts(db)) [a, '${acc(db, a)} · ${money(bal(db, a))}'],
+            // round 87: on the Credit side (money goes out) only the accounts that can pay the line's amount, and every
+            // OD account whatever the amount; the Debit side (money comes in) lists them all
+            for (final a in _bankOpts(side, l)) [a, '${acc(db, a)} · ${money(bal(db, a))}'],
           ],
           hint: geJNature(side, kind)),
       _ => Fld(

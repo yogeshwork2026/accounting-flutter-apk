@@ -136,7 +136,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           'bill': billF,
           'direct': widget.sales ? 'true' : 'false',
           if (tab == 'deleted') 'deleted': 'true', // round 36
-          if (tab == 'pending' && !widget.sales) 'order': 'oldest', // round 71: oldest at the top, the latest at the bottom
+          // round 89: Pending is newest first too (the latest made challan at the top) – no 'order': 'oldest'
         }));
         M d;
         if (tab == 'pending' && refresh && page > 1 && (scrollPaging || phoneLayout)) {
@@ -181,7 +181,6 @@ class _ChallanListState extends State<ChallanList> with Refetch {
                 'to': to,
                 'bill': billF,
                 'direct': widget.sales ? 'true' : 'false',
-                if (st == 'Pending' && !widget.sales) 'order': 'oldest',
               }).ignore();
       } finally {
         if (still('list', key)) setS(() => busy = false);

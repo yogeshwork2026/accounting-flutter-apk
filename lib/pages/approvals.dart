@@ -11,7 +11,8 @@ import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
-import 'entry_tabs.dart' show entryLines, pname0, editRequest;
+import 'entry_tabs.dart' show entryLines, pname0, editRequest, mainPart;
+import 'doc.dart' show openDoc;
 import '../core/store.dart' show DataLayer;
 
 const _STATUS = [
@@ -139,11 +140,13 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
   }
 
   // round 72: Edit and Delete on the Waiting tab (Admin) for Purchase, Receipt, Payment, Transfer and General Entry (and
-  // Expense, Income, Quotation, which have the same forms). Edit opens the module's own form filled with the request;
-  // the Admin's save goes into the books and closes the request. Delete drops the request: nothing of it is saved.
+  // Expense, Income, Quotation, which have the same forms). Round 87: Edit is now Alter (below). Delete drops the
+  // request: nothing of it is saved.
   static const editable = {'purchase', 'receipt', 'payment', 'transfer', 'general', 'expense', 'income', 'quote'};
 
-  Future<void> _edit(M b) async {
+  // round 87: Alter – the Admin changes the request right here (the module's form opens over the Approvals page) and
+  // saves it. The save changes the waiting request only (nothing goes into the books yet); then Approve saves it.
+  Future<void> _alter(M b) async {
     final id = str(b['batch']);
     M? d;
     try {
@@ -153,13 +156,107 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
       return;
     }
     if (!mounted) return;
-    Api.replaces = id;
+    final module = str(b['module']);
+    final before = Api.altered;
+    var changed = false;
+    // the module's own form where there is one (General Entry, Receipt, Payment, Transfer, Expense, Income, Purchase,
+    // Quotation; Challan / Sale edits); every other request (Product, Customer, Supplier, Category, Opening …): its fields
+    final main = mainPart(d) ?? <String, dynamic>{};
+    final challanEdit = (module == 'challan' || module == 'sales') && str(main['action']) == 'edit' &&
+        str(main['kind']) != 'ai' && challansOf(store.db!).any((c) => eqId(c['id'], main['targetId']));
+    if (editable.contains(module) || challanEdit) {
+      Api.alters = id;
+      try {
+        if (challanEdit) {
+          final h = challansOf(store.db!).firstWhere((c) => eqId(c['id'], main['targetId']));
+          await openDoc(module == 'sales' || truthy(h['direct']) ? 'sale' : 'challan', init: {...h, ...asMap(main['data']), 'id': h['id']});
+        } else {
+          await editRequest(module, d, alter: true);
+        }
+        await DataLayer.whenSaved();
+      } finally {
+        Api.alters = null;
+      }
+      changed = Api.altered != before;
+    } else {
+      changed = await _editFields(b, d);
+    }
+    if (!mounted) return;
+    setState(() => reload++);
+    if (!changed) return; // closed without saving
+    M nb = b;
     try {
-      await editRequest(str(b['module']), d);
-    } finally {
-      Api.replaces = null;
-      await DataLayer.whenSaved();
-      if (mounted) setState(() => reload++);
+      final r = await Api.api('/approvals/$id');
+      if (r is Map && r.isNotEmpty) nb = {...b, ...asMap(r)};
+    } catch (_) {}
+    if (str(nb['status']) != 'Pending' || !mounted) return;
+    notify('Request changed – approve it to save it in the books', 'ok');
+    await _approve(nb);
+  }
+
+  /// round 88: the fields of a waiting request (any module), changed in place: PUT /approvals/:batch/parts/:seq
+  Future<bool> _editFields(M b, M d) async {
+    final parts = maps(d['parts']).where((p) => !truthy(p['minor'])).toList();
+    if (parts.isEmpty) {
+      notify('This request has nothing that can be edited');
+      return false;
+    }
+    final p = parts.first;
+    final ai = str(p['kind']) == 'ai';
+    final data = asMap(ai ? p['args'] : p['data']);
+    final keys = [
+      for (final e in data.entries)
+        if (!_SKIP.contains(e.key) && !e.key.startsWith('_') && (e.value == null || e.value is String || e.value is num || e.value is bool) && !str(e.value).startsWith('data:')) e.key,
+    ];
+    if (keys.isEmpty) {
+      notify('This request has no fields that can be edited here');
+      return false;
+    }
+    final f = <String, String>{for (final k in keys) k: data[k] is bool ? (data[k] == true ? 'Yes' : 'No') : str(data[k])};
+    final ok = await openModal<bool>(
+      (ctx) => StatefulBuilder(
+        builder: (ctx, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text('${str(b['label'])} by ${str(b['by'])} – change what is needed, then Save. It keeps waiting until you approve it.', style: ts(size: 12.5, color: C.mu)),
+          const SizedBox(height: 10),
+          for (final k in keys)
+            data[k] is bool
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(children: [
+                      Expanded(child: Text(_LABELS[k] ?? _pretty(k), style: ts(size: 13, w: FontWeight.w600))),
+                      Seg(v: f[k]!, c: (v) => set(() => f[k] = v), o: const [['Yes', 'Yes'], ['No', 'No']]),
+                    ]),
+                  )
+                : Fld(l: _LABELS[k] ?? _pretty(k), v: f[k], t: data[k] is num ? 'number' : (k == 'date' || k.endsWith('Date')) ? 'date' : null, c: (v) => set(() => f[k] = v)),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
+            const SizedBox(width: 8),
+            Btn.primary('Save', icon: 'Save', onTap: () => Navigator.of(ctx).pop(true)),
+          ]),
+        ]),
+      ),
+      title: 'Edit ${str(b['label']).toLowerCase()} request',
+      maxWidth: 620,
+    );
+    if (ok != true) return false;
+    final out = <String, dynamic>{...data};
+    for (final k in keys) {
+      final v = f[k]!.trim();
+      if (data[k] is bool) {
+        out[k] = v == 'Yes';
+      } else if (data[k] is num) {
+        out[k] = num.tryParse(v) ?? data[k];
+      } else {
+        out[k] = data[k] == null && v.isEmpty ? null : v;
+      }
+    }
+    try {
+      await Api.api('/approvals/${str(b['batch'])}/parts/${n0(p['seq']).toInt()}', method: 'PUT', body: {'data': out});
+      return true;
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not save the change');
+      return false;
     }
   }
 
@@ -216,7 +313,8 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
     final ed = admin && editable.contains(str(b['module']));
     return Wrap(spacing: 6, runSpacing: 6, children: [
       view,
-      if (ed && str(b['action']) != 'delete') Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this request in its form', onTap: () => _edit(b)),
+      // round 88: Edit next to View on EVERY waiting request (round 87's Alter, now for all modules)
+      if (admin && str(b['action']) != 'delete') Btn('Edit', icon: 'Pencil', sm: true, tip: 'Change this request here, then approve it', onTap: () => _alter(b)),
       if (admin) Btn.primary('Approve', icon: 'Check', sm: true, onTap: () => _approve(b)),
       if (admin) Btn.bad('Reject', icon: 'X', sm: true, onTap: () => _reject(b)),
       if (ed) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete this request (nothing is saved)', onTap: () => _delete(b)),

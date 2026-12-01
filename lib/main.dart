@@ -125,11 +125,80 @@ class PlywoodApp extends StatelessWidget {
               systemNavigationBarColor: C.card,
               systemNavigationBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
             ),
-            child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()]),
+            child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()])),
           ),
           home: const _Root(),
         ),
       );
+}
+
+/// round 89: the phone kept an empty keyboard-sized space at the bottom after the app was closed with the keyboard
+/// open and opened again (Android did not tell the app that the keyboard had gone while it was in the background, so
+/// the screen stayed pushed up). Now:
+///   • the app going to the background closes the keyboard first (the text box loses focus)
+///   • back in front, the keyboard is told to hide when no text box is being typed in
+///   • while no text box has focus, the keyboard space is never kept (a stale value from the system is ignored)
+class _KeyboardGuard extends StatefulWidget {
+  final Widget child;
+  const _KeyboardGuard({required this.child});
+  @override
+  State<_KeyboardGuard> createState() => _KeyboardGuardState();
+}
+
+class _KeyboardGuardState extends State<_KeyboardGuard> with WidgetsBindingObserver {
+  final bool _on = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  @override
+  void initState() {
+    super.initState();
+    if (!_on) return;
+    WidgetsBinding.instance.addObserver(this);
+    FocusManager.instance.addListener(_focus);
+  }
+
+  @override
+  void dispose() {
+    if (_on) {
+      WidgetsBinding.instance.removeObserver(this);
+      FocusManager.instance.removeListener(_focus);
+    }
+    super.dispose();
+  }
+
+  void _focus() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod('TextInput.hide').ignore();
+    } else if (s == AppLifecycleState.resumed) {
+      if (!_typing()) SystemChannels.textInput.invokeMethod('TextInput.hide').ignore();
+      if (mounted) setState(() {});
+      // the system's own size update can come a moment later – look again once it has
+      Future.delayed(const Duration(milliseconds: 350), () => mounted ? setState(() {}) : null);
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (mounted) setState(() {});
+  }
+
+  static bool _typing() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText || ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_on) return widget.child;
+    final mq = MediaQuery.of(context);
+    if (mq.viewInsets.bottom <= 0 || _typing()) return widget.child;
+    return MediaQuery(data: mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: 0)), child: widget.child);
+  }
 }
 
 class _Root extends StatelessWidget {

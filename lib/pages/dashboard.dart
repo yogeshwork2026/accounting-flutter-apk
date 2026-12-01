@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
+import 'global_search.dart' show GlobalSearchButton;
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
@@ -28,7 +29,8 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> with Refetch {
-  late M fl = _kept ?? {'from': range('month')[0], 'to': range('month')[1], 'party': ''};
+  // round 89: All time by default (was This month)
+  late M fl = _kept ?? {'from': '', 'to': '', 'party': ''};
   M? d;
   String dashErr = ''; // round 84
   int _retry = 0;
@@ -115,9 +117,10 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final children = <Widget>[
       // round 5: on phone the Refresh and New Challan buttons are gone (pull down / the + menu do the same)
       // round 11: no Refresh / New Challan buttons on the desktop either (the figures reload by themselves; + Create makes a challan)
-      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const [], compactDates: true), // round 66: From / To on one line (desktop app)
+      FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const [], compactDates: true, trail: deskUi(context) ? const GlobalSearchButton() : null), // round 89: Search at the right end (desktop) // round 66: From / To on one line (desktop app)
       // round 81: the two order group chats, for every user (Admins and Managers)
-      _orderCards(context),
+      // round 87: the two cards redraw on every count change (live), not only when the Dashboard itself redraws
+      ListenableBuilder(listenable: ctl, builder: (ctx, _) => _orderCards(ctx)),
       const SizedBox(height: 14),
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];

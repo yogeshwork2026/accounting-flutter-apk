@@ -704,7 +704,8 @@ Future<void> printEntry(String module, M v, {List<M> parts = const [], bool pend
 
 /// open the module's own form filled with the request. Saving it closes the request (Api.replaces): the Admin's save
 /// goes straight into the books, a Manager's is sent again for approval.
-Future<void> editRequest(String module, M d) async {
+/// round 87: [alter] – the Approvals page's Alter: the save changes the waiting request (Api.alters), it is approved after
+Future<void> editRequest(String module, M d, {bool alter = false}) async {
   final m = mainPart(d);
   if (m == null) return;
   final data = asMap(m['data']), now = asMap(m['now']);
@@ -713,12 +714,16 @@ Future<void> editRequest(String module, M d) async {
   // a new entry: the form makes a new one (no id); an edit: the saved entry with the requested changes
   final M v = add ? ({...data}..remove('id')) : {...now, ...data, 'id': target};
   final word = ENTRY_TAB_WORD[module] ?? module;
-  final title = add ? 'Edit new $word (waiting for approval)' : 'Edit $word (waiting for approval)';
+  final title = alter
+      ? 'Alter ${add ? 'new ' : ''}$word · ${str(d['by']).ifEmpty('request')} (then approve)'
+      : add
+      ? 'Edit new $word (waiting for approval)'
+      : 'Edit $word (waiting for approval)';
   switch (module) {
     // round 72: a Manager's edit of a purchase – the Purchase form with the requested values over the saved purchase
     case 'purchase':
       if (target.isEmpty || purchaseInvoices(store.db!).every((p) => p['key'] != target)) return notify('This purchase is not there any more');
-      await openPurchaseForm(init: {'key': target, 'id': target}, over: data, title: 'Edit purchase (waiting for approval)');
+      await openPurchaseForm(init: {'key': target, 'id': target}, over: data, title: alter ? title : 'Edit purchase (waiting for approval)');
     case 'expense' || 'income':
       await openBottomForm(title, (ctx, close) => HeadEntryForm(kind: module == 'income' ? 'Income' : 'Expense', init: v, onSaved: (_) => close(), onCancel: close));
     case 'transfer':

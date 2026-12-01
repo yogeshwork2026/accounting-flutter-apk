@@ -4,6 +4,7 @@ import 'dart:io' show File, Platform, stderr;
 import 'package:flutter/material.dart' show Navigator;
 
 import 'challans.dart';
+import 'global_search.dart' show openGlobalSearch, openHit, searchBook;
 import 'entry_tabs.dart' show editRequest, RequestView;
 import '../app/ctl.dart';
 import '../core/js.dart';
@@ -43,6 +44,39 @@ void runDevAction(String a) {
     ctl.go(p[1], {'tab': p.length > 2 ? p[2] : ''});
     return;
   }
+  // round 87: PLY_OPEN='alter87:<module>' opens the Approvals page's Alter of the first pending request of that module
+  if (a.startsWith('alter87:')) {
+    final mod = a.substring(8);
+    Future.delayed(const Duration(seconds: 1), () async {
+      final r = await Api.api('/approvals', params: {'status': 'Pending', 'module': mod});
+      final l = maps(r is Map ? r['rows'] : r);
+      if (l.isEmpty) return;
+      final d = asMap(await Api.api('/approvals/${l.first['batch']}'));
+      Api.alters = str(d['batch']);
+      try {
+        await editRequest(mod, d, alter: true);
+      } finally {
+        Api.alters = null;
+      }
+    });
+    return;
+  }
+  // round 87: PLY_OPEN='ledger87:<party name>' opens that party's ledger (the Admin sees Edit on every entry)
+  if (a.startsWith('ledger87:')) {
+    Future.delayed(const Duration(seconds: 1), () {
+      final p = partiesOf(store.db!).where((x) => str(x['name']) == a.substring(9)).firstOrNull;
+      if (p != null) openPartyLedger(p['id']);
+      // PLY_STAGE=edit: the Edit of its first entry too
+      if (p != null && Platform.environment['PLY_STAGE'] == 'edit') {
+        Future.delayed(const Duration(seconds: 3), () async {
+          final r = await Api.report('ledger', {'account': 'P:${p['id']}', 'order': 'asc', 'pageSize': 5});
+          final l = maps(r is Map ? r['rows'] : r);
+          if (l.isNotEmpty) editLedgerTxn(l.first);
+        });
+      }
+    });
+    return;
+  }
   // round 46: PLY_OPEN='req46:<module>:view|edit' opens the first pending request of that module (screenshots)
   if (a.startsWith('req46:')) {
     final p = a.split(':');
@@ -79,6 +113,17 @@ void runDevAction(String a) {
       if (c == null) return;
       if (a.startsWith('bilty58share')) return showBilty('http://localhost:4057/none.jpg', title: 'Bilty · $no', c: c);
       openDetail('challan', c);
+    });
+    return;
+  }
+  // round 89: PLY_OPEN='search89:<text>' the Dashboard's global search with <text> typed; 'search89open:<module>:<text>'
+  // opens that module's first result (screenshots)
+  if (a.startsWith('search89')) {
+    Future.delayed(const Duration(seconds: 3), () {
+      final parts = a.split(':');
+      if (parts[0] == 'search89') return openGlobalSearch(parts.sublist(1).join(':'));
+      final hits = searchBook(store.db!, parts.sublist(2).join(':'))[parts[1]] ?? const [];
+      if (hits.isNotEmpty) openHit(hits.first);
     });
     return;
   }

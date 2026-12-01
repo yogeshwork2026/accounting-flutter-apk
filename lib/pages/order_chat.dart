@@ -27,7 +27,7 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/live.dart';
 import '../core/voice.dart';
-import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD, isAdmin;
+import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/voice_dialog.dart' show listenDesktop;
@@ -510,8 +510,11 @@ class _OrderChatPageState extends State<OrderChatPage> {
     final img = str(m['kind']) == 'image' && f != null;
     final id = str(m['id']);
     final light = hi == id;
-    final canDelete = (mine || isAdmin(ctl.me)) && lock == null && dState(m) != 'done' && dState(m) != 'working' && m['sending'] != true;
-    final maxW = phone ? MediaQuery.sizeOf(context).width * .82 : 520.0;
+    // round 87: every member of the group can edit and delete any message (not while it is being dispatched)
+    final canDelete = lock == null && dState(m) != 'done' && dState(m) != 'working' && m['sending'] != true;
+    // round 87: every message box takes the whole width of the chat (like WhatsApp), all the same size; a small gap on
+    // one side shows whose it is (mine on the right, the others on the left)
+    final side = phone ? 28.0 : 64.0;
     final ds = asMap(m['dispatch']), dst = str(ds['status']);
     final Widget dispatchBtn = dst == 'done'
         ? InkWell(
@@ -583,8 +586,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 400),
-        constraints: BoxConstraints(maxWidth: maxW),
-        margin: const EdgeInsets.symmetric(vertical: 4),
+        width: double.infinity,
+        margin: EdgeInsets.only(top: 4, bottom: 4, left: mine ? side : 0, right: mine ? 0 : side),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         decoration: BoxDecoration(
           color: light ? C.warnBg : (mine ? C.acSoft : C.card),

@@ -4987,7 +4987,9 @@ class FilterBar extends StatefulWidget {
   final bool filterFirst;
   /// round 66 (desktop app, Dashboard): From and To kept together on ONE line, in slightly smaller boxes
   final bool compactDates;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false, this.compactDates = false});
+  /// round 89 (desktop app, Dashboard): a widget at the right end of the row, after the Party box (the Search icon)
+  final Widget? trail;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false, this.compactDates = false, this.trail});
   @override
   State<FilterBar> createState() => _FilterBarState();
 }
@@ -5001,7 +5003,7 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, trail: widget.trail, children: widget.children);
 }
 
 class _FilterBarView extends StatelessWidget {
@@ -5013,7 +5015,8 @@ class _FilterBarView extends StatelessWidget {
   final M def;
   final Widget? lead;
   final bool filterFirst, compactDates;
-  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false}) : _children = children;
+  final Widget? trail;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false, this.trail}) : _children = children;
   final List<Widget> _children;
   List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
   static bool _phone = false;
@@ -5284,6 +5287,7 @@ class _FilterBarView extends StatelessWidget {
               const SizedBox(width: 8),
               // round 66: a little narrower on the Dashboard, so the period, From and To fit on the first row more often
               party(compactDates ? (bc.maxWidth * 0.24).clamp(150, 240).toDouble() : (bc.maxWidth * 0.3).clamp(150, 300).toDouble()),
+              if (trail != null) ...[const SizedBox(width: 8), trail!], // round 89: the Search icon
             ],
           ),
         )
@@ -6190,17 +6194,30 @@ Widget ledgerLine({
   double? balance,
   Widget? billTag,
   VoidCallback? onTap,
+  VoidCallback? onEdit, // round 87: the Admin's Edit (Party Ledger) – a pencil at the end of the line
 }) {
   final (day, mon) = _dayMon(date);
   final isDr = debit != 0;
   final line = _ledgerLine(day, mon, isDr, type, details, debit, credit, balance, billTag, onTap != null);
   // round 21: tap an entry to open its challan / receipt / voucher
-  return onTap == null
+  final Widget main = onTap == null
       ? line
       : Material(
           color: Colors.transparent,
           child: InkWell(onTap: onTap, child: line),
         );
+  if (onEdit == null) return main;
+  return IntrinsicHeight(
+    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: main),
+      Container(
+        padding: const EdgeInsets.only(top: 6, right: 4),
+        alignment: Alignment.topCenter,
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bdCard))),
+        child: IconBtn('Pencil', tip: 'Edit (goes to Approvals)', onTap: onEdit),
+      ),
+    ]),
+  );
 }
 
 Widget _ledgerLine(
@@ -6243,18 +6260,16 @@ Widget _ledgerLine(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              // round 88: the whole name of the entry (Payment, Purchase, Receipt, Sale Return …) – never cut to "Pay…";
+              // the GST / Cash tag goes under it when the line is narrow
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Flexible(
-                    child: Text(
-                      type,
-                      style: ts(size: 13, w: FontWeight.w600),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (billTag != null) ...[const SizedBox(width: 6), billTag],
-                  if (link) ...[const SizedBox(width: 4), Ic('ChevronRight', size: 13, color: C.mu)],
+                  Text(type, style: ts(size: 13, w: FontWeight.w600)),
+                  ?billTag,
+                  if (link) Ic('ChevronRight', size: 13, color: C.mu),
                 ],
               ),
               if (details.trim().isNotEmpty) ...[

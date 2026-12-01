@@ -541,7 +541,7 @@ Future<bool> deletePayment(M v) async {
 }
 
 /// round 39: edit a payment (from its details page)
-Future<void> openEditPay(M v) => openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
+Future<void> openEditPay(M v) => openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${str(v['vno'])}'.trim(), maxWidth: 620);
 
 /// round 38: edit a receipt (also move it to another customer) – from the Receipt page and the receipt's details
 Future<void> openEditRcpt(M r, {String? movTo}) => openModal((ctx) => _EditRcpt(r: r, movTo: movTo), title: 'Edit receipt ${r['no']}', maxWidth: 620);
@@ -1137,7 +1137,7 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                       Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPayView(v))),
                       if (canMod(ctl.me, 'payment', 'e'))
                         Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
-                          await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${v['vno']}', maxWidth: 620);
+                          await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${str(v['vno'])}'.trim(), maxWidth: 620);
                           _refetch();
                         }),
                       if (canMod(ctl.me, 'payment', 'd')) Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => _del(v)),
