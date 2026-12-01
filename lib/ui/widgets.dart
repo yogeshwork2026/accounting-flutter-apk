@@ -5114,6 +5114,7 @@ class _FilterBarView extends StatelessWidget {
               ),
             ),
             if (!filterFirst) ...[const SizedBox(width: 8), sqBtn('Filter', 'Filters', open, badge: n)],
+            if (trail != null) ...[const SizedBox(width: 8), trail!], // round 89: the Search icon (phone Dashboard)
             for (final b in btns) ...[const SizedBox(width: 8), b],
           ],
         ),

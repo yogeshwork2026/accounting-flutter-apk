@@ -1,9 +1,10 @@
-// Round 89 (desktop app): one search over Challans, Receipts, Payments, Purchases and Bank – by party / bank name,
+// Round 89 (desktop app and phone): one search over Challans, Receipts, Payments, Purchases and Bank – by party / bank name,
 // number or amount. The Dashboard's filter row has a Search icon at its right end; it opens a search bar with the
 // results under it. Every result says which module it is from, and a click opens that entry on its own page
 // (Challans › the challan, Customer Payments › the receipt, Supplier Payments › the payment, Purchases › the bill,
 // Bank Details › the bank's statement or the bank entry).
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
@@ -44,22 +45,27 @@ class GlobalSearchButton extends StatelessWidget {
 Future<void> openGlobalSearch([String q = '']) => showDialog<void>(
   context: rootCtx,
   barrierColor: C.overlay,
-  builder: (ctx) => Align(
+  builder: (ctx) {
+    // round 89: on a phone the search sits near the top, full width, and stays above the keyboard
+    final phone = MediaQuery.sizeOf(ctx).width < 700;
+    final kb = MediaQuery.viewInsetsOf(ctx).bottom;
+    return Align(
     alignment: Alignment.topCenter,
     child: Padding(
-      padding: const EdgeInsets.only(top: 70, left: 24, right: 24, bottom: 24),
+      padding: phone ? EdgeInsets.only(top: MediaQuery.viewPaddingOf(ctx).top + 10, left: 10, right: 10, bottom: 10) : const EdgeInsets.only(top: 70, left: 24, right: 24, bottom: 24),
       child: Material(
         color: C.card,
         elevation: 12,
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 760, maxHeight: MediaQuery.sizeOf(ctx).height - 110),
+          constraints: BoxConstraints(maxWidth: 760, maxHeight: math.max(200, MediaQuery.sizeOf(ctx).height - kb - (phone ? MediaQuery.viewPaddingOf(ctx).top + 30 : 110))),
           child: _GlobalSearch(init: q),
         ),
       ),
     ),
-  ),
+  );
+  },
 );
 
 /// one search result
@@ -364,7 +370,7 @@ class _GlobalSearchState extends State<_GlobalSearch> {
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
       child: Row(children: [
-        SizedBox(width: 104, child: Align(alignment: Alignment.centerLeft, child: Tag(h.module, icon: _ICON[h.module]))),
+        SizedBox(width: isPhone(context) ? 92 : 104, child: Align(alignment: Alignment.centerLeft, child: Tag(h.module, icon: _ICON[h.module]))),
         const SizedBox(width: 8),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

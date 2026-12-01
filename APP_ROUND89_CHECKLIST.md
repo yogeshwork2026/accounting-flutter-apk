@@ -1,4 +1,4 @@
-# App round 89 checklist – AI order reading, Pending newest first, keyboard space, desktop Search, Dashboard All time
+# App round 89 checklist – AI order reading, Pending newest first, keyboard space, Dashboard Search, Dashboard All time
 
 Backend first: replace the code and restart (no migration). Install the new app on every phone / PC.
 
@@ -18,8 +18,9 @@ Backend first: replace the code and restart (no migration). Install the new app 
 - [ ] Open Pending Orders, tap the message box (keyboard opens), close the app (home / recent apps), open it again
       → no empty space at the bottom; the screen fills the phone. Tap the box again → the keyboard opens normally.
 
-## 4. Desktop – Search (Dashboard)
-- [ ] Dashboard filter row: a **Search** icon at the right end, after Party.
+## 4. Search (Dashboard, desktop and phone)
+- [ ] Desktop: Dashboard filter row – a **Search** icon at the right end, after Party.
+- [ ] Phone: Dashboard – a **Search** icon right of the Filter button (same row).
 - [ ] Click it → a search bar opens. Type a party / bank name, a number (GST-0012, RCP-0005, PAY-0003, PUR-0010,
       account no.) or an amount (44000) → results from **Challan · Receipt · Payment · Purchase · Bank**, each with its
       module name; the chips on top filter one module.
