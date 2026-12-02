@@ -67,10 +67,39 @@ class Api {
     return {
       'Content-Type': 'application/json',
       if (_token != null) 'Authorization': 'Bearer $_token',
+      if (bookView.value == 'all') 'X-Book-View': 'all', // round 91: GST + STP (the server checks the STP View right)
+      if (bookView.value == 'all' && viewKey != null) 'X-View-Key': viewKey!, // round 92: from the password step
       if (saveBatch != null) 'X-Save-Batch': saveBatch!,
       if (w && alters != null) 'X-Approval-Alter': alters!,
       if (w && alters == null && viaApproval) 'X-Approval-Request': '1',
     };
+  }
+
+  /// round 91: the view of the books – 'gst' (GST only, the default after every login and app start) or 'all'
+  /// (GST + STP). Kept in memory only, so closing the app or logging out always comes back to GST only.
+  static final bookView = ValueNotifier<String>('gst');
+  static bool get gstOnly => bookView.value != 'all';
+  /// round 92: the key the server gives after the user's own login password (GST + STP only works with it)
+  static String? viewKey;
+
+  /// round 91: switch the view. The server checks the STP View right and writes the switch to the Activity Log.
+  /// round 92: GST + STP needs the user's login password every time ([password]); [reason] is logged with a switch back.
+  static Future<void> setBookView(String v, {String? password, String? reason}) async {
+    final want = v == 'all' ? 'all' : 'gst';
+    final r = await api('/auth/view', method: 'POST', body: {'view': want, if (password != null) 'password': password, if (reason != null) 'reason': reason});
+    viewKey = want == 'all' && r is Map ? r['key']?.toString() : null;
+    clearCache();
+    bookView.value = want;
+  }
+
+  /// round 92: back to GST at once, on this device (3 minutes with no activity, the app closed or minimised).
+  /// The server is told afterwards (for the Activity Log); the key is dropped first, so nothing STP is read again.
+  static void dropToGst(String reason) {
+    if (bookView.value != 'all') return;
+    viewKey = null;
+    clearCache();
+    bookView.value = 'gst';
+    api('/auth/view', method: 'POST', body: {'view': 'gst', 'reason': reason}).catchError((_) => null);
   }
 
   /// round 87: a waiting request is being altered on the Approvals page (its batch id). Every write of the form is sent
@@ -137,6 +166,13 @@ class Api {
       if (body != null) req.body = jsonOf(body);
       final streamed = await req.send().timeout(timeout ?? const Duration(seconds: 45)); // round 25: the AI may take longer
       r = await http.Response.fromStream(streamed);
+      // round 91: the server answered in GST only although GST + STP was asked (the STP View tick was taken away):
+      // the top bar shows GST only from now on, so it always says what is on the screen
+      if (r.headers['x-book-view'] == 'gst' && bookView.value == 'all' && req.headers['X-Book-View'] == 'all') {
+        clearCache();
+        viewKey = null;
+        bookView.value = 'gst';
+      }
       if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] done ${DateTime.now().toIso8601String().substring(11, 23)} $path ${r.bodyBytes.length}B');
     } on SocketException {
       throw _NetError();
@@ -376,6 +412,9 @@ class Api {
     }
     final a = asMap(d is Map && d['data'] != null ? d['data'] : d);
     await setToken(str(a['token']));
+    bookView.value = 'gst'; // round 91: every login starts in GST only
+    viewKey = null;
+    clearCache();
     await prefs.setString('me', jsonEncode(a['user']));
     return asMap(a['user']);
   }
@@ -405,6 +444,8 @@ class Api {
 
   static Future<void> logout() async {
     clearCache();
+    bookView.value = 'gst'; // round 91: the next login starts in GST only
+    viewKey = null;
     _rev = null;
     await setToken(null);
     await prefs.remove('me');

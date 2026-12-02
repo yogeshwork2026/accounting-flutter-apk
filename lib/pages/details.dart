@@ -377,7 +377,7 @@ Future<void> openPurchaseList(String title, List<M> pis, {String sub = ''}) {
     h: const ['Invoice', 'Date', 'Supplier', 'Supplier bill', 'Total', 'Paid', 'Due'],
     rows: [
       for (final i in pis)
-        [str(i['no']), fmtD(i['date']), truthy(i['sup']) ? pname(db, i['sup']) : 'Cash purchase', str(i['billNo']).ifEmpty('–'), money(i['total']), money(i['paid']), money(i['bal'])],
+        [str(i['no']), fmtD(i['date']), truthy(i['sup']) ? pname(db, i['sup']) : 'STP purchase', str(i['billNo']).ifEmpty('–'), money(i['total']), money(i['paid']), money(i['bal'])],
     ],
     taps: [for (final i in pis) () => openPurchaseView(i)],
     foot: ['', '', '', 'Total', money(sum(pis, (i) => n0(i['total']))), money(sum(pis, (i) => n0(i['paid']))), money(sum(pis, (i) => n0(i['bal'])))],
@@ -598,9 +598,9 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         _kv('Details', [
           ['Invoice no', str(v['no'])],
           ['Date', fmtD(v['date'])],
-          ['Supplier', truthy(v['sup']) ? pname(db, v['sup']) : str(v['supName']).ifEmpty('Cash purchase')],
+          ['Supplier', truthy(v['sup']) ? pname(db, v['sup']) : str(v['supName']).ifEmpty('STP purchase')],
           ['Supplier bill no', str(v['billNo'])],
-          ['Bill', gst ? 'GST bill (with tax)' : 'Cash bill (no tax)'],
+          ['Bill', gst ? 'GST bill (with tax)' : 'STP bill (no tax)'],
           ['Status', st],
           ['Made by', str(v['by'])],
           if (truthy(v['okBy'])) [st == 'Rejected' ? 'Rejected by' : 'Accepted by', str(v['okBy'])],
@@ -608,7 +608,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           if (n0(v['dlv']) > 0) ['Other expenses', '${money(v['dlv'])}${gst && n0(v['dlvGst']) > 0 ? ' + ${numStr(n0(v['dlvGst']))}% GST' : ''}'],
           if (n0(v['disc']) > 0 || n0(v['discPct']) > 0)
             ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : money(v['disc'])],
-          if (n0(v['stp']) > 0) ['Cash for party', '${money(v['stp'])} (Cash account, not part of bill)'],
+          if (n0(v['stp']) > 0) ['STP for party', '${money(v['stp'])} (STP account, not part of bill)'],
           if (truthy(v['nar'])) ['Narration', str(v['nar'])],
         ]),
         _sec(
@@ -648,7 +648,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                     if (gst) ['GST', money(tax)],
                     if (n0(v['round']).abs() > 0.004) ['Round off', money(n0(v['round']))],
                     ['Total', money(total), true],
-                    if (n0(v['stp']) > 0) ['Cash for party (not in bill)', money(v['stp'])],
+                    if (n0(v['stp']) > 0) ['STP for party (not in bill)', money(v['stp'])],
                   ]),
                 ),
               ),
@@ -741,7 +741,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Customer', str(p['name']).ifEmpty(pname(db, c['party']))],
           ['Mobile', str(p['mobile'])],
           ['GSTIN', str(p['gst'])],
-          ['Bill', gst ? 'Tax (GST)' : 'Cash'],
+          ['Bill', gst ? 'Tax (GST)' : 'STP'],
           if (gst) ['Supply', truthy(c['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'],
           if (gst) ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
           ['Status', str(c['status'])],
@@ -753,7 +753,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Paper no', str(c['paperNo'])],
           if (dlvOf(c) > 0) ['Freight amount', '${money(dlvOf(c))}${dlvGstOf(c) > 0 ? ' + ${numStr(dlvGstOf(c))}% GST' : ''}'],
           if (truthy(c['nar'])) ['Narration', str(c['nar'])],
-          if (stpOf(c) > 0) ['GST bill + Cash part', '${money(k.total)} + ${money(k.stp)} = ${money(r2(k.total + k.stp))}'],
+          if (stpOf(c) > 0 && !Api.gstOnly) ['GST bill + STP part', // round 92: not in GST mode
+            '${money(k.total)} + ${money(k.stp)} = ${money(r2(k.total + k.stp))}'],
         ]),
         _sec(
           'Products (${items.length})',
@@ -885,7 +886,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ),
         _stats([
           Stat(ic: 'Clock', k: cust ? 'GST receivable' : 'GST payable', v: money(o('GST')), tone: o('GST') > 0.005 ? 'bad' : null, on: () => _billsOpen(p, cust, 'GST')),
-          Stat(ic: 'Banknote', k: cust ? 'Cash receivable' : 'Cash payable', v: money(o('CASH')), tone: o('CASH') > 0.005 ? 'bad' : null, on: () => _billsOpen(p, cust, 'CASH')),
+          Stat(ic: 'Banknote', k: cust ? 'STP receivable' : 'STP payable', v: money(o('CASH')), tone: o('CASH') > 0.005 ? 'bad' : null, on: () => _billsOpen(p, cust, 'CASH')),
           Stat(ic: 'Wallet', k: 'Advance', v: money(adv), tone: adv > 0.005 ? 'ok' : null, on: () => openPartyLedger(id)),
           if (cust)
             Stat(ic: 'Scale', k: 'Credit limit', v: n0(p['creditLimit']) > 0 ? money(p['creditLimit']) : 'No limit', sub: n0(p['creditDays']) > 0 ? '${numStr(n0(p['creditDays']))} days' : null, on: () => openPartyLedger(id)),
@@ -1174,7 +1175,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       String geLineName(M l) {
         final k = str(l['kind']);
         if (k == 'party') {
-          final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+          final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP';
           return '${pname(db, l['to'])} ($bl)';
         }
         if (k == 'bank') return acc(db, l['acct']);
@@ -1195,7 +1196,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     } else if (jv) {
       for (final x in split) {
         // round 70: a party line says which of its ledgers it went to (GST or Cash)
-        String w(String a) => a.startsWith('P:') ? ' (${str(x['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})' : '';
+        String w(String a) => a.startsWith('P:') ? ' (${str(x['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP'})' : '';
         final d = geAccName(db, str(x['dr']), x['cat']) + w(str(x['dr'])), c = geAccName(db, str(x['cr']), x['cat']) + w(str(x['cr']));
         jDr[d] = r2((jDr[d] ?? 0) + n0(x['amt']));
         jCr[c] = r2((jCr[c] ?? 0) + n0(x['amt']));

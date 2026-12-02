@@ -93,7 +93,7 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
             ? 'Week'
             : 'Month',
         'Challans',
-        'GST / Cash',
+        'GST / STP',
         'Qty',
         'Taxable',
         'GST',
@@ -183,11 +183,11 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
           final billSeg = Seg(
             v: bf,
             c: (v) => setState(() => bf = v),
-            o: const [
+            o: billOpts(const [
               ['ALL', 'All bills'],
               ['GST', 'Tax challan'],
-              ['CASH', 'Cash challan'],
-            ],
+              ['CASH', 'STP challan'],
+            ], bf),
           );
           // round 40: the status box is as high as the search bar (no label above it)
           final status = Combo(width: 190, ns: true, v: st, c: (v) => setState(() => st = v), o: _ST);
@@ -268,7 +268,7 @@ class _ChallanReportPageState extends State<ChallanReportPage> with Refetch {
                       ? 'Week'
                       : 'Month',
                   'Challans',
-                  'GST / Cash',
+                  'GST / STP',
                   'Qty',
                   'Taxable',
                   'GST',
@@ -335,7 +335,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
   int reload = 0;
 
   List<List<dynamic>> get accts => [
-    ['Cash', 'Cash in hand'],
+    ['Cash', 'STP'],
     ...banks(db).map((b) => [str(b['id']), fmtBankName(b['name'], str(b['kind']).ifEmpty('Bank'))]),
   ];
   static const _sides = [
@@ -459,10 +459,10 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
       return <String, dynamic>{
         'id': v['id'],
         'acct': v['ob'],
-        'name': isCash ? 'Cash in hand' : (bank != null ? fmtBankName(bank['name'], str(bank['kind']).ifEmpty('Bank')) : str(v['ob']).ifEmpty('Bank')),
+        'name': isCash ? 'STP' : (bank != null ? fmtBankName(bank['name'], str(bank['kind']).ifEmpty('Bank')) : str(v['ob']).ifEmpty('Bank')),
         'amt': n0(v['amt'] ?? v['amount']),
         'side': s,
-        'sideText': isCash ? (s == 'Cr' ? 'Cr – Cash in hand' : 'Dr – Cash in hand') : (s == 'Cr' ? 'Cr – Overdraft used' : 'Dr – Money in account'),
+        'sideText': isCash ? (s == 'Cr' ? 'Cr – STP' : 'Dr – STP') : (s == 'Cr' ? 'Cr – Overdraft used' : 'Dr – Money in account'),
         'date': v['date'],
       };
     }).toList();
@@ -476,7 +476,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
         CardGrid(
           cols: 4,
           children: [
-            Stat(ic: 'Scale', k: 'Opening debit total', v: money(dr), sub: 'Cash, bank, receivables, stock', on: () => obList('Opening debit balances', ops.where((v) => v['cr'] == 'Capital').toList(), 'dr')),
+            Stat(ic: 'Scale', k: 'Opening debit total', v: money(dr), sub: 'STP, bank, receivables, stock', on: () => obList('Opening debit balances', ops.where((v) => v['cr'] == 'Capital').toList(), 'dr')),
             Stat(ic: 'Scale', k: 'Opening credit total', v: money(cr), sub: 'Payables, overdraft', on: () => obList('Opening credit balances', ops.where((v) => v['dr'] == 'Capital').toList(), 'cr')),
             Stat(ic: 'Landmark', k: 'Opening capital (difference)', v: money(diff), tone: diff < 0 ? 'bad' : 'ok', sub: 'Posted to Capital account', on: () => ctl.go('Ledger', {'acct': 'Capital'})),
             Stat(ic: 'Calendar', k: 'As on', v: fmtD(date), on: () => obList('All opening balances', ops, '')),
@@ -484,7 +484,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
         ),
         const SizedBox(height: 14),
         AppCard(
-          title: 'Cash & bank opening balance',
+          title: 'STP & bank opening balance',
           ic: 'Landmark',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,7 +503,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
                 child: Btn.primary('Save balance', icon: 'Save', onTap: saveBalance),
               ),
               const SizedBox(height: 20),
-              Sec('Cash & bank opening balances list'),
+              Sec('STP & bank opening balances list'),
               Tbl(
                 pageRows: true, // round 66: page numbers on the desktop app
                 empty: 'No opening balances saved yet. Enter amount above and tap Save balance.',
@@ -620,7 +620,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   void _export(List<M> list, double Function(M) tv) => csv(
     _DC[tab]![0].toLowerCase(),
-    ['Code', 'Party', 'Type', 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'Cash account', 'Total'],
+    ['Code', 'Party', 'Type', 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'STP account', 'Total'],
     [
       for (final r in list)
         () {
@@ -887,8 +887,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             loading: busy,
             empty: 'No ${_DC[tab]![0].toLowerCase()}${gf.isEmpty ? '' : ' in $gf'}',
             onRow: (i) => openPartyLedger(_p(list[i])['id'] ?? list[i]['id']), // round 21: tap a debtor / creditor → its ledger
-            cardKeys: const ['Total', 'GST account', 'Cash account', 'Area / category'],
-            h: ['S No', 'Code', 'Party', 'Type', if (all) 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'Cash account', 'Total', ''],
+            cardKeys: const ['Total', 'GST account', 'STP account', 'Area / category'],
+            h: ['S No', 'Code', 'Party', 'Type', if (all) 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'STP account', 'Total', ''],
             rows: [
               for (var i = 0; i < list.length; i++)
                 () {

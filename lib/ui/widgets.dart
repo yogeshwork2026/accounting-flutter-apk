@@ -162,7 +162,7 @@ Widget statusTag(String s) {
 Widget billTag(String? b) {
   final c = C;
   const ic = {'GST': 'FileText', 'CASH': 'Banknote', 'ADV': 'Wallet', 'OB': 'Scale'};
-  final label = {'GST': 'GST', 'ADV': 'Advance', 'OB': 'Opening'}[b] ?? 'Cash';
+  final label = {'GST': 'GST', 'ADV': 'Advance', 'OB': 'Opening'}[b] ?? 'STP';
   final (fg, bg, bd) = switch (b) {
     'GST' => (c.info, c.infoBg, c.infoBd),
     'ADV' => (c.vio, c.vioBg, c.vioBd),
@@ -2126,6 +2126,10 @@ final _infoRe = RegExp(
 );
 
 /// every successful action shows a green message; the same text goes into the activity log
+/// round 91: in GST only view the STP ('CASH') choice of a bill / account picker or filter is not offered ([keep]: the
+/// value the field already has stays offered, so an existing entry still shows what it is)
+List<List<String>> billOpts(List<List<String>> o, [String? keep]) => Api.gstOnly ? o.where((x) => x.first != 'CASH' || x.first == keep).toList() : o;
+
 void notify(String m, [String? t]) {
   final k =
       t ??

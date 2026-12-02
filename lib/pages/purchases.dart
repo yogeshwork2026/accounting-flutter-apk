@@ -43,7 +43,7 @@ List<List<dynamic>> payMethodOpts(M db, M advInfo, String bill) {
     if (a > 0.005)
       [
         'Advance_${bill == 'CASH' ? 'CASH' : 'GST'}',
-        'Advance payment (${bill == 'CASH' ? 'Cash' : 'GST'} balance) · ${money(a)}',
+        'Advance payment (${bill == 'CASH' ? 'STP' : 'GST'} balance) · ${money(a)}',
       ],
     ...moneyAccts(db).map((m) => [m, acc(db, m)]),
     ['Credit', 'Credit (pay supplier later)'],
@@ -105,7 +105,7 @@ M payBreakdown(M db, M v0) {
     for (final x in vouchersOf(db)) {
       if (x['type'] != 'Payment' || str(x['ref']) != no || str(x['dr']) != 'P:$sup') continue;
       final k = payKind(x['cr']);
-      final key = k == 'cash' ? 'Cash paid' : k == 'cheque' ? 'Cheque paid' : 'Bank paid · ${acc(db, x['cr'])}';
+      final key = k == 'cash' ? 'STP paid' : k == 'cheque' ? 'Cheque paid' : 'Bank paid · ${acc(db, x['cr'])}';
       by[key] = r2((by[key] ?? 0) + n0(x['amt']));
     }
   }
@@ -118,7 +118,7 @@ M payBreakdown(M db, M v0) {
   }
   return {
     'lines': by.entries.map((e) => [e.key, e.value]).toList(),
-    'cash': by['Cash paid'] ?? 0,
+    'cash': by['STP paid'] ?? 0,
     'bank': r2(sum(by.entries.where((e) => e.key.startsWith('Bank')), (e) => e.value)),
     'paid': paid,
     'due': r2((n0(v['total']) - paid).clamp(0, double.infinity)),
@@ -716,9 +716,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
                         Seg(
                           v: bill,
                           c: (v) => set('bill', v),
-                          o: const [
-                            ['GST', 'GST bill (with tax)'],
-                            ['CASH', 'Cash bill (no tax)'],
+                          o: [
+                            const ['GST', 'GST bill (with tax)'],
+                            if (!Api.gstOnly || bill == 'CASH') const ['CASH', 'STP bill (no tax)'], // round 91: GST + STP view
                           ],
                         ),
                       ],
@@ -758,7 +758,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
             _freight(dlvA, dlvG, gstBill, hasProd),
             // round 55: Claim discount (as on a challan) and Cash for party
             _claimDisc(discBase0, discAmt0, discErr0, gstBill && inc, hasProd),
-            _cashForParty(sup),
+            if (!Api.gstOnly) _cashForParty(sup), // round 91: GST + STP view only
             // round 50/51: Inclusive / Exclusive GST (as on a Tax challan) – under the products, above the Totals
             if (gstBill)
               Padding(
@@ -907,14 +907,14 @@ class _PurchaseFormState extends State<PurchaseForm> {
   /// round 55: Cash for party – added to the supplier's Cash balance (and ledger) when the purchase is approved; not
   /// part of the purchase bill, its total, the products or the print
   Widget _cashForParty(String sup) => _greyBox(Fld(
-        l: 'Cash for party (₹)',
+        l: 'STP for party (₹)',
         t: 'number',
         v: str(h['stp']),
         c: (v) => setState(() => h = {...h, 'stp': v}),
         ph: '0.00',
         hint: n0(h['stp']) > 0
-            ? '${money(n0(h['stp']))} goes to ${sup.isEmpty ? 'the supplier' : pname(db, sup)}\'s Cash balance on approval · the bill total does not change'
-            : 'Optional · added to the supplier\'s Cash balance on approval · not part of the bill',
+            ? '${money(n0(h['stp']))} goes to ${sup.isEmpty ? 'the supplier' : pname(db, sup)}\'s STP balance on approval · the bill total does not change'
+            : 'Optional · added to the supplier\'s STP balance on approval · not part of the bill',
         noCheck: true,
       ));
 
@@ -1191,7 +1191,7 @@ Future<void> openPurchaseView(M v) {
       ['Invoice No', str(v['no'])],
       ['Date', fmtD(v['date'])],
       if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
-      ['Bill', gst ? 'GST' : 'Cash'],
+      ['Bill', gst ? 'GST' : 'STP'],
       if (gst) ['Rates', truthy(full['inc']) ? 'Inclusive of GST' : 'Exclusive of GST'], // round 50
       if (n0(full['disc']) > 0 || n0(full['discPct']) > 0)
         ['Claim discount', n0(full['discPct']) > 0 ? '${numStr(n0(full['discPct']))}%' : money(full['disc'])], // round 55
@@ -1206,7 +1206,7 @@ Future<void> openPurchaseView(M v) {
             if (truthy(sup['mobile'])) 'Phone: ${sup['mobile']}',
             if (truthy(sup['gst'])) 'GSTIN: ${sup['gst']}',
           ]
-        : ['Cash purchase (no supplier)'],
+        : ['STP purchase (no supplier)'],
     sideLbl: 'Payment',
     sideLines: [
       truthy(v['pend'])
@@ -1292,7 +1292,7 @@ Future<void> openPurchaseView(M v) {
           ],
         [
           '',
-          'Cash paid',
+          'STP paid',
           '',
           '',
           '',
@@ -1406,7 +1406,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
           [
             str(v['date']),
             str(v['no']),
-            str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'Cash purchase'),
+            str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'STP purchase'),
             str(v['billNo']),
             str(BILLS[v['bill']] ?? v['bill']),
             tab == 'deleted' ? 'Deleted' : truthy(v['rej']) ? 'Rejected' : truthy(v['pend']) ? 'Pending' : 'Approved',
@@ -1428,7 +1428,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   /// the supplier (as advance). It waits in the Deleted tab for 7 days, where it can be restored.
   Future<void> remove(M v) async {
     final db = store.db!;
-    final sup = str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'Cash purchase');
+    final sup = str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'STP purchase');
     final paid = n0(v['paid']);
     final accepted = !truthy(v['pend']) && !truthy(v['rej']);
     if (!await askConfirm(
@@ -1694,7 +1694,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                             ? Who(str(v['supName']))
                             : (truthy(v['sup'])
                                   ? Who(pname(db, v['sup']))
-                                  : Text('Cash purchase', style: ts(color: C.mu))),
+                                  : Text('STP purchase', style: ts(color: C.mu))),
                         str(v['billNo']).ifEmpty('–'),
                         billTag(str(v['bill'])),
                         '${ls.length}${ls.length > 1 ? ' items' : ' item'}',
@@ -1785,7 +1785,7 @@ extension _DeletedTab on _PurchasesPageState {
                 fmtD(str(v['date'])),
                 truthy(v['supName'])
                     ? Who(str(v['supName']))
-                    : (truthy(v['sup']) ? Who(pname(db, v['sup'])) : Text('Cash purchase', style: ts(color: C.mu))),
+                    : (truthy(v['sup']) ? Who(pname(db, v['sup'])) : Text('STP purchase', style: ts(color: C.mu))),
                 billTag(str(v['bill'])),
                 Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Text(str(v['deletedBy']).ifEmpty('Admin'), style: ts(w: FontWeight.w600)),
@@ -1915,24 +1915,24 @@ Future<M?> askPurchaseApproval(M v, List<M> ls) {
             const SizedBox(height: 6),
           ],
           row('Purchase bill total', money(tot), b: true),
-          if (hasSup) ...[
+          if (hasSup && !Api.gstOnly) ...[ // round 91: STP for party in GST + STP view only
             const SizedBox(height: 8),
             Fld(
-              l: 'Cash for party (₹)',
+              l: 'STP for party (₹)',
               t: 'number',
               v: ctl0.text,
               c: (x) => ss(() => ctl0.text = x),
               ph: '0',
               e: badCash ? 'Enter a valid amount, or leave it empty' : null,
-              hint: 'Added to $who\'s Cash balance',
+              hint: 'Added to $who\'s STP balance',
             ),
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
               child: Column(children: [
-                row('Purchase bill (${str(v['bill']) == 'GST' ? 'GST' : 'Cash'} account)', money(tot)),
-                row('Cash for party (Cash account)', money(badCash ? 0 : cash)),
+                row('Purchase bill (${str(v['bill']) == 'GST' ? 'GST' : 'STP'} account)', money(tot)),
+                row('STP for party (STP account)', money(badCash ? 0 : cash)),
               ]),
             ),
             const SizedBox(height: 6),

@@ -79,9 +79,10 @@ class _TransferFormState extends State<TransferForm> {
 
   @override
   Widget build(BuildContext context) {
-    final opts = moneyAccts(db).map((a) => [a, acc(db, a)]).toList();
+    // round 91: in GST only view the STP account is not offered
+    final opts = moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, acc(db, a)]).toList();
     final fromOpts = [
-      ['Cash', acc(db, 'Cash'), 'available ${money(availToPay(db, 'Cash'))}'],
+      if (!Api.gstOnly) ['Cash', acc(db, 'Cash'), 'available ${money(availToPay(db, 'Cash'))}'],
       ...banksThatCanPay(db, f['amt'], init?['cr']).map((b) => [str(b['id']), acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}']),
     ];
     final avail = str(f['from']).isNotEmpty ? r2(availToPay(db, str(f['from'])) + (truthy(init?['id']) && init!['cr'] == f['from'] ? n0(init!['amt']) : 0)) : null;
@@ -104,7 +105,7 @@ class _TransferFormState extends State<TransferForm> {
           Fld(l: 'To account (receiving)', req: true, v: f['to'], c: (v) => set('to', v), o: opts.where((o) => o[0] != f['from']).toList(), ph: 'Select account…', e: e('to')),
         ]),
         // round 41: no Category on a transfer (an old transfer keeps the category it was saved with)
-        Fld(l: 'Note (optional)', v: f['nar'], c: (v) => set('nar', v), ph: 'e.g. Cash deposited in HDFC'),
+        Fld(l: 'Note (optional)', v: f['nar'], c: (v) => set('nar', v), ph: 'e.g. STP deposited in HDFC'),
         const SizedBox(height: 8),
         PinnedFoot(child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8, children: [
           if (!isPhone(context)) Text('Ctrl + S = save', style: ts(size: 12, color: C.mu)),
@@ -229,8 +230,8 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
               ic: 'Landmark',
               k: 'Accounts',
               v: '${moneyAccts(db).length}',
-              sub: 'Cash, bank, OD & UPI',
-              on: () => openListPage('Cash, bank, OD & UPI accounts',
+              sub: 'STP, bank, OD & UPI',
+              on: () => openListPage('STP, bank, OD & UPI accounts',
                   sub: 'Tap an account to open its ledger',
                   h: const ['Account', 'Balance', 'Can pay'],
                   rows: moneyAccts(db).map((a) => [acc(db, a), money(bal(db, a)), money(availToPay(db, a))]).toList(),
@@ -295,9 +296,9 @@ const GE_MODES = ['Cash', 'Bank transfer', 'UPI', 'Cheque', 'NEFT / RTGS', 'Adju
 /// themselves; a General Entry never moves the shop's own Cash or Bank, whatever the Mode.
 String geModeHint(String m) => switch (m) {
       'Adjustment' => 'Book adjustment only – no money moved. Only the ledgers below change.',
-      'Cash' => 'The parties settled in cash between themselves. Your Cash balance does not change.',
-      '' => 'How the parties settled. Your Cash and Bank do not change.',
-      _ => 'Paid by $m between the parties. Your Cash and Bank do not change.',
+      'Cash' => 'The parties settled in cash between themselves. Your STP balance does not change.',
+      '' => 'How the parties settled. Your STP and Bank do not change.',
+      _ => 'Paid by $m between the parties. Your STP and Bank do not change.',
     };
 
 /// round 64: the kinds of a To line – a party, an expense category or an income category
@@ -767,15 +768,15 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
           Row(children: [
             Text('Account', style: ts(size: 12.5, color: C.mu)),
             const SizedBox(width: 8),
-            Seg(v: bill, c: (v) => s('bill', v), o: const [
+            Seg(v: bill, c: (v) => s('bill', v), o: billOpts(const [
               ['GST', 'GST'],
-              ['CASH', 'Cash']
-            ]),
+              ['CASH', 'STP']
+            ], bill)),
           ]),
           const SizedBox(height: 6),
           _note([
             Text(
-                'One entry, in the ${bill == 'GST' ? 'GST' : 'Cash'} account of each party. Party: lowers what the From party owes you and what you owe the To party (or makes the To party owe you). Expense: the From party paid your expense – it lowers what they owe you and the expense lowers profit. Income: the amount is taken from the From party into income – it lowers what you owe them (on a customer it is a charge that raises what they owe) and adds to profit. From Expense: the amount is taken out of that expense (e.g. freight you paid, now charged to the To party) – the expense goes down and profit goes up; it can go only to a To party. Cash and Bank never change, whatever the Mode.',
+                'One entry, in the ${bill == 'GST' ? 'GST' : 'STP'} account of each party. Party: lowers what the From party owes you and what you owe the To party (or makes the To party owe you). Expense: the From party paid your expense – it lowers what they owe you and the expense lowers profit. Income: the amount is taken from the From party into income – it lowers what you owe them (on a customer it is a charge that raises what they owe) and adds to profit. From Expense: the amount is taken out of that expense (e.g. freight you paid, now charged to the To party) – the expense goes down and profit goes up; it can go only to a To party. STP and Bank never change, whatever the Mode.',
                 style: ts(size: 12.5, color: C.mu)),
             for (final x in froms.where((x) => !geFromIsExp(x)))
               if (after(x['from'], 'recv', -1, n0(x['amt'])) case final y?)
@@ -1073,7 +1074,7 @@ String geJKey(M l) =>
 String geJAccKey(M l) => str(l['kind']) == 'party' ? 'party|${str(l['to'])}' : geJKey(l);
 
 /// the ledger word of a party line
-String geJBillW(dynamic b) => str(b).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+String geJBillW(dynamic b) => str(b).toUpperCase() == 'GST' ? 'GST' : 'STP';
 
 /// round 70: two lines can share one journal when they are not both expense / income and their bills agree (a bank
 /// line goes with anything) – the same rule as the server
@@ -1155,7 +1156,7 @@ List<M> geJLinesOf(M? v) => [
                 ? ''
                 : geJHead(l['kind'])
                 ? 'CASH'
-                : geJBillW(str(l['bill']).ifEmpty(str(v?['bill']).ifEmpty('CASH'))).toUpperCase(),
+                : (str(l['bill']).ifEmpty(str(v?['bill']).ifEmpty('CASH')).toUpperCase() == 'GST' ? 'GST' : 'CASH'), // round 91: the key, not the label
             'amt': numStr(n0(l['amt'])),
           },
     ];
@@ -1215,7 +1216,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
       if (kind == 'party' && str(l['to']).isEmpty) {
         e['l$i'] = 'Select the party';
       } else if (kind == 'party' && str(l['bill']).isEmpty) {
-        e['l$i'] = 'Select GST or Cash for the party';
+        e['l$i'] = 'Select GST or STP for the party';
       } else if (geJHead(kind) && str(l['head']).isEmpty) {
         e['l$i'] = 'Select the $kind category';
       } else if (kind == 'bank' && str(l['acct']).isEmpty) {
@@ -1313,7 +1314,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
           decoration: BoxDecoration(color: C.hd, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-                'Tally rules: every line is posted by the nature of its account. Party: Debit = owes you more / you owe less, Credit = the other way. Expense: Debit raises it (profit down), Credit lowers it (profit up). Income: Credit raises it (profit up), Debit lowers it. Bank / Cash: Debit = money in, Credit = money out. A party line goes to the GST or the Cash ledger of the party, as picked on the line; expense and income lines are Cash only. GST and Cash lines can go against each other in both directions (GST to Cash, Cash to GST).',
+                'Tally rules: every line is posted by the nature of its account. Party: Debit = owes you more / you owe less, Credit = the other way. Expense: Debit raises it (profit down), Credit lowers it (profit up). Income: Credit raises it (profit up), Debit lowers it. Bank / STP: Debit = money in, Credit = money out. A party line goes to the GST or the STP ledger of the party, as picked on the line; expense and income lines are STP only. GST and STP lines can go against each other in both directions (GST to STP, STP to GST).',
                 style: ts(size: 12.5, color: C.mu)),
             if (lines.any((l) => geJHead(l['kind'])))
               Padding(
@@ -1392,7 +1393,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
 
   /// round 87: the Bank / Cash accounts a line may pick (see [banksThatCanPay])
   List<String> _bankOpts(String side, M l) {
-    final all = moneyAccts(db);
+    final all = moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).toList(); // round 91
     if (side != 'cr' || !(n0(l['amt']) > 0)) return all;
     final keep = str(l['acct']);
     final ok = {'Cash', for (final b in banksThatCanPay(db, l['amt'], keep)) str(b['id'])};
@@ -1407,7 +1408,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     final Widget who0 = switch (kind) {
       'party' => PartyBox(l: 'Party', req: true, v: str(l['to']), c: (v) => sl(i, 'to', v), title: '${side == 'dr' ? 'Debit' : 'Credit'} party', exclude: others, e: e, hint: geJNature(side, kind)),
       'bank' => Fld(
-          l: 'Bank / Cash',
+          l: 'Bank / STP',
           req: true,
           ns: true,
           v: str(l['acct']),
@@ -1490,19 +1491,19 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
           key: ValueKey('gejBill${l['k']}'),
           v: kind == 'party' ? str(l['bill']) : 'CASH',
           c: (v) => sl(i, 'bill', v),
-          o: const [
+          o: billOpts(const [
             ['GST', 'GST'],
-            ['CASH', 'Cash'],
-          ],
+            ['CASH', 'STP'],
+          ], kind == 'party' ? str(l['bill']) : 'CASH'),
           off: kind == 'party' ? const {} : const {'GST'},
-          offTip: 'Expense and income lines are Cash only',
+          offTip: 'Expense and income lines are STP only',
         ),
         if (kind == 'party' && party.isNotEmpty) ...[
           Text('GST Balance: ${b('GST')}', style: ts(size: 12.5, w: FontWeight.w600, color: str(l['bill']) == 'GST' ? null : C.mu)),
-          Text('Cash Balance: ${b('CASH')}', style: ts(size: 12.5, w: FontWeight.w600, color: str(l['bill']) == 'CASH' ? null : C.mu)),
+          Text('STP Balance: ${b('CASH')}', style: ts(size: 12.5, w: FontWeight.w600, color: str(l['bill']) == 'CASH' ? null : C.mu)),
         ],
-        if (kind == 'party' && str(l['bill']).isEmpty) Text('Select GST or Cash', style: ts(size: 12, color: C.warn)),
-        if (kind != 'party') Text('Cash only (GST not available)', style: ts(size: 12, color: C.mu)),
+        if (kind == 'party' && str(l['bill']).isEmpty) Text('Select GST or STP', style: ts(size: 12, color: C.warn)),
+        if (kind != 'party') Text('STP only (GST not available)', style: ts(size: 12, color: C.mu)),
       ]),
     );
   }
@@ -1699,7 +1700,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
                       Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                         Text(str(r['no']), style: ts(w: FontWeight.w700)),
                         if (!truthy(r['posted'])) Text('record only', style: ts(size: 11, color: C.mu)),
-                        if (truthy(r['posted']) && truthy(r['bill'])) Text('${r['bill'] == 'GST' ? 'GST' : 'Cash'} a/c', style: ts(size: 11, color: C.mu)),
+                        if (truthy(r['posted']) && truthy(r['bill'])) Text('${r['bill'] == 'GST' ? 'GST' : 'STP'} a/c', style: ts(size: 11, color: C.mu)),
                       ]),
                       fmtD(r['date']),
                       str(r['fromName']),

@@ -214,7 +214,9 @@ class BillChoice extends StatelessWidget {
         LayoutBuilder(
           builder: (ctx, cons) {
             final a = _opt('GST', 'Tax Challan', 'GST added on rates · shows in GST reports', 'FileText');
-            final b = _opt('CASH', 'Cash Challan', 'No tax · tracked separately', 'Banknote');
+            // round 91: STP challans are made in the GST + STP view only
+            if (Api.gstOnly) return a;
+            final b = _opt('CASH', 'STP Challan', 'No tax · tracked separately', 'Banknote');
             if (cons.maxWidth < 520) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [a, const SizedBox(height: 8), b]);
             return Row(
               children: [
@@ -257,9 +259,9 @@ Widget docTotals(Calc k, String bill, bool inter, [bool inc = false, String qty 
       // round 21: automatic round off (9.30 → 9, 9.60 → 10)
       if (k.ro.abs() > 0.004) ['Round off', '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'],
       // round 31: a Tax challan with a cash (STP) part shows both parts and the whole challan total
-      if (k.stp > 0.004) ...[
+      if (k.stp > 0.004 && !Api.gstOnly) ...[ // round 92: GST mode shows the GST bill only
         ['GST bill', money(k.total)],
-        ['Cash part', money(k.stp)],
+        ['STP part', money(k.stp)],
         ['Total', money(r2(k.total + k.stp)), true],
       ] else
         ['Total', money(k.total), true],
@@ -775,7 +777,7 @@ class _DocFormState extends State<DocForm> {
   // always add up to the challan total; the Cash part is what is stored (the challan's STP), as at approval.
   late String cashTxt = n0(init?['stp']) > 0 ? numStr(r2(n0(init!['stp']))) : '';
   String? gstTyped; // what was typed in "GST bill amount" (null: shown as total − Cash part)
-  bool get splitOn => okEdit && bill == 'GST' && ctl.me?['role'] == 'admin';
+  bool get splitOn => okEdit && bill == 'GST' && ctl.me?['role'] == 'admin' && !Api.gstOnly; // round 91: GST + STP view only
   double get cashPart => splitOn ? r2(n0(cashTxt)) : 0;
 
   /// round 21: new challans and sales are rounded to whole rupees; a challan made before round 21 keeps its exact total
@@ -1027,7 +1029,7 @@ class _DocFormState extends State<DocForm> {
 
   Future<void> save() async {
     final d = db, me = ctl.me, gst = bill == 'GST', c0 = firstSettings(d) ?? {};
-    if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or Cash Challan');
+    if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or STP Challan');
     if (date.isEmpty) return notify('Select the date');
     if (party.isEmpty) return notify('Select the customer');
     if (phoneLayout) setState(() => items = items.where((l) => truthy(l['pid'])).toList());
@@ -1171,7 +1173,7 @@ class _DocFormState extends State<DocForm> {
           ? 'sale '
           : gst
           ? 'Tax challan '
-          : 'cash challan '}$no${okEdit
+          : 'STP challan '}$no${okEdit
           ? ' – stock, sale and party balance updated'
           : init != null
           ? ''
@@ -1199,12 +1201,12 @@ class _DocFormState extends State<DocForm> {
   /// must still fit in it.
   String splitErr(double full) {
     final cash = cashPart;
-    if (cashTxt.trim().isNotEmpty && !(double.tryParse(cashTxt.trim()) != null && n0(cashTxt) >= 0)) return 'Enter a valid Cash part, or leave it empty';
+    if (cashTxt.trim().isNotEmpty && !(double.tryParse(cashTxt.trim()) != null && n0(cashTxt) >= 0)) return 'Enter a valid STP part, or leave it empty';
     if (gstTyped != null && gstTyped!.trim().isNotEmpty && double.tryParse(gstTyped!.trim()) == null) return 'Enter a valid GST bill amount';
-    if (cash > full - 0.005 && cash > 0) return 'The GST bill must be more than ₹0. The Cash part can be at most ${money(r2(full - 1))}';
+    if (cash > full - 0.005 && cash > 0) return 'The GST bill must be more than ₹0. The STP part can be at most ${money(r2(full - 1))}';
     final gstPaid = n0(init?['paid']), cashPaid = stpPaidOf(db0)[str(init?['id'])] ?? 0;
     if (r2(full - cash) < gstPaid - 0.005) return '${money(gstPaid)} is already received against the GST bill, so the GST bill cannot be less than that. Change the payments first (Payments in the list).';
-    if (cash < cashPaid - 0.005) return '${money(cashPaid)} is already received against the Cash part, so the Cash part cannot be less than that.';
+    if (cash < cashPaid - 0.005) return '${money(cashPaid)} is already received against the STP part, so the STP part cannot be less than that.';
     return '';
   }
 
@@ -1216,10 +1218,10 @@ class _DocFormState extends State<DocForm> {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('GST bill and Cash part', style: ts(w: FontWeight.w700)),
+        Text('GST bill and STP part', style: ts(w: FontWeight.w700)),
         Padding(
           padding: const EdgeInsets.only(top: 2, bottom: 8),
-          child: Text('Challan total ${money(full)} = GST bill + Cash part. Change either one; the other follows. Totals, the party\'s GST and Cash accounts and reports are worked out again on save.', style: ts(size: Z.fsXs, color: C.mu)),
+          child: Text('Challan total ${money(full)} = GST bill + STP part. Change either one; the other follows. Totals, the party\'s GST and STP accounts and reports are worked out again on save.', style: ts(size: Z.fsXs, color: C.mu)),
         ),
         Grid(cols: 2, children: [
           Fld(
@@ -1234,7 +1236,7 @@ class _DocFormState extends State<DocForm> {
             hint: 'Billed with GST',
           ),
           Fld(
-            l: 'Cash part (₹)',
+            l: 'STP part (₹)',
             t: 'number',
             v: cashTxt,
             c: (v) => setState(() {
@@ -1242,7 +1244,7 @@ class _DocFormState extends State<DocForm> {
               gstTyped = null;
             }),
             ph: '0',
-            hint: 'Goes to the party\'s Cash account',
+            hint: 'Goes to the party\'s STP account',
           ),
         ]),
         if (e.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(e, style: ts(size: Z.fsXs, color: C.bad, w: FontWeight.w600))),
@@ -1917,7 +1919,7 @@ class _DocFormState extends State<DocForm> {
 
   /// round 28: Add product stays disabled until the bill type is picked
   bool get billOn => bill.isNotEmpty;
-  String get noBillMsg => 'Select the ${kind == 'challan' ? 'challan' : 'bill'} type first: Tax Challan or Cash Challan';
+  String get noBillMsg => 'Select the ${kind == 'challan' ? 'challan' : 'bill'} type first: Tax Challan or STP Challan';
 
   /// round 22: the quantities of all products on the form added together (as typed, e.g. 2 + 3 = 5)
   double get totalQty => r2(items.where((l) => truthy(l['pid'])).fold(0.0, (a, l) => a + n0(l['uq'])));

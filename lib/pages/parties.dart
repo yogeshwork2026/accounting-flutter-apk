@@ -91,7 +91,7 @@ const CAP_CASH = ['Capital', 'Capital – no cash change', 'Old balance brought 
 String obHint(M db, dynamic amt, String side, String via) {
   final a = r2(num0(amt).toDouble());
   if (via.isEmpty) return a > 0 ? 'Required: pick where the money moved' : 'Pick where the money moved';
-  if (via == 'Capital') return 'Brought forward; Cash and banks do not change';
+  if (via == 'Capital') return 'Brought forward; STP and banks do not change';
   return '${a > 0 ? money(a) + (side == 'Cr' ? ' will be added to ' : ' will be paid out of ') : (side == 'Cr' ? 'Adds to ' : 'Paid out of ')}${acc(db, via)} · available ${money(availToPay(db, via))}';
 }
 
@@ -123,7 +123,7 @@ M saveParty(M d, M f) {
     (d['parties'] as List).add(rec);
   }
   setPartyOb(d, id, 'GST', f['obG'], str(f['obGSide']), null, str(f['obGBank']));
-  setPartyOb(d, id, 'CASH', f['obC'], str(f['obCSide']), null, str(f['obCBank']));
+  if (!Api.gstOnly) setPartyOb(d, id, 'CASH', f['obC'], str(f['obCSide']), null, str(f['obCBank'])); // round 91: GST only keeps the STP opening as it is
   return {'id': id};
 }
 
@@ -156,7 +156,7 @@ class _PartyFormState extends State<PartyForm> {
   String _obSummary() {
     final g = n0(f['obG']), c = n0(f['obC']);
     if (g == 0 && c == 0) return 'None · tap to add';
-    return [if (g != 0) 'GST ${money(g)} ${f['obGSide']}', if (c != 0) 'Cash ${money(c)} ${f['obCSide']}'].join(' · ');
+    return [if (g != 0) 'GST ${money(g)} ${f['obGSide']}', if (c != 0) 'STP ${money(c)} ${f['obCSide']}'].join(' · ');
   }
 
   String _clSummary() {
@@ -219,7 +219,7 @@ class _PartyFormState extends State<PartyForm> {
     final bankList = banks(db);
     for (final r in [
       ['obG', 'obGSide', 'obGBank', 'GST'],
-      ['obC', 'obCSide', 'obCBank', 'Cash'],
+      ['obC', 'obCSide', 'obCBank', 'CASH'],
     ]) {
       final a = r2(num0(f[r[0]]).toDouble()), side = str(f[r[1]]), via = str(f[r[2]]), book = r[3];
       if (!(a > 0)) continue;
@@ -408,7 +408,7 @@ class _PartyFormState extends State<PartyForm> {
           FormSec(
             ic: 'Scale',
             t: 'Opening balance${obDate.isNotEmpty ? ' · as on ${fmtD(obDate)}' : ''}',
-            d: obOpen ? 'Pick the bank / Cash the money moved through, or Capital if no money moved (required when there is an opening balance)' : _obSummary(),
+            d: obOpen ? 'Pick the bank / STP the money moved through, or Capital if no money moved (required when there is an opening balance)' : _obSummary(),
             // round 34: closed until tapped (opens by itself when it has a value or an error)
             folded: !(obOpen || e.keys.any((k) => k.startsWith('ob'))),
             onToggle: () => setState(() => obOpen = !obOpen),
@@ -441,9 +441,11 @@ class _PartyFormState extends State<PartyForm> {
                     ? obHint(db, f['obG'], str(f['obGSide']), str(f['obGBank']))
                     : 'Only the admin can move bank money here',
               ),
-              Fld(l: 'Cash account (₹)', t: 'number', e: er('obC'), v: f['obC'], c: (v) => s('obC', v), ph: '0.00'),
+              // round 91: the STP opening balance is shown and changed in GST + STP view only (the server keeps it as it is)
+              if (!Api.gstOnly) ...[
+              Fld(l: 'STP account (₹)', t: 'number', e: er('obC'), v: f['obC'], c: (v) => s('obC', v), ph: '0.00'),
               Fld(
-                l: 'Cash balance type',
+                l: 'STP balance type',
                 ns: true,
                 v: f['obCSide'],
                 c: (v) => s('obCSide', v),
@@ -460,12 +462,13 @@ class _PartyFormState extends State<PartyForm> {
                 e: er('obCBank'),
                 o: [
                   CAP_CASH,
-                  ['Cash', 'Cash in hand', 'available ${money(availToPay(db, 'Cash'))}'],
+                  ['Cash', 'STP', 'available ${money(availToPay(db, 'Cash'))}'],
                 ],
                 hint: canVia
                     ? obHint(db, f['obC'], str(f['obCSide']), str(f['obCBank']))
                     : 'Only the admin can move cash here',
               ),
+              ],
             ],
           ),
           if (type != 'Supplier')
@@ -484,7 +487,7 @@ class _PartyFormState extends State<PartyForm> {
                   v: f['creditLimit'],
                   c: (v) => s('creditLimit', v),
                   ph: 'No limit',
-                  hint: 'Stop new challans once total outstanding (GST + Cash) crosses this',
+                  hint: 'Stop new challans once total outstanding (GST + STP) crosses this',
                 ),
                 Fld(
                   l: 'Credit days (payment terms)',
@@ -706,7 +709,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           gf = gs[i];
           vw = 'list';
         }),
-        h: const ['Area / category', 'City / Outer', 'Parties', 'GST due', 'Cash due', 'Balance', ''],
+        h: const ['Area / category', 'City / Outer', 'Parties', 'GST due', 'STP due', 'Balance', ''],
         rows: [
           for (final g in gs)
             () {
@@ -749,7 +752,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
       table = Tbl(
         loading: busy,
         empty: 'No parties',
-        cardKeys: const ['Mobile', 'Balance', 'GST due', 'Cash due', 'Area / category', 'GST'],
+        cardKeys: const ['Mobile', 'Balance', 'GST due', 'STP due', 'Area / category', 'GST'],
         onRow: (i) => openPartyLedger(
           list[i]['id'],
         ), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
@@ -764,7 +767,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
           'Mobile',
           desk ? 'GST No' : 'GST',
           'GST due',
-          'Cash due',
+          'STP due',
           'Balance',
           if (!isCred) 'Credit',
           '',
@@ -1021,7 +1024,7 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
   final lines = [
     co,
     'Party ledger: ${str(p['name'])}',
-    'GST and Cash accounts · $nG GST + $nC Cash entries · made ${fmtD(today())}',
+    Api.gstOnly ? 'GST account · $nG entries · made ${fmtD(today())}' : 'GST and STP accounts · $nG GST + $nC STP entries · made ${fmtD(today())}', // round 92
   ];
   final info = <(String, String)>[
     if (str(p['code']).isNotEmpty) ('Code', str(p['code']).toUpperCase()),
@@ -1032,15 +1035,15 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
     if (str(p['group'] ?? p['area']).isNotEmpty) ('Area / category', str(p['group'] ?? p['area'])),
     if (addr.isNotEmpty) ('Address', addr),
     ('GST balance', crdr(gstB)),
-    ('Cash balance', crdr(cashB)),
-    ('Total balance', crdr(totB)),
+    if (!Api.gstOnly) ('STP balance', crdr(cashB)), // round 92: not in GST mode
+    ('Total balance', crdr(Api.gstOnly ? gstB : totB)), // round 93: GST mode – equal to the GST balance
   ];
   Future<Uint8List> bytes([Paper? pp]) => tablePdfBytes(
     name,
     lines,
-    LEDGER_PDF_HEAD,
+    ledgerPdfHead,
     cols.rows,
-    foot: ['', 'Total / closing', ...cols.totals, crdr(totB)],
+    foot: ['', 'Total / closing', ...cols.totals, crdr(Api.gstOnly ? gstB : totB)],
     right: const {2, 3, 4, 5, 6},
     infoTitle: str(p['name']),
     info: info,
@@ -1161,10 +1164,10 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     return Row(
       children: [
         card('GST', 'GST balance', 'FileText', gstB),
+        // round 93: GST mode – GST balance and Total balance, the same figure (STP is not in GST mode at all)
+        if (!Api.gstOnly) ...[gap, card('CASH', 'STP balance', 'Banknote', cashB)],
         gap,
-        card('CASH', 'Cash balance', 'Banknote', cashB),
-        gap,
-        card('ALL', 'Total balance', 'Scale', totB),
+        card('ALL', 'Total balance', 'Scale', Api.gstOnly ? gstB : totB),
       ],
     );
   }
@@ -1182,9 +1185,11 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             children: [
               Expanded(
                 child: Text(
-                  f == 'ALL'
-                      ? 'All transactions · tap GST or Cash to see only that one'
-                      : '${f == 'GST' ? 'GST' : 'Cash'} account entries',
+                  Api.gstOnly
+                      ? 'GST account entries'
+                      : f == 'ALL'
+                      ? 'All transactions · tap GST or STP to see only that one'
+                      : '${f == 'GST' ? 'GST' : 'STP'} account entries',
                   style: ts(size: 12, color: C.mu),
                 ),
               ),
@@ -1293,7 +1298,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           child: Row(
             children: [
               Text(
-                f == 'ALL' ? 'All transactions' : '${f == 'GST' ? 'GST' : 'Cash'} account transactions',
+                Api.gstOnly ? 'GST account transactions' : f == 'ALL' ? 'All transactions' : '${f == 'GST' ? 'GST' : 'STP'} account transactions',
                 style: ts(size: 14, w: FontWeight.w700),
               ),
               const SizedBox(width: 8),

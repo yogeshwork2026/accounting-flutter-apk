@@ -422,7 +422,7 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
   String get from => kind == 'Income' ? 'Received in' : 'Paid from';
   late M f = init != null
       ? {'date': init!['date'], 'cat': str(init!['cat']), 'amt': str(init!['amt']), 'mode': str(kind == 'Income' ? init!['dr'] : init!['cr']), 'nar': str(init!['nar'])}
-      : {'date': today(), 'cat': widget.cat, 'amt': '', 'mode': 'Cash', 'nar': ''};
+      : {'date': today(), 'cat': widget.cat, 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'nar': ''};
   M heads = {};
   bool busy = false;
 

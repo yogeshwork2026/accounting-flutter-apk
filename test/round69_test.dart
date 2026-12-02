@@ -2,6 +2,7 @@
 // Income / Bank on each side, none open at first, Dr = Cr) and the Challan Claim / Discount box.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/js.dart';
 import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/app/ctl.dart' show store;
@@ -35,6 +36,7 @@ Future<void> open(WidgetTester t, Widget w) async {
 }
 
 void main() {
+  Api.bookView.value = 'all'; // round 91: these checks are of the GST + STP view (every entry, as before)
   test('every GE- journal is a general entry line; a Dr / Cr journal is known by its narration', () {
     final v = {'type': 'Journal', 'dr': 'Expense', 'cr': 'B1', 'ref': 'GE-0009', 'cat': 'Rent', 'nar': 'General entry GE-0009 (Dr/Cr): Dr Rent (expense) / Cr HDFC'};
     expect(isGE(v), isTrue);
@@ -67,10 +69,10 @@ void main() {
       'cr': [{'kind': 'party', 'to': 'a', 'amt': 600}, {'kind': 'bank', 'acct': 'Cash', 'amt': 400}],
     };
     final l = entryLines('general', e);
-    expect(l.any((x) => x[0] == '1. Credit (Cr) – To' && x[1] == 'Sharma Traders (Cash) · ₹600.00'), isTrue);
+    expect(l.any((x) => x[0] == '1. Credit (Cr) – To' && x[1] == 'Sharma Traders (STP) · ₹600.00'), isTrue);
     expect(l.any((x) => x[0] == '2. Debit (Dr) – By' && x[1] == 'Rent (expense) · ₹300.00'), isTrue);
     expect(l.any((x) => x[0] == 'Total' && x[1] == 'Dr ₹1,000.00 = Cr ₹1,000.00'), isTrue);
-    expect(entryWho('general', e), startsWith('Dr Greenply (Cash), Rent (expense) / Cr Sharma Traders (Cash), Cash'));
+    expect(entryWho('general', e), startsWith('Dr Greenply (STP), Rent (expense) / Cr Sharma Traders (STP), STP'));
   });
 
   testWidgets('a new General Entry opens the Dr / Cr form: Cr – To first, four options each, nothing open', (t) async {

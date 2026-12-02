@@ -55,7 +55,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
         String lineDesc(M l) {
           final k = str(l['kind']);
           if (k == 'party') {
-            final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+            final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP';
             return '${pname(db, l['to'])} ($bl)';
           }
           if (k == 'bank') return acc(db, l['acct']);

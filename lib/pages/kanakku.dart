@@ -182,7 +182,7 @@ class PartyOverview extends StatelessWidget {
         CardGrid(cols: 4, gap: 12, minW: 190, equal: true, children: [
           KTile(ic: 'FileText', tone: 'blue', k: sup ? 'Total purchases' : 'Total sales', v: money(tBilled), sub: '${vs.where(billed).length} bills', on: () => openVoucherList('${str(p['name'])} · ${sup ? 'purchases' : 'sales'}', vs.where(billed).toList())),
           KTile(ic: 'Wallet', tone: 'green', k: sup ? 'Total paid' : 'Total received', v: money(tSettled), sub: '${vs.where(settled).length} entries', on: () => openVoucherList('${str(p['name'])} · ${sup ? 'paid' : 'received'}', vs.where(settled).toList())),
-          KTile(ic: 'Clock', tone: due > 0.005 ? 'amber' : 'teal', k: 'Outstanding', v: money(due > 0 ? due : 0), sub: due < -0.005 ? 'Advance ${money(-due)}' : 'GST + Cash accounts', on: () => openPartyLedger(id)),
+          KTile(ic: 'Clock', tone: due > 0.005 ? 'amber' : 'teal', k: 'Outstanding', v: money(due > 0 ? due : 0), sub: due < -0.005 ? 'Advance ${money(-due)}' : 'GST + STP accounts', on: () => openPartyLedger(id)),
           KTile(
               ic: 'TrendingUp',
               tone: 'purple',

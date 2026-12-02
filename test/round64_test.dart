@@ -48,8 +48,8 @@ void main() {
 
   test('Mode hints: Adjustment and Cash never move the shop Cash / Bank', () {
     expect(geModeHint('Adjustment'), contains('no money moved'));
-    expect(geModeHint('Cash'), contains('Cash balance does not change'));
-    expect(geModeHint('UPI'), contains('Cash and Bank do not change'));
+    expect(geModeHint('Cash'), contains('STP balance does not change'));
+    expect(geModeHint('UPI'), contains('STP and Bank do not change'));
     expect(geHeadKind('income'), isTrue);
     expect(geHeadKind('expense'), isTrue);
     expect(geHeadKind('party'), isFalse);

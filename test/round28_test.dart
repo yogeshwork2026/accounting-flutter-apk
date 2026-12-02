@@ -3,9 +3,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/pages/print.dart' show ledgerPdfCols;
+import 'package:plywood_accounts/core/api.dart' show Api;
 
 void main() {
   test('split GST + cash challan stays two ledger lines', () {
+    Api.bookView.value = 'all'; // round 92: the STP columns are in GST + STP mode
+    addTearDown(() => Api.bookView.value = 'gst');
     final c = {
       'id': 'H1', 'no': 'GST-2026-27-0001', 'date': '2026-11-14', 'party': 'C1', 'bill': 'GST', 'status': 'Approved', 'ro': true,
       'stp': 10, 'items': [{'pid': 'P1', 'qty': 1, 'rate': 84.75, 'gst': 18}],

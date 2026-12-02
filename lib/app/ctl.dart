@@ -42,7 +42,7 @@ const DESC = {
   'Stock': 'Live stock, average cost and value', 'Customers': 'Debtors accounts, dues and ledgers', 'Suppliers': 'Creditors accounts and payables',
   'Debtors & Creditors': 'Who you receive from and who you pay', 'Purchases': 'Supplier purchase invoices',
   'Customer Payments': 'Money received from customers – clears opening balance, then challans', 'Supplier Payments': 'Money paid to suppliers', 'Opening Balance': 'Balances brought forward',
-  'Expenses': 'Day-to-day business expenses', 'Incomes': 'Business income and miscellaneous receipts', 'Transfer': 'Move money between Cash, bank, OD and UPI accounts',
+  'Expenses': 'Day-to-day business expenses', 'Incomes': 'Business income and miscellaneous receipts', 'Transfer': 'Move money between STP, bank, OD and UPI accounts',
   'General Entry': "Party-to-party payment – lowers the From party's receivable and the To party's payable", 'Vouchers': 'Journal entries and day book', 'Ledger': 'Account-wise ledger',
   'Receivables': 'Outstanding challans by age', 'Bank Details': 'Bank, OD & UPI balances and transactions', 'Challan Report': 'Daily / weekly / monthly challan summary', 'Reports': 'Financial statements',
   'Sales Register': 'Bill-wise sales with tax', 'Users': 'Logins and roles', 'Settings': 'Company profile and preferences',

@@ -33,7 +33,7 @@ import 'transfers.dart' show TransferForm, GeneralEntryForm, geLinesOf, geFromsO
 /// round 69: a Debit / Credit general entry (saved, or a request waiting for approval)
 bool _isJ(M e) => truthy(e['journal']) || e['dr'] is List || e['cr'] is List;
 String _jName(M db, M l) => switch (str(l['kind'])) {
-      'party' => '${pname(db, l['to'])}${str(l['bill']).isEmpty ? '' : ' (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})'}', // round 70
+      'party' => '${pname(db, l['to'])}${str(l['bill']).isEmpty ? '' : ' (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP'})'}', // round 70
       'bank' => acc(db, l['acct']),
       _ => '${str(l['head'])} (${l['kind']})',
     };
@@ -319,7 +319,7 @@ class _PendingRequestsState extends State<PendingRequests> with Refetch {
         String lineDesc(M l) {
           final k = str(l['kind']);
           if (k == 'party') {
-            final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash';
+            final bl = str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP';
             return '${pname(db, l['to'])} ($bl)';
           }
           if (k == 'bank') return acc(db, l['acct']);

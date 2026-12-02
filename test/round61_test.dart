@@ -2,6 +2,7 @@
 // pickers (Add and Edit, customer and supplier), and choosing it never touches Cash or a bank.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/js.dart';
 import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/app/ctl.dart' show store;
@@ -44,6 +45,7 @@ Finder combo(List<String> cap) =>
     find.byWidgetPredicate((w) => w is Combo && w.o.any((x) => x is List && x.length > 1 && x[1] == cap[1]));
 
 void main() {
+  Api.bookView.value = 'all'; // round 91: these checks are of the GST + STP view (every entry, as before)
   for (final side in ['Dr', 'Cr']) {
     for (final type in ['Customer', 'Supplier']) {
       test('$type $side: Capital on add moves no Cash / bank; only the party and Capital', () {
@@ -96,7 +98,7 @@ void main() {
     await t.tap(find.descendant(of: combo(CAP_CASH), matching: find.byType(TextField)));
     await t.pumpAndSettle();
     expect(find.text('Capital – no cash change'), findsWidgets);
-    expect(find.text('Cash in hand'), findsWidgets);
+    expect(find.text('STP'), findsWidgets);
   });
 
   testWidgets('Edit customer with no saved capital: cash picker still offers Capital; saving with it passes', (t) async {

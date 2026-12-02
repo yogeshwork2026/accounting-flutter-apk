@@ -138,6 +138,10 @@ const ORDER_CARDS = [
   ['orderPending', 'pending', 'View Pending Challan', 'Allow the manager to view and open the Pending Challan card (Pending Orders chat)'],
   ['orderSph', 'sph', 'View SPH Orders', 'Allow the manager to view and open the SPH Orders card'],
 ];
+/// round 91: Users › Permissions › STP View – may switch to the GST + STP view (the Admin always may)
+const STP_PERM = 'v.stp';
+bool mayViewStp(M? u) => u != null && (isAdmin(u) || truthy(u['canStp']) || asList(u['perms']).map(str).contains(STP_PERM));
+
 bool canOrder(M? u, String grp) {
   if (u == null || isAdmin(u)) return true;
   final p = asList(u['perms']).map(str).toList();
@@ -181,17 +185,18 @@ List<String> pagesOf(M u, [M? db]) {
   return TABS['admin']!.where(set.contains).toList();
 }
 
-const BILLS = {'GST': 'Tax Challan', 'CASH': 'Cash Challan'};
+const BILLS = {'GST': 'Tax Challan', 'CASH': 'STP Challan'};
 const BILL_KEYS = ['GST', 'CASH'];
 const GST_RATES = [0, 5, 12, 18, 28];
 const TAX_ACCOUNTS = ['Output CGST', 'Output SGST', 'Output IGST'];
 const INPUT_TAX = ['Input CGST', 'Input SGST', 'Input IGST'];
 const _LABELS = {
   'Sales-GST': 'Sales (Tax challans)',
-  'Sales-Cash': 'Sales (Cash challans)',
+  'Sales-Cash': 'Sales (STP challans)',
   'Cheque': 'Cheques in hand',
+  'Cash': 'STP', // round 91: the cash in hand account is called STP
   'Advance_GST': 'Advance (GST)',
-  'Advance_CASH': 'Advance (Cash)',
+  'Advance_CASH': 'Advance (STP)',
   'Advance': 'Advance',
 };
 const BANK_KINDS = [
@@ -216,9 +221,12 @@ M? firstSettings(M? db) {
 
 M co(M db) => db['settings'][0] as M;
 List<M> banks(M? db) => maps(firstSettings(db)?['banks']);
-List<String> moneyAccts(M db) => ['Cash', ...banks(db).map((b) => str(b['id']))];
+/// round 92: true while the app is in GST mode (set by the app from Api.bookView): the STP account (cash in hand) and
+/// every STP figure are left out of lists, dropdowns and hints
+bool Function() stpHidden = () => false;
+List<String> moneyAccts(M db) => [if (!stpHidden()) 'Cash', ...banks(db).map((b) => str(b['id']))];
 const ACCOUNTS = ['Capital', 'Expense', 'Income', 'Sales-GST', 'Sales-Cash', 'Purchase', ...TAX_ACCOUNTS, ...INPUT_TAX];
-List<String> accounts(M db) => [...moneyAccts(db), 'Cheque', ...ACCOUNTS];
+List<String> accounts(M db) => [...moneyAccts(db), 'Cheque', ...ACCOUNTS.where((a) => !(stpHidden() && a == 'Sales-Cash'))];
 String modeKind(dynamic acct, dynamic chq) => truthy(chq) || acct == 'Cheque'
     ? 'Cheque'
     : acct == 'Cash'
@@ -810,7 +818,7 @@ List<M> saleEntries(M c, [bool reverse = false, String? nar]) {
     if (k.stp > 0)
       reverse
           ? V(type, 'Sales-Cash', p, k.stp, 'STP of ${c['no']} cancelled', str(c['no']), 'CASH')
-          : V(type, p, 'Sales-Cash', k.stp, 'STP (cash part) of ${c['no']}', str(c['no']), 'CASH'),
+          : V(type, p, 'Sales-Cash', k.stp, 'STP part of ${c['no']}', str(c['no']), 'CASH'),
   ].whereType<M>().toList();
 }
 
@@ -1059,7 +1067,7 @@ M challanPayments(M db, M doc) {
     for (final x in list) {
       if (x['c'] == null || (x['c'] as M)['id'] != ch['id'] || !(n0(x['amt']) > 0)) continue;
       // round 31: money against the cash (STP) part is shown on the same challan, marked "cash part"
-      final cp = x['stp'] == true ? ' (cash part)' : '';
+      final cp = x['stp'] == true ? ' (STP part)' : '';
       final id = rid;
       // round 38: an advance used on this challan by an "Advance adjustment" entry
       if (x['adj'] != null) {
@@ -1092,7 +1100,7 @@ M challanPayments(M db, M doc) {
       }
       final how = modeKind(v['dr'], v['chq']);
       final where = how == 'Cash'
-          ? 'Cash'
+          ? 'STP'
           : how == 'Cheque'
           ? 'Cheque${truthy(v['chq']) ? ' ${v['chq']}' : ''}'
           : acc(db, v['dr']);
@@ -1110,7 +1118,7 @@ M challanPayments(M db, M doc) {
                   ? 'Bank received · $where'
                   : how == 'Cheque'
                   ? '$where received'
-                  : 'Cash received') +
+                  : 'STP received') +
               (truthy(v['ref']) ? ' · ${v['ref']}' : '') +
               cp,
           'amt': x['amt'],
@@ -1348,11 +1356,11 @@ M partyAdvanceBreakdown(M db, dynamic partyId) {
   final tot = t != 0 ? t : partyAdvance(db, partyId);
   var text = '';
   if (gst > 0.005 && cash > 0.005) {
-    text = 'GST: ${money(gst)}, Cash: ${money(cash)}';
+    text = 'GST: ${money(gst)}, STP: ${money(cash)}';
   } else if (gst > 0.005) {
     text = 'GST: ${money(gst)}';
   } else if (cash > 0.005) {
-    text = 'Cash: ${money(cash)}';
+    text = 'STP: ${money(cash)}';
   }
   return {'gst': gst, 'cash': cash, 'total': tot, 'text': text};
 }
@@ -1394,7 +1402,7 @@ String checkPayBalance(M db, String? mode, dynamic amt) {
   if (mode == 'Cash') {
     final cashBal = r2(bal(db, 'Cash'));
     if (cashBal < needed - 0.005)
-      return 'Insufficient Cash in hand! Available: ${money(cashBal)}, Required: ${money(needed)}';
+      return 'Insufficient STP balance! Available: ${money(cashBal)}, Required: ${money(needed)}';
   } else if (mode != null && mode.isNotEmpty && mode != 'Credit' && !mode.startsWith('Advance') && mode != 'Cheque') {
     final b = banks(db).where((x) => x['id'] == mode).firstOrNull;
     final bankBal = r2(bal(db, mode));
@@ -1711,7 +1719,7 @@ void postPurchase(M d, String key) {
       v,
       truthy(v['partMode']) ? str(v['partMode']) : 'Cash',
       v['part'],
-      'Cash payment against purchase invoice$bn',
+      'STP payment against purchase invoice$bn',
     );
     _postPurchasePay(d, v, str(v['partMode2']), v['part2'], 'Bank payment against purchase invoice$bn');
   } else if (isCred) {
@@ -1737,7 +1745,7 @@ void _postCashForParty(M d, M v) {
   final cp = purchaseCashPart(v);
   if (!(cp > 0.005)) return;
   (d['vouchers'] as List).add({
-    ...V('Purchase', 'Purchase', 'P:${v['sup']}', cp, 'Cash for party · purchase ${v['no']}', str(v['no']), 'CASH'),
+    ...V('Purchase', 'Purchase', 'P:${v['sup']}', cp, 'STP for party · purchase ${v['no']}', str(v['no']), 'CASH'),
     'date': v['date'],
     'cat': CASH_FOR_PARTY,
   });

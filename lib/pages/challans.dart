@@ -233,11 +233,11 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             lead: Seg(
               v: bf,
               c: (v) => setState(() => bf = v),
-              o: const [
+              o: billOpts(const [
                 ['', 'All'],
                 ['GST', 'Tax'],
-                ['CASH', 'Cash'],
-              ],
+                ['CASH', 'STP'],
+              ], bf),
             ),
             children: [shareBtn(() => _pdf(share: true))],
           ),
@@ -324,7 +324,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     final profit = c['profit'] != null ? n0(c['profit']) : profitOf(db, c);
     // round 31: a Tax challan with a cash (STP) part is one challan: total = GST bill + cash part, received and due
     // count both parts
-    final cp = stpOf(c) > 0 ? calc(c).stp : 0.0;
+    final cp = stpOf(c) > 0 && !Api.gstOnly ? calc(c).stp : 0.0; // round 92: GST mode – the GST bill only
     final gT = n0(c['total'] ?? total(c));
     final tAll = r2(gT + cp);
     final paidAll = r2(n0(c['paid']) + (cp > 0 ? (_stpPaid(db)[str(c['id'])] ?? 0) : 0));
@@ -387,14 +387,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         ),
       ),
       partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))), // round 21: red when due 30+ days
-      stpOf(c) > 0
+      cp > 0
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 billTag(billOf(c)),
                 Text(
-                  'GST ${money(gT)} + Cash ${money(cp)}',
+                  'GST ${money(gT)} + STP ${money(cp)}',
                   style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600),
                 ),
               ],
@@ -727,7 +727,7 @@ class ApproveForm extends StatefulWidget {
 class _ApproveFormState extends State<ApproveForm> {
   late final M db = store.db!;
   late final M c = widget.c;
-  late final String b = billOf(c), acct = b == 'GST' ? 'GST' : 'Cash';
+  late final String b = billOf(c), acct = b == 'GST' ? 'GST' : 'STP';
   late double tot0, left0, used0;
   late final double advBefore, cashAdv;
   String how = 'keep';
@@ -750,7 +750,7 @@ class _ApproveFormState extends State<ApproveForm> {
   /// round 14: the admin types the GST bill amount; the rest of the challan goes to the party's Cash account
   /// (this is the old "STP" split, entered the other way round – stored the same way, so older bills do not change)
   String gstTxt = '';
-  bool get canStp => b == 'GST' && ctl.me?['role'] == 'admin';
+  bool get canStp => b == 'GST' && ctl.me?['role'] == 'admin' && !Api.gstOnly; // round 91: the STP part is set in GST + STP view
   double get gstAmt => r2(num0(gstTxt).toDouble());
   double get stp => canStp && gstTxt.trim().isNotEmpty && gstAmt > 0 && gstAmt < tot0 - 0.005 ? r2(tot0 - gstAmt) : 0;
   double get tot => r2(tot0 - stp);
@@ -920,7 +920,7 @@ class _ApproveFormState extends State<ApproveForm> {
         }
       });
       notify(
-        '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to Cash account' : ''}${ano.isNotEmpty ? ' · ${money(adjAmt)} adjusted from $acct advance ($ano)' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
+        '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to STP account' : ''}${ano.isNotEmpty ? ' · ${money(adjAmt)} adjusted from $acct advance ($ano)' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
         'ok',
       );
       Navigator.of(context).pop(true);
@@ -1030,9 +1030,9 @@ class _ApproveFormState extends State<ApproveForm> {
                   }),
                   ph: numStr(tot0),
                   hint:
-                      'Leave empty to bill the whole ${money(tot0)} with GST. A smaller amount: the rest goes to the Cash account.',
+                      'Leave empty to bill the whole ${money(tot0)} with GST. A smaller amount: the rest goes to the STP account.',
                 ),
-                if (stp > 0 && stpE.isEmpty)
+                if (stp > 0 && stpE.isEmpty && !Api.gstOnly)
                   Container(
                     margin: const EdgeInsets.only(top: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1042,7 +1042,7 @@ class _ApproveFormState extends State<ApproveForm> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'GST bill ${money(split.total)} = taxable ${money(split.taxable)} + GST ${money(split.tax)}. Cash account ${money(stp)} (challan ${money(tot0)} − GST bill).${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the cash part is covered by the Cash advance.' : ''}',
+                      'GST bill ${money(split.total)} = taxable ${money(split.taxable)} + GST ${money(split.tax)}. STP account ${money(stp)} (challan ${money(tot0)} − GST bill).${cashAdv > 0.005 ? ' ${money(math.min(cashAdv, stp))} of the STP part is covered by the STP advance.' : ''}',
                       style: ts(size: Z.fsXs, color: C.info, w: FontWeight.w600),
                     ),
                   ),
@@ -1071,7 +1071,7 @@ class _ApproveFormState extends State<ApproveForm> {
           if (stp > 0 && stpE.isEmpty) ...[
             ['GST bill amount', money(tot)],
             ['  of which GST', money(split.tax)],
-            ['Cash account (rest)', money(stp)],
+            ['STP account (rest)', money(stp)],
           ],
           [
             '$acct advance with the party',
@@ -1256,7 +1256,7 @@ class _ReturnFormState extends State<ReturnForm> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          "${pname(db, c['party'])} · ${BILLS[billOf(c)]} · ${c['date']}. Returned goods go back to stock; the amount is credited to the party's ${billOf(c) == 'GST' ? 'GST' : 'Cash'} account.",
+          "${pname(db, c['party'])} · ${BILLS[billOf(c)]} · ${c['date']}. Returned goods go back to stock; the amount is credited to the party's ${billOf(c) == 'GST' ? 'GST' : 'STP'} account.",
           style: ts(size: Z.fsXs, color: C.mu),
         ),
         const SizedBox(height: 10),
@@ -1324,7 +1324,7 @@ class ChallanPayEdit extends StatefulWidget {
 class _ChallanPayEditState extends State<ChallanPayEdit> {
   M get db => store.db!;
   M get c => widget.c;
-  late final String b = billOf(c), acct = b == 'GST' ? 'GST' : 'Cash';
+  late final String b = billOf(c), acct = b == 'GST' ? 'GST' : 'STP';
   late List<M> rows;
   final add = <M>[];
 

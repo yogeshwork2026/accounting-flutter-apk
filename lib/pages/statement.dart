@@ -385,7 +385,7 @@ class _AccountStatementPageState extends State<AccountStatementPage> {
     final a = widget.account;
     final b = a.isEmpty ? null : banks(db).where((x) => eqId(x['id'], a)).firstOrNull;
     final name = a.isEmpty ? 'All bank accounts' : acc(db, a);
-    final kind = a.isEmpty ? 'Banks' : b == null ? (a == 'Cash' ? 'Cash' : 'Account') : str(b['kind']).ifEmpty('Bank');
+    final kind = a.isEmpty ? 'Banks' : b == null ? (a == 'Cash' ? 'STP' : 'Account') : str(b['kind']).ifEmpty('Bank');
     final balNow = a.isEmpty ? sum(banks(db), (x) => bal(db, str(x['id']))) : bal(db, a);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(

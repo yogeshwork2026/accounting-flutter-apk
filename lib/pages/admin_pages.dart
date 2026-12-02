@@ -75,7 +75,7 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           'h': ['Particulars', 'Amount'],
           'rows': [
             ['Sales – GST invoices (excl. tax)', m(P['salesGst'])],
-            ['Sales – Cash bills', m(P['salesCash'])],
+            ['Sales – STP bills', m(P['salesCash'])],
             ['Total sales', m(P['sales'])],
             ['Add: Closing stock (avg cost)', m(P['closing'])],
             ['Less: Opening stock', m(P['opening'])],
@@ -92,8 +92,8 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
       ],
       'sales': [
         {
-          't': 'GST invoices vs Cash bills',
-          'h': ['', 'GST invoices', 'Cash bills', 'Total'],
+          't': 'GST invoices vs STP bills',
+          'h': ['', 'GST invoices', 'STP bills', 'Total'],
           'rows': [
             ['Number of bills', ...col('count', (x) => '${n0(x).toInt()}')],
             ['Taxable / bill value', ...col('taxable')],
@@ -133,7 +133,7 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           't': 'Assets',
           'h': ['Item', 'Amount'],
           'rows': [
-            ['Cash in hand', m(cash)],
+            ['STP', m(cash)],
             ['Bank account', m(bank)],
             ['Stock', m(F['stock'])],
             ['Sundry debtors', m(D)]
@@ -346,10 +346,13 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Clear all', onTap: () => ss(on.clear)),
               ]),
+              // round 92: STP is a row of the table, just below Bank Details, with View only (v.stp = STP_PERM)
               PermTable(
-                rows: [for (final m in R45_MODULES) [m[0] as String, m[1] as String]],
+                rows: [for (final m in R45_MODULES) [m[0] as String, m[1] as String], const ['stp', 'STP']],
                 on: on,
                 approval: APPROVAL_MODULES,
+                only: const {'stp': {'v'}},
+                notes: const {'stp': 'View = may open GST + STP (asks the login password)'},
                 onChange: (k, act, v) => ss(() => v ? on.add('$act.$k') : on.remove('$act.$k')),
               ),
               const SizedBox(height: 14),
@@ -381,6 +384,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                     R84,
                     for (final c in ORDER_CARDS)
                       if (on.contains('v.${c[0]}')) 'v.${c[0]}',
+                    if (on.contains(STP_PERM)) STP_PERM, // round 91
                     for (final k in keys)
                       for (final a in R45_ACTS)
                         if (on.contains('${a[0]}.$k')) '${a[0]}.$k',
@@ -458,6 +462,38 @@ class _UsersPageState extends State<UsersPage> with Refetch {
     }
   }
 
+  /// round 94: the one GST + STP password of the shop (every user types it to open GST + STP). Admin only.
+  Future<void> stpPw() async {
+    var a = '', b = '';
+    final ok = await openModal<bool>(
+      (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Fld(l: 'New password', t: 'password', v: a, autoFocus: true, noCheck: true, c: (v) => a = v, ph: 'At least 4 characters'),
+          Fld(l: 'Confirm password', t: 'password', v: b, noCheck: true, c: (v) => b = v),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
+            const SizedBox(width: 8),
+            Btn.primary('Save', icon: 'Save', onTap: () {
+              if (a.length < 4) return notify('The password must be at least 4 characters', 'bad');
+              if (a != b) return notify('The two passwords are not the same', 'bad');
+              Navigator.of(ctx).pop(true);
+            }),
+          ]),
+        ]),
+      ),
+      title: 'GST + STP password',
+      maxWidth: 420,
+    );
+    if (ok != true) return;
+    try {
+      await Api.api('/auth/stp-password', method: 'PUT', body: {'password': a});
+      notify('Saved GST + STP password', 'ok');
+    } catch (e) {
+      notify(_err(e, 'Could not save the password'), 'bad');
+    }
+  }
+
   Future<void> del(M u) async {
     if (u['username'] == 'admin') return notify('Cannot delete main admin');
     if (!await askConfirm('Delete user ${u['name']}?')) return;
@@ -500,6 +536,8 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               Wrap(spacing: 6, runSpacing: 6, children: [
                 if (u['role'] != 'admin') Btn('Permissions', icon: 'Sliders', sm: true, onTap: () => perms(u)),
                 Btn('Reset password', icon: 'KeyRound', sm: true, onTap: () => resetPw(u)),
+                // round 94: on the Administrator's row, for the Admin only
+                if (u['username'] == 'admin' && isAdmin(ctl.me)) Btn('GST + STP', icon: 'Lock', sm: true, tip: 'Change the GST + STP password', onTap: stpPw),
                 Btn.bad('Delete', icon: 'Trash', sm: true, onTap: () => del(u)),
               ]),
             ]
@@ -513,7 +551,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
 const _BILL_FILTER = [
   ['ALL', 'All'],
   ['GST', 'GST'],
-  ['CASH', 'Cash']
+  ['CASH', 'STP']
 ];
 
 class VouchersPage extends StatefulWidget {
@@ -587,7 +625,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
           Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.end, children: [
             SizedBox(width: phone ? 150 : 170, child: Fld(l: 'From', t: 'date', v: from, c: (v) => setState(() => from = v))),
             SizedBox(width: phone ? 150 : 170, child: Fld(l: 'To', t: 'date', v: to, c: (v) => setState(() => to = v))),
-            Padding(padding: const EdgeInsets.only(bottom: 12), child: Seg(v: bf, c: (v) => setState(() => bf = v), o: _BILL_FILTER)),
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: Seg(v: bf, c: (v) => setState(() => bf = v), o: billOpts(_BILL_FILTER, bf))),
           ]),
           Tbl(
             loading: busy,
@@ -624,7 +662,11 @@ class PermTable extends StatelessWidget {
   /// modules where a Manager's add / edit waits for approval (marked under the name)
   final Set<String> approval;
   final void Function(String key, String act, bool v) onChange;
-  const PermTable({super.key, required this.rows, required this.on, this.approval = const {}, required this.onChange});
+  /// round 92: rows that have only these ticks (STP: View only) – the other boxes are left empty
+  final Map<String, Set<String>> only;
+  /// round 92: a line under a row's name
+  final Map<String, String> notes;
+  const PermTable({super.key, required this.rows, required this.on, this.approval = const {}, required this.onChange, this.only = const {}, this.notes = const {}});
   @override
   Widget build(BuildContext context) {
     final phone = isPhone(context);
@@ -658,9 +700,10 @@ class PermTable extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Text(r[1], style: ts(w: FontWeight.w600, size: phone ? 12.5 : null)),
                   if (approval.contains(r[0])) Text('Add / Edit / Delete need approval', style: ts(size: Z.fsXs, color: C.mu)),
+                  if (notes[r[0]] != null) Text(notes[r[0]]!, style: ts(size: Z.fsXs, color: C.mu)),
                 ]),
               ),
-              for (final a in R45_ACTS) box(r[0], a[0]),
+              for (final a in R45_ACTS) (only[r[0]] == null || only[r[0]]!.contains(a[0])) ? box(r[0], a[0]) : const SizedBox(),
             ]),
         ],
       ),

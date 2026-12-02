@@ -3,6 +3,7 @@
 // cannot share a journal (GST against Cash) are refused before saving.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/js.dart';
 import 'package:plywood_accounts/app/ctl.dart' show store;
 import 'package:plywood_accounts/pages/entry_tabs.dart' show entryLines;
@@ -44,6 +45,7 @@ Future<void> plus(WidgetTester t, String side, String what) async {
 }
 
 void main() {
+  Api.bookView.value = 'all'; // round 91: these checks are of the GST + STP view (every entry, as before)
   testWidgets('no Mode, Reference or Account; a + on each section with the four options', (t) async {
     await open(t, const JournalEntryForm());
     expect(find.text('Mode'), findsNothing);
@@ -71,16 +73,16 @@ void main() {
       {'side': 'cr', 'kind': 'bank', 'acct': 'Cash', 'amt': '100'},
     ]));
     expect(find.text('GST'), findsOneWidget);
-    expect(find.text('Cash'), findsWidgets);
+    expect(find.text('STP'), findsWidgets);
     expect(find.text('GST Balance: ₹1,180.00 Dr'), findsOneWidget);
-    expect(find.text('Cash Balance: ₹400.00 Dr'), findsOneWidget);
-    expect(find.text('Select GST or Cash'), findsOneWidget);
+    expect(find.text('STP Balance: ₹400.00 Dr'), findsOneWidget);
+    expect(find.text('Select GST or STP'), findsOneWidget);
     await t.tap(find.text('Save entry'));
     await t.pump(const Duration(milliseconds: 200));
-    expect(find.text('Select GST or Cash for the party'), findsOneWidget);
+    expect(find.text('Select GST or STP for the party'), findsOneWidget);
     await t.tap(find.text('GST'));
     await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('Select GST or Cash'), findsNothing);
+    expect(find.text('Select GST or STP'), findsNothing);
   });
 
   testWidgets('expense / income lines: Cash only, GST cannot be picked; a bank line has no GST / Cash', (t) async {
@@ -88,11 +90,11 @@ void main() {
       {'side': 'dr', 'kind': 'expense', 'head': 'Rent', 'amt': '100'},
       {'side': 'cr', 'kind': 'bank', 'acct': 'Cash', 'amt': '100'},
     ]));
-    expect(find.text('Cash only (GST not available)'), findsOneWidget);
+    expect(find.text('STP only (GST not available)'), findsOneWidget);
     expect(find.text('GST'), findsOneWidget); // the one greyed tab of the expense line; none on the bank line
     await t.tap(find.text('GST'));
     await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('Cash only (GST not available)'), findsOneWidget);
+    expect(find.text('STP only (GST not available)'), findsOneWidget);
   });
 
   testWidgets('round 73: GST party against a Cash party is no longer refused', (t) async {
@@ -130,7 +132,7 @@ void main() {
     expect(ls.firstWhere((x) => x['kind'] == 'expense')['bill'], 'CASH');
     final l = entryLines('general', e);
     expect(l.any((x) => x[1] == 'Sharma Traders (GST) · ₹1,000.00'), isTrue);
-    expect(l.any((x) => x[1] == 'Greenply (Cash) · ₹700.00'), isTrue);
+    expect(l.any((x) => x[1] == 'Greenply (STP) · ₹700.00'), isTrue);
   });
 
   testWidgets('Approve challan: "Edit details" to change a rate, GST Inclusive / Exclusive or any other detail', (t) async {

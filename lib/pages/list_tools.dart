@@ -59,7 +59,7 @@ class ListFilter {
       [
         if (from.isNotEmpty || to.isNotEmpty) 'Period: ${from.isEmpty ? '…' : fmtD(from)} – ${to.isEmpty ? '…' : fmtD(to)}' else 'All dates',
         if (p.isNotEmpty) 'Party: $p',
-        if (bill.isNotEmpty) 'Bill: ${bill == 'GST' ? 'Tax' : 'Cash'}',
+        if (bill.isNotEmpty) 'Bill: ${bill == 'GST' ? 'Tax' : 'STP'}',
         if (cat.isNotEmpty) 'Category: $cat',
         if (q.isNotEmpty) 'Search: "$q"',
         if (tab.isNotEmpty) tab,

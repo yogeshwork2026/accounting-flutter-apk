@@ -16,9 +16,10 @@ M headEntry(M f, String kind) => kind == 'Income'
     ? {...V('Income', f['mode'], 'Income', f['amt'], str(f['nar']).trim()), 'date': f['date'], 'cat': f['cat']}
     : {...V('Expense', 'Expense', f['mode'], f['amt'], str(f['nar']).trim()), 'date': f['date'], 'cat': f['cat']};
 
-List<List<dynamic>> payRecModes(M db) => [...moneyAccts(db).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheques in hand']];
+// round 91: in GST only view the STP account is not offered (cash expenses, incomes and transfers are STP entries)
+List<List<dynamic>> payRecModes(M db) => [...moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheques in hand']];
 List<List<dynamic>> payFromModes(M db, dynamic amt, dynamic keep) => [
-      ['Cash', 'Cash', 'available ${money(availToPay(db, 'Cash'))}'],
+      if (!Api.gstOnly) ['Cash', 'STP', 'available ${money(availToPay(db, 'Cash'))}'],
       ...banksThatCanPay(db, amt, keep).map((b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}']),
       ['Cheque', 'Cheques in hand'],
     ];
@@ -37,7 +38,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
   String get word => kind.toLowerCase();
   String get from => kind == 'Income' ? 'Received in' : 'Paid from';
   M heads = {'expCats': [], 'incCats': [], 'expDirect': null, 'incDirect': null};
-  M f = {'date': today(), 'cat': '', 'amt': '', 'mode': 'Cash', 'nar': ''};
+  M f = {'date': today(), 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'nar': ''};
   String q = '', cf = '', _fk = '';
   late M fl = nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to'])} : {'from': range('month')[0], 'to': range('month')[1]};
   int page = 1, reload = 0;
@@ -333,7 +334,7 @@ class GeneralCreate extends StatefulWidget {
 class _GeneralCreateState extends State<GeneralCreate> {
   M get db => store.db!;
   String kind = 'Expense';
-  M f = {'date': today(), 'cat': '', 'amt': '', 'mode': 'Cash', 'to': '', 'nar': ''};
+  M f = {'date': today(), 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'to': '', 'nar': ''};
   void set(String k, String v) => setState(() => f[k] = v);
   @override
   Widget build(BuildContext context) {
@@ -366,7 +367,7 @@ class _GeneralCreateState extends State<GeneralCreate> {
                 v: kind,
                 c: (k) => setState(() {
                       kind = k;
-                      f = {'date': f['date'], 'cat': '', 'amt': '', 'mode': 'Cash', 'to': '', 'nar': ''};
+                      f = {'date': f['date'], 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'to': '', 'nar': ''};
                     }),
                 o: const [
                   ['Expense', 'Expense', 'TrendingDown'],
@@ -388,7 +389,7 @@ class _GeneralCreateState extends State<GeneralCreate> {
                   hint: 'Add categories or switch Direct / Indirect on the Expenses page'),
             Fld(l: kind == 'Income' ? 'Received in' : 'From account', height: Z.hPay, ns: true, v: f['mode'], c: (v) => set('mode', v), o: M_),
             if (kind == 'Transfer') Fld(l: 'To account', v: f['to'], c: (v) => set('to', v), o: M_.where((a) => a[0] != f['mode']).toList()),
-            Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => set('nar', v), ph: kind == 'Expense' ? 'e.g. Freight paid by PhonePe' : kind == 'Income' ? 'e.g. Commission received' : 'e.g. Cash deposited in bank'),
+            Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => set('nar', v), ph: kind == 'Expense' ? 'e.g. Freight paid by PhonePe' : kind == 'Income' ? 'e.g. Commission received' : 'e.g. STP deposited in bank'),
           ]),
           Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 10),

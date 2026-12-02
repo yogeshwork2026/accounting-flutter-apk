@@ -2,6 +2,7 @@
 // discount and Cash for party of the manual form; GST against Cash is no longer refused on the General Entry form.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/js.dart';
 import 'package:plywood_accounts/app/ctl.dart' show store;
 import 'package:plywood_accounts/pages/assistant.dart' show ChatForm;
@@ -34,6 +35,7 @@ Future<void> open(WidgetTester t, Widget w) async {
 }
 
 void main() {
+  Api.bookView.value = 'all'; // round 91: these checks are of the GST + STP view (every entry, as before)
   testWidgets('the screenshot entry: Cr Navkar (GST) / Dr Purchase Exp (Cash) – no "cannot be posted"', (t) async {
     await open(t, const JournalEntryForm(devLines: [
       {'side': 'cr', 'kind': 'party', 'to': 'n', 'bill': 'GST', 'amt': '1099'},
@@ -87,7 +89,7 @@ void main() {
     expect(find.text('Claim discount'), findsWidgets);
     expect(find.text('− ₹50.00'), findsOneWidget); // 5% of 1,000
     expect(find.text('₹1,121.00'), findsOneWidget); // 950 + 171 GST
-    expect(find.text('Cash for party (not part of the bill)'), findsOneWidget);
+    expect(find.text('STP for party (not part of the bill)'), findsOneWidget);
     expect(find.text('Exclusive GST'), findsWidgets);
   });
 }

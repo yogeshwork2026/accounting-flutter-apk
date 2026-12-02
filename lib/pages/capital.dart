@@ -136,7 +136,7 @@ class _CapitalPageState extends State<CapitalPage> with Refetch {
       title: 'Calculation',
       ic: 'Percent',
       child: Tbl(phoneTable: true, h: const ['', 'Amount'], rows: [
-        ['Stock + Cash in hand + Bank + Debtors', money(ta)],
+        [Api.gstOnly ? 'Stock + Bank + Debtors' : 'Stock + STP + Bank + Debtors', money(ta)], // round 92
         ['Less: Bank OD + Other liabilities', '− ${money(tl)}'],
       ], foot: ['Capital = Assets − Liabilities', money(cap)]),
     );

@@ -12,7 +12,7 @@ import 'pages/dev.dart';
 import 'pages/superadmin_storage.dart' show SuperAdminHome;
 import 'core/api.dart';
 import 'core/js.dart';
-import 'core/logic.dart' show partiesOf, snoOffset;
+import 'core/logic.dart' show partiesOf, snoOffset, stpHidden;
 import 'ui/icons.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -90,6 +90,8 @@ Future<void> main() async {
     ctl.refreshMe(); // permissions may have changed since the last sign-in
     ctl.startLive(); // round 81: live chat / alerts, push token
   }
+  stpHidden = () => Api.gstOnly; // round 92: GST mode hides the STP account everywhere
+  StpGuard.install(); // round 92: back to GST after 3 minutes with no activity / when closed or minimised
   // back in front (phone unlocked, window focused) → latest data from the server
   AppLifecycleListener(onResume: () {
     Api.staleRev(); // round 39: back in front → ask whether anything changed meanwhile
@@ -125,7 +127,8 @@ class PlywoodApp extends StatelessWidget {
               systemNavigationBarColor: C.card,
               systemNavigationBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
             ),
-            child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()])),
+            // round 92: every touch / click is activity (GST + STP stays open while the app is being used)
+            child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => StpGuard.poke(), child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: child)), const Positioned.fill(child: BusyOverlay()), const ToastHost()]))),
           ),
           home: const _Root(),
         ),

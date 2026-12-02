@@ -199,14 +199,15 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         // profit, Capital); phone – two to a row with Capital right next to Net profit
         if (!isPhone(context)) ...[
         CardGrid(cols: 5, minW: 170, equal: true, children: [
-          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
           tile('Outstanding receivable', money(totalRecv),
-              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? 'GST ${money(r['gst'])} · Cash ${money(r['cash'])}' : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
+              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? (Api.gstOnly ? 'GST ${money(r['gst'])}' : 'GST ${money(r['gst'])} · STP ${money(r['cash'])}') : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
           tile('Outstanding payable', money(totalPay),
-              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? 'GST ${money(py['gst'])} · Cash ${money(py['cash'])}' : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
-          tile('Cash in hand', money(dd['cash']),
-              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current cash balance', page: 'Ledger', extra: {'acct': 'Cash'}),
+              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? (Api.gstOnly ? 'GST ${money(py['gst'])}' : 'GST ${money(py['gst'])} · STP ${money(py['cash'])}') : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
+          if (!Api.gstOnly) // round 91: the STP account is shown in GST + STP view only
+          tile('STP', money(dd['cash']),
+              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current STP balance', page: 'Ledger', extra: {'acct': 'Cash'}),
         ]),
         const SizedBox(height: 14),
         CardGrid(cols: capTile != null ? 5 : 4, minW: 170, equal: true, children: [
@@ -237,17 +238,18 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         ]),
         ] else ...[
         CardGrid(cols: 4, equal: true, children: [
-          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: 'Cash ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: 'Cash ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
+          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
           tile('Outstanding receivable', money(totalRecv),
-              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? 'GST ${money(r['gst'])} · Cash ${money(r['cash'])}' : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
+              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? (Api.gstOnly ? 'GST ${money(r['gst'])}' : 'GST ${money(r['gst'])} · STP ${money(r['cash'])}') : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
           tile('Outstanding payable', money(totalPay),
-              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? 'GST ${money(py['gst'])} · Cash ${money(py['cash'])}' : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
+              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? (Api.gstOnly ? 'GST ${money(py['gst'])}' : 'GST ${money(py['gst'])} · STP ${money(py['cash'])}') : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
         ]),
         const SizedBox(height: 14),
         CardGrid(cols: 5, minW: 190, equal: true, children: [
-          tile('Cash in hand', money(dd['cash']),
-              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current cash balance', page: 'Ledger', extra: {'acct': 'Cash'}),
+          if (!Api.gstOnly) // round 91: the STP account is shown in GST + STP view only
+          tile('STP', money(dd['cash']),
+              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current STP balance', page: 'Ledger', extra: {'acct': 'Cash'}),
           tile('Bank balance', fmtBank(bBal),
               ic: 'Landmark',
               tone: bBal < -0.005 ? 'bad' : null,

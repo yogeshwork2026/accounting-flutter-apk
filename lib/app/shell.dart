@@ -16,6 +16,7 @@ import '../pages/registry.dart';
 import '../pages/print.dart' show openPrintSetup;
 import '../core/paper.dart';
 import 'ctl.dart';
+import '../core/store.dart' show DataLayer;
 
 const CREATE = [
   ['challan', 'Create Challan'], // round 40
@@ -457,7 +458,7 @@ class _ShellState extends State<Shell> {
           const Spacer(),
           // round 29: the AI Assistant opens only from here (not from the sidebar)
           if (ctl.cur() != 'AI Assistant' && ctl.allowed().contains('AI Assistant')) ...[
-            Btn(mob ? '' : 'AI Assistant', icon: 'Wand', height: 34, tip: 'Open AI Assistant', onTap: () => ctl.go('AI Assistant', {'back': ctl.cur()})),
+            AiModeButton(phone: mob, onTap: () => ctl.go('AI Assistant', {'back': ctl.cur()})), // round 92: green GST · orange GST + STP
             const SizedBox(width: 10),
           ],
           if (cl.isNotEmpty) ...[
@@ -486,6 +487,8 @@ class _ShellState extends State<Shell> {
             const SizedBox(width: 10),
           ],
           const _SyncBadge(),
+          const SizedBox(width: 8),
+          const BookViewSwitch(), // round 91/92: GST / GST + STP, always shown
           if (!mob && !narrow) ...[
             const SizedBox(width: 10),
             Container(
@@ -1338,8 +1341,8 @@ class _ShellState extends State<Shell> {
                 ),
               ),
               const _SyncBadge(),
-              // round 25: the AI Assistant from every page
-              if (cur != 'AI Assistant' && ctl.allowed().contains('AI Assistant')) act('Wand', 'AI Assistant', () => ctl.go('AI Assistant', {'back': cur})),
+              // mobile: no GST / GST + STP label in header; tapping the colored AI icon opens the dropdown
+              _MobileAiBookButton(cur: cur),
               act('Bell', 'Alerts', _alertsSheet, badge: total),
               const SizedBox(width: 2),
             ],
@@ -1457,7 +1460,16 @@ class _DropState extends State<_Drop> {
         controller: _c,
         overlayChildBuilder: (ctx) {
           final sw = MediaQuery.sizeOf(ctx).width;
-          final w = sw <= 600 ? sw - 16 : widget.width;
+          final w = sw <= 600 ? (widget.width < sw - 16 ? widget.width : sw - 16) : widget.width;
+          // round 92: the panel always stays on the screen (8 px from each side). It hangs from the button's right
+          // edge; a button far from the right side (the GST pill on a phone) moved it off the left edge before.
+          var dx = 0.0;
+          final box = context.findRenderObject();
+          if (box is RenderBox && box.hasSize) {
+            final right = box.localToGlobal(Offset(box.size.width, 0)).dx;
+            if (right - w < 8) dx = 8 - (right - w);
+            if (right + dx > sw - 8) dx = (sw - 8) - right;
+          }
           return CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): _c.hide},
             child: Stack(
@@ -1466,7 +1478,7 @@ class _DropState extends State<_Drop> {
                   link: _link,
                   targetAnchor: Alignment.bottomRight,
                   followerAnchor: Alignment.topRight,
-                  offset: const Offset(0, 8),
+                  offset: Offset(dx, 8),
                   child: Align(
                     alignment: Alignment.topRight,
                     child: TapRegion(
@@ -2103,4 +2115,273 @@ class _SilentPullState extends State<SilentPull> {
 
   @override
   Widget build(BuildContext context) => NotificationListener<ScrollNotification>(onNotification: _on, child: widget.child);
+}
+
+
+/// round 91: which view of the books is open – "GST" (the default after every login and app start) or "GST + STP"
+/// (every entry, as before). Always shown in the top bar, on every page. Tapping it opens the switch: GST + STP needs
+/// the Admin or the STP › View tick (Users › Permissions); the server checks that too and writes every switch to the
+/// Activity Log.
+/// round 92: GST + STP asks for the user's own login password every time, and the app goes back to GST by itself
+/// after 3 minutes with no activity and when it is closed or minimised (StpGuard). The AI Assistant button is green in
+/// GST and orange in GST + STP.
+
+Future<void> switchBookView(String v) async {
+  if ((v == 'all') == !Api.gstOnly) return;
+  String? pw;
+  if (v == 'all') {
+    pw = await _askStpPassword();
+    if (pw == null) return;
+  }
+  Api.hold();
+  try {
+    await DataLayer.whenSaved(); // nothing half-saved is carried into the other view
+    await Api.setBookView(v, password: pw);
+    await store.load(onAuthFail: () => ctl.logout());
+    store.emitDataChanged(true);
+    ctl.fetchAlerts();
+    // round 93: no message on a switch (only a wrong password is told)
+  } on ApiError catch (e) {
+    notify(e.message.isNotEmpty ? e.message : 'Could not switch', 'bad');
+  } catch (_) {
+    notify('Could not switch', 'bad');
+  } finally {
+    Api.release();
+  }
+}
+
+/// round 92: the password step before GST + STP (the user's own login password; the server checks it)
+Future<String?> _askStpPassword() {
+  var pw = '';
+  return openModal<String>(
+    (ctx) => StatefulBuilder(
+      builder: (ctx, set) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Fld(l: 'Password', v: pw, t: 'password', autoFocus: true, noCheck: true, c: (x) => pw = x),
+        const SizedBox(height: 14),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
+          const SizedBox(width: 8),
+          Btn.primary('OK', icon: 'Lock', onTap: () {
+            if (pw.isEmpty) return;
+            Navigator.of(ctx).pop(pw);
+          }),
+        ]),
+      ]),
+    ),
+    title: 'GST + STP',
+    maxWidth: 420,
+  );
+}
+
+/// round 92: back to GST by itself – 3 minutes with no touch / click / key, or the app closed or minimised
+class StpGuard {
+  static Timer? _t;
+  static const idle = Duration(minutes: 3);
+  static bool _on = false;
+
+  /// called once at start-up
+  static void install() {
+    if (_on) return;
+    _on = true;
+    Api.bookView.addListener(() => Api.gstOnly ? _t?.cancel() : poke());
+    HardwareKeyboard.instance.addHandler((_) {
+      poke();
+      return false;
+    });
+    AppLifecycleListener(
+      onHide: () => revert('app minimised'),
+      onPause: () => revert('app minimised'),
+      onDetach: () => revert('app closed'),
+    );
+  }
+
+  /// any activity: the 3 minutes start again
+  static void poke() {
+    if (Api.gstOnly) return;
+    _t?.cancel();
+    _t = Timer(idle, () => revert('3 minutes with no activity'));
+  }
+
+  static Future<void> revert(String why) async {
+    if (Api.gstOnly) return;
+    _t?.cancel();
+    try {
+      await DataLayer.whenSaved().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    if (Api.gstOnly) return;
+    Api.dropToGst(why);
+    // an open pop-up / page on top may show STP figures: closed
+    try {
+      shellNavKey.currentState?.popUntil((r) => r.isFirst);
+      navKey.currentState?.popUntil((r) => r.isFirst);
+    } catch (_) {}
+    try {
+      await store.load(onAuthFail: () => ctl.logout());
+      store.emitDataChanged(true);
+      ctl.fetchAlerts();
+    } catch (_) {}
+    // round 93: no message (the colour of the AI button and the header show GST again)
+  }
+}
+
+/// round 92: the AI Assistant button takes the colour of the mode – green in GST, orange in GST + STP
+class AiModeButton extends StatelessWidget {
+  final bool phone;
+  final VoidCallback onTap;
+  const AiModeButton({super.key, required this.phone, required this.onTap});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+    valueListenable: Api.bookView,
+    builder: (_, v, __) {
+      final all = v == 'all';
+      final fg = all ? C.warn : C.ok, bg = all ? C.warnBg : C.okBg;
+      final tip = 'Open AI Assistant (${all ? 'GST + STP' : 'GST'} mode)';
+      if (phone) return IconButton(tooltip: tip, onPressed: onTap, icon: Ic('Wand', size: 22, color: fg));
+      return Tooltip(
+        message: tip,
+        child: Hover(
+          onTap: onTap,
+          builder: (h) => Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(color: bg, border: Border.all(color: fg.withValues(alpha: h ? .9 : .5)), borderRadius: BorderRadius.circular(8)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Ic('Wand', size: 15, color: fg),
+              const SizedBox(width: 6),
+              Text('AI Assistant', style: ts(size: Z.fsSm, w: FontWeight.w600, color: fg)),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class BookViewSwitch extends StatelessWidget {
+  final bool compact;
+  const BookViewSwitch({super.key, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+    valueListenable: Api.bookView,
+    builder: (_, v, __) {
+      final all = v == 'all';
+      final fg = all ? C.warn : C.ok, bg = all ? C.warnBg : C.okBg;
+      return _Drop(
+        width: 200,
+        button: (open) => Tooltip(
+          message: all ? 'GST + STP mode – tap to change' : 'GST mode – tap to change',
+          child: Hover(
+            onTap: open,
+            builder: (h) => Container(
+              height: compact ? 28 : 34,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
+              margin: EdgeInsets.only(right: compact ? 4 : 0),
+              decoration: BoxDecoration(color: bg, border: Border.all(color: fg.withValues(alpha: h ? .9 : .5)), borderRadius: BorderRadius.circular(99)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Ic(all ? 'Layers' : 'FileText', size: compact ? 12 : 13, color: fg),
+                const SizedBox(width: 5),
+                Text(all ? 'GST + STP' : 'GST', style: ts(size: compact ? 11.5 : Z.fsSm, w: FontWeight.w700, color: fg)),
+              ]),
+            ),
+          ),
+        ),
+        panel: (close) {
+          final may = mayViewStp(ctl.me);
+          // round 93: only the two choices, no other text
+          Widget opt(String key, String title, String sub, String icon, {bool off = false}) => Opacity(
+            opacity: off ? .5 : 1,
+            child: _DdItem(
+              icon: icon,
+              text: title,
+              trail: v == key ? Ic('Check', size: 15, color: C.acIc) : null,
+              onTap: () {
+                if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
+                close();
+                switchBookView(key);
+              },
+            ),
+          );
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            opt('gst', 'GST', 'Only GST entries, totals and balances', 'FileText'),
+            opt('all', 'GST + STP', '', 'Layers', off: !may),
+          ]);
+        },
+      );
+    },
+  );
+}
+
+/// Mobile header: shows only the colored AI icon (green = GST, orange = GST + STP) without any text label.
+/// Single tap opens AI Assistant chat; holding for 10 seconds opens the GST / GST + STP mode dropdown.
+class _MobileAiBookButton extends StatefulWidget {
+  final String cur;
+  const _MobileAiBookButton({required this.cur});
+  @override
+  State<_MobileAiBookButton> createState() => _MobileAiBookButtonState();
+}
+
+class _MobileAiBookButtonState extends State<_MobileAiBookButton> {
+  Timer? _holdTimer;
+  bool _held = false;
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+    valueListenable: Api.bookView,
+    builder: (_, v, __) {
+      final all = v == 'all';
+      final fg = all ? C.warn : C.ok;
+      final canAi = widget.cur != 'AI Assistant' && ctl.allowed().contains('AI Assistant');
+      return _Drop(
+        width: 200,
+        button: (open) => Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (_) {
+            _held = false;
+            _holdTimer?.cancel();
+            _holdTimer = Timer(const Duration(seconds: 10), () {
+              if (!mounted) return;
+              _held = true;
+              open();
+            });
+          },
+          onPointerUp: (_) {
+            _holdTimer?.cancel();
+            if (!_held && canAi) ctl.go('AI Assistant', {'back': widget.cur});
+          },
+          onPointerCancel: (_) => _holdTimer?.cancel(),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Ic('Wand', size: 22, color: fg),
+          ),
+        ),
+        panel: (close) {
+          final may = mayViewStp(ctl.me);
+          Widget opt(String key, String title, String icon, {bool off = false}) => Opacity(
+            opacity: off ? .5 : 1,
+            child: _DdItem(
+              icon: icon,
+              text: title,
+              trail: v == key ? Ic('Check', size: 15, color: C.acIc) : null,
+              onTap: () {
+                if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
+                close();
+                switchBookView(key);
+              },
+            ),
+          );
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            opt('gst', 'GST', 'FileText'),
+            opt('all', 'GST + STP', 'Layers', off: !may),
+          ]);
+        },
+      );
+    },
+  );
 }

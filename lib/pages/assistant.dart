@@ -49,7 +49,18 @@ String _errText(Object e) => e is ApiError ? (e.auth ? 'Session expired — plea
 
 // ───────────────────────── chat state (kept while other pages are open) ─────────────────────────
 class AiChat extends ChangeNotifier {
-  AiChat._() : dispatch = null;
+  AiChat._() : dispatch = null {
+    // round 92: GST and GST + STP keep separate chats – a switch (or the automatic return to GST) starts a new one
+    // and the saved conversations of the other mode are not listed
+    Api.bookView.addListener(() {
+      newChat(silent: true);
+      sessions = [];
+      histTotal = 0;
+      histPage = 1;
+      histMore = true;
+      _set();
+    });
+  }
   static final i = AiChat._();
 
   /// round 81: a chat of its own for one Dispatch from Pending Orders / SPH Orders (the main chat is not touched).
@@ -704,7 +715,7 @@ class AiChat extends ChangeNotifier {
           'text': '🔎 **Details read from ${str(sm['file']).ifEmpty(str(d['name']))}**\n'
               '$who: ${party.isNotEmpty ? '**$party**' : read.isNotEmpty ? '“$read” — not an exact match, I will ask you about it' : '⚠️ not found, I will ask you'}'
               '${str(sm['billNo']).isNotEmpty ? ' · Bill no ${sm['billNo']}' : ''}${str(sm['date']).isNotEmpty ? ' · Date ${sm['date']}' : ''}'
-              '\nType: ${str(res['prompt']).contains('GST') ? 'Tax (GST)' : 'Cash'} · ${rows.length} item line(s), ${n0(sm['matched']).toInt()} matched to your products · Total ${money(n0(sm['total']))}'
+              '\nType: ${str(res['prompt']).contains('GST') ? 'Tax (GST)' : 'STP'} · ${rows.length} item line(s), ${n0(sm['matched']).toInt()} matched to your products · Total ${money(n0(sm['total']))}'
               '${un > 0 ? '\n⚠️ $un line(s) are not an exact match to your products. I will show the closest products and ask which one, or offer to add a new product.' : ''}'
               '${str(sm['warning']).isNotEmpty ? '\n⚠️ ${sm['warning']}' : ''}'
               '${_unclear(sm)}',
@@ -2268,7 +2279,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     final db = store.db ?? {};
     String nm(M l) {
       final k = str(l['kind']);
-      if (k == 'party') return '${pname(db, l['to'])} (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'Cash'})';
+      if (k == 'party') return '${pname(db, l['to'])} (${str(l['bill']).toUpperCase() == 'GST' ? 'GST' : 'STP'})';
       if (k == 'bank') return acc(db, l['acct']);
       return '${str(l['head'])} ($k)';
     }
@@ -2473,7 +2484,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         if (gstBill && k.tax > 0) row(incOn ? 'GST (incl.)' : 'GST', money(k.tax)),
         if (k.ro.abs() > 0.004) row(tt('Round off', 'Round off'), '${k.ro > 0 ? '+' : '−'} ${money(k.ro.abs())}'),
         row(tt('Total', 'Total'), money(k.total), bold: true),
-        if (cashForParty > 0) row(tt('Cash for party (bill me nahi)', 'Cash for party (not part of the bill)'), money(cashForParty)),
+        if (cashForParty > 0) row(tt('STP for party (bill me nahi)', 'STP for party (not part of the bill)'), money(cashForParty)),
         if (rateOptional && filled.any((l) => str(l['rate']).trim().isEmpty))
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(tt('Khali rate approval ke time daala jayega (approval rate 0 par nahi hoga).', 'A blank rate is added at approval (a challan is never approved at rate 0).'), style: ts(size: 11.5, color: C.mu))),
       ]),
@@ -2956,7 +2967,7 @@ class _ChallanFormCardState extends State<ChallanFormCard> with AutomaticKeepAli
             alignment: Alignment.centerLeft,
             child: IgnorePointer(
               ignoring: dis,
-              child: Seg(v: str(v['bill']), c: (x) => setState(() => v['bill'] = x), o: const [['GST', 'Tax Challan'], ['CASH', 'Cash Challan']]),
+              child: Seg(v: str(v['bill']), c: (x) => setState(() => v['bill'] = x), o: billOpts(const [['GST', 'Tax Challan'], ['CASH', 'STP Challan']], str(v['bill']))),
             ),
           ),
           _label(t('Party *', 'Party *')),

@@ -48,7 +48,7 @@ Future<void> openPrint(M doc, String kind, {String part = ''}) async {
 
 Future<void> _openPrint(M doc, String kind, {String part = ''}) => openModal(
   (ctx) => _PrintView(doc: doc, kind: kind, part: part),
-  title: 'Print ${doc['no']}${part == 'cash' ? ' · cash part' : ''}',
+  title: 'Print ${doc['no']}${part == 'cash' ? ' · STP part' : ''}',
   page: true,
   wide: true,
 );
@@ -156,7 +156,7 @@ M coForBill(M co, String bill) {
 Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '', Paper? paper}) async {
   final pp = paper ?? Paper.saved;
   // round 21: the cash (STP) part of a Tax challan prints as its own Cash challan
-  final cashPart = part == 'cash' && kind != 'quote' && stpOf(doc0) > 0;
+  final cashPart = part == 'cash' && kind != 'quote' && stpOf(doc0) > 0 && !Api.gstOnly;
   final doc = cashPart ? stpCashDoc(doc0) : doc0;
   final co = coForBill(co0, billOf(doc));
   final theme = await _pdfTheme();
@@ -294,11 +294,11 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
     if (k.ro.abs() > 0.004) ['Round off', '${k.ro > 0 ? '+' : '-'} ${money(k.ro.abs())}'],
   ];
   // round 31: a Tax challan with a cash (STP) part prints both parts on one paper; the total is the whole challan
-  final cp = !cashPart && kind != 'quote' && !ret ? k.stp : 0.0;
+  final cp = !cashPart && kind != 'quote' && !ret && !Api.gstOnly ? k.stp : 0.0; // round 92: GST mode prints the GST bill only
   final gTotal = r2(k.total + (cp > 0.004 ? cp : 0));
   if (cp > 0.004) {
     totRows.add(['GST bill total', money(k.total)]);
-    totRows.add(['Cash part', money(cp)]);
+    totRows.add(['STP part', money(cp)]);
   }
   final grand = [ret ? 'Credit to party' : 'Total', money(cp > 0.004 ? gTotal : k.total.abs())];
   final payRows = <List<String>>[];
@@ -469,8 +469,8 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                       : gst
                       ? 'Tax Challan No'
                       : cashPart
-                      ? 'Cash part of'
-                      : 'Cash Challan No',
+                      ? 'STP part of'
+                      : 'STP Challan No',
                   str(doc['no']),
                 ],
                 ['Date', dmy(doc['date'])], // round 21: D-M-Y
@@ -482,7 +482,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                   text: pw.TextSpan(
                     children: [
                       pw.TextSpan(text: '${r[0]}: ', style: s(8.5, false, grey)),
-                      pw.TextSpan(text: r[1], style: s(9, r[0].contains('No') || r[0] == 'Cash part of')),
+                      pw.TextSpan(text: r[1], style: s(9, r[0].contains('No') || r[0] == 'STP part of')),
                     ],
                   ),
                 ),
@@ -910,7 +910,9 @@ Future<void> openVoucherPrint({
 );
 
 /// round 21: the ledger PDF columns – Date (DD-MM-YYYY), Type / No, GST Debit, GST Credit, Cash Debit, Cash Credit, Balance
-const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash Debit', 'Cash Credit', 'Balance'];
+const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'STP Debit', 'STP Credit', 'Balance'];
+/// round 92: GST mode has no STP columns
+List<String> get ledgerPdfHead => Api.gstOnly ? const ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Balance'] : LEDGER_PDF_HEAD;
 
 /// the ledger rows for [LEDGER_PDF_HEAD]: each amount in the GST or the Cash column of its side, with the totals of the
 /// four columns. [balance] false leaves the Balance column empty (all accounts / day book).
@@ -966,11 +968,11 @@ const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'Cash D
               // round 27: how a receipt / payment was made (Cash in hand, a bank, a cheque…)
               if ((x['type'] == 'Receipt' || x['type'] == 'Payment') && str(x['details']).isNotEmpty) str(x['details']).split(' · ').first,
             ].join('\n'),
-      for (final a in v) a.abs() > 0.005 ? money(a) : '',
+      for (final a in (Api.gstOnly ? v.sublist(0, 2) : v)) a.abs() > 0.005 ? money(a) : '', // round 92
       !balance || x['balance'] == null ? '' : crdr(n0(x['balance']).toDouble()),
     ]);
   }
-  return (rows: rows, totals: [for (final a in t) money(r2(a))]);
+  return (rows: rows, totals: [for (final a in (Api.gstOnly ? t.sublist(0, 2) : t)) money(r2(a))]);
 }
 
 /// a simple report / list as PDF (sharePdf in pdf.js): heading lines and one table
@@ -1412,7 +1414,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
           pw.Text(k.toUpperCase(), style: s(7.5, true, grey)),
           pw.SizedBox(height: 3),
           pw.Text(money(v.abs()), style: s(13, true, col)),
-          pw.Text('GST ${money(g.abs())}  |  Cash ${money(c.abs())}', style: s(7.5, false, grey)),
+          pw.Text('GST ${money(g.abs())}  |  STP ${money(c.abs())}', style: s(7.5, false, grey)),
         ],
       ),
     ),
@@ -1471,12 +1473,12 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: blue),
               children: [
-                for (final h in const ['#', 'Code', 'Party', 'Category · City/Outer', 'Mobile', 'GST', 'Cash', 'Total'])
+                for (final h in const ['#', 'Code', 'Party', 'Category · City/Outer', 'Mobile', 'GST', 'STP', 'Total'])
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(3),
                     child: pw.Text(
                       h,
-                      textAlign: ['GST', 'Cash', 'Total'].contains(h) ? pw.TextAlign.right : pw.TextAlign.left,
+                      textAlign: ['GST', 'STP', 'Total'].contains(h) ? pw.TextAlign.right : pw.TextAlign.left,
                       style: s(8, true, PdfColors.white),
                     ),
                   ),

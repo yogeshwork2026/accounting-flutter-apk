@@ -15,7 +15,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'print.dart' show shareTablePdf, LEDGER_PDF_HEAD, ledgerPdfCols, PrintSetup;
+import 'print.dart' show shareTablePdf, ledgerPdfHead, ledgerPdfCols, PrintSetup;
 import 'details.dart';
 import 'parties.dart' show openPartyLedger;
 import 'statement.dart' show StatementView, StatementViewState;
@@ -24,7 +24,7 @@ import 'ledger_tail.dart';
 const _BILL_FILTER = [
   ['ALL', 'All'],
   ['GST', 'GST'],
-  ['CASH', 'Cash'],
+  ['CASH', 'STP'],
 ];
 String crdr(num r) =>
     money(r.abs()) +
@@ -139,7 +139,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final isAll = a == 'ALL';
     final co = str(firstSettings(db)?['name']).ifEmpty('Accounting');
     final name = isAll ? 'All accounts' : acc(db, a);
-    final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'Cash account'].join(' · ');
+    final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'STP account'].join(' · ');
     final op = n0(top['opening']), cl = n0(top['closing']);
     // round 21: DD-MM-YYYY dates; no Bill / Details columns – GST Debit, GST Credit, Cash Debit and Cash Credit instead
     final cols = ledgerPdfCols(rows, balance: !isAll, first: !isAll && (op != 0 || from.isNotEmpty) ? [from.isNotEmpty ? dmy(from) : '', 'Opening balance', '', '', '', '', crdr(op)] : null);
@@ -151,7 +151,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
         if (period.isNotEmpty) period,
         isAll ? 'Debit ${money(top['debit'])} · Credit ${money(top['credit'])}' : 'Opening ${crdr(op)} · Debit ${money(top['debit'])} · Credit ${money(top['credit'])} · Closing ${crdr(cl)}',
       ],
-      LEDGER_PDF_HEAD,
+      ledgerPdfHead,
       cols.rows,
       foot: ['', isAll ? 'Total' : 'Total / closing', ...cols.totals, isAll ? '' : crdr(cl)],
       right: const {2, 3, 4, 5, 6},
@@ -240,7 +240,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
               ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: _lbl('Bill type', Seg(v: bf, c: (v) => setState(() => bf = v), o: _BILL_FILTER)),
+                child: _lbl('Bill type', Seg(v: bf, c: (v) => setState(() => bf = v), o: billOpts(_BILL_FILTER, bf))),
               ),
             ],
           ),
@@ -369,7 +369,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
                   ),
                 ],
               ),
-              _lbl('Bill type', Seg(v: b, c: (v) => ss(() => b = v), o: _BILL_FILTER)),
+              _lbl('Bill type', Seg(v: b, c: (v) => ss(() => b = v), o: billOpts(_BILL_FILTER, b))),
               const SizedBox(height: 18),
               Row(
                 children: [
@@ -606,7 +606,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
 
     void exportParty() => csv(
       'unpaid-party-wise-$bf',
-      ['Party', 'City / Outstation', 'Area', 'Mobile', 'Bills due', 'GST', 'Cash', '0-30 days', '31-60 days', '60+ days', 'Total'],
+      ['Party', 'City / Outstation', 'Area', 'Mobile', 'Bills due', 'GST', 'STP', '0-30 days', '31-60 days', '60+ days', 'Total'],
       [
         for (final r in rows)
           () {
@@ -631,7 +631,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
         ),
         const SizedBox(height: 12),
         ...() {
-          final billSeg = Seg(v: bf, c: (v) => setState(() => bf = v), o: _BILL_FILTER);
+          final billSeg = Seg(v: bf, c: (v) => setState(() => bf = v), o: billOpts(_BILL_FILTER, bf));
           final locSeg = Seg(
             v: lf,
             c: (v) => setState(() => lf = v),
@@ -710,7 +710,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
               loading: busy,
               empty: 'Nothing unpaid',
               onRow: (i) => openPartyLedger(asMap(rows[i]['p'])['id']), // round 21: tap a party to open its ledger
-              h: const ['S No', 'Party', 'City / Outstation', 'Bills due', 'GST', 'Cash', '0–30 days', '31–60 days', '60+ days', 'Total due', ''],
+              h: const ['S No', 'Party', 'City / Outstation', 'Bills due', 'GST', 'STP', '0–30 days', '31–60 days', '60+ days', 'Total due', ''],
               rows: [
                 for (var i = 0; i < rows.length; i++)
                   () {
@@ -850,11 +850,11 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
                       Seg(
                         v: str(f['bill']),
                         c: (v) => set({...f, 'bill': v}),
-                        o: const [
+                        o: billOpts(const [
                           ['ALL', 'All'],
                           ['GST', 'Tax challan'],
-                          ['CASH', 'Cash challan'],
-                        ],
+                          ['CASH', 'STP challan'],
+                        ], str(f['bill'])),
                       ),
                     ),
                   ],
@@ -877,11 +877,11 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
                   Seg(
                     v: bf,
                     c: (v) => setState(() => bf = v),
-                    o: const [
+                    o: billOpts(const [
                       ['ALL', 'All'],
                       ['GST', 'Tax challan'],
-                      ['CASH', 'Cash challan'],
-                    ],
+                      ['CASH', 'STP challan'],
+                    ], bf),
                   ),
                 ),
               ),
@@ -1159,7 +1159,9 @@ class _CompanyProfileState extends State<CompanyProfile> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Tick where each logo prints: GST invoice (Tax challan) and / or Cash invoice (Kachha challan). When more than one is ticked, the first one is used. PNG / JPG, resized to 360 px.',
+            Api.gstOnly
+                ? 'Tick where each logo prints: GST invoice (Tax challan). When more than one is ticked, the first one is used. PNG / JPG, resized to 360 px.'
+                : 'Tick where each logo prints: GST invoice (Tax challan) and / or STP invoice (Kachha challan). When more than one is ticked, the first one is used. PNG / JPG, resized to 360 px.',
             style: ts(size: Z.fsXs, color: C.mu),
           ),
           const SizedBox(height: 10),
@@ -1182,9 +1184,9 @@ class _CompanyProfileState extends State<CompanyProfile> {
                       runSpacing: 0,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        for (final k in const [
-                          ['gst', 'GST invoice'],
-                          ['cash', 'Cash invoice'],
+                        for (final k in [
+                          const ['gst', 'GST invoice'],
+                          if (!Api.gstOnly) const ['cash', 'STP invoice'], // round 92: STP settings in GST + STP mode only
                         ])
                           InkWell(
                             onTap: () => tick(i, k[0], !truthy(ls[i][k[0]])),
@@ -1293,14 +1295,15 @@ class _CompanyProfileState extends State<CompanyProfile> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                if (!Api.gstOnly) // round 92: the STP (Kachha) setting is in GST + STP mode only
                 CheckTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
                   value: truthy(f['cashShowCo']),
-                  onChanged: (v) => _patch({'cashShowCo': v == true}, v == true ? 'Saved: company name & logo will show on Cash challans' : 'Saved: company name & logo hidden on Cash challans'),
-                  title: Text('Show company name & logo on Cash (Kachha) challan', style: ts(w: FontWeight.w700)),
+                  onChanged: (v) => _patch({'cashShowCo': v == true}, v == true ? 'Saved: company name & logo will show on STP challans' : 'Saved: company name & logo hidden on STP challans'),
+                  title: Text('Show company name & logo on STP (Kachha) challan', style: ts(w: FontWeight.w700)),
                   subtitle: Text(
-                    'Ticked: the logo, company name, address and phone numbers print on Cash (Kachha) challans. Unticked: Cash challans print without them. Tax challans always show them, quotations never do.',
+                    'Ticked: the logo, company name, address and phone numbers print on STP (Kachha) challans. Unticked: STP challans print without them. Tax challans always show them, quotations never do.',
                     style: ts(size: Z.fsXs, color: C.mu),
                   ),
                 ),
@@ -1327,8 +1330,7 @@ class _CompanyProfileState extends State<CompanyProfile> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          _cashCoCard(),
+          if (!Api.gstOnly) ...[const SizedBox(height: 14), _cashCoCard()], // round 92: GST + STP mode only
         ],
       ),
     );
@@ -1383,7 +1385,7 @@ class _CompanyProfileState extends State<CompanyProfile> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Printed on Cash (Kachha) challans in place of the company profile above. Leave the name empty to use the company profile.',
+            'Printed on STP (Kachha) challans in place of the company profile above. Leave the name empty to use the company profile.',
             style: ts(size: Z.fsXs, color: C.mu),
           ),
           const SizedBox(height: 6),

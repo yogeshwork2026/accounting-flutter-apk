@@ -18,7 +18,7 @@ import 'list_tools.dart';
 
 const ACCT = [
   ['GST', 'GST account'],
-  ['CASH', 'Cash account']
+  ['CASH', 'STP account']
 ];
 
 // ───────────────────────── Receipt ─────────────────────────
@@ -75,7 +75,7 @@ List<List<dynamic>> rcptModes(M db, [M? advInfo]) {
   final gst = n0(info['gst']), cash = n0(info['cash']), tot = n0(info['total']);
   return [
     if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
-    if (cash > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(cash)}'],
+    if (cash > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(cash)}'], // round 92: not in GST mode
     if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
     ...moneyAccts(db).map((a) => [a, acc(db, a)]),
     ['Cheque', 'Cheque (in hand)'],
@@ -84,7 +84,7 @@ List<List<dynamic>> rcptModes(M db, [M? advInfo]) {
 
 List<List<dynamic>> _remModes(M db, String? exclude, M info, String chequeLabel) => [
       if (exclude == 'CASH' && n0(info['gst']) > 0.005) ['Advance_GST', 'Advance (GST) · ${money(info['gst'])}'],
-      if (exclude == 'GST' && n0(info['cash']) > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(info['cash'])}'],
+      if (exclude == 'GST' && n0(info['cash']) > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(info['cash'])}'],
       ...moneyAccts(db).map((a) => [a, acc(db, a)]),
       ['Cheque', chequeLabel],
     ];
@@ -110,7 +110,7 @@ class ReceiptForm extends StatefulWidget {
 
 class _ReceiptFormState extends State<ReceiptForm> {
   M get db => store.db!;
-  static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': 'Cash', 'partMode': 'Cash', 'chq': '', 'note': ''};
+  static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'partMode': Api.gstOnly ? '' : 'Cash', 'chq': '', 'note': ''}; // round 92: GST mode has no STP account
   late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
   bool sh = false;
   void set(String k, String v) => setState(() => f[k] = v);
@@ -127,7 +127,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
     final a = r2(n0(f['amt']));
     final advUsed = isAdv ? (availAdv < a ? availAdv : a) : 0.0;
     final remBal = isAdv ? r2((a - advUsed) < 0 ? 0 : a - advUsed) : 0.0;
-    final remMode = str(f['partMode']).ifEmpty('Cash');
+    final remMode = str(f['partMode']).ifEmpty(Api.gstOnly ? '' : 'Cash');
     String rno(List<M> extra) => nextNo([...vouchersOf(db), ...extra].where((x) => x['type'] == 'Receipt').toList(), 'RCP-', 'ref');
     M mk() => {
           ...V('Receipt', mode, 'P:$party', a, str(f['note']).trim().ifEmpty(mode == 'Cheque' ? 'Cheque received' : 'Received'), rno([]), bill),
@@ -138,7 +138,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
 
     void reset() {
       setState(() {
-        f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? 'Cash' : mode};
+        f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? (Api.gstOnly ? '' : 'Cash') : mode};
         sh = false;
       });
       widget.done?.call();
@@ -199,8 +199,8 @@ class _ReceiptFormState extends State<ReceiptForm> {
             ns: true,
             v: bill,
             c: (v) => set('bill', v),
-            o: ACCT.map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
-            hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : 'Tax challans and cash challans are kept in separate accounts'),
+            o: billOpts(ACCT, str(f['bill'])).map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
+            hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : Api.gstOnly ? 'Tax challans' : 'Tax challans and STP challans are kept in separate accounts'),
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
         Fld(l: 'Received in', height: Z.hPay, req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
@@ -396,11 +396,11 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
           extraActive: gf != 'ALL',
           onResetExtra: () => setState(() => gf = 'ALL'),
           filterFirst: true,
-          lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: const [
+          lead: Seg(v: gf, c: (v) => setState(() => gf = v), o: billOpts(const [
             ['ALL', 'All'],
             ['GST', 'Tax'],
-            ['CASH', 'Cash'],
-          ]),
+            ['CASH', 'STP'],
+          ], gf)),
           children: [shareBtn(() => _pdf(share: true))],
         ),
         search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
@@ -611,7 +611,7 @@ class _EditRcptState extends State<_EditRcpt> {
             hint: moved ? 'Moves to ${pname(db, newP)} – both accounts change on save' : 'Pick another customer to move this receipt'),
         Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
-        Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: ACCT),
+        Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: billOpts(ACCT, str(f['bill']))),
         if (!memo) Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
         if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note (optional)', v: f['note'], c: (x) => set('note', x)),
@@ -683,7 +683,7 @@ List<List<dynamic>> payFrom(M db, [M? advInfo]) {
   final gst = n0(info['gst']), cash = n0(info['cash']), tot = n0(info['total']);
   return [
     if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
-    if (cash > 0.005) ['Advance_CASH', 'Advance (Cash) · ${money(cash)}'],
+    if (cash > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(cash)}'], // round 92: not in GST mode
     if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
     ...moneyAccts(db).map((a) => [a, acc(db, a)]),
     ['Cheque', 'Cheques in hand'],
@@ -836,7 +836,7 @@ class _PaymentFormState extends State<PaymentForm> {
       final what = pi != null
           ? 'Payment against ${pi['no']}${truthy(pi['billNo']) ? ' (bill ${pi['billNo']})' : ''}'
           : obB.isNotEmpty
-              ? 'Against opening balance (${obB == 'GST' ? 'Tax' : 'Cash'} account)'
+              ? 'Against opening balance (${obB == 'GST' ? 'Tax' : 'STP'} account)'
               : 'Advance / on account';
       final note = str(f['note']).trim();
       final base = what + (note.isNotEmpty ? ' · $note' : '');
@@ -896,14 +896,14 @@ class _PaymentFormState extends State<PaymentForm> {
     final bGst = party.isNotEmpty ? bal(db, 'P:$party', 'GST') : 0.0;
     final bCash = party.isNotEmpty ? bal(db, 'P:$party', 'CASH') : 0.0;
     String balTag(double b) => b < -0.005 ? 'payable ${money(-b)}' : b > 0.005 ? 'receivable ${money(b)}' : '₹0.00';
-    final acctOpts = ACCT.map((x) {
+    final acctOpts = billOpts(ACCT).map((x) {
       if (party.isEmpty) return x;
       final b = x[0] == 'GST' ? bGst : bCash;
       return [x[0], '${x[1]} · ${balTag(b)}'];
     }).toList();
     final partyHint = party.isEmpty
         ? null
-        : '${bTot > 0.005 ? 'Receivable ${money(bTot)}' : 'Payable now ${money((-bTot).clamp(0.0, double.infinity))}'} · GST ${balTag(bGst)} · Cash ${balTag(bCash)}';
+        : '${bTot > 0.005 ? 'Receivable ${money(bTot)}' : 'Payable now ${money((-bTot).clamp(0.0, double.infinity))}'} · GST ${balTag(bGst)}${Api.gstOnly ? '' : ' · STP ${balTag(bCash)}'}'; // round 92
     final totalOpenInv = r2(sum(open, (i) => n0(i['bal'])));
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -971,7 +971,7 @@ class _PaymentFormState extends State<PaymentForm> {
                     c: (v) => setRow(i, 'm', v),
                     o: opts.where((o) => o[0] == rows[i]['m'] || !used.contains(str(o[0]))).toList(),
                     hint: rows[i]['k'] == 'cash'
-                        ? 'Cash in hand: ${money(bal(db, 'Cash'))}'
+                        ? 'STP: ${money(bal(db, 'Cash'))}'
                         : rows[i]['k'] == 'bank'
                             ? 'Available: ${money(availToPay(db, str(rows[i]['m'])))}'
                             : rows[i]['k'] == 'advance'
@@ -1248,7 +1248,7 @@ class _EditPayState extends State<_EditPay> {
             dis: inv != null,
             v: f['bill'],
             c: (x) => set('bill', x),
-            o: ACCT,
+            o: billOpts(ACCT, str(f['bill'])),
             hint: inv != null ? 'Same as purchase invoice ${inv['no']}' : null),
         Fld(l: 'Paid from', height: Z.hPay, ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
         Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
