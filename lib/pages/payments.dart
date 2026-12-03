@@ -304,9 +304,9 @@ class _DepositState extends State<_Deposit> {
   }
 }
 
+// round 95: Receipt and Payment open on All time (was This month)
 M _flInit(M? nav) {
-  final r = range('month');
-  return nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to']), 'party': str(nav?['party'])} : {'from': r[0], 'to': r[1], 'party': ''};
+  return nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to']), 'party': str(nav?['party'])} : {'from': '', 'to': '', 'party': ''};
 }
 
 /// Receipt page

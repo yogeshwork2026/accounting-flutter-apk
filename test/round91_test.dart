@@ -1,7 +1,7 @@
 // Round 91: Cash is called STP; GST only (default) and GST + STP views.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plywood_accounts/app/shell.dart' show BookViewSwitch;
+import 'package:plywood_accounts/app/shell.dart' show BookModeMenu;
 import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/ui/widgets.dart' show billOpts;
@@ -44,14 +44,15 @@ void main() {
     expect(mayViewStp(null), isFalse);
   });
 
-  testWidgets('the top bar always says which view is open', (t) async {
+  testWidgets('round 95: the mode menu shows no label of its own; a tap shows GST and GST + STP', (t) async {
     Api.bookView.value = 'gst';
-    await t.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: BookViewSwitch()))));
-    expect(find.text('GST'), findsOneWidget); // round 92: the label is "GST"
-    Api.bookView.value = 'all';
-    await t.pump();
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: BookModeMenu(child: Text('Filters'))))));
+    expect(find.text('GST'), findsNothing);
+    expect(find.text('GST + STP'), findsNothing);
+    await t.tap(find.text('Filters'));
+    await t.pumpAndSettle();
+    expect(find.text('GST'), findsOneWidget);
     expect(find.text('GST + STP'), findsOneWidget);
-    Api.bookView.value = 'gst';
-    await t.pump();
   });
+
 }

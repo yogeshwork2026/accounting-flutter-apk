@@ -487,8 +487,7 @@ class _ShellState extends State<Shell> {
             const SizedBox(width: 10),
           ],
           const _SyncBadge(),
-          const SizedBox(width: 8),
-          const BookViewSwitch(), // round 91/92: GST / GST + STP, always shown
+          // round 95: no GST / GST + STP label in the header; the mode is switched from the Dashboard filter
           if (!mob && !narrow) ...[
             const SizedBox(width: 10),
             Container(
@@ -1341,8 +1340,9 @@ class _ShellState extends State<Shell> {
                 ),
               ),
               const _SyncBadge(),
-              // mobile: no GST / GST + STP label in header; tapping the colored AI icon opens the dropdown
-              _MobileAiBookButton(cur: cur),
+              // round 95: no GST / GST + STP label and no press-and-hold; the AI icon only opens the AI Assistant.
+              // The mode is switched from the Dashboard filter (tap "Filters").
+              if (cur != 'AI Assistant' && ctl.allowed().contains('AI Assistant')) AiModeButton(phone: true, onTap: () => ctl.go('AI Assistant', {'back': cur})),
               act('Bell', 'Alerts', _alertsSheet, badge: total),
               const SizedBox(width: 2),
             ],
@@ -2183,6 +2183,7 @@ class StpGuard {
   static void install() {
     if (_on) return;
     _on = true;
+    bookModeMenu = (w) => BookModeMenu(child: w); // round 95: the Dashboard filter opens the GST / GST + STP choice
     Api.bookView.addListener(() => Api.gstOnly ? _t?.cancel() : poke());
     HardwareKeyboard.instance.addHandler((_) {
       poke();
@@ -2235,7 +2236,7 @@ class AiModeButton extends StatelessWidget {
     builder: (_, v, __) {
       final all = v == 'all';
       final fg = all ? C.warn : C.ok, bg = all ? C.warnBg : C.okBg;
-      final tip = 'Open AI Assistant (${all ? 'GST + STP' : 'GST'} mode)';
+      const tip = 'Open AI Assistant'; // round 95: no mode name shown
       if (phone) return IconButton(tooltip: tip, onPressed: onTap, icon: Ic('Wand', size: 22, color: fg));
       return Tooltip(
         message: tip,
@@ -2257,131 +2258,49 @@ class AiModeButton extends StatelessWidget {
   );
 }
 
-class BookViewSwitch extends StatelessWidget {
-  final bool compact;
-  const BookViewSwitch({super.key, this.compact = false});
+/// round 95: the GST / GST + STP choice, with no label of its own. It wraps the "Filters" title of the Dashboard
+/// filter sheet (phone) and the filter icon of the Dashboard filter bar (desktop): a tap opens a small dropdown with
+/// GST and GST + STP (a tick on the open one). GST + STP still needs the STP View tick and the password (switchBookView).
+/// The header label and the press-and-hold on the AI icon are gone.
+class BookModeMenu extends StatelessWidget {
+  final Widget child;
+  const BookModeMenu({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String>(
     valueListenable: Api.bookView,
-    builder: (_, v, __) {
-      final all = v == 'all';
-      final fg = all ? C.warn : C.ok, bg = all ? C.warnBg : C.okBg;
-      return _Drop(
-        width: 200,
-        button: (open) => Tooltip(
-          message: all ? 'GST + STP mode – tap to change' : 'GST mode – tap to change',
-          child: Hover(
-            onTap: open,
-            builder: (h) => Container(
-              height: compact ? 28 : 34,
-              padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
-              margin: EdgeInsets.only(right: compact ? 4 : 0),
-              decoration: BoxDecoration(color: bg, border: Border.all(color: fg.withValues(alpha: h ? .9 : .5)), borderRadius: BorderRadius.circular(99)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Ic(all ? 'Layers' : 'FileText', size: compact ? 12 : 13, color: fg),
-                const SizedBox(width: 5),
-                Text(all ? 'GST + STP' : 'GST', style: ts(size: compact ? 11.5 : Z.fsSm, w: FontWeight.w700, color: fg)),
-              ]),
-            ),
-          ),
-        ),
-        panel: (close) {
-          final may = mayViewStp(ctl.me);
-          // round 93: only the two choices, no other text
-          Widget opt(String key, String title, String sub, String icon, {bool off = false}) => Opacity(
-            opacity: off ? .5 : 1,
-            child: _DdItem(
-              icon: icon,
-              text: title,
-              trail: v == key ? Ic('Check', size: 15, color: C.acIc) : null,
-              onTap: () {
-                if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
-                close();
-                switchBookView(key);
-              },
-            ),
-          );
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            opt('gst', 'GST', 'Only GST entries, totals and balances', 'FileText'),
-            opt('all', 'GST + STP', '', 'Layers', off: !may),
-          ]);
-        },
-      );
-    },
-  );
-}
-
-/// Mobile header: shows only the colored AI icon (green = GST, orange = GST + STP) without any text label.
-/// Single tap opens AI Assistant chat; holding for 10 seconds opens the GST / GST + STP mode dropdown.
-class _MobileAiBookButton extends StatefulWidget {
-  final String cur;
-  const _MobileAiBookButton({required this.cur});
-  @override
-  State<_MobileAiBookButton> createState() => _MobileAiBookButtonState();
-}
-
-class _MobileAiBookButtonState extends State<_MobileAiBookButton> {
-  Timer? _holdTimer;
-  bool _held = false;
-
-  @override
-  void dispose() {
-    _holdTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String>(
-    valueListenable: Api.bookView,
-    builder: (_, v, __) {
-      final all = v == 'all';
-      final fg = all ? C.warn : C.ok;
-      final canAi = widget.cur != 'AI Assistant' && ctl.allowed().contains('AI Assistant');
-      return _Drop(
-        width: 200,
-        button: (open) => Listener(
+    builder: (_, v, __) => _Drop(
+      width: 200,
+      button: (open) => MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const ValueKey('book-mode-menu'),
           behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) {
-            _held = false;
-            _holdTimer?.cancel();
-            _holdTimer = Timer(const Duration(seconds: 10), () {
-              if (!mounted) return;
-              _held = true;
-              open();
-            });
-          },
-          onPointerUp: (_) {
-            _holdTimer?.cancel();
-            if (!_held && canAi) ctl.go('AI Assistant', {'back': widget.cur});
-          },
-          onPointerCancel: (_) => _holdTimer?.cancel(),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Ic('Wand', size: 22, color: fg),
-          ),
+          onTap: open,
+          child: Align(alignment: Alignment.centerLeft, widthFactor: 1, child: child),
         ),
-        panel: (close) {
-          final may = mayViewStp(ctl.me);
-          Widget opt(String key, String title, String icon, {bool off = false}) => Opacity(
-            opacity: off ? .5 : 1,
-            child: _DdItem(
-              icon: icon,
-              text: title,
-              trail: v == key ? Ic('Check', size: 15, color: C.acIc) : null,
-              onTap: () {
-                if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
-                close();
-                switchBookView(key);
-              },
-            ),
-          );
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            opt('gst', 'GST', 'FileText'),
-            opt('all', 'GST + STP', 'Layers', off: !may),
-          ]);
-        },
-      );
-    },
+      ),
+      panel: (close) {
+        final may = mayViewStp(ctl.me);
+        Widget opt(String key, String title, String icon, {bool off = false}) => Opacity(
+          opacity: off ? .5 : 1,
+          child: _DdItem(
+            icon: icon,
+            text: title,
+            trail: v == key ? Ic('Check', size: 15, color: C.acIc) : null,
+            onTap: () {
+              if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
+              close();
+              switchBookView(key);
+            },
+          ),
+        );
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          opt('gst', 'GST', 'FileText'),
+          opt('all', 'GST + STP', 'Layers', off: !may),
+        ]);
+      },
+    ),
   );
 }
+

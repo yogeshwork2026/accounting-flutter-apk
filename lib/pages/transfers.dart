@@ -130,7 +130,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
   M? get nav => widget.a.nav;
   M get db => store.db!;
   late String tab = nav?['back'] != null || nav?['tab'] == 'list' ? 'list' : 'add';
-  M fl = {'from': range('month')[0], 'to': range('month')[1]};
+  M fl = {'from': '', 'to': ''}; // round 95: Transfer opens on All time (was This month)
   String q = '', ac = '', _fk = '';
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;
@@ -1571,7 +1571,7 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
   M? get nav => widget.a.nav;
   M get db => store.db!;
   late String tab = str(nav?['tab']).ifEmpty('new');
-  late M fl = {'from': nav?['from'] ?? range('month')[0], 'to': nav?['to'] ?? range('month')[1], 'party': str(nav?['party'])};
+  late M fl = {'from': str(nav?['from']), 'to': str(nav?['to']), 'party': str(nav?['party'])}; // round 95: General Entry opens on All time (was This month)
   String q = '', _fk = '';
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;

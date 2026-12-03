@@ -2,7 +2,7 @@
 // "GST"; the dropdown stays on a phone's screen; the AI button shows the mode; back to GST by itself.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plywood_accounts/app/shell.dart' show BookViewSwitch, AiModeButton, StpGuard;
+import 'package:plywood_accounts/app/shell.dart' show BookModeMenu, AiModeButton, StpGuard;
 import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/pages/admin_pages.dart' show PermTable;
@@ -65,18 +65,18 @@ void main() {
     expect(on, contains(STP_PERM));
   });
 
-  testWidgets('the mode pill says GST, and its panel stays on a phone screen', (t) async {
+  testWidgets('the mode menu (Dashboard Filters title) stays on a phone screen', (t) async {
     t.view.physicalSize = const Size(360 * 3, 740 * 3);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
     Api.bookView.value = 'gst';
     await t.pumpWidget(const MaterialApp(
       home: Scaffold(
-        body: Align(alignment: Alignment.topCenter, child: Padding(padding: EdgeInsets.only(top: 20), child: BookViewSwitch(compact: true))),
+        body: Align(alignment: Alignment.topLeft, child: Padding(padding: EdgeInsets.only(top: 20, left: 18), child: BookModeMenu(child: Text('Filters')))),
       ),
     ));
-    expect(find.text('GST'), findsOneWidget);
-    await t.tap(find.text('GST'));
+    expect(find.text('GST'), findsNothing); // round 95: no label
+    await t.tap(find.text('Filters'));
     await t.pumpAndSettle();
     final panel = find.text('GST + STP'); // round 93: the panel has only the two choices
     expect(panel, findsOneWidget);

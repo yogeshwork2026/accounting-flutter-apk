@@ -3966,6 +3966,7 @@ Future<R?> openModal<R>(
   double? maxWidth,
   bool barrier = true,
   Widget Function(BuildContext ctx)? foot,
+  Widget Function(Widget title)? titleWrap, // round 95: e.g. the Dashboard "Filters" title opens the GST / GST + STP choice
 }) {
   if (page) {
     // round 21: when a pop-up (dialog / sheet) is already open on top, the new page opens above it, not inside the
@@ -4007,6 +4008,7 @@ Future<R?> openModal<R>(
         ),
         child: ModalSheet(
           title: title,
+          titleWrap: titleWrap,
           foot: foot == null ? null : Builder(builder: foot),
           child: Builder(builder: build),
         ),
@@ -4019,6 +4021,7 @@ Future<R?> openModal<R>(
     barrierDismissible: barrier,
     builder: (ctx) => ModalBox(
       title: title,
+      titleWrap: titleWrap,
       wide: wide,
       maxWidth: maxWidth,
       foot: foot == null ? null : Builder(builder: foot),
@@ -4032,7 +4035,8 @@ class ModalSheet extends StatelessWidget {
   final String? title;
   final Widget child;
   final Widget? foot;
-  const ModalSheet({super.key, this.title, required this.child, this.foot});
+  final Widget Function(Widget title)? titleWrap;
+  const ModalSheet({super.key, this.title, required this.child, this.foot, this.titleWrap});
   @override
   Widget build(BuildContext context) => FootHost(build: (_, bar) => FormScope(
     id: context,
@@ -4046,12 +4050,12 @@ class ModalSheet extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: (titleWrap ?? (w) => w)(Text(
                     title!,
                     style: ts(size: 17, w: FontWeight.w700),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                  ),
+                  )),
                 ),
                 IconButton(
                   tooltip: 'Close',
@@ -4079,7 +4083,8 @@ class ModalBox extends StatelessWidget {
   final double? maxWidth;
   final Widget child;
   final Widget? foot;
-  const ModalBox({super.key, this.title, this.wide = false, this.maxWidth, required this.child, this.foot});
+  final Widget Function(Widget title)? titleWrap;
+  const ModalBox({super.key, this.title, this.wide = false, this.maxWidth, required this.child, this.foot, this.titleWrap});
   @override
   Widget build(BuildContext context) {
     final ic = iconFor(title ?? '')[0];
@@ -4114,10 +4119,10 @@ class ModalBox extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
+                          child: (titleWrap ?? (w) => w)(Text(
                             title!,
                             style: ts(size: Z.fs + 2, w: FontWeight.w600),
-                          ),
+                          )),
                         ),
                         Btn(null, icon: 'X', onTap: () => Navigator.of(context).pop(), tip: 'Close'),
                       ],
@@ -4948,6 +4953,11 @@ class _FilterSheetState extends State<_FilterSheet> {
   }
 }
 
+/// round 95: wraps a widget so that a tap on it opens the GST / GST + STP choice (set by the shell at start-up).
+/// Used only by the Dashboard filter: the "Filters" title of the phone sheet and the filter icon on the desktop bar.
+/// No GST / GST + STP label is shown anywhere else.
+Widget Function(Widget child) bookModeMenu = (w) => w;
+
 /// round 34: the blue dot shown on a filter icon while a filter is applied
 const filterDotColor = Color(0xFF2563EB);
 Widget filterDot() => Container(
@@ -4993,7 +5003,9 @@ class FilterBar extends StatefulWidget {
   final bool compactDates;
   /// round 89 (desktop app, Dashboard): a widget at the right end of the row, after the Party box (the Search icon)
   final Widget? trail;
-  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false, this.compactDates = false, this.trail});
+  /// round 95 (Dashboard): the "Filters" title (phone sheet) / the filter icon (desktop) opens the GST / GST + STP choice
+  final bool modeMenu;
+  const FilterBar({super.key, required this.v, required this.c, this.parties, this.children = const [], this.extraActive = false, this.onResetExtra, this.defaults, this.lead, this.filterFirst = false, this.compactDates = false, this.trail, this.modeMenu = false});
   @override
   State<FilterBar> createState() => _FilterBarState();
 }
@@ -5007,7 +5019,7 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, trail: widget.trail, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, trail: widget.trail, modeMenu: widget.modeMenu, children: widget.children);
 }
 
 class _FilterBarView extends StatelessWidget {
@@ -5020,7 +5032,8 @@ class _FilterBarView extends StatelessWidget {
   final Widget? lead;
   final bool filterFirst, compactDates;
   final Widget? trail;
-  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false, this.trail}) : _children = children;
+  final bool modeMenu;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false, this.trail, this.modeMenu = false}) : _children = children;
   final List<Widget> _children;
   List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
   static bool _phone = false;
@@ -5055,6 +5068,7 @@ class _FilterBarView extends StatelessWidget {
       void open() => openModal(
         (ctx) => _FilterSheet(v: v, c: c, parties: parties, reset: def, onReset: reset),
         title: 'Filters',
+        titleWrap: modeMenu ? bookModeMenu : null, // round 95: tap "Filters" → GST / GST + STP
       );
       final btns = <Widget>[];
       for (final ch in children) {
@@ -5157,7 +5171,7 @@ class _FilterBarView extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    filterIcon(active),
+                    modeMenu ? bookModeMenu(filterIcon(active)) : filterIcon(active), // round 95: Dashboard – tap → GST / GST + STP
                     seg,
                     if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
                     Row(
@@ -5214,7 +5228,7 @@ class _FilterBarView extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  filterIcon(active),
+                  modeMenu ? bookModeMenu(filterIcon(active)) : filterIcon(active), // round 95: Dashboard – tap → GST / GST + STP
                   // round 66 (Dashboard): a narrow window scrolls the period buttons sideways instead of cutting them
                   if (compactDates && deskUi(context)) HScroll(thin: true, child: seg) else seg,
                   if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
