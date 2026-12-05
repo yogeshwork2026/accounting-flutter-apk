@@ -1103,6 +1103,9 @@ class OrderChatCache {
 String dState(M m) => str(asMap(m['dispatch'])['status']);
 
 /// the AI conversation of one order (Pending: what is missing; answer it and the server goes on)
+/// round 100 (tests): what a thread shows before the server answers
+void seedDispatchState(String id, M state) => _DispatchThread.cache[id] = state;
+
 Future<void> openDispatchThread(BuildContext context, M m, String grp) async {
   final phone = MediaQuery.sizeOf(context).width < 700;
   final w = _DispatchThread(id: str(m['id']), grp: grp, from: str(m['userName']), msg: m);
@@ -1202,7 +1205,6 @@ class _DispatchThreadState extends State<_DispatchThread> {
         err = '';
       });
       _end();
-      _autoReview();
     } catch (e) {
       if (mounted) setState(() => err = e is ApiError ? e.message : 'Could not load: $e');
     }
@@ -1220,33 +1222,43 @@ class _DispatchThreadState extends State<_DispatchThread> {
     }
   }
 
-  /// round 100: the challan is ready to save (Save as shown) → the confirmation window opens by itself, once for each
-  /// reading; afterwards the "Review & Save" button opens it again
-  String? _reviewed;
-  bool _reviewOpen = false;
+  /// round 100: the challan is ready to save → its details are shown INSIDE the AI's last message of the thread, with
+  /// Save as shown (or Checked – Save) and Make Any Changes right below it (no pop-up, no new screen)
   bool get _canReview => status == 'pending' && st['canSave'] == true && st['form'] is Map;
-  void _autoReview() {
-    if (!_canReview || busy) return;
-    final key = '${widget.id}-${maps(st['view']).length}';
-    if (_reviewed == key) return;
-    _reviewed = key;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _review();
-    });
+
+  Future<void> _reviewDone(M? r, List<String> checks) async {
+    if (r == null) return;
+    if (r['action'] == 'save') await _reply({'confirm': true, if (checks.isNotEmpty) 'checked': true});
+    if (r['action'] == 'edits') await _reply({'confirm': true, 'checked': true, 'edits': r['edits'], 'label': '✏️ Changed the details – Save'});
   }
 
-  Future<void> _review() async {
-    if (_reviewOpen || !_canReview) return;
-    _reviewOpen = true;
-    try {
-      final checks = st['needCheck'] == true ? asList(st['checks']).map(str).toList() : <String>[];
-      final r = await openChallanReview(asMap(st['form']), checks: checks, source: str(asMap(widget.msg)['kind']) == 'text' ? 'order message' : 'photo');
-      if (!mounted || r == null) return;
-      if (r['action'] == 'save') await _reply({'confirm': true, if (checks.isNotEmpty) 'checked': true});
-      if (r['action'] == 'edits') await _reply({'confirm': true, 'checked': true, 'edits': r['edits'], 'label': '✏️ Changed the details – Save'});
-    } finally {
-      _reviewOpen = false;
-    }
+  /// the AI message bubble that holds the challan details and the two buttons
+  Widget _reviewLine(M v, int i, bool working) {
+    final checks = st['needCheck'] == true ? asList(st['checks']).map(str).toList() : <String>[];
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        key: const ValueKey('threadReviewCard'),
+        constraints: const BoxConstraints(maxWidth: 620),
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        decoration: BoxDecoration(color: C.mutedBg, borderRadius: const BorderRadius.only(topLeft: Radius.circular(14), topRight: Radius.circular(14), bottomLeft: Radius.circular(4), bottomRight: Radius.circular(14))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text('AI', style: ts(size: 11.5, w: FontWeight.w700, color: C.vio)),
+          const SizedBox(height: 2),
+          Text('📋 Please check the challan, then save', style: ts(size: 13.5, w: FontWeight.w600)),
+          const SizedBox(height: 8),
+          ChallanReview(
+            key: ValueKey('review-${widget.id}-$i'),
+            form: asMap(st['form']),
+            checks: checks,
+            source: str(asMap(widget.msg)['kind']) == 'text' ? 'order message' : 'photo',
+            enabled: !working,
+            onDone: (r) => _reviewDone(r, checks),
+          ),
+        ]),
+      ),
+    );
   }
 
   /// round 99: the lines the AI was not sure about are shown once more; the challan is saved only after "Yes, save"
@@ -1273,7 +1285,6 @@ class _DispatchThreadState extends State<_DispatchThread> {
       _DispatchThread.cache[widget.id] = d;
       setState(() => st = d);
       if (str(d['status']) == 'done') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
-      Future.microtask(_autoReview); // round 100
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not send: $e');
       await _get();
@@ -1373,7 +1384,9 @@ class _DispatchThreadState extends State<_DispatchThread> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               children: [
                 if (view.isEmpty) _line(first),
-                for (final v in view) _line(v),
+                // round 100: the last AI message of a challan ready to save shows the challan itself, with its buttons
+                for (var i = 0; i < view.length; i++)
+                  if (i == view.length - 1 && _canReview && !working && str(view[i]['role']) != 'user') _reviewLine(view[i], i, working) else _line(view[i]),
                 // round 86: party / product not understood → the whole list to search and pick (parties: Debtors / Creditors)
                 if (!working && !done && status == 'pending' && st['pick'] is Map)
                   Padding(
@@ -1415,9 +1428,8 @@ class _DispatchThreadState extends State<_DispatchThread> {
               // round 99: a photo order with lines to check (the two readings did not agree, a row with no qty, rows missing):
                               // the button says so and tells the server the member compared them with the photo
                               // round 100: the confirmation window (all the challan details, Save as shown / Make Any Changes)
-                              if (st['canSave'] == true && st['form'] is Map)
-                                _SmallBtn(key: const ValueKey('threadReview'), icon: 'CheckCircle', label: 'Review & Save', primary: true, onTap: _review)
-                              else if (st['canSave'] == true)
+                              // round 100: with the challan shown in the AI message, its own buttons are there (no extra ones here)
+                              if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
                                 st['needCheck'] == true
                                     ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
                                     : _SmallBtn(icon: 'Save', label: 'Save as shown', primary: true, onTap: () => _reply({'confirm': true})),

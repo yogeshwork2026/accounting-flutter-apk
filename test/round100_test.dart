@@ -13,6 +13,7 @@ import 'package:plywood_accounts/core/js.dart';
 import 'package:plywood_accounts/core/logic.dart' show aiSqPer, aiPieceUnit;
 import 'package:plywood_accounts/pages/challan_review.dart';
 import 'package:plywood_accounts/pages/registry.dart' show createForm;
+import 'package:plywood_accounts/pages/order_chat.dart' show openDispatchThread, seedDispatchState;
 import 'package:plywood_accounts/ui/widgets.dart' show navKey;
 
 M book() => {
@@ -186,5 +187,41 @@ void main() {
     }
     final listed = [for (final g in KEY_GROUPS) for (final k in g.$2) k[0]];
     expect(listed, containsAll(['Ctrl + N', 'Ctrl + P', 'Ctrl + R', 'Ctrl + M', 'Ctrl + T', 'Ctrl + G', 'Ctrl + I', 'Ctrl + F', 'Ctrl + S', 'F1  or  Ctrl + /']));
+  });
+
+  testWidgets('AI thread: the challan is shown inside the AI message with Save as shown / Make Any Changes below it (no pop-up)', (t) async {
+    await t.binding.setSurfaceSize(const Size(1200, 1600));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    late BuildContext ctx;
+    await t.pumpWidget(MaterialApp(navigatorKey: navKey, home: Scaffold(body: Builder(builder: (c) {
+      ctx = c;
+      return const SizedBox();
+    }))));
+    seedDispatchState('M9', {
+      'status': 'pending',
+      'canSave': true,
+      'form': form(),
+      'view': [
+        {'role': 'user', 'text': 'photo', 'by': 'Ravi'},
+        {'role': 'bot', 'text': 'This is what was read from the photo – please check it. If everything is right, press Save as shown.'},
+      ],
+    });
+    openDispatchThread(ctx, {'id': 'M9', 'userName': 'Ravi', 'kind': 'image', 'text': '', 'dispatch': {'status': 'pending'}}, 'pending');
+    await t.pump(const Duration(milliseconds: 300));
+    final card = find.byKey(const ValueKey('threadReviewCard'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('1. 2814 MBK')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('reviewSave'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('reviewChange'))), findsOneWidget);
+    expect(find.byType(Dialog), findsOneWidget, reason: 'only the thread window itself – no second pop-up');
+    expect(find.text('Confirm challan'), findsNothing);
+    expect(find.text('Review & Save'), findsNothing);
+    expect(find.textContaining('If everything is right'), findsNothing, reason: 'the long text is replaced by the challan');
+    expect(find.byKey(const ValueKey('threadTryAgain')), findsOneWidget, reason: 'Try Again stays in the thread');
+    await t.ensureVisible(find.byKey(const ValueKey('reviewChange')));
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('reviewChange')));
+    await t.pump();
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('reviewSaveEdits'))), findsOneWidget, reason: 'changes are made right there');
   });
 }

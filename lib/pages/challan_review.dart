@@ -1,9 +1,9 @@
 // Round 100: the final confirmation of a challan the AI read (Pending Orders / SPH Orders → AI thread).
 //
-// When the AI has read the whole order, this window opens by itself: party, date, bill type and every product line with
+// Shown INSIDE the AI's last message of the thread (no pop-up, no new screen): party, date, bill type and every product line with
 // its qty, rate and amount, and the totals – only the details, no long instructions. Two buttons:
 //   • Save as shown (or "Checked – Save" when the AI was not sure about some lines – those are listed in the window)
-//   • Make Any Changes – the same window becomes a form: party, date, bill type and the product lines (product, qty,
+//   • Make Any Changes – the same card becomes a form: party, date, bill type and the product lines (product, qty,
 //     rate, add / remove) can be changed, then Save. The changes go to the server with the save, through the same
 //     checks as the AI Assistant's final form.
 // "Try Again" stays in the thread itself (it reads the order again), not in this window.
@@ -27,7 +27,8 @@ class ChallanReview extends StatefulWidget {
   final List<String> checks;
   final String source;
   final void Function(M? result) onDone;
-  const ChallanReview({super.key, required this.form, required this.onDone, this.checks = const [], this.source = 'photo'});
+  final bool enabled;
+  const ChallanReview({super.key, required this.form, required this.onDone, this.checks = const [], this.source = 'photo', this.enabled = true});
   @override
   State<ChallanReview> createState() => _ChallanReviewState();
 }
@@ -87,10 +88,12 @@ class _ChallanReviewState extends State<ChallanReview> {
           if (str(lines[i]['product']).trim().isNotEmpty && !(n0(lines[i]['qty']) > 0)) 'Line ${i + 1}: enter the qty',
       ];
 
-  void _save() => widget.onDone({'action': 'save'});
+  void _save() {
+    if (widget.enabled) widget.onDone({'action': 'save'});
+  }
 
   void _saveEdits() {
-    if (problems.isNotEmpty) return;
+    if (problems.isNotEmpty || !widget.enabled) return;
     widget.onDone({
       'action': 'edits',
       'edits': {
@@ -128,7 +131,7 @@ class _ChallanReviewState extends State<ChallanReview> {
 
   Widget _box(Widget child, {Color? bg, Color? bd}) => Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: bg ?? C.mutedBg.withValues(alpha: .55), border: Border.all(color: bd ?? C.bd), borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: bg ?? C.card, border: Border.all(color: bd ?? C.bd), borderRadius: BorderRadius.circular(10)),
         child: child,
       );
 
@@ -234,9 +237,9 @@ class _ChallanReviewState extends State<ChallanReview> {
       _totals(),
       if (need) ...[const SizedBox(height: 12), _checks()],
       const SizedBox(height: 16),
-      Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
-        Btn('Make Any Changes', key: const ValueKey('reviewChange'), icon: 'Pencil', onTap: () => setState(() => edit = true)),
-        Btn.primary(need ? 'Checked – Save' : 'Save as shown', key: const ValueKey('reviewSave'), icon: need ? 'CheckCircle' : 'Save', onTap: _save),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        Btn.primary(need ? 'Checked – Save' : 'Save as shown', key: const ValueKey('reviewSave'), icon: need ? 'CheckCircle' : 'Save', onTap: widget.enabled ? _save : null),
+        Btn('Make Any Changes', key: const ValueKey('reviewChange'), icon: 'Pencil', onTap: widget.enabled ? () => setState(() => edit = true) : null),
       ]),
     ]);
   }
@@ -287,7 +290,7 @@ class _ChallanReviewState extends State<ChallanReview> {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.fromLTRB(8, 8, 4, 6),
-      decoration: BoxDecoration(color: C.mutedBg.withValues(alpha: .5), border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (narrow) ...[
           Row(children: [Expanded(child: prod), del]),
@@ -344,20 +347,20 @@ class _ChallanReviewState extends State<ChallanReview> {
       _totals(),
       if (probs.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(probs.join(' · '), style: ts(size: 12.5, color: C.bad))),
       const SizedBox(height: 16),
-      Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        Btn.primary('Save', key: const ValueKey('reviewSaveEdits'), icon: 'Save', onTap: probs.isEmpty && widget.enabled ? _saveEdits : null),
         Btn('Cancel changes', icon: 'X', onTap: () => setState(() {
           edit = false;
           v = {...v0};
           lines = [for (final l in lines0) {...l}];
         })),
-        Btn.primary('Save', key: const ValueKey('reviewSaveEdits'), icon: 'Save', onTap: probs.isEmpty ? _saveEdits : null),
       ]),
     ]);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 620;
-    return edit ? _edit(narrow) : _view(narrow);
-  }
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, c) {
+        final narrow = (c.maxWidth.isFinite ? c.maxWidth : MediaQuery.sizeOf(context).width) < 560;
+        return edit ? _edit(narrow) : _view(narrow);
+      });
 }
