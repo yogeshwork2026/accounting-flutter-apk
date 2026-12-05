@@ -100,8 +100,8 @@ void main() {
     await t.pump();
   });
 
-  test('back to GST by itself (3 minutes with no activity, or the app minimised)', () async {
-    expect(StpGuard.idle, const Duration(minutes: 3));
+  test('back to GST by itself (round 100: 10 minutes with no activity or away from the app)', () async {
+    expect(StpGuard.idle, const Duration(minutes: 10));
     Api.bookView.value = 'all';
     Api.viewKey = 'k';
     Api.dropToGst('test');

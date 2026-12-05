@@ -34,6 +34,7 @@ import '../ui/voice_dialog.dart' show listenDesktop;
 import '../ui/widgets.dart';
 import 'assistant.dart' show AiChat, showImagePreview;
 import 'common.dart';
+import 'challan_review.dart'; // round 100
 
 const ORDER_GROUPS = {'Pending Orders': 'pending', 'SPH Orders': 'sph'};
 
@@ -90,7 +91,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
   final scroll = ScrollController();
   StreamSubscription<LiveEvent>? sub;
   Timer? _readT;
-  M? staged; // {name, mime, bytes}
+  List<M> staged = []; // {name, mime, bytes} – round 96: up to 10 photos together (one message), or one document
   bool _atBottom = true, _newBelow = false;
 
   String get grp => widget.grp;
@@ -279,29 +280,41 @@ class _OrderChatPageState extends State<OrderChatPage> {
   // round 85: the message shows at once (no spinner on the Send button); the server call runs in the background
   Future<void> _send() async {
     final t = input.text.trim();
-    final f = staged;
+    final all = List<M>.from(staged);
+    final f = all.firstOrNull;
     if (t.isEmpty && f == null) return;
     final tmp = 'tmp-${DateTime.now().microsecondsSinceEpoch}';
     final local = <String, dynamic>{
       'id': tmp, 'grp': grp, 'userId': myId, 'userName': str(ctl.me?['name']), 'kind': f == null ? 'text' : (str(f['mime']).startsWith('image/') ? 'image' : 'doc'),
       'text': t, if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'size': (f['bytes'] as Uint8List).length},
+      // round 96: the other photos of the same message
+      if (all.length > 1) 'photos': [for (var i = 1; i < all.length; i++) {'id': '$tmp-$i', 'name': all[i]['name'], 'mime': all[i]['mime'], 'size': (all[i]['bytes'] as Uint8List).length}],
       'createdAt': DateTime.now().toUtc().toIso8601String(), 'sending': true,
     };
     if (f != null) OrderFiles._cache[tmp] = f['bytes'] as Uint8List;
+    for (var i = 1; i < all.length; i++) {
+      OrderFiles._cache['$tmp-$i'] = all[i]['bytes'] as Uint8List;
+    }
     setState(() {
       rows = [...rows, local];
       input.clear();
-      staged = null;
+      staged = [];
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _toEnd());
     if (!isPhone(context)) focus.requestFocus();
     try {
+      String data(M x) => 'data:${x['mime']};base64,${base64Encode(x['bytes'] as Uint8List)}';
       final body = <String, dynamic>{
         'text': t,
-        if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'data': 'data:${f['mime']};base64,${base64Encode(f['bytes'] as Uint8List)}'},
+        if (all.length == 1) 'file': {'name': f!['name'], 'mime': f['mime'], 'data': data(f)},
+        if (all.length > 1) 'files': [for (final x in all) {'name': x['name'], 'mime': x['mime'], 'data': data(x)}],
       };
-      final m = asMap(await Api.api('/order-chat/$grp/messages', method: 'POST', body: body, timeout: const Duration(seconds: 120)));
+      final m = asMap(await Api.api('/order-chat/$grp/messages', method: 'POST', body: body, timeout: Duration(seconds: 120 + 20 * all.length)));
       if (f != null && m['id'] != null) OrderFiles._cache[str(m['id'])] = f['bytes'] as Uint8List;
+      final ph = maps(m['photos']);
+      for (var i = 0; i < ph.length && i + 1 < all.length; i++) {
+        OrderFiles._cache[str(ph[i]['id'])] = all[i + 1]['bytes'] as Uint8List;
+      }
       if (!mounted) return;
       setState(() {
         final have = rows.any((r) => r['id'] == m['id']); // the live event came first
@@ -312,41 +325,50 @@ class _OrderChatPageState extends State<OrderChatPage> {
       setState(() {
         rows = rows.where((r) => r['id'] != tmp).toList();
         if (input.text.isEmpty) input.text = t;
-        staged ??= f;
+        if (staged.isEmpty) staged = all;
       });
       notify(e is ApiError ? e.message : 'Could not send: $e');
     }
   }
 
+  // round 96: several photos can be picked (or taken one after the other) and go as ONE message – up to 10. A PDF /
+  // document still goes on its own.
+  static const maxPhotos = 10;
   Future<void> _attach({bool camera = false}) async {
     try {
-      String name, mime;
-      Uint8List bytes;
+      final got = <M>[];
       if (camera) {
-        final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
+        final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400, imageQuality: 88); // round 99: more detail for the AI
         if (x == null) return;
-        bytes = await x.readAsBytes();
         final n = istNow();
-        name = 'Photo ${n.hour.toString().padLeft(2, '0')}-${n.minute.toString().padLeft(2, '0')}.jpg';
-        mime = 'image/jpeg';
+        got.add({'name': 'Photo ${n.hour.toString().padLeft(2, '0')}-${n.minute.toString().padLeft(2, '0')}-${n.second.toString().padLeft(2, '0')}.jpg', 'mime': 'image/jpeg', 'bytes': await x.readAsBytes()});
       } else {
-        final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'csv'], dialogTitle: 'Photo or document');
-        final f = r.firstOrNull;
-        if (f == null) return;
-        name = f.name;
-        bytes = Uint8List.fromList(await f.readAsBytes());
-        mime = mimeOf(name);
-      }
-      if (mime.startsWith('image/') && bytes.length > 600 * 1024) {
-        final small = await AiChat.shrinkPhoto(bytes); // same as the AI Assistant: 1600 px, JPEG 80
-        if (small != null) {
-          bytes = small;
-          mime = 'image/jpeg';
-          if (!RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(name)) name = '${name.replaceFirst(RegExp(r'\.[^.]+$'), '')}.jpg';
+        // pickFiles lets the user pick several files at once
+        final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'csv'], dialogTitle: 'Photos or a document');
+        if (r.isEmpty) return;
+        for (final f in r) {
+          got.add({'name': f.name, 'mime': mimeOf(f.name), 'bytes': Uint8List.fromList(await f.readAsBytes())});
         }
       }
-      if (bytes.length > 10 * 1024 * 1024) return notify('The file is larger than 10 MB');
-      setState(() => staged = {'name': name, 'mime': mime, 'bytes': bytes});
+      for (final g in got) {
+        var bytes = g['bytes'] as Uint8List;
+        var name = str(g['name']);
+        if (str(g['mime']).startsWith('image/') && bytes.length > 1200 * 1024) {
+          // round 99: 2400 px, JPEG 88 (was 1600 px, JPEG 80): small handwriting, codes and qty digits stay sharp
+          final small = await AiChat.shrinkPhoto(bytes, max: 2400, quality: 88);
+          if (small != null) {
+            bytes = small;
+            g['mime'] = 'image/jpeg';
+            if (!RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(name)) name = '${name.replaceFirst(RegExp(r'\.[^.]+$'), '')}.jpg';
+          }
+        }
+        g['bytes'] = bytes;
+        g['name'] = name;
+      }
+      if (got.any((g) => (g['bytes'] as Uint8List).length > 10 * 1024 * 1024)) return notify('A file is larger than 10 MB');
+      final next = mergeStaged(staged, got, max: maxPhotos);
+      if (next.note.isNotEmpty) notify(next.note, 'info');
+      if (mounted) setState(() => staged = next.files);
     } catch (e) {
       notify(camera ? 'Could not open the camera: $e' : 'Could not read the file');
     }
@@ -364,12 +386,12 @@ class _OrderChatPageState extends State<OrderChatPage> {
           Navigator.of(ctx).pop();
           _attach(camera: true);
         }),
-        ListTile(leading: Ic('FileText', size: 18, color: C.acTx), title: const Text('Photo / document from the phone'), onTap: () {
+        ListTile(leading: Ic('FileText', size: 18, color: C.acTx), title: const Text('Photos / document from the phone'), subtitle: const Text('Pick several photos to send them together'), onTap: () {
           Navigator.of(ctx).pop();
           _attach();
         }),
       ]),
-      title: 'Send a photo or document',
+      title: staged.isNotEmpty ? 'Add another photo' : 'Send photos or a document',
       maxWidth: 380,
     );
   }
@@ -418,6 +440,15 @@ class _OrderChatPageState extends State<OrderChatPage> {
     }
   }
 
+  Future<void> _openPhoto(String id, String name) async {
+    try {
+      final b = await OrderFiles.bytes(id);
+      if (mounted) await showImagePreview(context, bytes: b, title: name);
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not open the photo: $e');
+    }
+  }
+
   Future<void> _openFile(M m) async {
     final f = asMap(m['file']);
     try {
@@ -449,7 +480,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
   void _put(M msg) {
     final id = str(msg['id']);
     if (id.isEmpty || !mounted) return;
-    setState(() => rows = [for (final r in rows) if (r['id'] == id) msg else r]);
+    // round 96: a state update from the server may come without the other photos of the message – they are kept
+    setState(() => rows = [for (final r in rows) if (r['id'] == id) (msg['photos'] == null && r['photos'] != null ? {...msg, 'photos': r['photos']} : msg) else r]);
   }
 
   // round 86: the orders this member sent to the AI – when one stops at Pending, its AI thread opens by itself
@@ -546,7 +578,15 @@ class _OrderChatPageState extends State<OrderChatPage> {
         const SizedBox(width: 8),
         Text(istTime(m['createdAt']) + (m['edited'] == true ? ' · edited' : ''), style: ts(size: 11, color: C.mu)),
       ]),
-      if (img) ...[
+      if (img && maps(m['photos']).isNotEmpty) ...[
+        // round 96: several photos in one message – a grid; tap one to see it big
+        const SizedBox(height: 6),
+        _PhotoGrid(
+          ids: [id, for (final p in maps(m['photos'])) str(p['id'])],
+          names: [str(f['name']), for (final p in maps(m['photos'])) str(p['name'])],
+          onTap: (pid, name) => _openPhoto(pid, name),
+        ),
+      ] else if (img) ...[
         const SizedBox(height: 6),
         _OrderImage(id: id, onTap: () => _openFile(m)),
       ] else if (f != null) ...[
@@ -657,27 +697,66 @@ class _OrderChatPageState extends State<OrderChatPage> {
                       ...items,
                     ]),
                   );
-    final f = staged;
-    final stagedRow = f == null
+    // round 96: the photos waiting to be sent (several = one message); tap × on one to take it out
+    final stagedRow = staged.isEmpty
         ? null
         : Container(
             padding: EdgeInsets.fromLTRB(phone ? 10 : 16, 8, phone ? 8 : 12, 0),
             color: C.card,
             child: Row(children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: str(f['mime']).startsWith('image/')
-                    ? Image.memory(f['bytes'] as Uint8List, width: 48, height: 48, fit: BoxFit.cover, cacheWidth: 140)
-                    : Container(width: 48, height: 48, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx)),
-              ),
-              const SizedBox(width: 10),
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(str(f['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13.5, w: FontWeight.w600)),
-                  Text('${sizeOf((f['bytes'] as Uint8List).length)} · add a message (optional) and press Send', style: ts(size: 12, color: C.mu)),
+                child: SizedBox(
+                  height: 56,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (var i = 0; i < staged.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8, top: 4),
+                          child: Stack(clipBehavior: Clip.none, children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: str(staged[i]['mime']).startsWith('image/')
+                                  ? Image.memory(staged[i]['bytes'] as Uint8List, width: 48, height: 48, fit: BoxFit.cover, cacheWidth: 140)
+                                  : Container(width: 48, height: 48, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx)),
+                            ),
+                            Positioned(
+                              right: -6,
+                              top: -6,
+                              child: InkWell(
+                                key: ValueKey('unstage$i'),
+                                onTap: sending ? null : () => setState(() => staged = [...staged]..removeAt(i)),
+                                child: Container(width: 18, height: 18, decoration: BoxDecoration(color: C.bad, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)), alignment: Alignment.center, child: Ic('X', size: 10, color: Colors.white, stroke: 2.5)),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      if (staged.length < maxPhotos && str(staged.first['mime']).startsWith('image/'))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Tooltip(
+                            message: 'Add another photo',
+                            child: InkWell(
+                              key: const ValueKey('addPhoto'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: sending ? null : _attachMenu,
+                              child: Container(width: 48, height: 48, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.bdIn)), alignment: Alignment.center, child: Ic('Plus', size: 20, color: C.acTx, stroke: 2)),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: phone ? 110 : 220,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(staged.length > 1 ? '${staged.length} photos · one message' : str(staged.first['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: FontWeight.w600)),
+                  Text(phone ? 'Add the party name below' : 'Write the party name / Cash or STP below (optional) and press Send', maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, color: C.mu)),
                 ]),
               ),
-              IconBtn('X', tip: 'Remove', onTap: sending ? null : () => setState(() => staged = null)),
+              IconBtn('X', tip: 'Remove all', onTap: sending ? null : () => setState(() => staged = [])),
             ]),
           );
     final bar = Container(
@@ -696,45 +775,69 @@ class _OrderChatPageState extends State<OrderChatPage> {
         Expanded(
           child: Container(
             constraints: const BoxConstraints(minHeight: 40),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(color: C.bg, border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(20)),
-            child: TextField(
-              controller: input,
-              focusNode: focus,
-              minLines: 1,
-              maxLines: 5,
-              enabled: !sending,
-              textInputAction: phone ? TextInputAction.newline : TextInputAction.send,
-              style: ts(size: 14.5),
-              decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: staged != null ? 'Add a message with it (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
-              onSubmitted: (_) => _send(),
-            ),
+            // round 99: a photo / PDF is attached → the Mic is inside the box, at its right end (speak the party name /
+            // Cash or STP / the order: it is sent together with the photo)
+            padding: EdgeInsets.only(left: 12, right: staged.isNotEmpty && Voice.available ? 4 : 12),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                child: TextField(
+                  controller: input,
+                  focusNode: focus,
+                  minLines: 1,
+                  maxLines: 5,
+                  enabled: !sending,
+                  textInputAction: phone ? TextInputAction.newline : TextInputAction.send,
+                  style: ts(size: 14.5),
+                  decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
+                  onSubmitted: (_) => _send(),
+                ),
+              ),
+              if (staged.isNotEmpty && Voice.available)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 3),
+                  child: Tooltip(
+                    message: listening ? 'Listening…' : 'Speak – sent with the photo',
+                    child: InkWell(
+                      key: const ValueKey('orderMic'),
+                      customBorder: const CircleBorder(),
+                      onTap: listening || sending ? null : _voice,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(color: listening ? C.bad : C.acSoft, shape: BoxShape.circle),
+                        alignment: Alignment.center,
+                        child: listening ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Ic('Mic', size: 17, color: C.acTx, stroke: 2),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
           ),
         ),
         const SizedBox(width: 8),
         ListenableBuilder(
           listenable: input,
           builder: (_, __) {
-            final can = !sending && (input.text.trim().isNotEmpty || staged != null);
-            // round 83: empty box (and no file) → the Mic button; as soon as there is text → the Send button
-            if (!sending && input.text.trim().isEmpty && staged == null && Voice.available) {
-              return Tooltip(
-                message: listening ? 'Listening…' : 'Speak the order',
-                child: InkWell(
-                  key: const ValueKey('orderMic'),
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: listening ? null : _voice,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(color: listening ? C.bad : C.ac, borderRadius: BorderRadius.circular(20)),
-                    alignment: Alignment.center,
-                    child: listening ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Ic('Mic', size: 18, color: Colors.white, stroke: 2),
+            final can = !sending && (input.text.trim().isNotEmpty || staged.isNotEmpty);
+            Widget micB({bool soft = false}) => Tooltip(
+                  message: listening ? 'Listening…' : (staged.isNotEmpty ? 'Speak – sent with the photo' : 'Speak the order'),
+                  child: InkWell(
+                    key: const ValueKey('orderMic'),
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: listening || sending ? null : _voice,
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(color: listening ? C.bad : (soft ? C.acSoft : C.ac), borderRadius: BorderRadius.circular(20)),
+                      alignment: Alignment.center,
+                      child: listening ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: soft ? C.bad : Colors.white)) : Ic('Mic', size: 18, color: soft ? C.acTx : Colors.white, stroke: 2),
+                    ),
                   ),
-                ),
-              );
-            }
-            return Tooltip(
+                );
+            // round 83: empty box (and no file) → the Mic button; as soon as there is text → the Send button
+            if (!sending && input.text.trim().isEmpty && staged.isEmpty && Voice.available) return micB();
+            final send = Tooltip(
               message: 'Send',
               child: InkWell(
                 borderRadius: BorderRadius.circular(20),
@@ -748,6 +851,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
                 ),
               ),
             );
+            // round 98: a photo / PDF is attached → the Mic stays next to Send: speak the party name / Cash or STP / the
+            // order, and it is sent together with the photo (as typed text would be)
+            // round 99: … and it is now inside the input box (see above), so only Send is here
+            return send;
           },
         ),
       ]),
@@ -859,12 +966,54 @@ class _OrderImage extends StatelessWidget {
       );
 }
 
+/// round 96: the photos of one message, 2 or 3 in a row (more than 6 → "+N" on the last one)
+class _PhotoGrid extends StatelessWidget {
+  final List<String> ids, names;
+  final void Function(String id, String name) onTap;
+  const _PhotoGrid({required this.ids, required this.names, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final n = ids.length;
+    final shown = n > 6 ? 6 : n;
+    final per = n == 2 || n == 4 ? 2 : 3;
+    final size = per == 2 ? 130.0 : 92.0;
+    return Wrap(spacing: 4, runSpacing: 4, children: [
+      for (var i = 0; i < shown; i++)
+        ClipRRect(
+          key: ValueKey('photo-${ids[i]}'),
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: InkWell(
+              onTap: () => onTap(ids[i], i < names.length ? names[i] : 'Photo ${i + 1}'),
+              child: Stack(fit: StackFit.expand, children: [
+                FutureBuilder<Uint8List>(
+                  future: OrderFiles.bytes(ids[i]),
+                  builder: (_, s) => s.hasData
+                      ? Image.memory(s.data!, fit: BoxFit.cover, cacheWidth: 300)
+                      : Container(
+                          color: C.mutedBg,
+                          alignment: Alignment.center,
+                          child: s.hasError ? Ic('Image', size: 18, color: C.mu) : const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        ),
+                ),
+                if (i == shown - 1 && n > shown)
+                  Container(color: Colors.black54, alignment: Alignment.center, child: Text('+${n - shown}', style: ts(size: 20, w: FontWeight.w700, color: Colors.white))),
+              ]),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
 class _SmallBtn extends StatelessWidget {
   final String icon, label;
   final bool primary, warn;
   final VoidCallback? onTap;
   final String? tip;
-  const _SmallBtn({required this.icon, required this.label, this.primary = false, this.warn = false, this.onTap, this.tip});
+  const _SmallBtn({super.key, required this.icon, required this.label, this.primary = false, this.warn = false, this.onTap, this.tip});
   @override
   Widget build(BuildContext context) {
     final off = onTap == null;
@@ -887,6 +1036,21 @@ class _SmallBtn extends StatelessWidget {
     );
     return tip == null ? w : Tooltip(message: tip!, child: w);
   }
+}
+
+/// round 96: the files waiting to be sent after more are picked: photos add up (up to [max]); a document goes alone
+({List<M> files, String note}) mergeStaged(List<M> have, List<M> got, {int max = 10}) {
+  bool img(M x) => str(x['mime']).startsWith('image/');
+  final docs = got.where((x) => !img(x)).toList();
+  final photos = got.where(img).toList();
+  if (docs.isNotEmpty) {
+    final note = got.length > 1 ? 'A PDF / document is sent on its own: only "${str(docs.first['name'])}" was kept. Send the photos in another message.' : (have.isNotEmpty ? 'A PDF / document is sent on its own – the photos picked before were taken out.' : '');
+    return (files: [docs.first], note: note);
+  }
+  final base = have.where(img).toList();
+  final all = [...base, ...photos];
+  if (all.length > max) return (files: all.take(max).toList(), note: 'Up to $max photos go in one message – the first $max were kept.');
+  return (files: all, note: have.isNotEmpty && base.length != have.length ? 'The document picked before was taken out (photos and a document go separately).' : '');
 }
 
 String sizeOf(int b) => b >= 1024 * 1024 ? '${(b / 1024 / 1024).toStringAsFixed(1)} MB' : '${(b / 1024).ceil()} KB';
@@ -1038,6 +1202,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
         err = '';
       });
       _end();
+      _autoReview();
     } catch (e) {
       if (mounted) setState(() => err = e is ApiError ? e.message : 'Could not load: $e');
     }
@@ -1055,11 +1220,51 @@ class _DispatchThreadState extends State<_DispatchThread> {
     }
   }
 
+  /// round 100: the challan is ready to save (Save as shown) → the confirmation window opens by itself, once for each
+  /// reading; afterwards the "Review & Save" button opens it again
+  String? _reviewed;
+  bool _reviewOpen = false;
+  bool get _canReview => status == 'pending' && st['canSave'] == true && st['form'] is Map;
+  void _autoReview() {
+    if (!_canReview || busy) return;
+    final key = '${widget.id}-${maps(st['view']).length}';
+    if (_reviewed == key) return;
+    _reviewed = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _review();
+    });
+  }
+
+  Future<void> _review() async {
+    if (_reviewOpen || !_canReview) return;
+    _reviewOpen = true;
+    try {
+      final checks = st['needCheck'] == true ? asList(st['checks']).map(str).toList() : <String>[];
+      final r = await openChallanReview(asMap(st['form']), checks: checks, source: str(asMap(widget.msg)['kind']) == 'text' ? 'order message' : 'photo');
+      if (!mounted || r == null) return;
+      if (r['action'] == 'save') await _reply({'confirm': true, if (checks.isNotEmpty) 'checked': true});
+      if (r['action'] == 'edits') await _reply({'confirm': true, 'checked': true, 'edits': r['edits'], 'label': '✏️ Changed the details – Save'});
+    } finally {
+      _reviewOpen = false;
+    }
+  }
+
+  /// round 99: the lines the AI was not sure about are shown once more; the challan is saved only after "Yes, save"
+  Future<void> _checkedSave(List<String> checks) async {
+    final ok = await askConfirm(
+      'Compare these with the photo before saving:\n${checks.take(10).map((c) => '• $c').join('\n')}${checks.length > 10 ? '\n… +${checks.length - 10}' : ''}\n\nIf something is wrong, press Cancel and type the correction or press Try Again.',
+      title: 'Checked with the photo?',
+      okText: 'Yes, save',
+      danger: false,
+    );
+    if (ok) await _reply({'confirm': true, 'checked': true});
+  }
+
   Future<void> _reply(M body) async {
     if (busy || status == 'working' || status == 'done') return;
     setState(() {
       busy = true;
-      st = {...st, 'status': 'working', 'view': [...asList(st['view']), {'role': 'user', 'text': str(body['label']).ifEmpty(str(body['text'])).ifEmpty(body['confirm'] == true ? '✅ Save as shown' : '🔄 Try again'), 'by': 'You'}], 'choices': null};
+      st = {...st, 'status': 'working', 'view': [...asList(st['view']), {'role': 'user', 'text': str(body['label']).ifEmpty(str(body['text'])).ifEmpty(body['confirm'] == true ? (body['checked'] == true ? '✅ Checked – Save' : '✅ Save as shown') : '🔄 Try again'), 'by': 'You'}], 'choices': null};
     });
     _end();
     try {
@@ -1068,6 +1273,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
       _DispatchThread.cache[widget.id] = d;
       setState(() => st = d);
       if (str(d['status']) == 'done') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+      Future.microtask(_autoReview); // round 100
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not send: $e');
       await _get();
@@ -1090,7 +1296,13 @@ class _DispatchThreadState extends State<_DispatchThread> {
     try {
       final said = Voice.isDesktop ? await listenDesktop(prompt: 'Speak your answer') : await Voice.listen(prompt: 'Speak your answer');
       final t = (said ?? '').trim();
-      if (t.isNotEmpty && mounted) _reply({'text': t}); // round 84: sent as soon as it is heard
+      // round 96: what is heard is written in the box (check / change it, then press Send) – not sent by itself
+      if (t.isNotEmpty && mounted) {
+        final old = input.text.trimRight();
+        input.text = old.isEmpty ? t : '$old $t';
+        input.selection = TextSelection.collapsed(offset: input.text.length);
+        focus.requestFocus();
+      }
     } on VoiceError catch (e) {
       notify(e.message);
     } catch (_) {
@@ -1200,7 +1412,18 @@ class _DispatchThreadState extends State<_DispatchThread> {
               if (notYet) _SmallBtn(icon: status == 'retry' ? 'RotateCcw' : 'Truck', label: status == 'retry' ? 'Try Again' : 'Dispatch', primary: true, onTap: _start),
               // the AI's suggestions – one tap answers
               for (final c in choices) _SmallBtn(icon: 'Check', label: str(c.first), onTap: () => _reply({'text': str(c.length > 1 ? c[1] : c[0]), 'label': str(c.first)})),
-              if (st['canSave'] == true) _SmallBtn(icon: 'Save', label: 'Save as shown', primary: true, onTap: () => _reply({'confirm': true})),
+              // round 99: a photo order with lines to check (the two readings did not agree, a row with no qty, rows missing):
+                              // the button says so and tells the server the member compared them with the photo
+                              // round 100: the confirmation window (all the challan details, Save as shown / Make Any Changes)
+                              if (st['canSave'] == true && st['form'] is Map)
+                                _SmallBtn(key: const ValueKey('threadReview'), icon: 'CheckCircle', label: 'Review & Save', primary: true, onTap: _review)
+                              else if (st['canSave'] == true)
+                                st['needCheck'] == true
+                                    ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
+                                    : _SmallBtn(icon: 'Save', label: 'Save as shown', primary: true, onTap: () => _reply({'confirm': true})),
+              // round 96: not sure what to do next (a GST / STP mode message, a question that is not clear …) → the AI reads
+              // the whole order again from the start, in the mode the app is in now
+              if (status == 'pending') _SmallBtn(key: const ValueKey('threadTryAgain'), icon: 'RotateCcw', label: 'Try Again', onTap: () => _reply({'again': true}), tip: 'Read the order again from the start'),
             ]),
           )
         : const SizedBox.shrink();
@@ -1221,7 +1444,32 @@ class _DispatchThreadState extends State<_DispatchThread> {
                     minLines: 1,
                     maxLines: 4,
                     style: ts(size: 14),
-                    decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: 'Type what is missing…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText: listening ? 'Listening… speak now' : 'Type what is missing…',
+                      hintStyle: ts(size: 14, color: listening ? C.bad : C.ph),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      // round 96: the mic sits inside the box – speak, the words are written here, then press Send
+                      suffixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      suffixIcon: Voice.available
+                          ? Tooltip(
+                              message: listening ? 'Listening…' : 'Speak – the words are typed here',
+                              child: InkWell(
+                                key: const ValueKey('threadMic'),
+                                borderRadius: BorderRadius.circular(17),
+                                onTap: working || listening ? null : _voice,
+                                child: SizedBox(
+                                  width: 34,
+                                  height: 34,
+                                  child: Center(
+                                    child: listening ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: C.bad)) : Ic('Mic', size: 18, color: working ? C.mu : C.acTx, stroke: 2),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
                     onSubmitted: (_) => _send(),
                   ),
                 ),
@@ -1229,17 +1477,18 @@ class _DispatchThreadState extends State<_DispatchThread> {
               const SizedBox(width: 8),
               ListenableBuilder(
                 listenable: input,
-                builder: (_, __) {
-                  final mic = input.text.trim().isEmpty && Voice.available;
+                builder: (_, _) {
+                  final can = !working && input.text.trim().isNotEmpty;
                   return InkWell(
+                    key: const ValueKey('threadSend'),
                     borderRadius: BorderRadius.circular(20),
-                    onTap: working ? null : (mic ? _voice : _send),
+                    onTap: can ? _send : null,
                     child: Container(
                       width: 40,
                       height: 40,
-                      decoration: BoxDecoration(color: working ? C.ac.withValues(alpha: .45) : (listening ? C.bad : C.ac), borderRadius: BorderRadius.circular(20)),
+                      decoration: BoxDecoration(color: can ? C.ac : C.ac.withValues(alpha: .45), borderRadius: BorderRadius.circular(20)),
                       alignment: Alignment.center,
-                      child: Ic(mic ? 'Mic' : 'Send', size: 17, color: Colors.white, stroke: 2),
+                      child: Ic('Send', size: 17, color: Colors.white, stroke: 2),
                     ),
                   );
                 },

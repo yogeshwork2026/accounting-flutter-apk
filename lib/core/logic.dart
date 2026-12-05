@@ -679,6 +679,21 @@ bool sqPcs(M p) => isSqUnit(p['unit']) && n0(p['af']) > 0 && truthy(p['alt']);
 /// sq.ft in one base unit (a product kept in sq.ft is 1)
 double sqPer(M p) => isSqUnit(p['unit']) ? 1 : n0(p['sqft']).toDouble();
 
+/// round 100: sq.ft in one piece of a Sq.Ft product for the AI forms – its "Sq.ft per piece", else a sheet size in feet
+/// in the name (8x4 → 32); 0 = a Pcs product or no piece size (the same rule as the server's lib/sqUnit.js). The AI
+/// takes the qty of such a product in pieces and works out sq.ft = pieces × this, amount = sq.ft × rate per sq.ft.
+double aiSqPer(M? p) {
+  if (p == null || !isSqUnit(p['unit'])) return 0;
+  if (n0(p['af']) > 0) return n0(p['af']).toDouble();
+  final m = RegExp(r"(\d+(?:\.\d+)?)\s*(?:ft|')?\s*[x×*]\s*(\d+(?:\.\d+)?)", caseSensitive: false).firstMatch(str(p['name']));
+  if (m == null) return 0;
+  final a = double.parse(m.group(1)!), b = double.parse(m.group(2)!);
+  return a > 0 && b > 0 && a <= 12 && b <= 12 ? r2(a * b) : 0;
+}
+
+/// round 100: the piece unit of such a product ("Pcs")
+String aiPieceUnit(M? p) => p != null && truthy(p['alt']) && n0(p['af']) > 0 ? str(p['alt']) : 'Pcs';
+
 List<List<dynamic>> unitsOf(M p) => [
   [truthy(p['unit']) ? str(p['unit']) : 'Pcs', 1.0],
   if (truthy(p['alt']) && n0(p['af']) > 0) [str(p['alt']), n0(p['af'])],

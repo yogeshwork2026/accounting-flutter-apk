@@ -192,6 +192,15 @@ void runDevAction(String a) {
     case 'pur50inc' || 'pur50exc': // round 50: a new purchase, no supplier bill no., Inclusive / Exclusive GST
       openPurchaseForm();
       Future.delayed(const Duration(seconds: 2), () => devFillPurchase?.call(a == 'pur50inc'));
+    case 'pa98' || 'pa98edit': // round 98: Pending Actions › Incomplete Products (and the Edit product page of the first one)
+      ctl.go('Pending Actions', {'back': 'Dashboard', 'tab': 'products'});
+      if (a == 'pa98edit') {
+        Future.delayed(const Duration(seconds: 3), () async {
+          final r = await Api.report('pending-actions', {'tab': 'products'});
+          final l = maps(r['incompleteProducts']);
+          if (l.isNotEmpty) openPendingEdit('products', l.first);
+        });
+      }
     case 'pa54stock' || 'pa54dealer': // round 54: tapping a Pending Actions row opens its Edit page
       final tab = a == 'pa54stock' ? 'stock' : 'dealers';
       ctl.go('Pending Actions', {'back': 'Dashboard', 'tab': tab});

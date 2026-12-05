@@ -9,17 +9,14 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../app/ctl.dart';
-import '../app/shell.dart' show Logo;
 import '../core/api.dart';
-import '../core/logic.dart' show fmtD;
-import 'common.dart' show CardGrid;
 import '../core/js.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 // round 46: the Super Admin signs in on the normal Sign in page with the Super Admin login. The server then gives a
 // Super Admin token (never a shop's), and the app shows this screen instead of a shop's Dashboard.
-Future<dynamic> _sa(String path, {String method = 'GET', M? body}) async {
+Future<dynamic> superApi(String path, {String method = 'GET', M? body}) async {
   final uri = Uri.parse('${Api.base}/superadmin$path');
   final t = Api.getToken();
   final req = http.Request(method, uri)..headers.addAll({'Content-Type': 'application/json', if (t != null) 'Authorization': 'Bearer $t'});
@@ -46,171 +43,22 @@ Future<dynamic> _sa(String path, {String method = 'GET', M? body}) async {
   return d is Map && d.containsKey('data') ? d['data'] : d;
 }
 
-/// round 46: the Super Admin's screen – every registered shop with its details, and the Super Admin's tools for each
-/// (edit, suspend / activate, reset the shop admin's password, cloud storage), plus Add shop.
-class SuperAdminHome extends StatefulWidget {
-  const SuperAdminHome({super.key});
-  @override
-  State<SuperAdminHome> createState() => _SuperAdminHomeState();
-}
-
-class _SuperAdminHomeState extends State<SuperAdminHome> {
-  List<M>? shops;
-  M stats = {};
-  String q = '', st = '';
-  bool busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => busy = true);
-    try {
-      final r = await Future.wait([_sa('/shops'), _sa('/stats').catchError((_) => <String, dynamic>{})]);
-      if (!mounted) return;
-      setState(() {
-        shops = maps(r[0] is Map ? (r[0]['shops'] ?? r[0]['rows']) : r[0]);
-        stats = asMap(r[1]);
-      });
-    } catch (e) {
-      notify(e is ApiError ? e.message : 'Could not load the shops');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> _status(M s) async {
-    final on = s['status'] != 'Active';
-    if (!await askConfirm(on ? 'Activate ${s['name']}? Its users can sign in again.' : 'Suspend ${s['name']}? Its users cannot sign in until it is activated again. No data is deleted.',
-        title: on ? 'Activate shop' : 'Suspend shop', okText: on ? 'Activate' : 'Suspend')) {
-      return;
-    }
-    try {
-      await _sa('/shops/${s['id']}/status', method: 'PUT', body: {'status': on ? 'Active' : 'Suspended'});
-      notify(on ? '${s['name']} is active' : '${s['name']} is suspended', 'ok');
-      _load();
-    } catch (e) {
-      notify(e is ApiError ? e.message : 'Could not change the status');
-    }
-  }
-
-  void _edit([M? s]) => openModal((ctx) => _ShopForm(shop: s, done: _load), title: s == null ? 'Add shop' : 'Edit ${s['name']}', maxWidth: 620);
-  void _pw(M s) => openModal((ctx) => _AdminPw(shop: s), title: 'Admin password · ${s['name']}', maxWidth: 520);
-  void _storage(M s) => openModal((ctx) => StorageForm(shopId: str(s['id']), shopName: str(s['name'])), title: 'Cloud storage · ${s['name']}', wide: true);
-  void _myPw() => openModal((ctx) => const _MyPw(), title: 'Change my password', maxWidth: 480);
-
-  @override
-  Widget build(BuildContext context) {
-    final phone = isPhone(context);
-    final all = shops ?? const <M>[];
-    final l = all.where((s) {
-      if (st.isNotEmpty && s['status'] != st) return false;
-      if (q.isEmpty) return true;
-      return '${s['name']} ${s['ownerName']} ${s['mobile']} ${s['email']} ${asList(s['admins']).join(' ')}'.toLowerCase().contains(q.toLowerCase());
-    }).toList();
-    final me = ctl.me ?? {};
-    Widget actions(M s) => Wrap(spacing: 6, runSpacing: 6, children: [
-          Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _edit(s)),
-          Btn('Admin password', icon: 'KeyRound', sm: true, onTap: () => _pw(s)),
-          Btn('Cloud storage', icon: 'Cloud', sm: true, onTap: () => _storage(s)),
-          s['status'] == 'Active' ? Btn.bad('Suspend', icon: 'Ban', sm: true, onTap: () => _status(s)) : Btn.primary('Activate', icon: 'Check', sm: true, onTap: () => _status(s)),
-        ]);
-    String created(M s) => str(s['createdAt']).length >= 10 ? fmtD(str(s['createdAt']).substring(0, 10)) : '–';
-
-    return Container(
-      color: C.bg,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          padding: EdgeInsets.symmetric(horizontal: phone ? 14 : 24, vertical: 12),
-          decoration: BoxDecoration(color: C.card, border: Border(bottom: BorderSide(color: C.bd))),
-          child: Row(children: [
-            const Logo(size: 34),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text('Super Admin', style: ts(size: 16, w: FontWeight.w700)),
-                Text('${str(me['name']).ifEmpty(str(me['username']))} · all shops on this platform', style: ts(size: 12, color: C.mu), maxLines: 1, overflow: TextOverflow.ellipsis),
-              ]),
-            ),
-            if (!phone) ...[Btn('Change password', icon: 'Lock', sm: true, onTap: _myPw), const SizedBox(width: 8)],
-            Btn('Sign out', icon: 'LogOut', sm: true, onTap: ctl.logout),
-          ]),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(padding: EdgeInsets.all(phone ? 12 : 24), children: [
-              CardGrid(cols: 4, children: [
-                Stat(k: 'Shops', v: '${n0(stats['totalShops'] ?? all.length).toInt()}', ic: 'Store', loading: shops == null),
-                Stat(k: 'Active', v: '${n0(stats['activeShops'] ?? all.where((s) => s['status'] == 'Active').length).toInt()}', ic: 'CheckCircle', tone: 'ok', loading: shops == null),
-                Stat(k: 'Suspended', v: '${n0(stats['suspendedShops'] ?? all.where((s) => s['status'] == 'Suspended').length).toInt()}', ic: 'Ban', tone: n0(stats['suspendedShops']) > 0 ? 'bad' : null, loading: shops == null),
-                Stat(k: 'Users', v: '${n0(stats['totalUsers'] ?? all.fold<num>(0, (t, s) => t + n0(s['users']))).toInt()}', ic: 'Users', loading: shops == null),
-              ]),
-              const SizedBox(height: 14),
-              Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                SizedBox(width: phone ? double.infinity : 360, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search shop, owner, mobile, email, admin')),
-                Seg(v: st, c: (v) => setState(() => st = v), o: const [
-                  ['', 'All'],
-                  ['Active', 'Active'],
-                  ['Suspended', 'Suspended'],
-                ]),
-                Btn.primary('Add shop', icon: 'Plus', onTap: () => _edit()),
-                if (phone) Btn('Change password', icon: 'Lock', onTap: _myPw),
-              ]),
-              const SizedBox(height: 12),
-              AppCard(
-                title: 'Registered shops (${l.length})',
-                ic: 'Store',
-                child: Tbl(
-                  loading: shops == null,
-                  empty: busy ? 'Loading…' : 'No shops found',
-                  h: const ['Shop', 'Owner', 'Mobile', 'Email', 'Admin login', 'Users', 'Created', 'Status', ''],
-                  cardKeys: const ['Shop', 'Owner', 'Mobile', 'Status'],
-                  rows: [
-                    for (final s in l)
-                      [
-                        Text(str(s['name']), style: ts(w: FontWeight.w700)),
-                        str(s['ownerName']).ifEmpty('–'),
-                        str(s['mobile']).ifEmpty('–'),
-                        str(s['email']).ifEmpty('–'),
-                        asList(s['admins']).map(str).join(', ').ifEmpty('–'),
-                        '${n0(s['users']).toInt()}',
-                        created(s),
-                        toneTag(str(s['status']), s['status'] == 'Active' ? 'ok' : 'bad'),
-                        actions(s),
-                      ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text('Shops are kept apart: the Super Admin sees each shop\'s details and settings here, never its books. A shop\'s Admin signs in on the same page and sees only their own shop.',
-                  style: ts(size: 12, color: C.mu)),
-            ]),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
 /// add or edit a shop (a new shop gets its first Admin login)
-class _ShopForm extends StatefulWidget {
+class ShopForm extends StatefulWidget {
   final M? shop;
   final VoidCallback done;
-  const _ShopForm({this.shop, required this.done});
+  const ShopForm({super.key, this.shop, required this.done});
   @override
-  State<_ShopForm> createState() => _ShopFormState();
+  State<ShopForm> createState() => _ShopFormState();
 }
 
-class _ShopFormState extends State<_ShopForm> {
+class _ShopFormState extends State<ShopForm> {
   late final M f = {
     'name': str(widget.shop?['name']),
     'ownerName': str(widget.shop?['ownerName']),
     'mobile': str(widget.shop?['mobile']),
     'email': str(widget.shop?['email']),
+    'address': str(widget.shop?['address']),
     'au': '',
     'ap': '',
   };
@@ -224,17 +72,22 @@ class _ShopFormState extends State<_ShopForm> {
       errs = {};
     });
     try {
-      final body = {'name': f['name'], 'ownerName': f['ownerName'], 'mobile': f['mobile'], 'email': f['email'], if (isNew) 'admin': {'username': f['au'], 'password': f['ap'], 'name': f['ownerName']}};
+      final body = {'name': f['name'], 'ownerName': f['ownerName'], 'mobile': f['mobile'], 'email': f['email'], 'address': f['address'], if (isNew) 'admin': {'username': f['au'], 'password': f['ap'], 'name': f['ownerName']}};
       if (isNew) {
-        await _sa('/shops', method: 'POST', body: body);
+        await superApi('/shops', method: 'POST', body: body);
       } else {
-        await _sa('/shops/${widget.shop!['id']}', method: 'PUT', body: body);
+        await superApi('/shops/${widget.shop!['id']}', method: 'PUT', body: body);
       }
       notify(isNew ? 'Shop added' : 'Shop updated', 'ok');
       widget.done();
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      notify(e is ApiError ? e.message : 'Could not save the shop');
+      // round 97: the field the server named is shown under that field
+      final m = e is ApiError ? e.message : 'Could not save the shop';
+      final lm = m.toLowerCase();
+      final k = lm.contains('username') ? 'au' : lm.contains('password') ? 'ap' : lm.contains('mobile') ? 'mobile' : lm.contains('email') ? 'email' : lm.contains('address') ? 'address' : lm.contains('owner') ? 'ownerName' : lm.contains('shop') ? 'name' : '';
+      if (mounted && k.isNotEmpty) setState(() => errs = {k: m});
+      notify(m);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -244,16 +97,23 @@ class _ShopFormState extends State<_ShopForm> {
   Widget build(BuildContext context) {
     void set(String k, String v) => setState(() => f[k] = v);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      // round 97: Shop name, Owner name, Mobile, Address, Email, then the shop Admin's login (Add shop only)
       Grid(cols: 2, children: [
-        Fld(l: 'Shop name', req: true, v: f['name'], c: (v) => set('name', v)),
-        Fld(l: 'Owner name', req: true, v: f['ownerName'], c: (v) => set('ownerName', v)),
-        Fld(l: 'Mobile', req: true, v: f['mobile'], c: (v) => set('mobile', v), ph: '10-digit mobile'),
-        Fld(l: 'Email', v: f['email'], c: (v) => set('email', v), noCaps: true),
-        if (isNew) ...[
-          Fld(l: 'Admin username', req: true, v: f['au'], c: (v) => set('au', v.trim()), noCaps: true, hint: 'The shop\'s Admin signs in with this'),
-          Fld(l: 'Admin password', req: true, t: 'password', v: f['ap'], c: (v) => set('ap', v), hint: 'At least 8 characters with a letter and a number'),
-        ],
+        Fld(l: 'Shop name', req: true, e: errs['name'], v: f['name'], c: (v) => set('name', v)),
+        Fld(l: 'Owner name', req: true, e: errs['ownerName'], v: f['ownerName'], c: (v) => set('ownerName', v)),
       ]),
+      Fld(l: 'Mobile number', req: true, e: errs['mobile'], v: f['mobile'], c: (v) => set('mobile', v.trim()), ph: '10-digit mobile', ml: 10),
+      Fld(l: 'Address', e: errs['address'], t: 'textarea', v: f['address'], c: (v) => set('address', v), ph: 'Shop address', ml: 400),
+      Fld(l: 'Email', e: errs['email'], v: f['email'], c: (v) => set('email', v.trim()), noCaps: true, ph: 'name@example.com'),
+      if (isNew) ...[
+        const SizedBox(height: 6),
+        Text('Shop admin login', style: ts(w: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Grid(cols: 2, children: [
+          Fld(l: 'Admin username', req: true, e: errs['au'], v: f['au'], c: (v) => set('au', v.trim().toLowerCase()), noCaps: true, hint: 'The shop\'s Admin signs in with this'),
+          Fld(l: 'Admin password', req: true, e: errs['ap'], t: 'password', v: f['ap'], c: (v) => set('ap', v), hint: 'At least 8 characters with a letter and a number'),
+        ]),
+      ],
       const SizedBox(height: 12),
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
         Btn('Cancel', onTap: () => Navigator.of(context).pop()),
@@ -265,14 +125,14 @@ class _ShopFormState extends State<_ShopForm> {
 }
 
 /// set a new password for a shop's Admin (the Super Admin's way to help a locked-out shop)
-class _AdminPw extends StatefulWidget {
+class AdminPwForm extends StatefulWidget {
   final M shop;
-  const _AdminPw({required this.shop});
+  const AdminPwForm({super.key, required this.shop});
   @override
-  State<_AdminPw> createState() => _AdminPwState();
+  State<AdminPwForm> createState() => _AdminPwState();
 }
 
-class _AdminPwState extends State<_AdminPw> {
+class _AdminPwState extends State<AdminPwForm> {
   late String user = asList(widget.shop['admins']).map(str).firstOrNull ?? '';
   String pw = '';
   bool busy = false;
@@ -293,7 +153,7 @@ class _AdminPwState extends State<_AdminPw> {
             : () async {
                 setState(() => busy = true);
                 try {
-                  await _sa('/shops/${widget.shop['id']}/admin-password', method: 'PUT', body: {'username': user, 'password': pw});
+                  await superApi('/shops/${widget.shop['id']}/admin-password', method: 'PUT', body: {'username': user, 'password': pw});
                   notify('Password changed for $user', 'ok');
                   if (context.mounted) Navigator.of(context).pop();
                 } catch (e) {
@@ -308,31 +168,38 @@ class _AdminPwState extends State<_AdminPw> {
 }
 
 /// the Super Admin's own password
-class _MyPw extends StatefulWidget {
-  const _MyPw();
+class MyPwForm extends StatefulWidget {
+  const MyPwForm({super.key, this.inline = false});
+  /// round 97: shown inside My Profile (no Cancel button, the fields are cleared after a change)
+  final bool inline;
   @override
-  State<_MyPw> createState() => _MyPwState();
+  State<MyPwForm> createState() => _MyPwState();
 }
 
-class _MyPwState extends State<_MyPw> {
-  String o = '', n = '';
+class _MyPwState extends State<MyPwForm> {
+  String o = '', n = '', n2 = '';
+  int gen = 0; // round 97: a new number clears the boxes after a change
   bool busy = false;
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+  Widget build(BuildContext context) => Column(key: ValueKey(gen), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Fld(l: 'Current password', t: 'password', v: o, c: (v) => setState(() => o = v)),
-        Fld(l: 'New password', t: 'password', v: n, c: (v) => setState(() => n = v), hint: 'At least 8 characters'),
+        Fld(l: 'New password', t: 'password', v: n, c: (v) => setState(() => n = v), hint: 'At least 8 characters with a letter and a number'),
+        Fld(l: 'Confirm new password', t: 'password', v: n2, c: (v) => setState(() => n2 = v), e: n2.isNotEmpty && n2 != n ? 'The two new passwords are not the same' : null),
         const SizedBox(height: 10),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Btn('Cancel', onTap: () => Navigator.of(context).pop()),
-          const SizedBox(width: 8),
+          if (!widget.inline) ...[Btn('Cancel', onTap: () => Navigator.of(context).pop()), const SizedBox(width: 8)],
           Btn.primary(busy ? 'Saving…' : 'Change password', icon: 'Lock', onTap: busy
               ? null
               : () async {
+                  if (n != n2) return notify('The two new passwords are not the same');
                   setState(() => busy = true);
                   try {
-                    await _sa('/password', method: 'PUT', body: {'oldPassword': o, 'newPassword': n});
-                    notify('Password changed', 'ok');
-                    if (context.mounted) Navigator.of(context).pop();
+                    await superApi('/password', method: 'PUT', body: {'oldPassword': o, 'newPassword': n});
+                    notify('Password changed. Please sign in again with the new password.', 'ok');
+                    if (!widget.inline && context.mounted) Navigator.of(context).pop();
+                    if (mounted) setState(() { o = n = n2 = ''; gen++; });
+                    // round 97: a password change ends the old sessions (this one too)
+                    Future.delayed(const Duration(milliseconds: 1200), ctl.logout);
                   } catch (e) {
                     notify(e is ApiError ? e.message : 'Could not change the password');
                   } finally {
@@ -375,7 +242,7 @@ class _StorageFormState extends State<StorageForm> {
   @override
   void initState() {
     super.initState();
-    _sa('/shops/${widget.shopId}/storage').then((r) {
+    superApi('/shops/${widget.shopId}/storage').then((r) {
       final m = asMap(r);
       if (!mounted) return;
       setState(() {
@@ -403,11 +270,11 @@ class _StorageFormState extends State<StorageForm> {
     }
     setState(() => busy = true);
     try {
-      final r = asMap(await _sa('/shops/${widget.shopId}/storage', method: 'PUT', body: _body));
+      final r = asMap(await superApi('/shops/${widget.shopId}/storage', method: 'PUT', body: _body));
       hasSecret = r['hasSecret'] == true;
       secret = '';
       if (test) {
-        final t = asMap(await _sa('/shops/${widget.shopId}/storage/test', method: 'POST', body: {}));
+        final t = asMap(await superApi('/shops/${widget.shopId}/storage/test', method: 'POST', body: {}));
         setState(() => testMsg = str(t['message']).ifEmpty('Connected'));
         notify('Connected – ${widget.shopName} can upload bilty photos now', 'ok');
       } else {

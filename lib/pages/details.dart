@@ -740,6 +740,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Date', fmtD(c['date'])],
           ['Customer', str(p['name']).ifEmpty(pname(db, c['party']))],
           ['Mobile', str(p['mobile'])],
+          ['Alternative mobile', [str(p['altMobile']), str(p['altMobile2'])].where((x) => x.isNotEmpty).join(', ')], // round 98
           ['GSTIN', str(p['gst'])],
           ['Bill', gst ? 'Tax (GST)' : 'STP'],
           if (gst) ['Supply', truthy(c['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'],
@@ -896,6 +897,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Name', str(p['name'])],
           ['Company', str(p['company'])],
           ['Mobile', str(p['mobile'])],
+          ['Alternative mobile', [str(p['altMobile']), str(p['altMobile2'])].where((x) => x.isNotEmpty).join(', ')], // round 98
           ['GSTIN', str(p['gst'])],
           ['PAN', str(p['pan'])],
           ['Email', str(p['email'])],

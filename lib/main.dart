@@ -9,7 +9,7 @@ import 'app/ctl.dart';
 import 'app/login.dart';
 import 'app/shell.dart';
 import 'pages/dev.dart';
-import 'pages/superadmin_storage.dart' show SuperAdminHome;
+import 'pages/superadmin.dart' show SuperAdminHome; // round 97: bottom bar – Dashboard, Shops, Users, My Profile
 import 'core/api.dart';
 import 'core/js.dart';
 import 'core/logic.dart' show partiesOf, snoOffset, stpHidden;
@@ -84,6 +84,8 @@ Future<void> main() async {
       } catch (_) {}
     }
   }
+  // round 100: opened again within 10 minutes of leaving it in GST + STP → GST + STP again (before the books load)
+  if (ctl.me != null && ctl.me!['role'] != 'superadmin') StpGuard.restore(ctl.me);
   if (ctl.me != null && ctl.me!['role'] != 'superadmin') {
     store.load(onAuthFail: ctl.logout);
     ctl.fetchAlerts();
@@ -91,7 +93,7 @@ Future<void> main() async {
     ctl.startLive(); // round 81: live chat / alerts, push token
   }
   stpHidden = () => Api.gstOnly; // round 92: GST mode hides the STP account everywhere
-  StpGuard.install(); // round 92: back to GST after 3 minutes with no activity / when closed or minimised
+  StpGuard.install(); // round 92 / 100: back to GST after 10 minutes with no activity or away from the app
   // back in front (phone unlocked, window focused) → latest data from the server
   AppLifecycleListener(onResume: () {
     Api.staleRev(); // round 39: back in front → ask whether anything changed meanwhile
@@ -216,18 +218,7 @@ class _Root extends StatelessWidget {
     } else if (ctl.me!['role'] == 'superadmin') {
       body = const SuperAdminHome(); // round 46
     } else if (store.err.isNotEmpty) {
-      body = _Splash(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Ic('AlertTriangle', size: 26, color: C.bad),
-        const SizedBox(height: 8),
-        Text(store.err, style: ts(w: FontWeight.w700, size: 14), textAlign: TextAlign.center),
-        const SizedBox(height: 2),
-        Text('Check your internet connection and try again.', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
-        const SizedBox(height: 12),
-        Btn.primary('Retry', onTap: () => store.load(onAuthFail: ctl.logout)),
-        const SizedBox(height: 14),
-        Wrap(spacing: 18, children: [LinkBtn('Change server', onTap: openServerBox), LinkBtn('Sign out', onTap: ctl.logout)]),
-      ]));
+      body = const _Splash(child: ConnError());
     } else if (store.db == null) {
       body = const _Splash(child: Loader(label: 'Loading your data…'));
     } else {
@@ -249,3 +240,57 @@ class _Splash extends StatelessWidget {
   Widget build(BuildContext context) => Container(color: C.authBg, alignment: Alignment.center, padding: const EdgeInsets.all(24), child: child);
 }
 
+
+/// round 99: the data could not be loaded (no internet, or the server is down / answered with an error – e.g. right
+/// after sending photos). A plain message and only two buttons: Refresh and Logout. "Change server" is not shown here
+/// any more (the server address is still changed from the sign-in page, as before).
+class ConnError extends StatefulWidget {
+  const ConnError({super.key});
+  static const netMsg = 'Please check your internet connection and try again.';
+  static const serverMsg = 'There may be a server issue. Please try again later.';
+  @override
+  State<ConnError> createState() => _ConnErrorState();
+}
+
+class _ConnErrorState extends State<ConnError> {
+  bool busy = false;
+  Future<void> refresh() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await store.load(onAuthFail: ctl.logout);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final net = store.errKind == 'net';
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(color: C.badBg, shape: BoxShape.circle),
+            alignment: Alignment.center,
+            child: Ic(net ? 'CloudOff' : 'AlertTriangle', size: 26, color: C.bad),
+          ),
+          const SizedBox(height: 14),
+          Text(net ? 'No internet connection' : 'Server not responding', key: const ValueKey('conn-err-title'), style: ts(w: FontWeight.w700, size: 16), textAlign: TextAlign.center),
+          const SizedBox(height: 6),
+          Text(net ? ConnError.netMsg : ConnError.serverMsg, key: const ValueKey('conn-err-msg'), style: ts(size: 13.5, color: C.mu), textAlign: TextAlign.center),
+          const SizedBox(height: 20),
+          Row(children: [
+            Expanded(child: Btn('Logout', key: const ValueKey('conn-err-logout'), icon: 'LogOut', full: true, onTap: ctl.logout)),
+            const SizedBox(width: 12),
+            Expanded(child: Btn.primary(busy ? 'Refreshing…' : 'Refresh', key: const ValueKey('conn-err-refresh'), icon: 'RotateCcw', full: true, onTap: busy ? null : refresh)),
+          ]),
+        ]),
+      ),
+    );
+  }
+}

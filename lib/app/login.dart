@@ -209,6 +209,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Padding(padding: const EdgeInsets.only(top: 2, bottom: 14), child: Text('Sign in to your accounting workspace', style: ts(color: C.mu))),
           _field('Username or email', u, 'User', 'e.g. admin', eu, auto: true),
           _field('Password', p, 'Lock', '••••••••', ep, pw: true),
+          const InsecureNote(), // round 97: http:// to a public server address is shown as not secure
           const SizedBox(height: 6),
           Btn.primary(busy ? 'Signing in…' : 'Sign in', icon: 'LogIn', full: true, onTap: busy ? null : _submit),
           // round 46: no separate Super Admin link – the Super Admin signs in here too and gets the Super Admin screen
@@ -297,6 +298,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   _field('Username or email', u, 'User', 'e.g. admin', eu, big: true),
                   const SizedBox(height: 4),
                   _field('Password', p, 'Lock', '••••••••', ep, pw: true, big: true),
+                  const InsecureNote(), // round 97: http:// to a public server address is shown as not secure
                   const SizedBox(height: 10),
                   SizedBox(
                     height: 52,

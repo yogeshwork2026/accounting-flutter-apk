@@ -1,6 +1,7 @@
 // Port of the App.jsx layout: sidebar, top bar (search, Create, sync, date, theme, appearance, alerts, user menu),
 // page header with breadcrumb, command palette (Ctrl+K), keyboard shortcut list (F1) and the "no access" card.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../pages/registry.dart';
+import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
 import '../pages/print.dart' show openPrintSetup;
 import '../core/paper.dart';
 import 'ctl.dart';
@@ -38,6 +40,65 @@ const _CREATE_IC = {
   'quote': 'FileText',
 };
 const _FKEY = {'payment': 'F5', 'receipt': 'F6', 'party': 'F7', 'sale': 'F8', 'purchase': 'F9'};
+
+/// round 100: Ctrl shortcuts (like Tally) – [letter, entry form, what it does]. They work on every page of the desktop
+/// app (and on a tablet / phone with a keyboard) while no form or pop-up is open; F1 or Ctrl + / lists them.
+const CTRL_CREATE = [
+  ['N', 'challan', 'New Challan'],
+  ['P', 'purchase', 'New Purchase'],
+  ['R', 'receipt', 'New Receipt (from customer)'],
+  ['M', 'payment', 'New Payment (to supplier)'],
+  ['T', 'transfer', 'New Transfer (bank / STP account)'],
+  ['G', 'party', 'New General Entry (party to party)'],
+  ['E', 'general', 'New Expense / Income'],
+  ['L', 'sale', 'New Sale (without challan)'],
+  ['Q', 'quote', 'New Quotation'],
+];
+
+/// round 100: Ctrl + number → a page
+const CTRL_PAGES = [
+  ['1', 'Dashboard'],
+  ['2', 'Challans'],
+  ['3', 'Purchases'],
+  ['4', 'Customer Payments'],
+  ['5', 'Supplier Payments'],
+  ['6', 'Day Book'],
+  ['7', 'Ledger'],
+  ['8', 'Products & Stocks'],
+  ['9', 'Approvals'],
+  ['0', 'Customers'],
+];
+
+/// the Ctrl key shown for an entry form (Create menu)
+String? ctrlKeyOf(String create) => CTRL_CREATE.where((c) => c[1] == create).map((c) => 'Ctrl + ${c[0]}').firstOrNull;
+
+/// round 100: may this login open that entry form (the Admin: every form; others: the Add tick of its module)
+bool canCreateKey(String k) {
+  final u = ctl.me;
+  if (u == null) return false;
+  if (u['role'] == 'admin') return true;
+  bool c(String m) => can(u, m, 'a');
+  return switch (k) {
+    'challan' => c('challan'),
+    'purchase' => c('purchase'),
+    'receipt' => c('receipt'),
+    'payment' => c('payment'),
+    'transfer' => c('transfer'),
+    'party' => c('general'),
+    'general' => c('expense') || c('income') || c('transfer'),
+    'sale' => c('sales'),
+    'quote' => c('quote'),
+    _ => false,
+  };
+}
+
+/// round 100: a Ctrl shortcut's entry form
+void openCreateKey(String k) {
+  if (!canCreateKey(k)) return notify(NO_ACCESS);
+  final f = createForm(k);
+  if (f == null) return notify('This entry form is not available in the app', 'info');
+  f();
+}
 
 List<List<String>> createList(M? u) {
   if (u == null) return [];
@@ -170,6 +231,35 @@ class _ShellState extends State<Shell> {
     if (k == LogicalKeyboardKey.f1) {
       if (!_modalOpen()) _keyHelp();
       return true;
+    }
+    // round 100: Ctrl shortcuts – entry forms (Ctrl + letter), pages (Ctrl + number), AI, search and this list
+    final ctrl = (hw.isControlPressed || hw.isMetaPressed) && !hw.isAltPressed && !hw.isShiftPressed;
+    if (ctrl) {
+      final lb = k.keyLabel.toUpperCase();
+      if (k == LogicalKeyboardKey.slash || lb == '/') {
+        if (!_modalOpen()) _keyHelp();
+        return true;
+      }
+      if (_modalOpen()) return false; // a form / pop-up is open: its own keys (Ctrl + S …) work
+      final c = CTRL_CREATE.where((x) => x[0] == lb).firstOrNull;
+      if (c != null) {
+        openCreateKey(c[1]);
+        return true;
+      }
+      final digit = RegExp(r'^(?:NUMPAD )?([0-9])$').firstMatch(lb)?.group(1);
+      final pg = digit == null ? null : CTRL_PAGES.where((x) => x[0] == digit).firstOrNull;
+      if (pg != null) {
+        ctl.go(pg[1]);
+        return true;
+      }
+      if (lb == 'I') {
+        if (ctl.allowed().contains('AI Assistant')) ctl.go('AI Assistant', {'back': ctl.cur()});
+        return true;
+      }
+      if (lb == 'F') {
+        openGlobalSearch();
+        return true;
+      }
     }
     const fk = {'F5': 'payment', 'F6': 'receipt', 'F7': 'party', 'F8': 'sale', 'F9': 'purchase'};
     final f = fk[k.keyLabel];
@@ -474,7 +564,7 @@ class _ShellState extends State<Shell> {
                     _DdItem(
                       icon: 'Plus',
                       text: c[1],
-                      trail: _FKEY[c[0]] != null ? Kbd(_FKEY[c[0]]!) : null,
+                      trail: ctrlKeyOf(c[0]) != null ? Kbd(ctrlKeyOf(c[0])!) : (_FKEY[c[0]] != null ? Kbd(_FKEY[c[0]]!) : null), // round 100: the Ctrl key
                       onTap: () {
                         close();
                         openCreate(c[0]);
@@ -510,6 +600,8 @@ class _ShellState extends State<Shell> {
             ),
           ],
           const SizedBox(width: 6),
+          // round 100: the keyboard shortcuts (Ctrl + N new challan …) – also F1 / Ctrl + /
+          if (!mob) ...[IconBtn('Keyboard', key: const ValueKey('keysBtn'), box: 34, tip: 'Keyboard shortcuts (F1)', onTap: _keyHelp), const SizedBox(width: 4)],
           IconBtn(ctl.dark ? 'Sun' : 'Moon', box: 34, tip: ctl.dark ? 'Light mode' : 'Dark mode', onTap: () => ctl.setDark(!ctl.dark)),
           const SizedBox(width: 4),
           _Drop(
@@ -1441,7 +1533,14 @@ class _Drop extends StatefulWidget {
   final Widget Function(VoidCallback open) button;
   final Widget Function(VoidCallback close) panel;
   final double width;
-  const _Drop({required this.button, required this.panel, this.width = 220});
+  /// round 97: space between the button and the panel (the GST / GST + STP dropdown sits closer, a little higher)
+  final double gap;
+  /// round 97: the panel opens from the button's left edge to the right (the GST / GST + STP dropdown: hung from the
+  /// right edge it went under the side menu on desktop and showed only its tick)
+  final bool fromLeft;
+  /// round 99: the panel opens to the right of the button, its middle level with the button (Filters title)
+  final bool beside;
+  const _Drop({required this.button, required this.panel, this.width = 220, this.gap = 8, this.fromLeft = false, this.beside = false});
   @override
   State<_Drop> createState() => _DropState();
 }
@@ -1465,10 +1564,26 @@ class _DropState extends State<_Drop> {
           // edge; a button far from the right side (the GST pill on a phone) moved it off the left edge before.
           var dx = 0.0;
           final box = context.findRenderObject();
+          // round 97: measured inside the overlay the panel is drawn in (on desktop that is the page area, right of
+          // the side menu), so the panel is never cut off by it
+          final ov = Overlay.maybeOf(ctx)?.context.findRenderObject();
+          final ovBox = ov is RenderBox && ov.hasSize ? ov : null;
+          final ow = ovBox?.size.width ?? sw;
           if (box is RenderBox && box.hasSize) {
-            final right = box.localToGlobal(Offset(box.size.width, 0)).dx;
-            if (right - w < 8) dx = 8 - (right - w);
-            if (right + dx > sw - 8) dx = (sw - 8) - right;
+            final left = (ovBox != null ? box.localToGlobal(Offset.zero, ancestor: ovBox) : box.localToGlobal(Offset.zero)).dx;
+            final right = left + box.size.width;
+            if (widget.beside) {
+              // round 99: start 12 px right of the title; keep 56 px free on the right for the close (X) button
+              final maxRight = ow - 56;
+              if (right + 12 + w > maxRight) dx = maxRight - (right + 12 + w);
+              if (right + 12 + dx < 8) dx = 8 - (right + 12);
+            } else if (widget.fromLeft) {
+              if (left + w > ow - 8) dx = (ow - 8) - (left + w);
+              if (left + dx < 8) dx = 8 - left;
+            } else {
+              if (right - w < 8) dx = 8 - (right - w);
+              if (right + dx > ow - 8) dx = (ow - 8) - right;
+            }
           }
           return CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): _c.hide},
@@ -1476,11 +1591,11 @@ class _DropState extends State<_Drop> {
               children: [
                 CompositedTransformFollower(
                   link: _link,
-                  targetAnchor: Alignment.bottomRight,
-                  followerAnchor: Alignment.topRight,
-                  offset: Offset(dx, 8),
+                  targetAnchor: widget.beside ? Alignment.centerRight : widget.fromLeft ? Alignment.bottomLeft : Alignment.bottomRight,
+                  followerAnchor: widget.beside ? Alignment.centerLeft : widget.fromLeft ? Alignment.topLeft : Alignment.topRight,
+                  offset: widget.beside ? Offset(12 + dx, -6) : Offset(dx, widget.gap),
                   child: Align(
-                    alignment: Alignment.topRight,
+                    alignment: widget.beside ? Alignment.centerLeft : widget.fromLeft ? Alignment.topLeft : Alignment.topRight,
                     child: TapRegion(
                       groupId: _grp,
                       onTapOutside: (_) => _c.hide(),
@@ -1855,43 +1970,63 @@ class _CmdkState extends State<_Cmdk> {
   }
 }
 
-const KEYS = [
-  ['F1', 'Show / hide this list'],
-  ['Ctrl + K  or  Alt + G', 'Go to a page or action'],
-  ['Ctrl + \\', 'Collapse / expand the menu'],
-  ['F5', 'New payment (to supplier)'],
-  ['F6', 'New receipt (from customer)'],
-  ['F7', 'New general entry (party to party)'],
-  ['F8', 'New sale (without challan)'],
-  ['F9', 'New purchase invoice'],
-  ['Enter', 'Next field (Tally style)'],
-  ['↑ / ↓', 'Move through a dropdown, even before it is opened'],
-  ['Esc', 'Close the dropdown or small pop-up'],
+/// round 100: the shortcuts list (F1, Ctrl + /, the keyboard button in the top bar) – in groups
+final KEY_GROUPS = <(String, List<List<String>>)>[
+  ('Create an entry', [for (final c in CTRL_CREATE) ['Ctrl + ${c[0]}', c[2]]]),
+  ('Open a page', [for (final c in CTRL_PAGES) ['Ctrl + ${c[0]}', navLabel(c[1])]]),
+  ('Anywhere', [
+    ['Ctrl + I', 'Open the AI Assistant'],
+    ['Ctrl + F', 'Search everything (parties, challans, entries)'],
+    ['Ctrl + K  or  Alt + G', 'Go to a page or action'],
+    ['Ctrl + \\', 'Collapse / expand the menu'],
+    ['F1  or  Ctrl + /', 'Show this list of shortcuts'],
+  ]),
+  ('Inside a form', [
+    ['Ctrl + S', 'Save the form'],
+    ['Enter', 'Next field (Tally style)'],
+    ['↑ / ↓', 'Move through a dropdown, even before it is opened'],
+    ['F4', 'Open the dropdown'],
+    ['Esc', 'Close the dropdown or small pop-up'],
+  ]),
+  ('Also (as before)', [
+    ['F5', 'New payment (to supplier)'],
+    ['F6', 'New receipt (from customer)'],
+    ['F7', 'New general entry (party to party)'],
+    ['F8', 'New sale (without challan)'],
+    ['F9', 'New purchase invoice'],
+  ]),
 ];
+final KEYS = [for (final g in KEY_GROUPS) ...g.$2];
 
 class _KeyHelp extends StatelessWidget {
   const _KeyHelp();
+  Widget _row(List<String> k) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 200,
+          child: Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [for (final p in k[0].split(RegExp(r'\s+(?=\+|or)|(?<=\+|or)\s+'))) p == '+' || p == 'or' ? Text(p, style: ts(color: C.mu)) : Kbd(p.trim())],
+          ),
+        ),
+        Expanded(child: Text(k[1], style: ts())),
+      ],
+    ),
+  );
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final k in KEYS)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 220,
-                child: Wrap(
-                  spacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [for (final p in k[0].split(RegExp(r'\s+(?=\+|or)|(?<=\+|or)\s+'))) p == '+' || p == 'or' ? Text(p, style: ts(color: C.mu)) : Kbd(p.trim())],
-                ),
-              ),
-              Expanded(child: Text(k[1], style: ts())),
-            ],
-          ),
-        ),
+      for (final g in KEY_GROUPS) ...[
+        Padding(padding: const EdgeInsets.only(top: 10, bottom: 2), child: Text(g.$1, style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.mu))),
+        for (final k in g.$2) _row(k),
+      ],
+      const SizedBox(height: 8),
+      Text('On a Mac use ⌘ in place of Ctrl. The entry and page keys work while no form or pop-up is open.', style: ts(size: 12, color: C.mu)),
     ],
   );
 }
@@ -2010,6 +2145,10 @@ class _ServerBoxState extends State<ServerBox> {
       setState(() => st = 'Enter an address like https://accounts.myshop.in');
       return;
     }
+    if (Api.httpsOnly && Api.insecure(u)) {
+      setState(() => st = 'Use the secure https:// address of the server.');
+      return;
+    }
     setState(() => st = 'Checking…');
     if (await Api.health(u)) {
       await Api.setServerUrl(u);
@@ -2059,8 +2198,30 @@ class _ServerBoxState extends State<ServerBox> {
             style: ts(size: Z.fsXs, color: C.mu),
           ),
         ),
+      const InsecureNote(),
     ],
   );
+}
+
+/// round 97: a short warning while the server address is a plain http:// address on the internet (logins and data
+/// are not encrypted on the way). Nothing is shown for https:// or a local address.
+class InsecureNote extends StatelessWidget {
+  const InsecureNote({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!Api.insecure()) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Ic('AlertTriangle', size: 14, color: C.warn),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text('Not a secure connection (http://). Ask for the server\'s https:// address and set it by long-pressing the logo.',
+              style: ts(size: Z.fsXs, color: C.warn)),
+        ),
+      ]),
+    );
+  }
 }
 
 /// round 36: the data a pull-down asks for, loaded in the background. When the book did not change the page's own
@@ -2122,8 +2283,8 @@ class _SilentPullState extends State<SilentPull> {
 /// (every entry, as before). Always shown in the top bar, on every page. Tapping it opens the switch: GST + STP needs
 /// the Admin or the STP › View tick (Users › Permissions); the server checks that too and writes every switch to the
 /// Activity Log.
-/// round 92: GST + STP asks for the user's own login password every time, and the app goes back to GST by itself
-/// after 3 minutes with no activity and when it is closed or minimised (StpGuard). The AI Assistant button is green in
+/// round 92: GST + STP asks for the password every time; round 100: the app goes back to GST by itself after
+/// 10 minutes (STP_IDLE_MINUTES) with no activity or away from the app (StpGuard). The AI Assistant button is green in
 /// GST and orange in GST + STP.
 
 Future<void> switchBookView(String v) async {
@@ -2173,39 +2334,126 @@ Future<String?> _askStpPassword() {
   );
 }
 
-/// round 92: back to GST by itself – 3 minutes with no touch / click / key, or the app closed or minimised
+/// round 92: back to GST by itself. Round 100: after [idle] (10 minutes by default; STP_IDLE_MINUTES in the server's .env)
+/// with no touch / click / key, or that long away from the app (closed, minimised, phone locked). Coming back to the app
+/// within that time opens it again in the mode it was in (GST or GST + STP) – also when the phone had closed the app
+/// meanwhile (the mode, its key and the time are kept on this device for that).
 class StpGuard {
   static Timer? _t;
-  static const idle = Duration(minutes: 3);
   static bool _on = false;
+  static DateTime? _awayAt;
+  static DateTime _lastSave = DateTime(2000);
+  static const _pref = 'stpMode';
+
+  /// the time-out in minutes: from the server (/auth/me, /auth/view), kept on this device; 10 until the server says
+  static int get minutes {
+    int? n;
+    try {
+      n = Api.prefs.getInt('stpIdleMin');
+    } catch (_) {}
+    return n != null && n >= 1 && n <= 720 ? n : 10;
+  }
+
+  static Duration get idle => Duration(minutes: minutes);
+  static String get _idleTxt => '$minutes minute${minutes == 1 ? '' : 's'}';
 
   /// called once at start-up
   static void install() {
     if (_on) return;
     _on = true;
-    bookModeMenu = (w) => BookModeMenu(child: w); // round 95: the Dashboard filter opens the GST / GST + STP choice
-    Api.bookView.addListener(() => Api.gstOnly ? _t?.cancel() : poke());
+    bookModeMenu = (w, {beside = false}) => BookModeMenu(beside: beside, child: w); // round 95: the Dashboard filter opens the GST / GST + STP choice
+    Api.bookView.addListener(() {
+      if (Api.gstOnly) {
+        _t?.cancel();
+        _awayAt = null;
+        _forget();
+      } else {
+        poke(force: true);
+      }
+    });
     HardwareKeyboard.instance.addHandler((_) {
       poke();
       return false;
     });
     AppLifecycleListener(
-      onHide: () => revert('app minimised'),
-      onPause: () => revert('app minimised'),
-      onDetach: () => revert('app closed'),
+      onHide: () => _away(),
+      onPause: () => _away(),
+      onDetach: () => _away(),
+      onResume: () => _back(),
+      onShow: () => _back(),
     );
+    if (!Api.gstOnly) poke(force: true); // round 100: opened again in GST + STP (restore) – the time-out runs from now
   }
 
-  /// any activity: the 3 minutes start again
-  static void poke() {
+  /// round 100: at start-up (before the books are loaded) – the app was closed in GST + STP less than [idle] ago by the
+  /// same login: it opens in GST + STP again. Otherwise GST, as always.
+  static void restore(M? me) {
+    try {
+      final raw = Api.prefs.getString(_pref);
+      if (raw == null || me == null) return;
+      final m = asMap(jsonDecode(raw));
+      final at = DateTime.fromMillisecondsSinceEpoch(n0(m['at']).toInt());
+      final fresh = DateTime.now().difference(at) < idle && !DateTime.now().isBefore(at.subtract(const Duration(minutes: 1)));
+      if (fresh && str(m['uid']) == str(me['id']) && str(m['key']).isNotEmpty && mayViewStp(me)) {
+        Api.viewKey = str(m['key']);
+        Api.bookView.value = 'all';
+      } else {
+        _forget();
+      }
+    } catch (_) {
+      _forget();
+    }
+  }
+
+  static void _forget() {
+    try {
+      Api.prefs.remove(_pref);
+    } catch (_) {}
+  }
+
+  /// the mode, its key and the time of the last activity – so a phone that closed the app can open it in the same mode
+  static void _save({bool force = false}) {
+    if (Api.gstOnly || Api.viewKey == null) return;
+    final now = DateTime.now();
+    if (!force && now.difference(_lastSave).inSeconds < 20) return;
+    _lastSave = now;
+    try {
+      Api.prefs.setString(_pref, jsonEncode({'uid': str(ctl.me?['id']), 'key': Api.viewKey, 'at': now.millisecondsSinceEpoch}));
+    } catch (_) {}
+  }
+
+  /// any activity: the time-out starts again
+  static void poke({bool force = false}) {
     if (Api.gstOnly) return;
     _t?.cancel();
-    _t = Timer(idle, () => revert('3 minutes with no activity'));
+    _t = Timer(idle, () => revert('$_idleTxt with no activity'));
+    _save(force: force);
+  }
+
+  /// round 100: the app went to the background / was closed – nothing changes now; the time away is counted
+  static void _away() {
+    if (Api.gstOnly) return;
+    _awayAt ??= DateTime.now();
+    _save(force: true);
+  }
+
+  /// round 100: back in the app – within the time-out the mode stays as it was, else back to GST
+  static void _back() {
+    final at = _awayAt;
+    _awayAt = null;
+    if (Api.gstOnly || at == null) return;
+    if (DateTime.now().difference(at) >= idle) {
+      revert('away from the app for $_idleTxt');
+    } else {
+      poke(force: true);
+    }
   }
 
   static Future<void> revert(String why) async {
     if (Api.gstOnly) return;
     _t?.cancel();
+    _awayAt = null;
+    _forget();
     try {
       await DataLayer.whenSaved().timeout(const Duration(seconds: 2));
     } catch (_) {}
@@ -2221,7 +2469,7 @@ class StpGuard {
       store.emitDataChanged(true);
       ctl.fetchAlerts();
     } catch (_) {}
-    // round 93: no message (the colour of the AI button and the header show GST again)
+    // round 93: no message (the colour of the AI button shows GST again)
   }
 }
 
@@ -2264,13 +2512,19 @@ class AiModeButton extends StatelessWidget {
 /// The header label and the press-and-hold on the AI icon are gone.
 class BookModeMenu extends StatelessWidget {
   final Widget child;
-  const BookModeMenu({super.key, required this.child});
+  /// round 99: on the "Filters" title of the filter sheet the dropdown opens beside the title (to its right, a little
+  /// higher), in the empty space before the close (X) button, instead of below it over Period and the date chips
+  final bool beside;
+  const BookModeMenu({super.key, required this.child, this.beside = false});
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String>(
     valueListenable: Api.bookView,
     builder: (_, v, __) => _Drop(
       width: 200,
+      gap: 2, // round 97: moved a little upward (it was 8 px below the Filters title / filter icon)
+      beside: beside,
+      fromLeft: true, // round 97: opens to the right of the icon / title, fully on screen
       button: (open) => MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(

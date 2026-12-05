@@ -98,7 +98,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       if (n != 1) return list();
       try {
         final r = await Api.report('pending-actions', {'tab': tab});
-        final l = r is Map ? maps(tab == 'stock' ? r['negativeStock'] : r['incompleteDealers']) : const <M>[];
+        final l = r is Map ? maps(r[tab == 'stock' ? 'negativeStock' : tab == 'products' ? 'incompleteProducts' : 'incompleteDealers']) : const <M>[];
         if (l.length == 1) return openPendingEdit(tab, l.first, done: () { if (mounted) refresh(); });
       } catch (_) {}
       list();
@@ -284,9 +284,13 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
                 ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
-                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing company, GST, phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
-            if (n0(cn['approvals']) > 0)
-              tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: 'bad', sub: 'Managers\' changes – they count after approval', page: 'Approvals'),
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing GST, phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
+            // round 98: Incomplete products (left) and Waiting for your approval (right), on the next row on a phone
+            if (pa.containsKey('incompleteProducts'))
+              tile('Incomplete products', '${n0(pa['incompleteProducts']).toInt()}',
+                  ic: 'Package', tone: n0(pa['incompleteProducts']) > 0 ? 'bad' : 'ok', sub: 'Missing HSN, name, selling price or sq.ft', page: 'Pending Actions', on: () => pendingEdit('products', n0(pa['incompleteProducts']).toInt())),
+            if (n0(cn['approvals']) > 0 || pa.containsKey('incompleteProducts'))
+              tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: n0(cn['approvals']) > 0 ? 'bad' : 'ok', sub: n0(cn['approvals']) > 0 ? 'Managers\' changes – they count after approval' : 'Nothing waiting', page: 'Approvals'),
           ]),
         ],
       ]);

@@ -4956,7 +4956,7 @@ class _FilterSheetState extends State<_FilterSheet> {
 /// round 95: wraps a widget so that a tap on it opens the GST / GST + STP choice (set by the shell at start-up).
 /// Used only by the Dashboard filter: the "Filters" title of the phone sheet and the filter icon on the desktop bar.
 /// No GST / GST + STP label is shown anywhere else.
-Widget Function(Widget child) bookModeMenu = (w) => w;
+Widget Function(Widget child, {bool beside}) bookModeMenu = (w, {beside = false}) => w;
 
 /// round 34: the blue dot shown on a filter icon while a filter is applied
 const filterDotColor = Color(0xFF2563EB);
@@ -5068,7 +5068,7 @@ class _FilterBarView extends StatelessWidget {
       void open() => openModal(
         (ctx) => _FilterSheet(v: v, c: c, parties: parties, reset: def, onReset: reset),
         title: 'Filters',
-        titleWrap: modeMenu ? bookModeMenu : null, // round 95: tap "Filters" → GST / GST + STP
+        titleWrap: modeMenu ? (w) => bookModeMenu(w, beside: true) : null, // round 95: tap "Filters" → GST / GST + STP (round 99: opens beside the title)
       );
       final btns = <Widget>[];
       for (final ch in children) {

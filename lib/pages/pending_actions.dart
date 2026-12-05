@@ -1,7 +1,8 @@
 // Round 45: Pending Actions (opened from the bottom of the Dashboard). Two tabs, each with Export:
 //   Negative Stock      – products whose stock is below zero (the whole stock, or one godown)
 //   Incomplete Dealers  – customers and suppliers without a company name, GST number, phone number, email,
-//                         date of birth or anniversary date (round 82)
+//                         date of birth or anniversary date (round 82); round 98: the company name no longer counts
+//   Incomplete Products – round 98: products without an HSN code, name, selling price or sq.ft per unit
 // The lists come from GET /api/reports/pending-actions and are worked out from the same book as the Stock page.
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
@@ -17,8 +18,15 @@ import 'stock.dart' show openProductEdit;
 
 /// round 54: open the Edit page of one Pending Actions row – Edit product for Negative stock, Edit party for an
 /// Incomplete dealer. A user without the edit right gets the details page as before.
+/// round 98: Incomplete products open the Edit product page too (the same page as Negative stock).
 void openPendingEdit(String tab, M r, {VoidCallback? done}) {
   final db = store.db!, me = ctl.me;
+  if (tab == 'products') {
+    final p = productsOf(db).where((x) => eqId(x['id'], r['id'])).firstOrNull;
+    if (p != null && me != null && can(me, 'product', 'e')) return openProductEdit(p, done: done);
+    openDetail('product', {...?p, ...r});
+    return;
+  }
   if (tab == 'stock') {
     final p = productsOf(db).where((x) => eqId(x['id'], r['id'])).firstOrNull;
     if (p != null && me != null && can(me, 'product', 'e')) return openProductEdit({...p, 'stock': r['qty']}, done: done);
@@ -39,7 +47,7 @@ class PendingActionsPage extends StatefulWidget {
 }
 
 class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
-  late String tab = str(widget.a.nav?['tab']) == 'dealers' ? 'dealers' : 'stock';
+  late String tab = const ['dealers', 'products'].contains(str(widget.a.nav?['tab'])) ? str(widget.a.nav?['tab']) : 'stock';
   String q = '';
   bool busy = true;
   M counts = {};
@@ -49,7 +57,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     final l = lists[tab] ?? const <M>[];
     final s = q.trim().toLowerCase();
     if (s.isEmpty) return l;
-    return l.where((r) => [r['name'], r['code'], r['company'], r['mobile'], r['category'], r['area']].any((x) => str(x).toLowerCase().contains(s))).toList();
+    return l.where((r) => [r['name'], r['code'], r['company'], r['mobile'], r['category'], r['area'], r['hsn']].any((x) => str(x).toLowerCase().contains(s))).toList();
   }
 
   String _qty(M r) => '${numStr(n0(r['qty']))} ${str(r['unit'])}'.trim();
@@ -58,18 +66,24 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
 
   Future<void> export() async {
     final l = rows;
-    if (tab == 'stock') {
+    if (tab == 'products') {
+      await csv('incomplete-products', ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per unit', 'Missing'], [
+        for (final r in l) [str(r['code']), str(r['name']), str(r['category']), str(r['hsn']), r['sell'] == null ? '' : n0(r['sell']), str(r['unit']), r['sqft'] == null ? '' : n0(r['sqft']), asList(r['missing']).map(str).join(', ')],
+      ]);
+    } else if (tab == 'stock') {
       await csv('negative-stock', ['Code', 'Product', 'Category', 'Stock', 'Unit', 'Godowns below zero'], [
         for (final r in l) [str(r['code']), str(r['name']), str(r['category']), n0(r['qty']), str(r['unit']), _gd(r)],
       ]);
     } else {
-      await csv('incomplete-dealers', ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'], [
-        for (final r in l) [str(r['code']), str(r['name']), str(r['type']), str(r['company']), str(r['gst']), str(r['mobile']), str(r['email']), _d(r['dob']), _d(r['anniversary']), asList(r['missing']).map(str).join(', ')],
+      await csv('incomplete-dealers', ['Code', 'Name', 'Type', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'], [
+        for (final r in l) [str(r['code']), str(r['name']), str(r['type']), str(r['gst']), str(r['mobile']), str(r['email']), _d(r['dob']), _d(r['anniversary']), asList(r['missing']).map(str).join(', ')],
       ]);
     }
   }
 
   int reload = 0;
+
+  static String _key(String t) => t == 'stock' ? 'negativeStock' : t == 'products' ? 'incompleteProducts' : 'incompleteDealers';
 
   // round 54: a tap opens the Edit product / Edit party page straight away (the details page only without edit rights)
   void _open(M r) => openPendingEdit(tab, r, done: () => setS(() => reload++));
@@ -84,7 +98,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         if (r is Map) {
           setS(() {
             counts = asMap(r['counts']);
-            lists[tab] = maps(tab == 'stock' ? r['negativeStock'] : r['incompleteDealers']);
+            lists[tab] = maps(r[_key(tab)]);
           });
         }
       } catch (e) {
@@ -104,13 +118,39 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
       o: [
         ['stock', 'Negative Stock (${n0(counts['negativeStock']).toInt()})'],
         ['dealers', 'Incomplete Dealers (${n0(counts['incompleteDealers']).toInt()})'],
+        if (counts.isEmpty || counts.containsKey('incompleteProducts')) ['products', 'Incomplete Products (${n0(counts['incompleteProducts']).toInt()})'],
       ],
     );
     final note = tab == 'stock'
         ? 'Products whose stock has gone below zero. Check the challans and purchases of these products, or adjust the stock.'
-        : 'Customers and suppliers with a missing company name, GST number, phone number, email, date of birth or anniversary date. Tap one to open it and fill in the details.';
+        : tab == 'products'
+        ? 'Products with a missing HSN code, product name, selling price or sq.ft per unit. Tap one to open it and fill in the details.'
+        : 'Customers and suppliers with a missing GST number, phone number, email, date of birth or anniversary date. Tap one to open it and fill in the details.';
     final loading = busy && lists[tab] == null;
-    final table = tab == 'stock'
+    String sellTx(M r) => r['sell'] == null || n0(r['sell']) <= 0 ? '–' : money(r['sell']);
+    String sqTx(M r) => isSqUnit(r['unit']) ? '1 (Sq.Ft)' : (r['sqft'] == null ? '–' : numStr(n0(r['sqft'])));
+    final table = tab == 'products'
+        ? Tbl(
+            pageRows: true,
+            loading: loading,
+            empty: 'Every product has all details filled in',
+            onRow: (i) => _open(l[i]),
+            h: const ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per unit', 'Missing'],
+            rows: [
+              for (final r in l)
+                [
+                  str(r['code']).ifEmpty('–'),
+                  str(r['name']).ifEmpty('–'),
+                  str(r['category']).ifEmpty('–'),
+                  str(r['hsn']).ifEmpty('–'),
+                  sellTx(r),
+                  str(r['unit']).ifEmpty('–'),
+                  sqTx(r),
+                  Text(asList(r['missing']).map(str).join(', '), style: ts(size: 12.5, color: C.bad, w: FontWeight.w600)),
+                ],
+            ],
+          )
+        : tab == 'stock'
         ? Tbl(
           pageRows: true, // round 66: page numbers on the desktop app
             loading: loading,
@@ -134,14 +174,13 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
             loading: loading,
             empty: 'Every dealer has all details filled in',
             onRow: (i) => _open(l[i]),
-            h: const ['Code', 'Name', 'Type', 'Company', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'],
+            h: const ['Code', 'Name', 'Type', 'GST number', 'Phone', 'Email', 'Date of birth', 'Anniversary', 'Missing'],
             rows: [
               for (final r in l)
                 [
                   str(r['code']).ifEmpty('–'),
                   str(r['name']),
                   str(r['type']),
-                  str(r['company']).ifEmpty('–'),
                   str(r['gst']).ifEmpty('–'),
                   str(r['mobile']).ifEmpty('–'),
                   str(r['email']).ifEmpty('–'),
@@ -154,13 +193,13 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     if (phone) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         phoneSearchRow(
-          search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: tab == 'stock' ? 'Search product' : 'Search dealer'),
+          search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: tab == 'dealers' ? 'Search dealer' : 'Search product'),
           buttons: [sqBtn('Download', 'Export', export)],
         ),
         HScroll(thin: true, child: tabs),
         Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(note, style: ts(size: 12, color: C.mu))),
         if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-        if (!loading && l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(tab == 'stock' ? 'No product has negative stock' : 'Every dealer is complete', style: ts(color: C.mu)))),
+        if (!loading && l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(tab == 'stock' ? 'No product has negative stock' : tab == 'products' ? 'Every product is complete' : 'Every dealer is complete', style: ts(color: C.mu)))),
         for (final r in l)
           InkWell(
             onTap: () => _open(r),
@@ -168,7 +207,13 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-              child: tab == 'stock'
+              child: tab == 'products'
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(str(r['name']).ifEmpty('(no name)'), style: ts(w: FontWeight.w700)),
+                      Text([str(r['code']), str(r['category']), if (str(r['hsn']).isNotEmpty) 'HSN ${r['hsn']}', if (sellTx(r) != '–') sellTx(r)].where((x) => x.isNotEmpty).join(' · ').ifEmpty('No details'), style: ts(size: 11.5, color: C.mu)),
+                      Text('Missing: ${asList(r['missing']).map(str).join(', ')}', style: ts(size: 12, color: C.bad, w: FontWeight.w600)),
+                    ])
+                  : tab == 'stock'
                   ? Row(children: [
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -180,7 +225,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
                     ])
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text('${str(r['name'])} · ${str(r['type'])}', style: ts(w: FontWeight.w700)),
-                      Text([str(r['company']), str(r['mobile'])].where((x) => x.isNotEmpty).join(' · ').ifEmpty('No details'), style: ts(size: 11.5, color: C.mu)),
+                      Text([str(r['mobile'])].where((x) => x.isNotEmpty).join(' · ').ifEmpty('No details'), style: ts(size: 11.5, color: C.mu)),
                       Text('Missing: ${asList(r['missing']).map(str).join(', ')}', style: ts(size: 12, color: C.bad, w: FontWeight.w600)),
                     ]),
             ),
@@ -194,7 +239,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           tabs,
-          SizedBox(width: 280, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: tab == 'stock' ? 'Search product' : 'Search dealer')),
+          SizedBox(width: 280, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: tab == 'dealers' ? 'Search dealer' : 'Search product')),
         ]),
         Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(note, style: ts(size: 12.5, color: C.mu))),
         table,

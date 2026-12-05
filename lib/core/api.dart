@@ -51,6 +51,24 @@ class Api {
   }
 
   static String get base => '${serverUrl()}/api';
+
+  /// round 97: build with  --dart-define=HTTPS_ONLY=true  (once the server has HTTPS) and the app refuses a plain
+  /// http:// server address that is not on this computer or the local network
+  static const httpsOnly = bool.fromEnvironment('HTTPS_ONLY');
+
+  /// round 97: true when [url] sends logins and data unencrypted over the internet (http:// to a public address)
+  static bool insecure([String? url]) {
+    final u = Uri.tryParse(url ?? serverUrl());
+    if (u == null || u.scheme != 'http') return false;
+    final h = u.host.toLowerCase();
+    if (h == 'localhost' || h == '::1' || h.endsWith('.local')) return false;
+    final ip = RegExp(r'^(\d+)\.(\d+)\.\d+\.\d+$').firstMatch(h);
+    if (ip != null) {
+      final a = int.parse(ip.group(1)!), b = int.parse(ip.group(2)!);
+      if (a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31)) return false;
+    }
+    return true;
+  }
   static String? getToken() => _token;
   static Future<void> setToken(String? t) async {
     _token = (t == null || t.isEmpty) ? null : t;
@@ -76,7 +94,8 @@ class Api {
   }
 
   /// round 91: the view of the books – 'gst' (GST only, the default after every login and app start) or 'all'
-  /// (GST + STP). Kept in memory only, so closing the app or logging out always comes back to GST only.
+  /// (GST + STP). Round 100: an app opened again within the time-out keeps GST + STP (StpGuard.restore); logging out
+  /// always comes back to GST only.
   static final bookView = ValueNotifier<String>('gst');
   static bool get gstOnly => bookView.value != 'all';
   /// round 92: the key the server gives after the user's own login password (GST + STP only works with it)
@@ -88,11 +107,12 @@ class Api {
     final want = v == 'all' ? 'all' : 'gst';
     final r = await api('/auth/view', method: 'POST', body: {'view': want, if (password != null) 'password': password, if (reason != null) 'reason': reason});
     viewKey = want == 'all' && r is Map ? r['key']?.toString() : null;
+    if (r is Map) _idleMin(r['idleMin']); // round 100
     clearCache();
     bookView.value = want;
   }
 
-  /// round 92: back to GST at once, on this device (3 minutes with no activity, the app closed or minimised).
+  /// round 92: back to GST at once, on this device (round 100: 10 minutes with no activity or away from the app).
   /// The server is told afterwards (for the Activity Log); the key is dropped first, so nothing STP is read again.
   static void dropToGst(String reason) {
     if (bookView.value != 'all') return;
@@ -324,6 +344,18 @@ class Api {
   }
 
   /// asks the server for its change number (one call, shared by every list asking at the same moment)
+  /// round 99: is there internet at all? (the server could not be reached: no internet → "check your internet
+  /// connection", internet works → "there may be a server issue"). Looks up two well-known names, 4 s at most.
+  static Future<bool> hasInternet() async {
+    for (final h in const ['google.com', 'cloudflare.com']) {
+      try {
+        final r = await InternetAddress.lookup(h).timeout(const Duration(seconds: 4));
+        if (r.isNotEmpty && r.first.rawAddress.isNotEmpty) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
   static Future<String?> checkRev({bool force = false}) {
     if (!_revOk || _token == null) return Future.value(null);
     if (!force && _rev != null && DateTime.now().difference(_revAt) < revFresh) return Future.value(_rev);
@@ -432,6 +464,7 @@ class Api {
   static Future<M> me() async {
     final u = asMap(await rawApi('/auth/me'));
     if (u['id'] != null) await prefs.setString('me', jsonEncode(u));
+    _idleMin(u['stpIdleMin']); // round 100
     return u;
   }
 
@@ -442,7 +475,14 @@ class Api {
     return u;
   }
 
+  /// round 100: minutes before GST + STP goes back to GST (STP_IDLE_MINUTES in the server's .env), kept on this device
+  static void _idleMin(dynamic v) {
+    final n = v is num ? v.round() : int.tryParse('${v ?? ''}');
+    if (n != null && n >= 1 && n <= 720) prefs.setInt('stpIdleMin', n);
+  }
+
   static Future<void> logout() async {
+    await prefs.remove('stpMode'); // round 100: the next start never opens in GST + STP
     clearCache();
     bookView.value = 'gst'; // round 91: the next login starts in GST only
     viewKey = null;

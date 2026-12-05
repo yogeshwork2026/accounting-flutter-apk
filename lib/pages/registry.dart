@@ -86,5 +86,7 @@ void Function()? createForm(String k) => switch (k) {
       'payment' => () => openModal((ctx) => AppCard(title: 'New payment', ic: 'ArrowUpRight', child: PaymentForm(done: () => Navigator.of(ctx).pop())), title: 'New payment', page: true, wide: true),
       'general' => () => openModal((ctx) => const GeneralCreate(), title: 'Expense / income / transfer', page: true),
       'party' => () => openModal((ctx) => AppCard(title: 'New general entry', ic: 'Repeat', child: GeneralEntryForm(onSaved: (_) => Navigator.of(ctx).pop())), title: 'General entry (party to party)', page: true, wide: true),
+      // round 100: Ctrl + T – the bank / cash transfer form on its own (also inside Expense / income / transfer)
+      'transfer' => () => openModal((ctx) => AppCard(title: 'New transfer', ic: 'Repeat', child: TransferForm(onSaved: () => Navigator.of(ctx).pop(), onCancel: () => Navigator.of(ctx).pop())), title: 'New transfer', page: true, wide: true),
       _ => null,
     };

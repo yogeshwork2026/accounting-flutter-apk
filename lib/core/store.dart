@@ -98,7 +98,7 @@ class DataLayer {
         await Api.logout();
         throw ApiError('Session expired — please log in again', auth: true);
       }
-      throw ApiError('Could not load data from the server: ${e.message}');
+      throw ApiError('Could not load data from the server: ${e.message}', status: e.status, offline: e.offline); // round 99: keep why
     }
     final cats = maps(res[2]).map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], if (truthy(c['parentId'])) 'parent': c['parentId']}).toList();
     final parties = maps(res[0])
@@ -109,6 +109,8 @@ class DataLayer {
               'company': str(p['company']),
               'email': str(p['email']),
               'mobile': str(p['mobile']),
+              'altMobile': str(p['altMobile']), // round 98
+              'altMobile2': str(p['altMobile2']),
               'address': str(p['address']),
               'gst': str(p['gst']),
               'group': str(p['area'] ?? p['group']),
@@ -191,6 +193,8 @@ class DataLayer {
         'company': p['company'],
         'email': p['email'],
         'mobile': p['mobile'],
+        if (p['altMobile'] != null) 'altMobile': str(p['altMobile']), // round 98: left out = kept on the server
+        if (p['altMobile2'] != null) 'altMobile2': str(p['altMobile2']),
         'address': p['address'],
         'gst': p['gst'],
         'area': truthy(p['group']) ? p['group'] : p['area'],
@@ -497,6 +501,9 @@ class AppStore extends ChangeNotifier {
   M? _raw; // the book as the server last sent it (to tell whether a refresh changed anything)
   bool _settled = false; // db has been through settle() (true after the first save)
   String err = '';
+  /// round 99: why the data could not be loaded – 'net' (no internet on this phone / PC) or 'server' (the internet
+  /// works but the server did not answer, or answered with an error). The error screen shows a plain message for it.
+  String errKind = 'server';
   int dataVersion = 0; // bumps after every save anywhere (React's useDataVersion)
   StreamSubscription? _sub;
   Timer? _dcT;
@@ -637,10 +644,12 @@ class AppStore extends ChangeNotifier {
         onAuthFail?.call();
       } else {
         err = e.message.isNotEmpty ? e.message : 'Could not reach the server';
+        errKind = e.offline && !await Api.hasInternet() ? 'net' : 'server';
       }
     } catch (e, st) {
       trace('loadAll failed: $e\n$st');
       err = 'Could not reach the server';
+      errKind = await Api.hasInternet() ? 'server' : 'net';
     }
     notifyListeners();
   }

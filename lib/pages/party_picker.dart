@@ -142,7 +142,7 @@ class _PartyPickerState extends State<PartyPicker> {
     final want = widget.prefer == 'Supplier';
     var list = all.where((p) => tab.isEmpty || (tab == 'Creditor') == (p['type'] == 'Supplier')).toList();
     if (q.trim().isNotEmpty) {
-      list = smartFilter(list, q, (p) => '${p['name']} ${p['company']} ${p['code']} ${p['mobile']} ${partyGroup(p)} ${p['city']}');
+      list = smartFilter(list, q, (p) => '${p['name']} ${p['company']} ${p['code']} ${p['mobile']} ${p['altMobile'] ?? ''} ${p['altMobile2'] ?? ''} ${partyGroup(p)} ${p['city']}');
     } else {
       list.sort((a, b) {
         final ta = (a['type'] == 'Supplier') == want ? 0 : 1, tb = (b['type'] == 'Supplier') == want ? 0 : 1;

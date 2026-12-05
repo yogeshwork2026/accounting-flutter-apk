@@ -79,7 +79,10 @@ void openProductEdit(M p, {VoidCallback? done}) => openModal((ctx) => ProductFor
 class ProductForm extends StatefulWidget {
   final M? init;
   final VoidCallback done;
-  const ProductForm({super.key, this.init, required this.done});
+  /// round 97: opened from Create / Edit Challan ("Create new product"): called with the new product's id once the
+  /// server has saved it, so the challan can add it as a line
+  final void Function(String id)? onSaved;
+  const ProductForm({super.key, this.init, required this.done, this.onSaved});
   @override
   State<ProductForm> createState() => _ProductFormState();
 }
@@ -88,7 +91,7 @@ class _ProductFormState extends State<ProductForm> {
   late final M db = store.db!;
   M? get init => widget.init;
   late M f;
-  bool sh = false;
+  bool sh = false, busy = false;
 
   dynamic parentOf(dynamic id) => catsOf(db).where((c) => eqId(c['id'], id)).firstOrNull?['parent'];
 
@@ -174,7 +177,7 @@ class _ProductFormState extends State<ProductForm> {
       setObStock(t, init!['id'], adjustedObQty, targetRate);
       if (stockQty(t, init!['id']) < 0) return notify('Stock cannot be negative: more has already been sold');
     }
-    store.up((d) {
+    void apply(M d) {
       if (init != null) {
         final x = productsOf(d).where((x) => eqId(x['id'], id)).firstOrNull;
         if (x != null) x.addAll(rec);
@@ -182,7 +185,30 @@ class _ProductFormState extends State<ProductForm> {
         (d['products'] as List).add({...rec, 'id': id});
       }
       setObStock(d, id, adjustedObQty, targetRate);
-    });
+    }
+
+    // round 97: from a challan – wait for the server, then go back to the challan with the product added
+    final onSaved = widget.onSaved;
+    if (onSaved != null) {
+      if (busy) return;
+      setState(() => busy = true);
+      store.up(apply).then((_) {
+        if (!mounted) return;
+        setState(() => busy = false);
+        if (DataLayer.lastFailed) return; // the server refused: the error was shown, the form stays open
+        Navigator.of(context).pop();
+        widget.done();
+        final inBook = productsOf(store.db!).any((x) => eqId(x['id'], id));
+        if (DataLayer.lastQueued || !inBook) {
+          notify('Product ${rec['name']} was sent to the admin for approval. Add it to the challan after it is approved.');
+          return;
+        }
+        notify('Saved product ${rec['name']} and added it to the challan', 'ok');
+        onSaved(str(id));
+      });
+      return;
+    }
+    store.up(apply);
     notify('Saved product ${rec['name']}');
     Navigator.of(context).pop();
     widget.done();
@@ -280,7 +306,7 @@ class _ProductFormState extends State<ProductForm> {
           Expanded(
               child: Text(init != null ? 'Changing the GST % or HSN updates the default for new bills.' : 'Opening stock is credited to Opening Balance automatically.',
                   style: ts(size: Z.fsXs, color: C.mu))),
-          Btn.primary(init != null ? 'Save changes' : 'Add product', icon: 'Save', height: 38, onTap: save),
+          Btn.primary(busy ? 'Saving…' : init != null ? 'Save changes' : (widget.onSaved != null ? 'Save & add to challan' : 'Add product'), icon: 'Save', height: 38, onTap: busy ? null : save),
         ]),
       ]),
     );

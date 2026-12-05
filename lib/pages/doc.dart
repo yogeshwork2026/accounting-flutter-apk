@@ -23,6 +23,7 @@ import 'parties.dart' show PartyForm, saveParty, openPartyLedger;
 import 'print.dart';
 import 'product_picker.dart';
 import 'bilty.dart';
+import 'stock.dart' show ProductForm;
 import 'entry_tabs.dart' show EntryTabs;
 import 'list_tools.dart';
 
@@ -1359,14 +1360,23 @@ class _DocFormState extends State<DocForm> {
               d: '${ok.length} line${ok.length == 1 ? '' : 's'}${phoneLayout ? '' : ' · Alt + N adds a line'}',
               cols: 1,
               // round 18: with no products yet, the only (+) is here next to "Products"; after that it moves under the list
-              action: hasProducts ? null : Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null), // round 18: icon + text, as before
+              // round 98: on a challan (with Create new product) both buttons are in the list itself – one above the other
+              // while there is no product, side by side under the products after that
+              // round 99: on a challan the buttons are always in the list, side by side (never in the header)
+              action: hasProducts || kind == 'challan'
+                  ? null
+                  : Wrap(spacing: 8, runSpacing: 6, children: [
+                      Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null), // round 18: icon + text, as before
+                      if (canNewProduct) _newProductBtn(),
+                    ]),
               children: [
                 // round 17: the added products first, then the (+), the Delivery amount, the Inclusive / Exclusive GST
                 // choice and the totals
                 if (phoneLayout) ...[
                   for (var i = 0, n = 0; i < items.length; i++)
                     if (truthy(items[i]['pid'])) _phoneLine(d, i, gst, ++n),
-                  if (!items.any((l) => truthy(l['pid'])))
+                  // round 99: no "No products yet" text on a challan (the two buttons say it); the bill-type hint stays
+                  if (!items.any((l) => truthy(l['pid'])) && (kind != 'challan' || !billOn))
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
@@ -1377,7 +1387,7 @@ class _DocFormState extends State<DocForm> {
                     ),
                 ] else
                   for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
-                if (hasProducts) _addBtn(),
+                if (kind == 'challan') _prodBtns() else if (hasProducts) _addBtn(),
                 if (kc || gst)
                   Container(
                     margin: const EdgeInsets.only(bottom: 10),
@@ -1946,9 +1956,105 @@ class _DocFormState extends State<DocForm> {
   Widget _addBtn() => Padding(
     padding: const EdgeInsets.only(top: 2, bottom: 12),
     child: Center(
-      child: Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null),
+      child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: [
+        Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null),
+        if (canNewProduct) _newProductBtn(),
+      ]),
     ),
   );
+
+  /// round 99: Add product and Create new product on Create / Edit Challan – always in one row, Add product on the
+  /// left and Create new product on the right, with or without products. On a phone both fill the row (Create new
+  /// product gets the wider part) and the full labels show: if a phone is too narrow the text gets a little smaller,
+  /// it is never cut with "…". On a wide screen they keep their own size at the two ends of the row.
+  /// (round 98 had them one above the other while the challan was empty.)
+  Widget _prodBtns() {
+    Widget b(String label, String icon, VoidCallback? onTap, String tip, {bool prim = false}) {
+      final dis = onTap == null;
+      final fg = prim ? Colors.white : C.tx;
+      final w = Opacity(
+        opacity: dis ? .5 : 1,
+        child: Material(
+          color: prim ? C.ac : C.card,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            key: ValueKey('r98-$label'),
+            borderRadius: BorderRadius.circular(10),
+            mouseCursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
+            onTap: onTap,
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(border: Border.all(color: prim ? C.ac : C.bdIn), borderRadius: BorderRadius.circular(10)),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Ic(icon, size: 16, color: prim ? Colors.white : C.mu),
+                    const SizedBox(width: 6),
+                    Text(label, key: ValueKey('r99-label-$label'), maxLines: 1, softWrap: false, style: ts(size: 13.5, w: FontWeight.w600, color: fg)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return Tooltip(message: tip, child: w);
+    }
+
+    final add = b('Add product', 'Plus', billOn ? addProduct : null, billOn ? 'Alt + N' : noBillMsg, prim: true);
+    final mk = canNewProduct ? b('Create new product', 'Package', billOn ? createNewProduct : null, billOn ? 'Make a product that is not in the list yet' : noBillMsg) : null;
+    return Padding(
+      key: const ValueKey('r99-prod-btns'),
+      padding: EdgeInsets.only(top: hasProducts ? 2 : 6, bottom: 12),
+      child: LayoutBuilder(builder: (ctx, c) {
+        if (c.maxWidth >= 520) {
+          return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            ConstrainedBox(constraints: const BoxConstraints(minWidth: 170), child: add),
+            if (mk != null) ConstrainedBox(constraints: const BoxConstraints(minWidth: 210), child: mk),
+          ]);
+        }
+        return Row(children: [
+          Expanded(flex: 2, child: add),
+          if (mk != null) ...[const SizedBox(width: 10), Expanded(flex: 3, child: mk)] else const Spacer(flex: 3),
+        ]);
+      }),
+    );
+  }
+
+  /// round 97: "Create new product" next to "Add product" on Create Challan and Edit Challan (for users who may add
+  /// products). It opens the New product page on top of this form; after saving, that page closes, this same form
+  /// (Create or Edit, with everything typed so far) is shown again and the new product is added as a line.
+  bool get canNewProduct => kind == 'challan' && can(ctl.me, 'product', 'a');
+  Widget _newProductBtn() => Btn(
+    'Create new product',
+    icon: 'Package',
+    tip: billOn ? 'Make a product that is not in the list yet' : noBillMsg,
+    onTap: billOn ? createNewProduct : null,
+  );
+  Future<void> createNewProduct() async {
+    if (bill.isEmpty) return notify(noBillMsg);
+    await openModal(
+      (ctx) => ProductForm(
+        done: () {},
+        onSaved: (pid) {
+          if (!mounted) return;
+          var i = items.indexWhere((l) => !truthy(l['pid']));
+          if (i < 0) {
+            setState(() => items = [...items, blankLine(db)]);
+            i = items.length - 1;
+          }
+          pick(i, pid);
+          if (n0(items[i]['uq']) <= 0) setL(i, 'uq', '1');
+          _flash(i);
+        },
+      ),
+      title: 'New product',
+      page: true,
+      wide: true,
+    );
+  }
 
   Widget _line(M d, int i, List<M> G, bool gst) {
     final it = items[i];

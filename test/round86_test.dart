@@ -19,20 +19,18 @@ void main() {
     };
   });
 
-  testWidgets('order thread: party list has All / Debtors / Creditors and filters by them', (t) async {
+  // round 98: the user asked for only the party names – no All / Debtors / Creditors labels and no Debtor / Creditor tag
+  testWidgets('order thread: party list shows only the party names (round 98)', (t) async {
     String? picked;
-    await t.pumpWidget(host(PickList(kind: 'party', open: false, grouped: true, hi: false, onPick: (n) => picked = n)));
-    expect(find.text('All (3)'), findsOneWidget);
-    expect(find.text('Debtors (2)'), findsOneWidget);
-    expect(find.text('Creditors (1)'), findsOneWidget);
-    await t.tap(find.text('Creditors (1)'));
-    await t.pump();
-    expect(find.text('Greenply Industries'), findsOneWidget);
-    expect(find.text('Ravi Kumar Traders'), findsNothing);
-    await t.tap(find.text('Debtors (2)'));
-    await t.pump();
+    await t.pumpWidget(host(PickList(kind: 'party', open: true, grouped: true, hi: false, onPick: (n) => picked = n)));
+    expect(find.text('All (3)'), findsNothing);
+    expect(find.text('Debtors (2)'), findsNothing);
+    expect(find.text('Creditors (1)'), findsNothing);
+    // round 99: the Debtor / Creditor label is back on the right of each name
+    expect(find.text('Debtor'), findsNWidgets(2));
+    expect(find.text('Creditor'), findsOneWidget);
+    expect(find.text('Greenply Industries'), findsOneWidget); // Debtors and Creditors are both in the one list
     expect(find.text('Ravi Kumar Traders'), findsOneWidget);
-    expect(find.text('Greenply Industries'), findsNothing);
     await t.tap(find.text('Ravi Kumar Traders'));
     expect(picked, 'Ravi Kumar Traders');
   });

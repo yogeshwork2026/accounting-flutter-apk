@@ -22,7 +22,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show money, numStr, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc;
+import '../core/logic.dart' show money, numStr, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
@@ -561,9 +561,11 @@ class AiChat extends ChangeNotifier {
 
   /// round 74: a photo made at most 1600 px on its longer side, JPEG quality 80 (in a background isolate); null when it
   /// cannot be read or would not get smaller
-  static Future<Uint8List?> shrinkPhoto(Uint8List bytes) async {
+  /// round 99: [max] / [quality] – order photos (Pending Challan / SPH Orders) keep more detail (2400 px, JPEG 88) so
+  /// small handwriting and product codes stay readable for the AI
+  static Future<Uint8List?> shrinkPhoto(Uint8List bytes, {int max = 1600, int quality = 80}) async {
     try {
-      final out = await compute(_shrinkJpeg, bytes);
+      final out = max == 1600 && quality == 80 ? await compute(_shrinkJpeg, bytes) : await compute(_shrinkJpegTo, [bytes, max, quality]);
       return out != null && out.length < bytes.length ? out : null;
     } catch (_) {
       return null;
@@ -2082,7 +2084,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     if (f == null) return <Map<String, String>>[];
     final given = asList(f['lines']);
     final l = given.isNotEmpty
-        ? [for (final x in given) if (x is Map) {'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), 'saved': str(x['saved'])}]
+        ? [for (final x in given) if (x is Map) {'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), 'saved': str(x['saved']), if (n0(x['sq']) > 0) 'sq': numStr(n0(x['sq']))}]
         : parseItemLines(str(f['value']));
     if (l.isEmpty) l.add({'product': '', 'qty': '', 'rate': '', 'gst': ''});
     widget.form['_lines'] = l;
@@ -2170,9 +2172,12 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         if (discPct > 0) 'discPct': discPct else if (discAmt > 0) 'disc': discAmt,
         if (discOn && claimOn) 'claim': true,
         'items': [
-          for (final l in filled) {'qty': n0(l['qty']), 'rate': incOn ? n0(l['rate']) / (1 + n0(l['gst']) / 100) : n0(l['rate']), 'gst': gstBill ? n0(l['gst']) : 0},
+          for (final l in filled) {'qty': n0(l['qty']) * _sqOf(l), 'rate': incOn ? n0(l['rate']) / (1 + n0(l['gst']) / 100) : n0(l['rate']), 'gst': gstBill ? n0(l['gst']) : 0},
         ],
       });
+  /// round 100: a Sq.Ft product – the qty box is pieces; sq.ft = pieces × sq (the amount is sq.ft × rate per sq.ft)
+  static double _sqOf(Map l) => n0(l['sq']) > 0 ? n0(l['sq']).toDouble() : 1;
+
   String get qtyUnit {
     final u = filled.map((l) => str(l['unit'])).where((x) => x.isNotEmpty).toSet();
     return u.length == 1 ? ' ${u.first}' : '';
@@ -2506,7 +2511,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         final db = store.db;
         final pr = db == null ? null : productsOf(db).where((q) => str(q['name']) == x).firstOrNull;
         if (pr != null) {
-          l['unit'] = str(pr['unit']);
+          final per = aiSqPer(pr); // round 100: a Sq.Ft product – qty in pieces, rate per sq.ft
+          l['unit'] = per > 0 ? aiPieceUnit(pr) : str(pr['unit']);
+          if (per > 0) {
+            l['sq'] = numStr(per);
+          } else {
+            l.remove('sq');
+          }
           l['gst'] = str(pr['gst']);
           final sv = widget.form['module'] == 'Purchase' ? 0.0 : n0(pr['sell']).toDouble();
           l['saved'] = sv > 0 ? numStr(sv) : '';
@@ -2531,14 +2542,14 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       l['rate'] = x;
       _syncItems();
     }, hint: fin && rateOptional ? tt('approval par', 'at approval') : null);
-    final amt = n0(l['qty']) * n0(l['rate']);
+    final amt = n0(l['qty']) * _sqOf(l) * n0(l['rate']);
     final amount = SizedBox(width: narrow ? null : 84, child: Text(str(l['product']).isEmpty ? '' : money(amt), textAlign: TextAlign.right, style: ts(size: 13, w: FontWeight.w600)));
     final saved = str(l['saved']), unit = str(l['unit']);
     final hint = fin && p.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 2, left: 2),
             child: Text(
-              [if (unit.isNotEmpty) '${tt('Unit', 'Unit')}: $unit', if (saved.isNotEmpty && str(l['rate']).trim() != saved) '${tt('Saved rate', 'Saved rate')}: ₹$saved', if (gstBill && str(l['gst']).isNotEmpty) 'GST ${l['gst']}%'].join(' · '),
+              [if (n0(l['sq']) > 0) '${numStr(n0(l['qty']))} $unit = ${numStr(r2(n0(l['qty']) * _sqOf(l)))} sq.ft · rate per sq.ft' else if (unit.isNotEmpty) '${tt('Unit', 'Unit')}: $unit', if (saved.isNotEmpty && str(l['rate']).trim() != saved) '${tt('Saved rate', 'Saved rate')}: ₹$saved', if (gstBill && str(l['gst']).isNotEmpty) 'GST ${l['gst']}%'].join(' · '),
               style: ts(size: 11.5, color: C.mu),
             ),
           )
@@ -2900,6 +2911,9 @@ class _ChallanFormCardState extends State<ChallanFormCard> with AutomaticKeepAli
     super.dispose();
   }
 
+  M? _prodOf(String name) => store.db == null ? null : productsOf(store.db!).where((q) => str(q['name']) == name).firstOrNull;
+  double _sqLine(String name) => aiSqPer(_prodOf(name)); // round 100
+
   List<String> get problems => [
         if (str(v['bill']).isEmpty) t('Bill type chuniye', 'Pick the bill type'),
         if (str(v['party']).trim().isEmpty) t('Party chuniye', 'Pick the party'),
@@ -3129,6 +3143,15 @@ class _ChallanFormCardState extends State<ChallanFormCard> with AutomaticKeepAli
         if (!rateLater && str(l['saved']).isNotEmpty && str(l['rate']).trim() != str(l['saved']))
           Padding(padding: const EdgeInsets.only(top: 3), child: Text('${t('Saved rate', 'Saved rate')}: ₹${l['saved']}', style: ts(size: 11.5, color: C.mu))),
         if (written.isNotEmpty && written.toLowerCase() != p.toLowerCase()) Padding(padding: const EdgeInsets.only(top: 3), child: Text('${t('Photo me', 'On the photo')}: $written', style: ts(size: 11.5, color: C.mu))),
+        // round 100: a Sq.Ft product – the qty is pieces; the challan takes pieces × sq.ft per piece, rate per sq.ft
+        if (_sqLine(p) > 0 && n0(l['qty']) > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              '${numStr(n0(l['qty']))} ${aiPieceUnit(_prodOf(p))} = ${numStr(r2(n0(l['qty']) * _sqLine(p)))} sq.ft${n0(l['rate']) > 0 ? ' × ₹${numStr(n0(l['rate']))}/sq.ft = ${money(r2(n0(l['qty']) * _sqLine(p) * n0(l['rate'])))}' : ''}',
+              style: ts(size: 11.5, color: C.mu),
+            ),
+          ),
       ]),
     );
   }
@@ -3158,17 +3181,18 @@ class _PickListState extends State<PickList> {
   late bool open = widget.open;
   late final Map<String, String> tag = {};
   late final List<String> all = () {
-    if (widget.names != null) return widget.names!;
     final db = store.db;
-    if (db == null) return <String>[];
     final k = widget.kind;
+    // round 99: the Debtor / Creditor label also for a party list the server sends (names only)
+    if (db != null && k == 'party') for (final p in partiesOf(db)) tag[str(p['name'])] = p['type'] == 'Supplier' ? 'Creditor' : 'Debtor';
+    if (widget.names != null) return widget.names!;
+    if (db == null) return <String>[];
     final List<String> out;
     if (k == 'party' || k == 'customer' || k == 'supplier') {
       out = [
         for (final p in partiesOf(db))
           if (str(p['name']).isNotEmpty && (k == 'party' || (k == 'supplier') == (p['type'] == 'Supplier'))) str(p['name']),
       ];
-      if (k == 'party') for (final p in partiesOf(db)) tag[str(p['name'])] = p['type'] == 'Supplier' ? 'Creditor' : 'Debtor';
     } else if (k == 'category') {
       out = [for (final c in maps(db['cats'])) if (str(c['name']).isNotEmpty) str(c['name'])];
     } else {
@@ -3270,26 +3294,7 @@ class _PickListState extends State<PickList> {
             ),
           ),
         ]),
-        if (widget.grouped && party && widget.kind == 'party' && tag.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(spacing: 6, children: [
-              for (final s in const [['', 'All'], ['Debtor', 'Debtors'], ['Creditor', 'Creditors']])
-                ChoiceChip(
-                  label: Text('${s[1]} (${s[0].isEmpty ? all.length : all.where((n) => tag[n] == s[0]).length})', style: ts(size: 12, w: FontWeight.w600, color: seg == s[0] ? Colors.white : C.tx2)),
-                  selected: seg == s[0],
-                  showCheckmark: false,
-                  selectedColor: C.ac,
-                  backgroundColor: C.mutedBg,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => setState(() {
-                    seg = s[0];
-                    open = true;
-                    shownN = PickList.page;
-                  }),
-                ),
-            ]),
-          ),
+        // round 98: no All / Debtors / Creditors labels above the party list – only the party names are shown
         if (show) ...[
           Divider(height: 8, color: C.bd),
           if (list.isEmpty)
@@ -3307,7 +3312,13 @@ class _PickListState extends State<PickList> {
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
                     child: Row(children: [
                       Expanded(child: Text(list[i], style: ts(size: 14))),
-                      if (tag[list[i]] != null) Text(tag[list[i]]!, style: ts(size: 11.5, color: tag[list[i]] == 'Creditor' ? C.warn : C.mu)),
+                      // round 99: the Debtor / Creditor label is back on the right of each party name (AI thread party list,
+                      // as before round 98); picking a party works the same. The All / Debtors / Creditors chips stay off.
+                      if (widget.grouped && tag[list[i]] != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Text(tag[list[i]]!, key: ValueKey('r99-tag-${list[i]}'), style: ts(size: 11.5, w: FontWeight.w600, color: tag[list[i]] == 'Creditor' ? C.warn : C.mu)),
+                        ),
                     ]),
                   ),
                 ),
@@ -3325,6 +3336,17 @@ class _PickListState extends State<PickList> {
       ]),
     );
   }
+}
+
+/// round 99: the same with a size and quality of its own: [bytes, max px, JPEG quality]
+Uint8List? _shrinkJpegTo(List<Object> a) {
+  final bytes = a[0] as Uint8List, max = a[1] as int, q = a[2] as int;
+  final src = img.decodeImage(bytes);
+  if (src == null) return null;
+  var im = img.bakeOrientation(src);
+  final long = im.width > im.height ? im.width : im.height;
+  if (long > max) im = im.width >= im.height ? img.copyResize(im, width: max, interpolation: img.Interpolation.average) : img.copyResize(im, height: max, interpolation: img.Interpolation.average);
+  return Uint8List.fromList(img.encodeJpg(im, quality: q));
 }
 
 /// round 74: decode → turn upright → at most 1600 px → JPEG 80 (runs in an isolate)

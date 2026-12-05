@@ -39,6 +39,17 @@ M partyErr(M f, M? db, bool sh) {
     final m = vMobile(str(f['mobile']));
     if (m.isNotEmpty) e['mobile'] = m;
   }
+  // round 98: one or two optional alternative mobile numbers – checked only when typed
+  for (final k in ['altMobile', 'altMobile2']) {
+    final v = t(k);
+    if (v.isEmpty) continue;
+    final m = vMobile(v);
+    if (m.isNotEmpty) {
+      e[k] = m;
+    } else if (v == t('mobile') || (k == 'altMobile2' && v == t('altMobile'))) {
+      e[k] = 'This number is already entered above';
+    }
+  }
   // round 26: Email and GST no are optional for both Debtors and Creditors; when filled they must still be valid
   if (t('email').isNotEmpty) {
     final m = vEmail(str(f['email']));
@@ -182,6 +193,8 @@ class _PartyFormState extends State<PartyForm> {
       'name': '',
       'email': '',
       'mobile': '',
+      'altMobile': '',
+      'altMobile2': '',
       'address': '',
       'company': '',
       'gst': '',
@@ -201,7 +214,7 @@ class _PartyFormState extends State<PartyForm> {
       'obCSide': str(k['side']).ifEmpty(str(init?['obCSide']).ifEmpty(def)),
       'obCBank': viaOf(k, init?['obCBank']),
     };
-    for (final x in ['creditLimit', 'creditDays', 'dob', 'anniversary']) {
+    for (final x in ['creditLimit', 'creditDays', 'dob', 'anniversary', 'altMobile', 'altMobile2']) {
       f[x] = f[x] == null ? '' : str(f[x]);
     }
   }
@@ -209,7 +222,7 @@ class _PartyFormState extends State<PartyForm> {
   void s(String key, String v) => setState(
     () => f[key] = key == 'gst'
         ? v.toUpperCase().replaceAll(RegExp(r'\s'), '')
-        : key == 'mobile'
+        : key == 'mobile' || key == 'altMobile' || key == 'altMobile2'
         ? v.replaceAll(RegExp(r'\s'), '')
         : v,
   );
@@ -266,6 +279,8 @@ class _PartyFormState extends State<PartyForm> {
       'name': str(f['name']).trim(),
       'company': str(f['company']).trim(),
       'mobile': str(f['mobile']).trim(),
+      'altMobile': str(f['altMobile']).trim(), // round 98
+      'altMobile2': str(f['altMobile2']).trim(),
       'email': str(f['email']).trim(),
       'gst': str(f['gst']).trim().toUpperCase(),
       'address': str(f['address']).trim(),
@@ -297,7 +312,7 @@ class _PartyFormState extends State<PartyForm> {
           FormSec(
             ic: 'User',
             t: '$T details',
-            d: 'Name, firm and how to reach them',
+            d: 'Name and how to reach them',
             cols: 2,
             action: Tag(str(f['code'])),
             children: [
@@ -310,13 +325,7 @@ class _PartyFormState extends State<PartyForm> {
                 ph: 'Enter ${T.toLowerCase()} name',
                 autoFocus: true,
               ),
-              Fld(
-                l: 'Company name',
-                e: er('company'),
-                v: f['company'],
-                c: (v) => s('company', v),
-                ph: 'Optional · firm / company name',
-              ),
+              // round 98: no Company name field (the firm is typed in the Name); a saved company name is kept as it is
               Fld(
                 l: 'Mobile no',
                 req: true,
@@ -326,6 +335,23 @@ class _PartyFormState extends State<PartyForm> {
                 c: (v) => s('mobile', v),
                 ml: 10,
                 ph: '10-digit mobile number',
+              ),
+              // round 98: one or two alternative mobile numbers, both optional (never make a dealer incomplete)
+              Fld(
+                l: 'Alternative mobile no 1',
+                e: er('altMobile'),
+                v: f['altMobile'],
+                c: (v) => s('altMobile', v),
+                ml: 10,
+                ph: 'Optional · 10-digit mobile number',
+              ),
+              Fld(
+                l: 'Alternative mobile no 2',
+                e: er('altMobile2'),
+                v: f['altMobile2'],
+                c: (v) => s('altMobile2', v),
+                ml: 10,
+                ph: 'Optional · 10-digit mobile number',
               ),
               Fld(
                 l: 'Email',

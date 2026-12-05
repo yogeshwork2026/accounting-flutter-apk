@@ -35,7 +35,7 @@ const TINTS = {
 const DESC = {
   'Approvals': 'Managers\' changes waiting for the admin – they count only after approval',
   'Pending Orders': 'Group chat of all Admins and Managers – send orders, Dispatch one to make its challan',
-  'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Pending Actions': 'Negative stock and dealers with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital',
+  'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Pending Actions': 'Negative stock, and dealers and products with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital',
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
@@ -377,7 +377,8 @@ class AppCtl extends ChangeNotifier {
 String orderPreview(M m) {
   final k = str(m['kind']), f = asMap(m['file']);
   final t = str(m['text']).replaceAll(RegExp(r'\s+'), ' ').trim();
-  final head = k == 'image' ? '📷 Photo' : k == 'doc' ? '📄 ${str(f['name']).ifEmpty('Document')}' : '';
+  final n = 1 + (m['photos'] is List ? (m['photos'] as List).length : 0); // round 96: several photos in one message
+  final head = k == 'image' ? (n > 1 ? '📷 $n Photos' : '📷 Photo') : k == 'doc' ? '📄 ${str(f['name']).ifEmpty('Document')}' : '';
   final s = [head, t].where((x) => x.isNotEmpty).join(': ');
   return s.length > 120 ? '${s.substring(0, 118)}…' : s;
 }
