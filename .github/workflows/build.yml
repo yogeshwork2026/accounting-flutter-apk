@@ -49,7 +49,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: plywood-accounts-windows-setup
-          path: build/plywood-accounts-windows-setup.exe
+          path: build/windows/installer/plywood-accounts-windows-setup.exe
           if-no-files-found: error
 
       - name: Upload Windows ZIP
