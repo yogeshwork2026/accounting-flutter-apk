@@ -1,8 +1,6 @@
-gradle-wrapper.jar
+# round 101: gradle wrapper is kept in git (CI needs it)
 /.gradle
 /captures/
-/gradlew
-/gradlew.bat
 /local.properties
 GeneratedPluginRegistrant.java
 .cxx/
