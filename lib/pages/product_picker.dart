@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/api.dart';
 import '../core/js.dart';
@@ -266,6 +267,54 @@ class ProductPickerState extends State<ProductPicker> {
 
   void pick(String id) => Navigator.of(context).pop(id);
 
+  // round 102 (desktop app): ↑ / ↓ choose a product, Enter ticks it (or picks it), Ctrl + Enter adds the ticked ones
+  int kh = -1;
+  final _hk = GlobalKey();
+  void _kMove(int d) {
+    if (rows.isEmpty) return;
+    setState(() => kh = (kh + d).clamp(0, rows.length - 1));
+    if (kh >= rows.length - 3) more();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _hk.currentContext;
+      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 120), alignment: .4);
+    });
+  }
+
+  KeyEventResult _keys(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance, ctrl = hw.isControlPressed || hw.isMetaPressed;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowDown && !ctrl) {
+      _kMove(1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp && !ctrl && kh >= 0) {
+      _kMove(-1);
+      return KeyEventResult.handled;
+    }
+    final enter = k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+    if (enter && ctrl && widget.sel != null) {
+      final sel = widget.sel!;
+      if (sel.qty.isEmpty && widget.pre.isEmpty) return KeyEventResult.handled;
+      Navigator.of(context).pop([for (final x in sel.qty.entries) (x.key, x.value)]);
+      return KeyEventResult.handled;
+    }
+    if (enter && !ctrl && rows.isNotEmpty) {
+      final r = rows[kh < 0 ? 0 : kh.clamp(0, rows.length - 1)];
+      final id = str(r['id']);
+      if (widget.sel != null) {
+        widget.sel!.toggle(id, str(r['name']));
+        if (kh < 0) setState(() => kh = 0);
+      } else if (widget.one != null) {
+        widget.one!.toggle(id, str(r['name']));
+      } else {
+        pick(id);
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   Future<void> _load({bool reset = false}) async {
     final g = reset ? ++gen : gen;
     if (reset) {
@@ -329,7 +378,7 @@ class ProductPickerState extends State<ProductPicker> {
   @override
   Widget build(BuildContext context) {
     final cats = catTree(db).map((c) => [c['id'], catName(db, c['id'])]).toList();
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -339,7 +388,7 @@ class ProductPickerState extends State<ProductPicker> {
           builder: (_, cons) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SearchIn(v: q, c: _search, ph: 'Search product, size, HSN or category', maxWidth: cons.maxWidth),
+              SearchIn(v: q, c: _search, ph: desktopApp ? 'Search product · ↑ ↓ choose · Enter tick · Ctrl + Enter add' : 'Search product, size, HSN or category', maxWidth: cons.maxWidth, autoFocus: desktopApp),
               const SizedBox(height: 10),
               Select(
                 v: cat,
@@ -372,7 +421,16 @@ class ProductPickerState extends State<ProductPicker> {
           )
         else
           // round 36: drawn in blocks – a long list scrolls smoothly to the end
-          LazyRows(count: rows.length, item: (_, i) => _card(rows[i])),
+          LazyRows(
+            count: rows.length,
+            item: (_, i) => i == kh
+                ? Container(
+                    key: _hk,
+                    decoration: BoxDecoration(border: Border.all(color: C.ac, width: 2), borderRadius: BorderRadius.circular(14)),
+                    child: _card(rows[i]),
+                  )
+                : _card(rows[i]),
+          ),
         if (busy && rows.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -408,6 +466,8 @@ class ProductPickerState extends State<ProductPicker> {
           ),
       ],
     );
+    // round 102: keys for the desktop app only (the phone app is as before)
+    return desktopApp ? Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: _keys, child: body) : body;
   }
 
   /// round 27: "Select all shown" ticks every product in the list (qty 1, ticked ones keep theirs); "Unselect all"

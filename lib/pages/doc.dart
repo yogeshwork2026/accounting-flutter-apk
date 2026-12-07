@@ -212,7 +212,8 @@ class BillChoice extends StatelessWidget {
             ),
           ),
         ),
-        LayoutBuilder(
+        // round 102: desktop entry form – ← / → or Space switch Tax / STP, Enter goes on
+        KeyChoice(v: v, c: c, opts: Api.gstOnly ? const ['GST'] : const ['GST', 'CASH'], child: LayoutBuilder(
           builder: (ctx, cons) {
             final a = _opt('GST', 'Tax Challan', 'GST added on rates · shows in GST reports', 'FileText');
             // round 91: STP challans are made in the GST + STP view only
@@ -227,7 +228,7 @@ class BillChoice extends StatelessWidget {
               ],
             );
           },
-        ),
+        )),
       ],
     ),
   );
@@ -1286,7 +1287,7 @@ class _DocFormState extends State<DocForm> {
     final red = kc && party.isNotEmpty && stop.isEmpty && dueRed(d, party) ? dueNote(d, party) : '';
     final profit = profitOf(d, {'bill': bill, if (incOn) 'inc': true, 'items': ok, ...discFields()});
     _draftSoon();
-    return CallbackShortcuts(
+    return EntryKeys(onSave: save, onAdd: addProduct, child: CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save, const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addProduct},
       child: Focus(
         autofocus: true,
@@ -1502,7 +1503,7 @@ class _DocFormState extends State<DocForm> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// round 16: the optional Freight amount (called Delivery amount before round 20), with the GST that is added on it on a Tax challan
@@ -1695,7 +1696,7 @@ class _DocFormState extends State<DocForm> {
       done.add(i);
     }
     final removed = pre.keys.where((p) => !want.containsKey(p)).length;
-    if (done.isNotEmpty) _flash(done.first);
+    if (done.isNotEmpty) _flash(done.first, keys: true);
     final parts = [if (added > 0) '$added added', if (changed > 0) '$changed qty updated', if (removed > 0) '$removed removed'];
     if (parts.isNotEmpty) notify('Products: ${parts.join(', ')}', 'ok');
   }
@@ -1703,11 +1704,16 @@ class _DocFormState extends State<DocForm> {
   /// highlight a line for a moment and scroll it into view
   int? hi;
   final lineKeys = <int, GlobalKey>{};
-  void _flash(int i) {
+  void _flash(int i, {bool keys = false}) {
     setState(() => hi = i);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = lineKeys[i]?.currentContext;
       if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250), alignment: .2);
+      // round 102 (desktop): after products are added from the keyboard the cursor goes to the first one's Qty
+      if (keys && c != null && mounted) {
+        final ek = EntryKeys.maybe(context);
+        if (ek != null) Future.delayed(const Duration(milliseconds: 300), () => c.mounted ? ek.focusInside(c) : null);
+      }
     });
     Future.delayed(const Duration(milliseconds: 1800), () {
       if (mounted && hi == i) setState(() => hi = null);

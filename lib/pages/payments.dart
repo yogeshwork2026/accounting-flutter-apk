@@ -189,7 +189,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
       reset();
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    return EntryKeys(onSave: save, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: 3, children: [
         // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
         PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
@@ -226,7 +226,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
         if (out > 0.005) Btn('Fill full outstanding', icon: 'Wand', onTap: () => set('amt', numStr(out))),
         Btn.primary('Save receipt', icon: 'Save', onTap: save),
       ])),
-    ]);
+    ]));
   }
 }
 
@@ -906,7 +906,7 @@ class _PaymentFormState extends State<PaymentForm> {
         : '${bTot > 0.005 ? 'Receivable ${money(bTot)}' : 'Payable now ${money((-bTot).clamp(0.0, double.infinity))}'} · GST ${balTag(bGst)}${Api.gstOnly ? '' : ' · STP ${balTag(bCash)}'}'; // round 92
     final totalOpenInv = r2(sum(open, (i) => n0(i['bal'])));
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    return EntryKeys(onSave: save, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: against == 'ACC' ? 4 : 3, children: [
         PartyBox(
             l: 'Supplier',
@@ -1015,7 +1015,7 @@ class _PaymentFormState extends State<PaymentForm> {
               })),
         Btn.primary('Save payment', icon: 'Save', onTap: save),
       ])),
-    ]);
+    ]));
   }
 }
 

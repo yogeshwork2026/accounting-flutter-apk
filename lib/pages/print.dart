@@ -1971,3 +1971,261 @@ class _PrintSetupState extends State<PrintSetup> {
     );
   }
 }
+
+/// round 102: the Purchase print in the Challan print's layout – title bar, company block, one details box (No, Date,
+/// Supplier bill no …), Supplier / Supply block, the item table (Description, HSN, Qty, Rate, Taxable, GST %, Amount),
+/// amount in words on the left and the totals box on the right (Total Qty, Taxable value, CGST / SGST or IGST, Round off,
+/// Total), with the payment rows under the Total exactly as on a challan: each payment made, then Balance due (no fixed
+/// "STP Paid / Bank Paid / Total Paid" rows any more). The HSN-wise tax table under it, as on a Tax challan.
+class PurchasePrintSpec {
+  final String name, title, tag, sign;
+  final List<List<String>> meta, totRows, payRows;
+  final List<String> partyLines, supplyLines, head, grand;
+  final List<List<String>> rows;
+  final Set<int> right;
+  final List<String>? hsnHead;
+  final List<List<String>> hsnRows;
+  final double amount;
+  final String note;
+  const PurchasePrintSpec({
+    required this.name,
+    required this.title,
+    required this.tag,
+    required this.sign,
+    required this.meta,
+    required this.partyLines,
+    this.supplyLines = const [],
+    required this.head,
+    required this.rows,
+    required this.right,
+    required this.totRows,
+    required this.grand,
+    required this.payRows,
+    this.hsnHead,
+    this.hsnRows = const [],
+    required this.amount,
+    this.note = '',
+  });
+}
+
+Future<void> openPurchasePrint(PurchasePrintSpec sp) => _pdfModal(
+  _PdfView(name: sp.name, build: (co0, pp) => buildPurchasePdf(sp, co0, pp)),
+);
+
+Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async {
+  final co = coForBill(co0, 'GST');
+  final theme = await _pdfTheme();
+  final logo = await _logo(co);
+  final company = str(co['name']).ifEmpty('Accounting');
+  const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), head = PdfColor.fromInt(0xFFF1F5F9);
+  pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) => pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
+  pw.Widget lbl(String t) => pw.Text(t.toUpperCase(), style: s(7.5, true, grey));
+  bool boldPay(String k) => k == 'Total paid' || k == 'Balance due';
+  final addr = [co['address'], co['city'], co['state']].where(truthy).map(str).join(', ');
+  if (pp.roll) {
+    String one(String x) => x.replaceAll('\n', ' ');
+    final iQty = sp.head.indexOf('Qty'), iRate = sp.head.indexOf('Rate');
+    return _rollPdf(theme, sp.name, pp, (s) => [
+      pw.Center(child: pw.Text(company, style: s(1.35, true), textAlign: pw.TextAlign.center)),
+      if (addr.isNotEmpty) pw.Center(child: pw.Text(addr, style: s(.9), textAlign: pw.TextAlign.center)),
+      _rollRule(),
+      pw.Center(child: pw.Text(sp.title, style: s(1.15, true))),
+      if (sp.tag.isNotEmpty) pw.Center(child: pw.Text(sp.tag, style: s(.85))),
+      for (final r in sp.meta) _rollKv(r, s()),
+      _rollRule(),
+      for (var i = 0; i < sp.partyLines.length; i++)
+        if (sp.partyLines[i].isNotEmpty) pw.Text(sp.partyLines[i], style: s(i == 0 ? 1.05 : .95, i == 0)),
+      _rollRule(),
+      for (final r in sp.rows) ...[
+        pw.Text('${r[0]}. ${r[1]}', style: s(1, true)),
+        pw.Row(children: [
+          pw.Expanded(child: pw.Text([if (iQty >= 0) one(r[iQty]), if (iRate >= 0 && r[iRate].isNotEmpty) '× ${one(r[iRate])}'].join(' '), style: s(.92))),
+          pw.Text(r.last, style: s(1, true)),
+        ]),
+        pw.SizedBox(height: 2.5),
+      ],
+      _rollRule(),
+      for (final r in sp.totRows) _rollKv(r, s(1, r[0] == TOTAL_QTY)),
+      _rollKv(sp.grand, s(1.25, true)),
+      for (final r in sp.payRows) _rollKv(r, s(1, boldPay(r[0]))),
+      pw.SizedBox(height: 3),
+      pw.Text(inWords(sp.amount), style: s(.85)),
+      pw.SizedBox(height: 14),
+      _rollKv([sp.sign, 'For $company'], s(.85)),
+    ]);
+  }
+  final pdf = pw.Document(theme: theme, title: sp.name);
+  pdf.addPage(
+    pw.MultiPage(
+      pageFormat: pp.fmt,
+      margin: pw.EdgeInsets.all(pp.margin),
+      footer: (c) => c.pagesCount < 2
+          ? pw.SizedBox()
+          : pw.Container(
+              alignment: pw.Alignment.centerRight,
+              margin: const pw.EdgeInsets.only(top: 6),
+              child: pw.Text('${sp.name} · Page ${c.pageNumber} of ${c.pagesCount}', style: s(7.5, false, grey)),
+            ),
+      build: (ctx) => [
+        pw.Container(
+          padding: const pw.EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          color: head,
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.SizedBox(width: 120),
+              pw.Text(sp.title, style: s(12, true)),
+              pw.SizedBox(width: 120, child: pw.Text(sp.tag, textAlign: pw.TextAlign.right, style: s(7, false, grey))),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: 10),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            if (logo.isNotEmpty)
+              pw.Container(
+                height: 56,
+                width: 110,
+                margin: const pw.EdgeInsets.only(right: 10),
+                child: pw.Image(pw.MemoryImage(Uint8List.fromList(logo)), fit: pw.BoxFit.contain),
+              ),
+            pw.Expanded(
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(company, style: s(15, true)),
+                  if (addr.isNotEmpty) pw.Text(addr, style: s(8.5, false, grey)),
+                  pw.Text(
+                    [if (_phones(co).isNotEmpty) 'Phone: ${_phones(co)}', if (truthy(co['email'])) 'Email: ${co['email']}'].join(' · '),
+                    style: s(8.5, false, grey),
+                  ),
+                  if (truthy(co['gst'])) pw.Text('GSTIN: ${co['gst']}', style: s(8.5, false, grey)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        pw.SizedBox(height: 8),
+        pw.Container(
+          padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+          decoration: pw.BoxDecoration(border: pw.Border.all(color: line, width: .6), borderRadius: pw.BorderRadius.circular(4)),
+          child: pw.Wrap(
+            spacing: 18,
+            runSpacing: 3,
+            children: [
+              for (final r in sp.meta)
+                pw.RichText(
+                  text: pw.TextSpan(children: [
+                    pw.TextSpan(text: '${r[0]}: ', style: s(8.5, false, grey)),
+                    pw.TextSpan(text: r[1], style: s(9, r[0].contains('No'))),
+                  ]),
+                ),
+            ],
+          ),
+        ),
+        if (sp.note.isNotEmpty)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 5),
+            child: pw.RichText(
+              text: pw.TextSpan(children: [
+                pw.TextSpan(text: 'Narration: ', style: s(8.5, true, grey)),
+                pw.TextSpan(text: sp.note, style: s(9)),
+              ]),
+            ),
+          ),
+        pw.SizedBox(height: 10),
+        pw.Container(
+          padding: const pw.EdgeInsets.symmetric(vertical: 8),
+          decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: line), bottom: pw.BorderSide(color: line))),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    lbl('Supplier'),
+                    for (var i = 0; i < sp.partyLines.length; i++)
+                      if (sp.partyLines[i].isNotEmpty) pw.Text(sp.partyLines[i], style: i == 0 ? s(10, true) : s()),
+                  ],
+                ),
+              ),
+              if (sp.supplyLines.isNotEmpty)
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [lbl('Supply'), for (final l in sp.supplyLines) pw.Text(l, style: s())],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: 10),
+        pw.TableHelper.fromTextArray(
+          headers: sp.head,
+          data: sp.rows,
+          border: pw.TableBorder.all(color: line, width: .5),
+          headerStyle: s(8.5, true),
+          headerDecoration: const pw.BoxDecoration(color: head),
+          cellStyle: s(8.5),
+          cellAlignments: {for (final i in sp.right) i: pw.Alignment.topRight},
+          headerAlignments: {for (final i in sp.right) i: pw.Alignment.centerRight},
+          columnWidths: {0: const pw.FixedColumnWidth(22), 1: const pw.FlexColumnWidth(2.2)},
+          headerCount: 1,
+        ),
+        pw.SizedBox(height: 10),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [lbl('Amount in words'), pw.Text(inWords(sp.amount), style: s(9, true))],
+              ),
+            ),
+            pw.SizedBox(width: 16),
+            pw.SizedBox(
+              width: 220,
+              child: pw.Column(
+                children: [
+                  for (final r in sp.totRows) _kv(r, s(9, r[0] == TOTAL_QTY)),
+                  pw.Container(
+                    decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: line))),
+                    child: _kv(sp.grand, s(11, true)),
+                  ),
+                  for (final r in sp.payRows) _kv(r, s(9, boldPay(r[0]))),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (sp.hsnHead != null && sp.hsnRows.isNotEmpty) ...[
+          pw.SizedBox(height: 10),
+          pw.TableHelper.fromTextArray(
+            headers: sp.hsnHead!,
+            data: sp.hsnRows,
+            border: pw.TableBorder.all(color: line, width: .5),
+            headerStyle: s(8, true),
+            headerDecoration: const pw.BoxDecoration(color: head),
+            cellStyle: s(8),
+            cellAlignments: {for (var i = 1; i < sp.hsnHead!.length; i++) i: pw.Alignment.centerRight},
+          ),
+        ],
+        pw.SizedBox(height: 40),
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.Text(sp.sign, style: s(8.5, false, grey)),
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [pw.Text('For $company', style: s(9, true)), pw.SizedBox(height: 26), pw.Text('Authorised signatory', style: s(8.5, false, grey))],
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+  return pdf.save();
+}

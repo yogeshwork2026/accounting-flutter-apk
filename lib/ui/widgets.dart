@@ -16,8 +16,11 @@ import '../core/logic.dart';
 import '../core/voice.dart';
 import 'icons.dart';
 import '../pages/party_picker.dart' show PartyFilterBox;
+import 'entry_keys.dart';
 import 'theme.dart';
 import 'voice_dialog.dart';
+
+export 'entry_keys.dart';
 
 final navKey = GlobalKey<NavigatorState>();
 
@@ -1759,8 +1762,15 @@ class Seg extends StatelessWidget {
   const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip, this.fill = false});
   // phone: slides sideways instead of running off the screen
   @override
-  Widget build(BuildContext context) =>
-      fill ? _seg() : (isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg());
+  Widget build(BuildContext context) => KeyChoice(
+    v: v,
+    c: (x) {
+      if (v != x) tabSwitched();
+      c(x);
+    },
+    opts: [for (final x in o) if (!off.contains(x[0])) x[0]],
+    child: fill ? _seg() : (isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg()),
+  );
 
   Widget _seg() => Container(
     padding: const EdgeInsets.all(3),
@@ -2547,6 +2557,9 @@ class Fld extends StatefulWidget {
   /// round 82: for t: 'date' – the earliest date the calendar offers (e.g. a date of birth) and a clear (×) button
   final String? minDate, maxDate;
   final bool clearable;
+  /// round 102: a focus node of the caller (to put the cursor here) and what Enter does instead of the next field
+  final FocusNode? fn;
+  final void Function()? onEnter;
   const Fld({
     super.key,
     required this.l,
@@ -2575,14 +2588,28 @@ class Fld extends StatefulWidget {
     this.minDate,
     this.maxDate,
     this.clearable = false,
+    this.fn,
+    this.onEnter,
   });
   @override
   State<Fld> createState() => _FldState();
 }
 
-class _FldState extends State<Fld> {
+class _FldState extends State<Fld> with EntryNode<Fld> {
   late final TextEditingController ctl = TextEditingController(text: str(widget.v));
-  final focus = FocusNode();
+  late final FocusNode focus = widget.fn ?? FocusNode();
+  @override
+  FocusNode get entryFocus => focus;
+  @override
+  void initState() {
+    super.initState();
+    // round 102 (desktop entry forms): the text is selected when the cursor comes in, so typing replaces it (Tally)
+    focus.addListener(() {
+      if (focus.hasFocus && entry != null && widget.t != 'textarea' && ctl.text.isNotEmpty) {
+        ctl.selection = TextSelection(baseOffset: 0, extentOffset: ctl.text.length);
+      }
+    });
+  }
   bool showPw = false;
   @override
   void didUpdateWidget(Fld old) {
@@ -2636,7 +2663,7 @@ class _FldState extends State<Fld> {
   @override
   void dispose() {
     ctl.dispose();
-    focus.dispose();
+    if (widget.fn == null) focus.dispose();
     super.dispose();
   }
 
@@ -2769,7 +2796,7 @@ class _FldState extends State<Fld> {
         if (_upper) TextInputFormatter.withFunction((o, n) => n.copyWith(text: n.text.toUpperCase())),
       ],
       textInputAction: multi ? TextInputAction.newline : TextInputAction.next,
-      onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+      onSubmitted: (_) => widget.onEnter != null ? widget.onEnter!() : entryEnter(),
       style: widget.inputStyle ?? ts(color: widget.dis ? C.mu : C.tx),
       onChanged: (val) {
         var v = val;
@@ -2865,6 +2892,8 @@ Widget? micBtn(
     message: 'Speak to type',
     child: InkWell(
       borderRadius: BorderRadius.circular(16),
+      // round 102: on the desktop app Tab / Enter skip the microphone (a click still works)
+      canRequestFocus: !desktopApp,
       onTap: () async {
         try {
           Voice.lastAlternatives = const [];
@@ -2932,7 +2961,9 @@ InputDecoration inputDeco({
 }
 
 /// date input (yyyy-mm-dd) with a calendar picker
-class DateBox extends StatelessWidget {
+/// round 102 (desktop entry forms): the box takes the cursor; type the date (5, 5/3, 5/3/26, 05032026) and press
+/// Enter, ↑ / ↓ change it by a day, F4 / Alt + ↓ / Space open the calendar
+class DateBox extends StatefulWidget {
   final String v;
   final void Function(String) c;
   final bool dis, err;
@@ -2954,59 +2985,169 @@ class DateBox extends StatelessWidget {
     this.compact = false,
     this.clearable = false,
   });
+  @override
+  State<DateBox> createState() => _DateBoxState();
+}
+
+class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
+  final focus = FocusNode();
+  @override
+  FocusNode get entryFocus => focus;
+  String typed = '';
+
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(() {
+      if (!focus.hasFocus && typed.isNotEmpty) _commit();
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
   String _show(String d) => RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(d)
       ? '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}'
       : 'dd/mm/yyyy';
+
+  bool _inRange(String d) =>
+      (widget.min == null || widget.min!.isEmpty || d.compareTo(widget.min!) >= 0) &&
+      (widget.max == null || widget.max!.isEmpty || d.compareTo(widget.max!) <= 0);
+
+  /// the typed date → the value; false when it is not a date or outside the allowed range
+  bool _commit() {
+    final t = typed;
+    typed = '';
+    if (t.trim().isEmpty) return true;
+    final d = typedDate(t);
+    if (d == null) {
+      notify('“$t” is not a date. Type it like 5, 5/3 or 05/03/2026.');
+      return false;
+    }
+    if (!_inRange(d)) {
+      notify('${_show(d)} is outside the allowed dates.');
+      return false;
+    }
+    widget.c(d);
+    return true;
+  }
+
+  Future<void> _pick() async {
+    final first = DateTime.tryParse(widget.min ?? '') ?? DateTime(2000), last = DateTime.tryParse(widget.max ?? '') ?? DateTime(2100);
+    var init = DateTime.tryParse(widget.v) ?? DateTime.parse(today());
+    if (init.isBefore(first)) init = first;
+    if (init.isAfter(last)) init = last;
+    final r = await showDatePicker(
+      context: context,
+      initialDate: init,
+      firstDate: first.isAfter(last) ? last : first,
+      lastDate: last,
+      builder: (ctx, child) => Theme(data: buildTheme(), child: child!),
+    );
+    if (r != null) widget.c(ymd(r));
+    if (entry != null && mounted) focus.requestFocus();
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (hw.isShiftPressed) return KeyEventResult.ignored;
+      if (!_commit()) {
+        setState(() {});
+        return KeyEventResult.handled;
+      }
+      setState(() {});
+      entryEnter();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.f4 || k == LogicalKeyboardKey.space || (hw.isAltPressed && k == LogicalKeyboardKey.arrowDown)) {
+      _pick();
+      return KeyEventResult.handled;
+    }
+    if ((k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) && typed.isEmpty) {
+      final d = DateTime.tryParse(widget.v) ?? DateTime.parse(today());
+      final n = ymd(d.add(Duration(days: k == LogicalKeyboardKey.arrowUp ? 1 : -1)));
+      if (_inRange(n)) widget.c(n);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.backspace) {
+      if (typed.isNotEmpty) {
+        setState(() => typed = typed.substring(0, typed.length - 1));
+      } else if (widget.clearable) {
+        widget.c('');
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.escape && typed.isNotEmpty) {
+      setState(() => typed = '');
+      return KeyEventResult.handled;
+    }
+    final ch = e.character;
+    if (ch != null && RegExp(r'^[0-9/\-.]$').hasMatch(ch) && typed.length < 10) {
+      setState(() => typed += ch);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
-  Widget build(BuildContext context) => Hover(
-    onTap: dis
-        ? null
-        : () async {
-            final first = DateTime.tryParse(min ?? '') ?? DateTime(2000),
-                last = DateTime.tryParse(max ?? '') ?? DateTime(2100);
-            var init = DateTime.tryParse(v) ?? DateTime.parse(today());
-            if (init.isBefore(first)) init = first;
-            if (init.isAfter(last)) init = last;
-            final r = await showDatePicker(
-              context: context,
-              initialDate: init,
-              firstDate: first.isAfter(last) ? last : first,
-              lastDate: last,
-              builder: (ctx, child) => Theme(data: buildTheme(), child: child!),
-            );
-            if (r != null) c(ymd(r));
-          },
-    builder: (h) => Container(
-      width: width,
-      height: compact ? Z.hIn - 4 : Z.hIn,
-      padding: compact ? const EdgeInsets.only(left: 8, right: 6) : const EdgeInsets.only(left: 10, right: 8),
-      decoration: BoxDecoration(
-        color: dis ? C.mutedBg : C.card,
-        border: Border.all(color: err ? C.bad : (h ? C.bdInH : C.bdIn)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: width == null ? MainAxisSize.max : MainAxisSize.min,
-        children: [
-          Expanded(
-            child: Text(
-              _show(v),
-              style: ts(size: compact ? Z.fsXs : Z.fsSm, color: v.isEmpty ? C.ph : C.tx),
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              softWrap: false,
+  Widget build(BuildContext context) {
+    final keys = entry != null && !widget.dis;
+    final on = keys && focus.hasFocus;
+    final box = Hover(
+      onTap: widget.dis
+          ? null
+          : () {
+              if (keys) focus.requestFocus();
+              _pick();
+            },
+      builder: (h) => Container(
+        width: widget.width,
+        height: widget.compact ? Z.hIn - 4 : Z.hIn,
+        padding: widget.compact ? const EdgeInsets.only(left: 8, right: 6) : const EdgeInsets.only(left: 10, right: 8),
+        decoration: BoxDecoration(
+          color: widget.dis ? C.mutedBg : C.card,
+          border: on
+              ? Border.all(color: C.ac, width: 1.5)
+              : Border.all(color: widget.err ? C.bad : (h ? C.bdInH : C.bdIn)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: widget.width == null ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            Expanded(
+              child: Text(
+                on && typed.isNotEmpty ? '$typed▏' : _show(widget.v),
+                style: ts(size: widget.compact ? Z.fsXs : Z.fsSm, color: widget.v.isEmpty && typed.isEmpty ? C.ph : C.tx),
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                softWrap: false,
+              ),
             ),
-          ),
-          if (clearable && !dis && v.isNotEmpty) ...[
-            GestureDetector(onTap: () => c(''), child: Ic('X', size: compact ? 12 : 14, color: C.tx2)),
-            const SizedBox(width: 6),
+            if (widget.clearable && !widget.dis && widget.v.isNotEmpty) ...[
+              GestureDetector(onTap: () => widget.c(''), child: Ic('X', size: widget.compact ? 12 : 14, color: C.tx2)),
+              const SizedBox(width: 6),
+            ],
+            SizedBox(width: widget.compact ? 4 : 6),
+            Ic('Calendar', size: widget.compact ? 12 : 14, color: C.tx2),
           ],
-          SizedBox(width: compact ? 4 : 6),
-          Ic('Calendar', size: compact ? 12 : 14, color: C.tx2),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+    if (!keys) return box;
+    return Tooltip(
+      message: on ? 'Type the date (5, 5/3, 05/03/2026) · ↑ ↓ a day · F4 calendar' : '',
+      waitDuration: const Duration(milliseconds: 600),
+      child: Focus(focusNode: focus, onKeyEvent: _key, child: box),
+    );
+  }
 }
 
 // ───────── Combo: one searchable dropdown used everywhere ─────────
@@ -3051,7 +3192,9 @@ class Combo extends StatefulWidget {
   State<Combo> createState() => _ComboState();
 }
 
-class _ComboState extends State<Combo> {
+class _ComboState extends State<Combo> with EntryNode<Combo> {
+  @override
+  FocusNode get entryFocus => focus;
   final link = LayerLink();
   final ctl = OverlayPortalController();
   final q = TextEditingController();
@@ -3113,8 +3256,9 @@ class _ComboState extends State<Combo> {
         Future.delayed(const Duration(milliseconds: 160), () {
           if (mounted && !focus.hasFocus) _close();
         });
-      } else if (widget.openOnFocus) {
-        _show();
+      } else if (widget.openOnFocus || (entry != null && !isPhone(context))) {
+        // round 102: in a desktop entry form the list opens as soon as the cursor comes in (keyboard work)
+        if (!ctl.isShowing) _show();
       }
     });
     scroll.addListener(() {
@@ -3289,13 +3433,21 @@ class _ComboState extends State<Combo> {
     }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       final l = list;
-      if (ctl.isShowing && hi < l.length) {
-        _pick(l[hi]);
+      final picked = ctl.isShowing && hi < l.length ? l[hi] : null;
+      if (picked != null) {
+        _pick(picked);
       } else {
         _close();
       }
-      FocusScope.of(context).nextFocus();
+      if (picked != null && picked[0] == '__new' && widget.onNew != null) return KeyEventResult.handled; // "+ New" opened its own form
+      entryEnter();
       return KeyEventResult.handled;
+    }
+    // round 102: Tab in an open list where something was typed takes the highlighted option, then moves on
+    if (k == LogicalKeyboardKey.tab && entry != null && ctl.isShowing && q.text.trim().isNotEmpty) {
+      final l = list;
+      if (hi < l.length && l[hi][0] != '__new') _pick(l[hi]);
+      return KeyEventResult.ignored;
     }
     if (k == LogicalKeyboardKey.escape && ctl.isShowing) {
       _close();
@@ -3859,7 +4011,9 @@ class SearchIn extends StatefulWidget {
 
   /// round 30: a taller box (e.g. to match a dropdown under it)
   final double? height;
-  const SearchIn({super.key, required this.v, required this.c, this.ph = 'Search', this.maxWidth = 300, this.ms = 350, this.height});
+  /// round 102: the cursor starts here (desktop product selection)
+  final bool autoFocus;
+  const SearchIn({super.key, required this.v, required this.c, this.ph = 'Search', this.maxWidth = 300, this.ms = 350, this.height, this.autoFocus = false});
   @override
   State<SearchIn> createState() => _SearchInState();
 }
@@ -3897,6 +4051,7 @@ class _SearchInState extends State<SearchIn> {
       height: widget.height ?? Z.hIn,
       child: stdDensity(context, TextField(
         controller: ctl,
+        autofocus: widget.autoFocus,
         style: ts(),
         textAlignVertical: TextAlignVertical.center,
         onChanged: (v) {

@@ -61,6 +61,8 @@ class PartyBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = v.isEmpty ? null : partyById(store.db!, v);
+    // round 102: in a desktop entry form the party is a type-to-search dropdown (keyboard only, like Tally)
+    if (EntryKeys.of(context) != null) return _keyBox(context);
     Future<void> open() async {
       final id = await pickPartyPage(title: title, current: v, prefer: prefer, onNew: onNew, exclude: exclude);
       if (id != null) c(id);
@@ -110,6 +112,50 @@ class PartyBox extends StatelessWidget {
               ),
             ),
           ),
+          if (e != null)
+            Padding(padding: const EdgeInsets.only(top: 3), child: Text(e!, style: ts(size: Z.fsXs, color: C.bad)))
+          else if (hint != null)
+            Padding(padding: const EdgeInsets.only(top: 3), child: Text(hint!, style: ts(size: Z.fsXs, color: C.mu))),
+        ],
+      ),
+    );
+  }
+}
+
+extension on PartyBox {
+  Widget _keyBox(BuildContext context) {
+    final db = store.db!;
+    final want = prefer == 'Supplier';
+    final all = partiesOf(db).where((p) => (!truthy(p['inactive']) || str(p['id']) == v) && !exclude.contains(str(p['id']))).toList()
+      ..sort((a, b) {
+        final ta = (a['type'] == 'Supplier') == want ? 0 : 1, tb = (b['type'] == 'Supplier') == want ? 0 : 1;
+        return ta != tb ? ta - tb : str(a['name']).toLowerCase().compareTo(str(b['name']).toLowerCase());
+      });
+    final o = [
+      for (final p in all)
+        [
+          str(p['id']),
+          str(p['name']),
+          [partyKind(p), str(p['code']), str(p['mobile']), str(p['city'])].where((x) => x.isNotEmpty).join(' · '),
+        ],
+      if (onNew != null) ['__new', '+ New party', 'Add a party that is not in the list'],
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: l, style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2)),
+                if (req) TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
+          Combo(v: v, c: c, o: o, ns: true, ph: 'Type to search ${l.toLowerCase()}', err: e != null, onNew: onNew),
           if (e != null)
             Padding(padding: const EdgeInsets.only(top: 3), child: Text(e!, style: ts(size: Z.fsXs, color: C.bad)))
           else if (hint != null)

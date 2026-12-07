@@ -639,6 +639,14 @@ class AiChat extends ChangeNotifier {
     }
   }
 
+  /// round 102: the bill type only as the document says it – a bill that shows no tax is no longer called "STP"; the
+  /// chat asks GST or STP (GST mode: "create this entry in GST mode?")
+  static String _typeRead(M res) {
+    final sm = asMap(res['summary']);
+    final t = sm.containsKey('billType') ? str(sm['billType']) : (RegExp(r'^(?:Bill type|Type): (GST|CASH)', multiLine: true).firstMatch(str(res['prompt']))?.group(1) ?? '');
+    return t == 'GST' ? 'Tax (GST)' : t == 'CASH' ? 'STP' : 'not shown on the bill – I will ask GST or STP';
+  }
+
   /// round 37: what the AI could not read for sure on the photo – shown so the user checks it
   static String _unclear(M sm) {
     final u = asList(sm['unclear']).map(str).where((x) => x.isNotEmpty).toList();
@@ -717,7 +725,7 @@ class AiChat extends ChangeNotifier {
           'text': '🔎 **Details read from ${str(sm['file']).ifEmpty(str(d['name']))}**\n'
               '$who: ${party.isNotEmpty ? '**$party**' : read.isNotEmpty ? '“$read” — not an exact match, I will ask you about it' : '⚠️ not found, I will ask you'}'
               '${str(sm['billNo']).isNotEmpty ? ' · Bill no ${sm['billNo']}' : ''}${str(sm['date']).isNotEmpty ? ' · Date ${sm['date']}' : ''}'
-              '\nType: ${str(res['prompt']).contains('GST') ? 'Tax (GST)' : 'STP'} · ${rows.length} item line(s), ${n0(sm['matched']).toInt()} matched to your products · Total ${money(n0(sm['total']))}'
+              '\nType: ${_typeRead(res)} · ${rows.length} item line(s)${n0(sm['rowsCounted']) > rows.length ? ' (the bill shows ${n0(sm['rowsCounted']).toInt()})' : ''}, ${n0(sm['matched']).toInt()} matched to your products · Total ${money(n0(sm['total']))}'
               '${un > 0 ? '\n⚠️ $un line(s) are not an exact match to your products. I will show the closest products and ask which one, or offer to add a new product.' : ''}'
               '${str(sm['warning']).isNotEmpty ? '\n⚠️ ${sm['warning']}' : ''}'
               '${_unclear(sm)}',
@@ -2265,6 +2273,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             IgnorePointer(
               ignoring: dis,
               child: JournalEntryForm(
+                autoFocus: false,
                 init: {'date': str(j['date']), 'nar': str(j['nar']), 'cr': asList(j['cr']), 'dr': asList(j['dr'])},
                 onSaved: (r) {
                   final m = asMap(r), no = str(m['base']).ifEmpty(str(m['no']));

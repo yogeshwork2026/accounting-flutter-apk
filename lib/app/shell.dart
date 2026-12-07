@@ -2034,10 +2034,20 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
   ]),
   ('Inside a form', [
     ['Ctrl + S', 'Save the form'],
-    ['Enter', 'Next field (Tally style)'],
-    ['↑ / ↓', 'Move through a dropdown, even before it is opened'],
-    ['F4', 'Open the dropdown'],
+    ['Ctrl + Enter', 'Save the form (desktop entry forms)'],
+    ['Enter  or  Tab', 'Next field (Tally style) – on the last field: Accept? Y / N'],
+    ['Shift + Enter  or  Shift + Tab', 'Previous field'],
+    ['Alt + N', 'Add products / a line (Challan, Purchase, General Entry search)'],
+    ['↑ / ↓', 'Move through a dropdown (it opens by itself when the cursor comes in)'],
+    ['F4', 'Open the dropdown or the calendar'],
+    ['Type 5, 5/3 or 05/03/2026', 'Date box: the date; ↑ / ↓ a day'],
+    ['← / →  or  Space', 'Switch a choice (Tax / STP, GST / STP)'],
     ['Esc', 'Close the dropdown or small pop-up'],
+  ]),
+  ('Product selection', [
+    ['↑ / ↓', 'Choose a product'],
+    ['Enter', 'Tick / untick it'],
+    ['Ctrl + Enter', 'Add the ticked products'],
   ]),
   ('Also (as before)', [
     ['F5', 'New payment (to supplier)'],

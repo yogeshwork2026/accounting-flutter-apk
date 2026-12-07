@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/search.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -13,6 +14,7 @@ import '../app/ctl.dart';
 import 'common.dart';
 import 'party_picker.dart' show PartyBox;
 import 'details.dart';
+import 'books.dart' as books show catsOf;
 import 'books.dart' show addCategory;
 
 bool _isDeposit(M v) => v['cr'] == 'Cheque' || v['dr'] == 'Cheque';
@@ -1168,7 +1170,9 @@ class JournalEntryForm extends StatefulWidget {
   final String cat;
   final List<M>? devLines; // development / tests: lines filled on open
   final bool aiPending;
-  const JournalEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.cat = '', this.devLines, this.aiPending = false});
+  /// round 102: false where the form sits inside another page (the AI Assistant's draft) – the cursor is not moved there
+  final bool autoFocus;
+  const JournalEntryForm({super.key, this.init, this.onSaved, this.onCancel, this.cat = '', this.devLines, this.aiPending = false, this.autoFocus = true});
   @override
   State<JournalEntryForm> createState() => _JournalEntryFormState();
 }
@@ -1182,6 +1186,38 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
   int _k = 0;
   M _key(M l) => {...l, 'k': ++_k};
   late List<M> lines = [for (final l in widget.devLines ?? geJLinesOf(init)) _key({'to': '', 'head': '', 'acct': '', 'bill': '', 'amt': '', ...l})];
+  // round 102 (desktop): the Credit / Debit searches, the Amount of each line and the Narration take the cursor by keys
+  final _srch = {'cr': FocusNode(debugLabel: 'geSearchCr'), 'dr': FocusNode(debugLabel: 'geSearchDr')};
+  final _amtFn = <dynamic, FocusNode>{};
+  final _narFn = FocusNode(debugLabel: 'geNarration');
+  FocusNode _amtOf(M l) => _amtFn.putIfAbsent(l['k'], () => FocusNode(debugLabel: 'geAmt${l['k']}'));
+
+  @override
+  void dispose() {
+    for (final n in [..._srch.values, ..._amtFn.values, _narFn]) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// round 102: a search result → a new line of that side, filled in; the cursor goes to its Amount
+  void addHit(String side, GeHit h) {
+    add(side, h.kind);
+    final i = lines.length - 1;
+    setState(() {
+      lines[i] = {
+        ...lines[i],
+        if (h.kind == 'party') ...{'to': h.value, 'bill': h.bill},
+        if (geJHead(h.kind)) 'head': h.value,
+        if (h.kind == 'bank') 'acct': h.value,
+        '_s': true,
+      };
+    });
+    final fn = _amtOf(lines[i]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && fn.context != null) fn.requestFocus();
+    });
+  }
 
   List<int> _of(String side) => [for (var i = 0; i < lines.length; i++) if (lines[i]['side'] == side) i];
   double tot(String side) => r2(sum(lines.where((l) => l['side'] == side), (l) => n0(l['amt'])));
@@ -1297,7 +1333,11 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
       if (h is Map) setS(() => heads = Map<String, dynamic>.from(h));
     });
     final pr = geJProfit(lines);
-    return CallbackShortcuts(
+    return EntryKeys(
+      onSave: save,
+      autoFocus: widget.autoFocus,
+      onAdd: () => _srch[_of('cr').isEmpty ? 'cr' : 'dr']!.requestFocus(),
+      child: CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
@@ -1306,7 +1346,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'),
         _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'),
         _bar(),
-        Fld(l: 'Narration (optional)', v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Freight charged to the customer', noCheck: true),
+        Fld(l: 'Narration (optional)', fn: _narFn, v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Freight charged to the customer', noCheck: true),
         const SizedBox(height: 6),
         Container(
           padding: const EdgeInsets.all(10),
@@ -1336,10 +1376,10 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Btn.primary(init?['id'] != null ? 'Update entry' : 'Save entry', icon: 'Save', onTap: busy ? null : save),
           if (widget.onCancel != null) Btn('Cancel', onTap: widget.onCancel),
-          if (!isPhone(context)) Text('Ctrl + S = save', style: ts(size: 12, color: C.mu)),
+          if (!isPhone(context)) Text(desktopApp ? 'Ctrl + S or Ctrl + Enter = save · Enter = next field' : 'Ctrl + S = save', style: ts(size: 12, color: C.mu)),
         ])),
       ]),
-    );
+    ));
   }
 
   Widget _section(String side, String title, String ic) {
@@ -1349,10 +1389,25 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(border: Border.all(color: str(err[side]).isNotEmpty ? C.bad : C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Ic(ic, size: 16, color: C.mu),
+        Row(crossAxisAlignment: desktopApp ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+          desktopApp ? Padding(padding: const EdgeInsets.only(top: 8), child: Ic(ic, size: 16, color: C.mu)) : Ic(ic, size: 16, color: C.mu),
           const SizedBox(width: 6),
-          Expanded(child: Text(title, style: ts(w: FontWeight.w700))),
+          // round 102 (desktop app): a search between the title and the (+)
+          if (desktopApp) ...[
+            Padding(padding: const EdgeInsets.only(top: 7), child: Text(title, style: ts(w: FontWeight.w700))),
+            const SizedBox(width: 12),
+            Expanded(
+              child: GeSearch(
+                side: side,
+                focus: _srch[side]!,
+                hits: () => geHits(db, heads),
+                onPick: (h) => addHit(side, h),
+                onSkip: () => side == 'cr' ? _srch['dr']!.requestFocus() : _narFn.requestFocus(),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ] else
+            Expanded(child: Text(title, style: ts(w: FontWeight.w700))),
           // round 70: one + per section → Add Party / Add Expense / Add Income / Add Bank
           PopupMenuButton<String>(
             key: ValueKey('gejAdd$side'),
@@ -1445,7 +1500,17 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
           }),
     };
     final Widget who = kind == 'bank' ? who0 : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [who0, _billRow(i)]);
-    final amtF = Fld(l: 'Amount (₹)', t: 'number', req: true, v: l['amt'], c: (v) => sl(i, 'amt', v), hint: n0(l['amt']) > 0 ? money(n0(l['amt'])) : null);
+    final amtF = Fld(
+      l: 'Amount (₹)',
+      t: 'number',
+      req: true,
+      v: l['amt'],
+      c: (v) => sl(i, 'amt', v),
+      hint: n0(l['amt']) > 0 ? money(n0(l['amt'])) : null,
+      fn: desktopApp ? _amtOf(l) : null,
+      // round 102: a line added from the search → Enter goes back to that search for the next line
+      onEnter: desktopApp && l['_s'] == true ? () => _srch[side]!.requestFocus() : null,
+    );
     final del = Btn.bad('', icon: 'Trash', sm: true, tip: 'Remove this line', onTap: () => setState(() {
           lines.removeAt(i);
           err.removeWhere((k, _) => k.startsWith('l'));
@@ -1721,6 +1786,152 @@ class _GeneralEntryPageState extends State<GeneralEntryPage> with Refetch {
           ]),
         ),
       ],
+    ]);
+  }
+}
+
+/// round 102 (desktop app): the search between a General Entry section's title and its (+). It finds parties (GST and
+/// STP each), expense heads, income heads and bank / cash accounts; each result shows its category. Enter or a click
+/// adds the line with it filled in and the search stays ready for the next one. Enter with nothing typed goes on.
+class GeSearch extends StatefulWidget {
+  final String side;
+  final List<GeHit> Function() hits;
+  final void Function(GeHit h) onPick;
+  final void Function() onSkip;
+  final FocusNode focus;
+  const GeSearch({super.key, required this.side, required this.hits, required this.onPick, required this.onSkip, required this.focus});
+  @override
+  State<GeSearch> createState() => _GeSearchState();
+}
+
+class GeHit {
+  final String kind, value, bill, name, cat;
+  const GeHit(this.kind, this.value, this.name, this.cat, [this.bill = '']);
+}
+
+/// every party / expense / income / bank a General Entry line may take, for [GeSearch]
+List<GeHit> geHits(M db, M heads) => [
+  for (final p in partiesOf(db).where((p) => !truthy(p['inactive']))) ...[
+    GeHit('party', str(p['id']), str(p['name']), 'Party · GST${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'GST'),
+    if (!Api.gstOnly && !stpHidden()) GeHit('party', str(p['id']), str(p['name']), 'Party · STP${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'CASH'),
+  ],
+  for (final h in books.catsOf(heads, 'Expense', db)) GeHit('expense', h, h, 'Expense'),
+  for (final h in books.catsOf(heads, 'Income', db)) GeHit('income', h, h, 'Income'),
+  for (final a in moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash'))) GeHit('bank', a, acc(db, a), a == 'Cash' ? 'Cash' : 'Bank'),
+];
+
+class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
+  @override
+  FocusNode get entryFocus => widget.focus;
+  final ctl = TextEditingController();
+  int hi = 0;
+  List<GeHit> found = const [];
+
+  @override
+  void dispose() {
+    ctl.dispose();
+    super.dispose();
+  }
+
+  void _find(String q) {
+    setState(() {
+      hi = 0;
+      found = q.trim().isEmpty ? const [] : smartFilter(widget.hits(), q, (GeHit h) => '${h.name} ${h.cat}').take(10).toList();
+    });
+  }
+
+  void _pick(GeHit h) {
+    ctl.clear();
+    setState(() => found = const []);
+    widget.onPick(h);
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowDown && found.isNotEmpty) {
+      setState(() => hi = math.min(found.length - 1, hi + 1));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp && found.isNotEmpty) {
+      setState(() => hi = math.max(0, hi - 1));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.escape && ctl.text.isNotEmpty) {
+      ctl.clear();
+      _find('');
+      return KeyEventResult.handled;
+    }
+    if ((k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) && !hw.isShiftPressed) {
+      if (found.isNotEmpty) {
+        _pick(found[hi.clamp(0, found.length - 1)]);
+      } else if (ctl.text.trim().isEmpty) {
+        widget.onSkip();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final field = SizedBox(
+      height: Z.hIn,
+      child: stdDensity(
+        context,
+        Focus(
+          onKeyEvent: _key,
+          skipTraversal: true,
+          canRequestFocus: false,
+          child: TextField(
+            key: ValueKey('geSearch${widget.side}'),
+            controller: ctl,
+            focusNode: widget.focus,
+            onChanged: _find,
+            style: ts(),
+            decoration: inputDeco(
+              ph: 'Search party, expense, income or bank…',
+              prefix: Ic('Search', size: 14, color: C.mu),
+            ).copyWith(constraints: BoxConstraints.tightFor(height: Z.hIn)),
+          ),
+        ),
+      ),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      field,
+      if (found.isNotEmpty || ctl.text.trim().isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10), boxShadow: C.shPop),
+          child: found.isEmpty
+              ? Padding(padding: const EdgeInsets.all(8), child: Text('No party, expense, income or bank matches “${ctl.text.trim()}”', style: ts(size: Z.fsXs, color: C.mu)))
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (var n = 0; n < found.length; n++)
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      onEnter: (_) => setState(() => hi = n),
+                      child: GestureDetector(
+                        onTap: () => _pick(found[n]),
+                        child: Container(
+                          key: ValueKey('geHit${widget.side}$n'),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(color: n == hi ? C.acSoft : Colors.transparent, borderRadius: BorderRadius.circular(7)),
+                          child: Row(children: [
+                            Ic(switch (found[n].kind) { 'party' => 'Users', 'expense' => 'TrendingDown', 'income' => 'TrendingUp', _ => 'Landmark' }, size: 14, color: C.mu),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(found[n].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600))),
+                            const SizedBox(width: 8),
+                            Tag(found[n].cat),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text('↑ ↓ choose · Enter adds the line · Esc clears', style: ts(size: 11, color: C.mu))),
+                ]),
+        ),
     ]);
   }
 }

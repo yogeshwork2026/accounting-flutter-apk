@@ -626,7 +626,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
     );
 
     _draftSoon();
-    return CallbackShortcuts(
+    return EntryKeys(onSave: save, onAdd: _addMany, child: CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
         const SingleActivator(LogicalKeyboardKey.keyN, alt: true): _addMany,
@@ -859,7 +859,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// round 55: Claim discount – the same box as the challan's Discount (₹ or %), off the products (not the other expenses)
@@ -978,8 +978,11 @@ class _PurchaseFormState extends State<PurchaseForm> {
   /// a product on two or more lines is changed on the form, and ticking it on the page adds one more line of it.
   Future<void> _addMany() async {
     final pre = docSingles(lines);
+    final ek = EntryKeys.maybe(context), before = ek?.snap();
     final got = await pickProductsPage(stock: true, pre: pre);
     if (got == null || !mounted) return;
+    // round 102 (desktop): the cursor goes to the first new line's Qty
+    if (ek != null && before != null) ek.focusNewSince(before);
     final want = {for (final (pid, q) in got) pid: q};
     setState(() {
       final keep = <M>[];
@@ -1169,15 +1172,45 @@ class _PurchaseFormState extends State<PurchaseForm> {
   }
 }
 
-/// purchase invoice print-out (internal copy)
-Future<void> openPurchaseView(M v) {
-  final db = store.db!;
+/// round 102: the payments of an invoice as printed under its Total – one row per payment made (as on a challan print),
+/// then Balance due. Nothing paid: Paid ₹0 and the balance. (No fixed STP Paid / Bank Paid / Total Paid rows.)
+List<List<String>> purchasePayRows(M db, M v0, double total) {
+  final v = _real(db, v0);
+  final sup = str(v['sup']), no = str(v['no']);
+  final rows = <List<String>>[];
+  var entries = 0.0;
+  if (sup.isNotEmpty && no.isNotEmpty) {
+    for (final x in vouchersOf(db)) {
+      if (x['type'] != 'Payment' || str(x['ref']) != no || str(x['dr']) != 'P:$sup') continue;
+      final k = payKind(x['cr']);
+      final when = str(x['date']).isEmpty ? '' : ' (${dmy(x['date'])})';
+      final ref = str(x['vno']).ifEmpty(str(x['id']).startsWith('PAY') ? str(x['id']) : '');
+      final label = k == 'cash'
+          ? 'STP paid'
+          : k == 'cheque'
+          ? 'Cheque paid${truthy(x['chq']) ? ' ${x['chq']}' : ''}'
+          : 'Bank paid · ${acc(db, x['cr'])}';
+      rows.add(['$label${ref.isNotEmpty ? ' · $ref' : ''}$when', money(x['amt'])]);
+      entries = r2(entries + n0(x['amt']));
+    }
+  }
+  final paid = v['paid'] != null ? r2(n0(v['paid'])) : entries;
+  if (paid - entries > 0.005) rows.add([sup.isEmpty ? 'Paid' : 'Advance adjusted', money(r2(paid - entries))]);
+  if (rows.isEmpty) rows.add(['Paid', money(0)]);
+  if (rows.length > 1) rows.add(['Total paid', money(paid)]);
+  rows.add(['Balance due', money(r2((total - paid).clamp(0, double.infinity)))]);
+  return rows;
+}
+
+/// purchase invoice print-out (internal copy) – round 102: in the Challan print's layout (print.dart buildPurchasePdf)
+Future<void> openPurchaseView(M v) => openPurchasePrint(purchasePrintSpec(store.db!, v));
+
+PurchasePrintSpec purchasePrintSpec(M db, M v) {
   final sup = partyById(db, v['sup']);
   final gst = v['bill'] == 'GST';
-  final ls = maps(v['lines'] ?? v['items']);
   final pi = purchaseInvoices(db).where((i) => i['no'] == v['no']).firstOrNull;
+  final ls = maps(v['lines'] ?? v['items'] ?? pi?['lines']);
   final full = pi ?? v;
-  final b = payBreakdown(db, full);
   // round 101: CGST + SGST (same state) or IGST (other state), as on the purchase form
   final inter = truthy(full['inter']);
   final taxable = n0(full['taxable']) != 0 || full['taxable'] != null ? n0(full['taxable']) : r2(sum(ls, (l) => n0(l['amt'] ?? l['amount'])) + n0(full['dlv']));
@@ -1187,93 +1220,90 @@ Future<void> openPurchaseView(M v) {
   final tq = totalQtyText(db, ls.map((l) => {...l, 'pid': l['pid'] ?? l['productId']}));
   final gdId = str(v['gd']).ifEmpty(str(full['gd'])).ifEmpty(ls.isEmpty ? '' : str(ls.first['gd']));
   final gdTxt = gdId.isEmpty ? '' : gdName(db, gdId);
-  List<String> gstCells(num t) => inter ? [money(t)] : [money(r2(t / 2)), money(r2(t - r2(t / 2)))];
-  // a totals row: the label under Product, the amount under Taxable (the GST columns left empty)
-  final tqAt = ls.length + (n0(full['dlv']) > 0 ? 1 : 0);
-  final totAt = tqAt + (tq.isNotEmpty ? 1 : 0) + 1 + (gst ? (inter ? 2 : 3) : 1) + 1; // the Total row (bold)
-  List<String> row(String label, String value, {String qty = ''}) => ['', label, '', qty, '', value, if (gst) ...['', if (inter) '' else ...['', '']]];
-  return openVoucherPrint(
+  final pend = truthy(v['pend']);
+  // the HSN-wise tax table (as on a Tax challan)
+  final hsn = <String, List<double>>{};
+  final rows = <List<String>>[];
+  for (var n = 0; n < ls.length; n++) {
+    final l = ls[n], p = prod(db, l['pid'] ?? l['productId']);
+    final amt = n0(l['amt'] ?? l['amount']).toDouble(), t = gst ? n0(l['tax']).toDouble() : 0.0, q = n0(l['qty']);
+    final h = str(l['hsn']).ifEmpty(str(p['hsn']));
+    if (gst) {
+      final e = hsn.putIfAbsent(h.ifEmpty('—'), () => [0, 0]);
+      e[0] += amt;
+      e[1] += t;
+    }
+    rows.add([
+      '${n + 1}',
+      str(p['name']).ifEmpty('–'),
+      if (gst) h.ifEmpty('–'),
+      qtyText(p, l),
+      money(q != 0 ? amt / q : 0),
+      if (gst) ...[money(amt), '${numStr(n0(l['gst'] ?? l['gstRate']))}%'],
+      money(r2(amt + t)),
+    ]);
+  }
+  // round 53: the other expenses (freight …) as one more line, with their GST on a GST bill
+  if (n0(full['dlv']) > 0) {
+    final dt = gst ? purchaseDlvTax(full) : 0.0;
+    rows.add(['${ls.length + 1}', 'Other expenses', if (gst) '', '1', money(full['dlv']), if (gst) ...[money(full['dlv']), '${numStr(n0(full['dlvGst']))}%'], money(r2(n0(full['dlv']) + dt))]);
+    if (gst) {
+      final e = hsn.putIfAbsent('Other expenses', () => [0, 0]);
+      e[0] += n0(full['dlv']);
+      e[1] += dt;
+    }
+  }
+  final head = ['#', 'Description', if (gst) 'HSN', 'Qty', gst ? 'Rate (excl. GST)' : 'Rate', if (gst) ...['Taxable', 'GST %'], 'Amount'];
+  final right = {for (var i = 0; i < head.length; i++) if (const ['Qty', 'Taxable', 'GST %', 'Amount'].contains(head[i]) || head[i].startsWith('Rate')) i};
+  final disc = n0(full['disc']), discPct = n0(full['discPct']);
+  final ro = n0(full['round']);
+  return PurchasePrintSpec(
     name: str(v['no']),
     title: 'PURCHASE INVOICE',
     tag: truthy(v['rej'])
         ? 'REJECTED'
-        : truthy(v['pend'])
+        : pend
         ? 'PENDING APPROVAL'
         : 'INTERNAL COPY',
     meta: [
-      ['Invoice No', str(v['no'])],
-      ['Date', fmtD(v['date'])],
-      if (truthy(v['billNo'])) ['Supplier bill no', str(v['billNo'])],
+      ['Purchase No', str(v['no'])],
+      ['Date', dmy(v['date'])],
+      if (truthy(v['billNo'])) ['Supplier bill No', str(v['billNo'])],
       ['Bill', gst ? 'GST' : 'STP'],
       if (gst) ['Rates', truthy(full['inc']) ? 'Inclusive of GST' : 'Exclusive of GST'], // round 50
-      if (n0(full['disc']) > 0 || n0(full['discPct']) > 0)
-        ['Claim discount', n0(full['discPct']) > 0 ? '${numStr(n0(full['discPct']))}%' : money(full['disc'])], // round 55
-      if (truthy(full['nar'])) ['Narration', str(full['nar'])],
+      ['Received in', pend ? 'Not yet (waiting for approval)' : gdTxt.ifEmpty('Received')],
+      if (truthy(v['by'])) ['Made by', str(v['by'])],
+      if (truthy(v['src'])) ['Source', str(v['src'])],
     ],
-    partyLbl: 'Supplier',
+    note: str(full['nar']),
     partyLines: sup != null
         ? [
             str(sup['name']),
-            str(sup['company']),
+            if (str(sup['company']) != str(sup['name'])) str(sup['company']),
             str(sup['address']),
-            if (truthy(sup['mobile'])) 'Phone: ${sup['mobile']}',
+            if (truthy(sup['mobile'])) str(sup['mobile']),
             if (truthy(sup['gst'])) 'GSTIN: ${sup['gst']}',
           ]
         : ['STP purchase (no supplier)'],
-    sideLbl: 'Payment',
-    sideLines: [
-      truthy(v['pend'])
-          ? 'Waiting for approval'
-          : '${payLabel(db, full)}${pi != null ? ' · ${billStatus(n0(pi['total']), n0(pi['bal']))}' : ''}',
-      if (truthy(v['src'])) 'Source: ${v['src']}',
+    supplyLines: gst ? [inter ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'] : const [],
+    head: head,
+    rows: rows,
+    right: right,
+    totRows: [
+      if (tq.isNotEmpty) [TOTAL_QTY, tq],
+      if (disc > 0 || discPct > 0) ['Claim discount${discPct > 0 ? ' (${numStr(discPct)}%)' : ''}', discPct > 0 ? '${numStr(discPct)}%' : '- ${money(disc)}'],
+      [gst ? 'Taxable value' : 'Sub total', money(taxable)],
+      if (gst) ...(inter ? [['IGST', money(tax)]] : [['CGST', money(cg)], ['SGST', money(r2(tax - cg))]]),
+      if (ro.abs() > 0.004) ['Round off', '${ro > 0 ? '+' : '-'} ${money(ro.abs())}'],
     ],
-    // round 101: HSN of each product; the GST of a line split into CGST + SGST (same state) or IGST (other state); the
-    // totals only Total Qty, Taxable Value, GST (CGST / SGST or IGST), Received (goods received in) and Total; the
-    // payment as STP Paid, Bank Paid and Total Paid
-    head: [
-      '#',
-      'Product',
-      'HSN',
-      'Qty',
-      'Rate',
-      'Taxable',
-      if (gst) ...['GST %', if (inter) 'IGST' else ...['CGST', 'SGST']],
+    grand: ['Total', money(total)],
+    payRows: pend ? const [] : purchasePayRows(db, full, total.toDouble()),
+    hsnHead: gst ? ['HSN', 'Taxable', if (inter) 'IGST' else ...['CGST', 'SGST'], 'Total tax'] : null,
+    hsnRows: [
+      for (final e in hsn.entries)
+        [e.key, money(e.value[0]), if (inter) money(e.value[1]) else ...[money(r2(e.value[1] / 2)), money(r2(e.value[1] - r2(e.value[1] / 2)))], money(e.value[1])],
     ],
-    rows: [
-      for (var n = 0; n < ls.length; n++)
-        () {
-          final l = ls[n], p = prod(db, l['pid'] ?? l['productId']);
-          final amt = n0(l['amt'] ?? l['amount']);
-          return [
-            '${n + 1}',
-            str(p['name']).ifEmpty('–'),
-            str(l['hsn']).ifEmpty(str(p['hsn'])).ifEmpty('–'),
-            qtyText(p, l),
-            money(n0(l['qty']) != 0 ? amt / n0(l['qty']) : 0),
-            money(amt),
-            if (gst) ...['${numStr(n0(l['gst'] ?? l['gstRate']))}%', ...gstCells(n0(l['tax']))],
-          ];
-        }(),
-      // round 53: the freight amount (with its GST on a GST bill) – part of the taxable value
-      if (n0(full['dlv']) > 0) ['', 'Other expenses', '', '', '', money(full['dlv']), if (gst) ...['${numStr(n0(full['dlvGst']))}%', ...gstCells(purchaseDlvTax(full))]],
-      // round 45: Total Qty (bold) under the products, before the totals
-      if (tq.isNotEmpty) row(TOTAL_QTY, '', qty: tq),
-      row('Taxable Value', money(taxable)),
-      if (gst) ...[
-        if (inter) row('IGST', money(tax)) else ...[row('CGST', money(cg)), row('SGST', money(r2(tax - cg)))],
-        row('GST (total)', money(tax)),
-      ] else
-        row('GST', money(0)),
-      row('Received', truthy(v['pend']) ? 'Not yet (waiting for approval)' : (gdTxt.isEmpty ? 'Received' : 'Received in $gdTxt')),
-      row('Total', money(total)),
-      if (!truthy(v['pend'])) ...[
-        row('STP Paid', money(b['cash'])),
-        row('Bank Paid', money(b['bank'])),
-        row('Total Paid', money(b['paid'])),
-      ],
-    ],
-    boldRows: {if (tq.isNotEmpty) tqAt, totAt},
-    amount: n0(full['total']),
+    amount: total.toDouble(),
     sign: 'Prepared by${truthy(v['by']) ? ': ${v['by']}' : ''}',
   );
 }
