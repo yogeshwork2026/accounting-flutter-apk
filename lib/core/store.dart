@@ -510,6 +510,7 @@ class AppStore extends ChangeNotifier {
   void Function(String msg)? toast;
 
   AppStore() {
+    memoOk = (d) => identical(d, db); // round 101: the caches of logic.dart work on the book on screen only
     // round 37: a write made by up() / action() below is reported ONCE when it ends, not once per API call
     _sub = Api.changes.stream.listen((_) {
       if (_quiet == 0) emitDataChanged();

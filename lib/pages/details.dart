@@ -645,7 +645,18 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                       ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : '− ${money(v['disc'])}'],
                     if (n0(v['dlv']) > 0) ['Other expenses', money(v['dlv'])],
                     [gst ? 'Taxable value' : 'Sub total', money(taxable)],
-                    if (gst) ['GST', money(tax)],
+                    // round 101: CGST + SGST (same state) or IGST (other state), freight GST included
+                    if (gst) ...() {
+                      final t = r2(tax + purchaseDlvTax(v));
+                      return truthy(v['inter'])
+                          ? [
+                              ['IGST', money(t)],
+                            ]
+                          : [
+                              ['CGST', money(r2(t / 2))],
+                              ['SGST', money(r2(t - r2(t / 2)))],
+                            ];
+                    }(),
                     if (n0(v['round']).abs() > 0.004) ['Round off', money(n0(v['round']))],
                     ['Total', money(total), true],
                     if (n0(v['stp']) > 0) ['STP for party (not in bill)', money(v['stp'])],

@@ -100,6 +100,36 @@ void openCreateKey(String k) {
   f();
 }
 
+/// round 101: closes every open entry form, page form and pop-up (so a shortcut opens its page alone)
+void closeAllOpen() {
+  try {
+    shellNavKey.currentState?.popUntil((r) => r.isFirst);
+  } catch (_) {}
+  try {
+    navKey.currentState?.popUntil((r) => r.isFirst);
+  } catch (_) {}
+  FocusManager.instance.primaryFocus?.unfocus();
+}
+
+/// round 101: the letter / digit / sign of a key for the shortcuts. Taken from the key's place on the keyboard first
+/// (works the same on Windows, Linux, Mac and with a Hindi / other keyboard layout), then from its label.
+String? shortcutKeyOf(KeyEvent e) {
+  final u = e.physicalKey.usbHidUsage;
+  if (u >= 0x00070004 && u <= 0x0007001d) return String.fromCharCode(0x41 + u - 0x00070004); // A–Z
+  if (u >= 0x0007001e && u <= 0x00070026) return String.fromCharCode(0x31 + u - 0x0007001e); // 1–9
+  if (u == 0x00070027) return '0';
+  if (u >= 0x00070059 && u <= 0x00070061) return String.fromCharCode(0x31 + u - 0x00070059); // numpad 1–9
+  if (u == 0x00070062) return '0'; // numpad 0
+  if (u == 0x00070038 || u == 0x00070054) return '/'; // slash, numpad /
+  if (u == 0x00070031) return '\\';
+  final l = e.logicalKey;
+  if (l == LogicalKeyboardKey.slash || l == LogicalKeyboardKey.numpadDivide) return '/';
+  if (l == LogicalKeyboardKey.backslash) return '\\';
+  final lb = l.keyLabel.toUpperCase();
+  final m = RegExp(r'^(?:NUMPAD )?([0-9A-Z/])$').firstMatch(lb);
+  return m?.group(1);
+}
+
 List<List<String>> createList(M? u) {
   if (u == null) return [];
   if (u['role'] == 'admin') return CREATE;
@@ -214,61 +244,79 @@ class _ShellState extends State<Shell> {
     }
   }
 
-  bool _modalOpen() => (navKey.currentState?.canPop() ?? false) || shellNavCanPop();
+
+  /// round 101: a shortcut works on every page, also while an entry form / pop-up is open – what is open is closed
+  /// first, so only one entry page is open at a time (Ctrl + N, then Ctrl + P → the Challan closes, Purchase opens)
+  static void closeOpen() => closeAllOpen();
 
   bool _key(KeyEvent e) {
     if (e is! KeyDownEvent || ctl.me == null || store.db == null) return false;
     final hw = HardwareKeyboard.instance;
-    final k = e.logicalKey;
-    if ((hw.isControlPressed || hw.isMetaPressed) && k == LogicalKeyboardKey.keyK || hw.isAltPressed && k == LogicalKeyboardKey.keyG) {
-      if (!_modalOpen()) _cmdk();
+    final ctrlDown = hw.isControlPressed || hw.isMetaPressed;
+    final lb = shortcutKeyOf(e); // round 101: by the key's place on the keyboard (Windows / any layout), else its label
+    if (ctrlDown && lb == 'K' && !hw.isAltPressed || hw.isAltPressed && !ctrlDown && lb == 'G') {
+      closeOpen();
+      _cmdk();
       return true;
     }
-    if ((hw.isControlPressed || hw.isMetaPressed) && k == LogicalKeyboardKey.backslash) {
+    if (ctrlDown && lb == '\\') {
       ctl.toggleCollapse();
       return true;
     }
-    if (k == LogicalKeyboardKey.f1) {
-      if (!_modalOpen()) _keyHelp();
+    if (e.logicalKey == LogicalKeyboardKey.f1) {
+      if (!_keyHelpOpen) _keyHelp();
       return true;
     }
     // round 100: Ctrl shortcuts – entry forms (Ctrl + letter), pages (Ctrl + number), AI, search and this list
-    final ctrl = (hw.isControlPressed || hw.isMetaPressed) && !hw.isAltPressed && !hw.isShiftPressed;
-    if (ctrl) {
-      final lb = k.keyLabel.toUpperCase();
-      if (k == LogicalKeyboardKey.slash || lb == '/') {
-        if (!_modalOpen()) _keyHelp();
+    // round 101: they work with a form or pop-up open too (that one is closed first) – Ctrl + S etc. stay the form's own
+    final ctrl = ctrlDown && !hw.isAltPressed && !hw.isShiftPressed;
+    if (ctrl && lb != null) {
+      if (lb == '/') {
+        if (!_keyHelpOpen) _keyHelp();
         return true;
       }
-      if (_modalOpen()) return false; // a form / pop-up is open: its own keys (Ctrl + S …) work
       final c = CTRL_CREATE.where((x) => x[0] == lb).firstOrNull;
       if (c != null) {
+        if (!canCreateKey(c[1])) {
+          notify(NO_ACCESS);
+          return true;
+        }
+        closeOpen();
         openCreateKey(c[1]);
         return true;
       }
-      final digit = RegExp(r'^(?:NUMPAD )?([0-9])$').firstMatch(lb)?.group(1);
-      final pg = digit == null ? null : CTRL_PAGES.where((x) => x[0] == digit).firstOrNull;
+      final pg = CTRL_PAGES.where((x) => x[0] == lb).firstOrNull;
       if (pg != null) {
+        closeOpen();
         ctl.go(pg[1]);
         return true;
       }
       if (lb == 'I') {
+        closeOpen();
         if (ctl.allowed().contains('AI Assistant')) ctl.go('AI Assistant', {'back': ctl.cur()});
         return true;
       }
       if (lb == 'F') {
+        closeOpen();
         openGlobalSearch();
         return true;
       }
     }
     const fk = {'F5': 'payment', 'F6': 'receipt', 'F7': 'party', 'F8': 'sale', 'F9': 'purchase'};
-    final f = fk[k.keyLabel];
-    if (f != null && !_modalOpen()) {
+    final f = hw.isAltPressed || ctrlDown ? null : fk[e.logicalKey.keyLabel];
+    if (f != null) {
+      if (!createList(ctl.me).any((c) => c[0] == f)) {
+        notify(NO_ACCESS);
+        return true;
+      }
+      closeOpen();
       openCreate(f);
       return true;
     }
     return false;
   }
+
+  bool _keyHelpOpen = false;
 
   void _cmdk() {
     final items = <M>[];
@@ -280,7 +328,10 @@ class _ShellState extends State<Shell> {
     openModal((ctx) => _Cmdk(items: items), maxWidth: 520);
   }
 
-  void _keyHelp() => openModal((ctx) => const _KeyHelp(), title: 'Keyboard shortcuts', maxWidth: 560);
+  void _keyHelp() {
+    _keyHelpOpen = true;
+    openModal((ctx) => const _KeyHelp(), title: 'Keyboard shortcuts', maxWidth: 560).whenComplete(() => _keyHelpOpen = false);
+  }
 
   /// round 29: the AI Assistant is not in the sidebar / phone menu any more – only the button in the header opens it
   List<MapEntry<String, List<String>>> _groups() {

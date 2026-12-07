@@ -40,7 +40,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
   M heads = {'expCats': [], 'incCats': [], 'expDirect': null, 'incDirect': null};
   M f = {'date': today(), 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'nar': ''};
   String q = '', cf = '', _fk = '';
-  late M fl = nav?['back'] != null ? {'from': str(nav?['from']), 'to': str(nav?['to'])} : {'from': range('month')[0], 'to': range('month')[1]};
+  late M fl = {'from': str(nav?['from']), 'to': str(nav?['to'])}; // round 101: All Time by default
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1, 'summary': {}};
@@ -192,7 +192,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
         bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Grid(cols: 2, children: [
-            Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
+            Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
             Fld(l: 'Category', req: true, v: f['cat'], c: (v) => setState(() => f['cat'] = v), o: cats.map((c) => [c, c, head(c)]).toList(), ph: 'Search category…'),
             Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: (v) => setState(() => f['amt'] = v)),
             Fld(l: from, req: true, v: f['mode'], c: (v) => setState(() => f['mode'] = v), o: kind == 'Expense' ? payFromModes(db, f['amt'], f['mode']) : payRecModes(db)),
@@ -377,7 +377,7 @@ class _GeneralCreateState extends State<GeneralCreate> {
           ),
           const SizedBox(height: 10),
           Grid(cols: 3, children: [
-            Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v)),
+            Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => set('date', v)),
             Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: (v) => set('amt', v)),
             if (kind != 'Transfer')
               Fld(

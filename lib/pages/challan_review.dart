@@ -9,6 +9,7 @@
 // "Try Again" stays in the thread itself (it reads the order again), not in this window.
 import 'package:flutter/material.dart';
 import '../app/ctl.dart' show store;
+import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/icons.dart';
@@ -327,7 +328,7 @@ class _ChallanReviewState extends State<ChallanReview> {
         const SizedBox(height: 10),
       ],
       Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.end, children: [
-        if (_field('date') != null) SizedBox(width: narrow ? double.infinity : 220, child: Fld(l: 'Date', v: v['date'] ?? '', t: 'date', c: (x) => setState(() => v['date'] = x))),
+        if (_field('date') != null) SizedBox(width: narrow ? double.infinity : 220, child: Fld(l: 'Date', v: v['date'] ?? '', t: 'date', minDate: Api.entryMinDate, c: (x) => setState(() => v['date'] = x))),
         if (bf != null)
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('Bill type', style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2)),

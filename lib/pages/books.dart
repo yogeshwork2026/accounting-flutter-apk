@@ -116,8 +116,9 @@ class _BookPageState extends State<BookPage> with Refetch {
   String get word => _BOOK[kind]!.$2;
   late String tab = nav?['tab'] == 'cats' ? 'cats' : 'txn';
   late M fl = {
-    'from': str(nav?['from']).ifEmpty(range('month')[0]),
-    'to': str(nav?['to']).ifEmpty(range('month')[1]),
+    // round 101: Expenses, Incomes, Transfer and General Entry open on All Time (was this month)
+    'from': str(nav?['from']),
+    'to': str(nav?['to']),
     'party': str(nav?['party']),
   };
   late String cat = str(nav?['category']);
@@ -476,7 +477,7 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 2, children: [
-          Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
+          Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
           Fld(
             l: 'Category',
             req: true,

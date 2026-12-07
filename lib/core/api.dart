@@ -465,6 +465,8 @@ class Api {
     final u = asMap(await rawApi('/auth/me'));
     if (u['id'] != null) await prefs.setString('me', jsonEncode(u));
     _idleMin(u['stpIdleMin']); // round 100
+    if (u.containsKey('entryMinDate')) prefs.setString('entryMinDate', str(u['entryMinDate'])); // round 101
+    if (u['cashParties'] is List) prefs.setString('cashParties', jsonEncode(u['cashParties'])); // round 101
     return u;
   }
 
@@ -473,6 +475,37 @@ class Api {
     final u = asMap(await api('/auth/me', method: 'PUT', body: body));
     if (u['id'] != null) await prefs.setString('me', jsonEncode(u));
     return u;
+  }
+
+  /// round 101: the earliest date an entry may have (ENTRY_MIN_DATE in the server's .env, 7 Nov 2026 by default; '' = no
+  /// lock). Challan, Sale, Purchase, Receipt, Payment, Transfer, General Entry and Expense / Income forms offer only this
+  /// date or later; the server refuses an earlier one too.
+  static String get entryMinDate {
+    try {
+      final v = prefs.getString('entryMinDate');
+      if (v != null && (v.isEmpty || RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v))) return v;
+    } catch (_) {}
+    return '2026-11-07';
+  }
+
+  /// round 101: the parties whose challans are STP (Cash) by default (CASH_DEFAULT_PARTIES in the server's .env)
+  static List<String> get cashParties {
+    try {
+      final v = prefs.getString('cashParties');
+      if (v != null) return (jsonDecode(v) as List).map((e) => '$e').toList();
+    } catch (_) {}
+    return const ['SPH 31/10/2016', 'Sanjay Dhannani', 'Gautam Budh Baap'];
+  }
+
+  /// round 101: is this party one of [cashParties] (case, spaces, dots and slashes ignored; "Sanjay Dhannani Raipur" too)
+  static bool isCashParty(M? p) {
+    String k(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final n = k(str(p?['name']));
+    if (n.isEmpty) return false;
+    return cashParties.any((x) {
+      final c = k(x);
+      return c.isNotEmpty && (n == c || n.startsWith(c));
+    });
   }
 
   /// round 100: minutes before GST + STP goes back to GST (STP_IDLE_MINUTES in the server's .env), kept on this device

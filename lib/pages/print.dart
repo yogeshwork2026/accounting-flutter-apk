@@ -1,6 +1,7 @@
 // Port of Print (ui.jsx): the challan / quotation / sale return printout, built as an A4 PDF.
 import "dart:io" show Platform;
 // The preview has Print, Share and Save buttons (desktop print dialog; on Android the share sheet offers WhatsApp, mail…).
+import "dart:isolate" show Isolate;
 import "dart:typed_data";
 
 import "package:flutter/foundation.dart" show kDebugMode;
@@ -989,13 +990,40 @@ Future<Uint8List> tablePdfBytes(
   List<(String, String)> info = const [], // round 48: a details box above the table (the party of a shared ledger)
 }) async {
   final pp = (paper ?? Paper.saved).forReport; // a report on a roll paper prints on A4
-  final theme = await _pdfTheme();
+  // round 101: the PDF is made in the background (a long Receivables / ledger list used to freeze the desktop app with
+  // no message): the fonts are read here, the pages are laid out on another isolate. A very long cell is cut so one row
+  // never needs more than a page.
+  final fr = (await rootBundle.load('assets/fonts/Inter-Regular.ttf')).buffer.asUint8List();
+  final fb = (await rootBundle.load('assets/fonts/Inter-Bold.ttf')).buffer.asUint8List();
+  String cut(String t) => t.length > 400 ? '${t.substring(0, 400)}…' : t;
+  final rs = [for (final r in rows) [for (final c in r) cut(c)]];
+  final fmt = pp.fmt, margin = pp.margin;
+  return Isolate.run(() => _tablePdfBuild(name, lines, head, rs, fr, fb, fmt, margin, foot: foot, right: right, flex: flex, infoTitle: infoTitle, info: info)).timeout(const Duration(seconds: 90));
+}
+
+Future<Uint8List> _tablePdfBuild(
+  String name,
+  List<String> lines,
+  List<String> head,
+  List<List<String>> rows,
+  Uint8List fontR,
+  Uint8List fontB,
+  PdfPageFormat fmt,
+  double margin, {
+  List<String>? foot,
+  Set<int> right = const {},
+  List<double>? flex,
+  String infoTitle = '',
+  List<(String, String)> info = const [],
+}) async {
+  final theme = pw.ThemeData.withFont(base: pw.Font.ttf(fontR.buffer.asByteData()), bold: pw.Font.ttf(fontB.buffer.asByteData()));
   const line = PdfColor.fromInt(0xFFCBD5E1);
   final pdf = pw.Document(theme: theme, title: name);
   pdf.addPage(
     pw.MultiPage(
-      pageFormat: pp.fmt,
-      margin: pw.EdgeInsets.all(pp.margin),
+      pageFormat: fmt,
+      margin: pw.EdgeInsets.all(margin),
+      maxPages: 5000, // round 101: a long list (the default stopped at 20 pages)
       build: (c) => [
         if (lines.isNotEmpty) pw.Text(lines[0], style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         for (final l in lines.skip(1)) pw.Text(l, style: const pw.TextStyle(fontSize: 9.5)),

@@ -1056,6 +1056,7 @@ class _ApproveFormState extends State<ApproveForm> {
             child: Fld(
               l: 'Approval date',
               t: 'date',
+              minDate: Api.entryMinDate, // round 101
               req: true,
               v: okDate,
               e: dateE,
@@ -1143,6 +1144,7 @@ class _ApproveFormState extends State<ApproveForm> {
                   Fld(
                     l: 'Received on',
                     t: 'date',
+                    minDate: Api.entryMinDate, // round 101
                     req: true,
                     v: payOn,
                     e: payE,
@@ -1294,7 +1296,7 @@ class _ReturnFormState extends State<ReturnForm> {
           children: [
             SizedBox(
               width: 200,
-              child: Fld(l: 'Return date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v)),
+              child: Fld(l: 'Return date', t: 'date', minDate: Api.entryMinDate, req: true, v: date, c: (v) => setState(() => date = v)),
             ),
             SizedBox(
               width: 260,
@@ -1536,7 +1538,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
                   ),
                 SizedBox(
                   width: 170,
-                  child: Fld(l: 'Date', t: 'date', v: add[i]['date'], c: (v) => setA(i, 'date', v)),
+                  child: Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, v: add[i]['date'], c: (v) => setA(i, 'date', v)),
                 ),
                 SizedBox(
                   width: 200,

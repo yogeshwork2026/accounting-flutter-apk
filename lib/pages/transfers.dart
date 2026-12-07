@@ -91,7 +91,7 @@ class _TransferFormState extends State<TransferForm> {
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 2, children: [
-          Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v), e: e('date')),
+          Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => set('date', v), e: e('date')),
           Fld(l: 'Amount (₹)', t: 'number', req: true, v: f['amt'], c: (v) => set('amt', v), e: e('amt')),
           Fld(
               l: 'From account (paying)',
@@ -715,7 +715,7 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
-          Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
+          Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
           Fld(l: 'Mode', ns: true, v: f['mode'], c: (v) => s('mode', v), o: GE_MODES.map((m) => [m, m]).toList(), hint: geModeHint(str(f['mode']))),
           Fld(l: 'Reference (cheque / UTR no)', v: f['ref'], c: (v) => s('ref', v), noCaps: true, noCheck: true),
         ]),
@@ -1301,7 +1301,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save},
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Grid(cols: 3, children: [
-          Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
+          Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
         ]),
         _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'),
         _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'),

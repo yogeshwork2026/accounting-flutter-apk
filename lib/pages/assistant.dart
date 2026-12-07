@@ -1058,7 +1058,8 @@ class _AssistantPageState extends State<AssistantPage> {
   /// round 58: the calendar for the challan date → "dd-mm-yyyy" goes to the AI like a typed date
   Future<void> _pickDate() async {
     final now = istNow();
-    final d = await showDatePicker(context: context, initialDate: DateTime(now.year, now.month, now.day), firstDate: DateTime(now.year - 3), lastDate: DateTime(now.year + 1, 12, 31), helpText: 'Challan date');
+    final first = DateTime.tryParse(Api.entryMinDate) ?? DateTime(now.year - 3); // round 101: no date before the start date
+    final d = await showDatePicker(context: context, initialDate: DateTime(now.year, now.month, now.day), firstDate: first, lastDate: DateTime(now.year + 1, 12, 31), helpText: 'Challan date');
     if (d == null || !mounted) return;
     _send('${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}');
   }
@@ -3012,7 +3013,7 @@ class _ChallanFormCardState extends State<ChallanFormCard> with AutomaticKeepAli
               alignment: Alignment.centerLeft,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
-                child: Fld(key: ValueKey('cf-date-${identityHashCode(f)}'), l: t('Date *', 'Date *'), v: str(v['date']), t: 'date', dis: dis, ns: true, noCheck: true, c: (x) => setState(() => v['date'] = x)),
+                child: Fld(key: ValueKey('cf-date-${identityHashCode(f)}'), l: t('Date *', 'Date *'), v: str(v['date']), t: 'date', minDate: Api.entryMinDate, dis: dis, ns: true, noCheck: true, c: (x) => setState(() => v['date'] = x)),
               ),
             ),
           ),

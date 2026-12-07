@@ -130,7 +130,8 @@ class StatementViewState extends State<StatementView> with Refetch {
 
   Future<void> exportPdf() async {
     try {
-      final x = await all();
+      Toasts.push('Making the PDF…', 'info'); // round 101: said at once (the list is read from the server first)
+      final x = await all().timeout(const Duration(seconds: 60));
       await savePdf(widget.title, () => tablePdfBytes(widget.title, _lines(x), _pdfHead, _pdfRows(x),
           foot: ['', 'Total', '', '', '', inGroup(n0(x['debit'])), inGroup(n0(x['credit'])), stBal(x['closing'])], right: const {5, 6, 7}));
     } catch (e) {
@@ -323,7 +324,27 @@ class _ByDate extends StatelessWidget {
 
 /// save a PDF straight away (round 40: no preview, no extra screen): Android – into the phone's Downloads folder;
 /// desktop – the Downloads folder; iPhone (no Downloads folder) – the system Save / Share sheet
+/// round 101: one PDF at a time; a second tap while one is being made only says so
+bool _pdfBusy = false;
 Future<void> savePdf(String name, Future<dynamic> Function() bytes) async {
+  if (_pdfBusy) {
+    Toasts.push('The PDF is being made – please wait', 'info');
+    return;
+  }
+  _pdfBusy = true;
+  try {
+    Toasts.push('Making the PDF…', 'info');
+    await _savePdf(name, bytes).timeout(const Duration(seconds: 120));
+  } on TimeoutException {
+    notify('The PDF took too long and was stopped. Pick a shorter period or filter, then try again.');
+  } catch (e) {
+    notify(e is ApiError ? e.message : 'Could not make the PDF: $e');
+  } finally {
+    _pdfBusy = false;
+  }
+}
+
+Future<void> _savePdf(String name, Future<dynamic> Function() bytes) async {
   final file = '${name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('export')}_${DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-')}.pdf';
   final b = await bytes();
   // dev only: screenshots / checks write the PDF to PLY_PDFOUT

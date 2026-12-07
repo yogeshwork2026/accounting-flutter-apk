@@ -788,7 +788,50 @@ String creditIssue(M db, dynamic party, [double add = 0]) {
 
 // ───────────────────────── accounting ─────────────────────────
 dynamic _nk(dynamic x) => x is String ? x.toLowerCase() : x;
+// ───────── round 101: per-book caches (the Payment page was slow on phones) ─────────
+// Balances, purchase invoices and party dues were worked out again from every voucher on each tap / key press. They
+// are now worked out once per book and kept until the book changes (the app never changes the book on screen in
+// place: every save makes a new copy). Only the book on screen is cached ([memoOk], set by the store), never a copy
+// that a save is changing; the counts of vouchers / purchases / challans are checked too.
+bool Function(M db) memoOk = (_) => false;
+final _memo = Expando<Map<String, Object?>>();
+T memoDb<T>(M db, String key, T Function() make) {
+  if (!memoOk(db)) return make();
+  final vs = db['vouchers'], ps = db['purchases'], cs = db['challans'], pt = db['parties'];
+  final fp = '${vs is List ? vs.length : -1}/${ps is List ? ps.length : -1}/${cs is List ? cs.length : -1}/${pt is List ? pt.length : -1}';
+  var m = _memo[db];
+  if (m == null || m['#'] != fp) {
+    m = <String, Object?>{'#': fp};
+    _memo[db] = m;
+  }
+  if (m.containsKey(key)) return m[key] as T;
+  final v = make();
+  m[key] = v;
+  return v;
+}
+
+/// every account's balance, in total ('') and per bill type – one pass over the vouchers
+Map<dynamic, Map<String, double>> _balIndex(M db) {
+  final ix = <dynamic, Map<String, double>>{};
+  void add(dynamic acct, dynamic bill, double a) {
+    final e = ix.putIfAbsent(_nk(acct), () => <String, double>{});
+    e[''] = (e[''] ?? 0) + a;
+    if (bill is String && bill.isNotEmpty) e[bill] = (e[bill] ?? 0) + a;
+  }
+  for (final v in vouchersOf(db)) {
+    final a = n0(v['amt']).toDouble();
+    add(v['dr'], v['bill'], a);
+    add(v['cr'], v['bill'], -a);
+  }
+  return ix;
+}
+
 double bal(M db, String a, [String? bill]) {
+  if (memoOk(db)) {
+    final e = memoDb(db, 'bal', () => _balIndex(db))[_nk(a)];
+    if (e == null) return 0;
+    return (bill == null || bill.isEmpty ? e[''] : e[bill]) ?? 0;
+  }
   final t = _nk(a);
   final vs = vouchersOf(db);
   return sum(
@@ -940,7 +983,9 @@ class PartyAlloc {
   double due = 0, adv = 0, obDue = 0;
 }
 
-PartyAlloc partyAlloc(M db, dynamic party, String bill) => allocCore(
+PartyAlloc partyAlloc(M db, dynamic party, String bill) => memoDb(db, 'pa|${str(party)}|$bill', () => _partyAlloc(db, party, bill)); // round 101
+
+PartyAlloc _partyAlloc(M db, dynamic party, String bill) => allocCore(
   party,
   bill,
   getPartyOb(db, party, bill),
@@ -1465,7 +1510,9 @@ double lineTax(M l) => r2(n0(l['amt']) * n0(l['gst']) / 100);
 /// round 53: the GST on a purchase's freight amount (GST bill only)
 double purchaseDlvTax(M v) => r2(math.max(0, n0(v['dlv'])) * n0(v['dlvGst']) / 100);
 
-List<M> purchaseInvoices(M db) {
+List<M> purchaseInvoices(M db) => List.of(memoDb(db, 'pi', () => _purchaseInvoices(db))); // round 101: once per book
+
+List<M> _purchaseInvoices(M db) {
   final m = <String, M>{};
   final ps = purchasesOf(db);
   for (var i = 0; i < ps.length; i++) {

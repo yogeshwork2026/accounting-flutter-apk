@@ -901,6 +901,8 @@ class _DocFormState extends State<DocForm> {
         ? maps(init!['items']).map((i) {
             // an inclusive challan stores the rate before GST: the rate is shown with GST again, as it was typed
             final e = <String, dynamic>{'pid': i['pid'], 'gd': gdOf(d, i), 'gst': str(i['gst'] ?? ''), ...lineEntry(prod(d, i['pid']), i, inc: incInit)};
+            // round 101: a Cash (STP) challan's line keeps the product's GST %, ready for an edit to GST
+            if (billOf(init!) != 'GST' && !(n0(e['gst']) > 0) && truthy(i['pid'])) e['gst'] = gstOfP(prod(d, i['pid']));
             if (kind == 'challan' && !(n0(i['rate']) > 0)) e['rv'] = ''; // round 14: a line saved without a rate stays empty
             return e;
           }).toList()
@@ -951,6 +953,9 @@ class _DocFormState extends State<DocForm> {
   /// for the new choice (the selling price stays as it is; an average cost gets GST added on Inclusive), so the amounts
   /// and totals are right straight away. A rate typed by hand is kept as typed.
   void switchMode(String b2, bool inc2) {
+    // round 101: STP (Cash) → GST: a line saved on a Cash challan may carry GST 0 % – it takes the product's GST % so
+    // the GST %, the GST value and the totals are right at once (they showed 0 %)
+    if (b2 == 'GST') items = [for (final l in items) gstLine(l)];
     if (bill.isEmpty || (b2 == bill && inc2 == inc)) return;
     final incl2 = b2 == 'GST' && inc2;
     items = [
@@ -967,9 +972,27 @@ class _DocFormState extends State<DocForm> {
     ];
   }
 
+  /// round 101: a new challan for SPH 31/10/2016, Sanjay Dhannani or Gautam Budh Baap is an STP (Cash) challan by
+  /// default (GST + STP view); Tax Challan can still be picked by hand for it
+  bool _billPicked = false;
+  void _cashDefault() {
+    if (kind != 'challan' || init != null || _billPicked || Api.gstOnly) return;
+    if (!Api.isCashParty(partyById(db, party))) return;
+    if (bill == 'CASH') return;
+    switchMode('CASH', inc);
+    bill = 'CASH';
+  }
+
   /// picking a product fills its selling price as the rate (average cost when no selling price) and the godown that has stock
   /// round 11: the product's GST % (18 when the product has none)
   String gstOfP(M p) => str(p['gst']).isEmpty ? '18' : str(p['gst']);
+
+  /// round 101: a line's GST % for a Tax challan – its own when it has one above 0, else the product's (18 when none)
+  M gstLine(M l) {
+    if (!truthy(l['pid']) || n0(l['gst']) > 0) return l;
+    final g = gstOfP(prod(db, l['pid']));
+    return n0(g) > 0 ? {...l, 'gst': g} : l;
+  }
 
   /// round 11: inclusive rates – a rate worked out before GST (selling price, last rate, cost) is shown with GST
   double incMul(dynamic gst) => incOn ? 1 + n0(gst) / 100 : 1;
@@ -1289,12 +1312,13 @@ class _DocFormState extends State<DocForm> {
                   c: (v) => setState(() {
                     switchMode(v, inc); // round 29: the lines are worked out again for Tax / Cash
                     bill = v;
+                    _billPicked = true; // round 101: picked by hand – a party's default no longer changes it
                   }),
                 ),
                 Grid(
                   cols: 4,
                   children: [
-                    Fld(l: 'Date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v), hint: kind == 'quote' ? null : 'The number follows the financial year of this date'),
+                    Fld(l: 'Date', t: 'date', minDate: kind == 'quote' ? null : Api.entryMinDate, req: true, v: date, c: (v) => setState(() => date = v), hint: kind == 'quote' ? null : 'The number follows the financial year of this date'),
                     if (kind == 'sale') Fld(l: 'Paper challan no', v: paper, c: (v) => setState(() => paper = v), ph: 'Number on the hand-made challan'),
                     if (kc) ...[
                       Fld(l: 'Vehicle no', v: vehicle, c: (v) => setState(() => vehicle = v), ph: 'e.g. CG04 AB 1234'),
@@ -1312,7 +1336,10 @@ class _DocFormState extends State<DocForm> {
                       l: 'Customer',
                       req: true,
                       v: party,
-                      c: (v) => setState(() => party = v),
+                      c: (v) => setState(() {
+                        party = v;
+                        _cashDefault();
+                      }),
                       title: 'Select customer',
                       prefer: 'Customer',
                       onNew: newParty,
@@ -2191,7 +2218,7 @@ class _ConvertFormState extends State<ConvertForm> {
         .map(
           (i) => <String, dynamic>{
             ...i,
-            'gst': i['gst'] ?? prod(db, i['pid'])['gst'] ?? 18,
+            'gst': n0(i['gst']) > 0 || bill != 'GST' ? (i['gst'] ?? prod(db, i['pid'])['gst'] ?? 18) : (str(prod(db, i['pid'])['gst']).isEmpty ? 18 : prod(db, i['pid'])['gst']), // round 101: Cash quote → Tax challan takes the product's GST %
             'gd': str((G.where((g) => stockQtyFast(db, i['pid'], str(g['id'])) >= n0(i['qty'])).firstOrNull ?? G[0])['id']),
           },
         )
@@ -2251,7 +2278,7 @@ class _ConvertFormState extends State<ConvertForm> {
       mainAxisSize: MainAxisSize.min,
       children: [
         BillChoice(v: bill, c: (v) => setState(() => bill = v)),
-        Fld(l: 'Challan date', t: 'date', req: true, v: date, c: (v) => setState(() => date = v)),
+        Fld(l: 'Challan date', t: 'date', minDate: Api.entryMinDate, req: true, v: date, c: (v) => setState(() => date = v)),
         if (bill == 'GST')
           Fld(
             l: 'Supply type',

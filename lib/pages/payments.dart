@@ -201,7 +201,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
             c: (v) => set('bill', v),
             o: billOpts(ACCT, str(f['bill'])).map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
             hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : Api.gstOnly ? 'Tax challans' : 'Tax challans and STP challans are kept in separate accounts'),
-        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => set('date', v)),
+        Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => set('date', v)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
         Fld(l: 'Received in', height: Z.hPay, req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
         if (isAdv && remBal > 0.005)
@@ -296,7 +296,7 @@ class _DepositState extends State<_Deposit> {
       const SizedBox(height: 8),
       Grid(cols: 2, children: [
         Fld(l: 'Deposit in', ns: true, v: bank, c: (x) => setState(() => bank = x), o: banks(db).map((b) => [b['id'], acc(db, b['id']).ifEmpty(str(b['name']))]).toList()),
-        Fld(l: 'Deposit date', t: 'date', req: true, v: date, c: (x) => setState(() => date = x)),
+        Fld(l: 'Deposit date', t: 'date', minDate: Api.entryMinDate, req: true, v: date, c: (x) => setState(() => date = x)),
       ]),
       const SizedBox(height: 8),
       Align(alignment: Alignment.centerLeft, child: Btn.primary('Save deposit', icon: 'Save', onTap: go)),
@@ -609,7 +609,7 @@ class _EditRcptState extends State<_EditRcpt> {
             title: 'Move receipt to',
             prefer: 'Customer',
             hint: moved ? 'Moves to ${pname(db, newP)} – both accounts change on save' : 'Pick another customer to move this receipt'),
-        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
+        Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
         Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: billOpts(ACCT, str(f['bill']))),
         if (!memo) Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
@@ -949,7 +949,7 @@ class _PaymentFormState extends State<PaymentForm> {
                         ? '${open.length} unpaid invoice(s) · total ${money(totalOpenInv)}'
                         : 'Pick the purchase invoice this payment is for'),
         if (against == 'ACC') Fld(l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: acctOpts),
-        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
+        Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
       ]),
       const SizedBox(height: 6),
       for (var i = 0; i < rows.length; i++)
@@ -1233,7 +1233,7 @@ class _EditPayState extends State<_EditPay> {
         if (lim != null) ['Maximum allowed', money(lim)],
       ]),
       Grid(cols: 2, children: [
-        Fld(l: 'Date', t: 'date', req: true, v: f['date'], c: (x) => set('date', x)),
+        Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(
             l: 'Amount (₹)',
             height: Z.hPay,
