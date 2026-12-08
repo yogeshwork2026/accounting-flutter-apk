@@ -64,15 +64,21 @@ Future<void> saveOnce(Object owner, FutureOr<void> Function() f) async {
   if (!desktopApp) return f();
   if (_saving[owner] == true) return;
   _saving[owner] = true;
+  _running++;
   try {
     await f();
   } finally {
+    _running--;
     // a short pause after the save ends: a double click / key repeat that arrives just after it is not a second save
     Future.delayed(const Duration(milliseconds: 600), () => _saving[owner] = null);
   }
 }
 
 bool saveRunning(Object owner) => _saving[owner] == true;
+
+/// round 104: a save of an entry form is running now (a message it shows puts the cursor on the input it names)
+int _running = 0;
+bool get anySaveRunning => _running > 0;
 
 class EntryKeysState extends State<EntryKeys> {
   final _nodes = <FocusNode>{};
@@ -85,16 +91,86 @@ class EntryKeysState extends State<EntryKeys> {
   /// round 103: the form itself takes the keyboard while Save or Cancel is chosen
   late final FocusNode _self = FocusNode(debugLabel: 'entryButtons', skipTraversal: true);
 
-  void register(FocusNode n, {bool tap = false, bool first = false}) {
+  /// round 104: the input states (label, required and empty) – to put the cursor on what is missing after Save
+  final _info = <FocusNode, EntryNode>{};
+  /// round 104: the input that had the cursor last (the keyboard goes back there when it got lost)
+  FocusNode? _last;
+
+  void register(FocusNode n, {bool tap = false, bool first = false, EntryNode? info}) {
     _nodes.add(n);
     if (tap) _taps.add(n);
     if (first) _first = n;
+    if (info != null) _info[n] = info;
+    n.addListener(() {
+      if (n.hasFocus && _nodes.contains(n)) _last = n;
+    });
   }
 
   void unregister(FocusNode n) {
     _nodes.remove(n);
     _taps.remove(n);
+    _info.remove(n);
     if (_first == n) _first = null;
+    if (_last == n) _last = null;
+  }
+
+  bool get _isTop {
+    if (!mounted) return false;
+    final r = ModalRoute.of(context);
+    if (r != null && !r.isCurrent) return false;
+    final ro = context.findRenderObject();
+    return ro is RenderBox && ro.attached && ro.hasSize && !ro.size.isEmpty;
+  }
+
+  /// round 104: the keyboard got lost (a click on an empty part of the page, a pop-up closed): back to the input used
+  /// last, else the first one
+  void restoreFocus() {
+    if (!mounted || onButtons) return;
+    final o = order;
+    if (o.isEmpty) return;
+    (_last != null && o.contains(_last) ? _last! : (_first != null && o.contains(_first) ? _first! : o.first)).requestFocus();
+  }
+
+  /// round 104: after a Save that stopped with a message ("Select the party", "Enter quantity for line 2"): the cursor
+  /// goes to that input – the input the message names (the Nth one for "line N"), else the first required input that
+  /// is empty. Returns true when an input was found.
+  bool focusMissing(String msg) {
+    if (!mounted) return false;
+    final o = order;
+    if (o.isEmpty) return false;
+    final m = msg.toLowerCase();
+    final line = int.tryParse(RegExp(r'\b(?:line|row)\s*(\d+)').firstMatch(m)?.group(1) ?? '');
+    String norm(String l) => l.toLowerCase().replaceAll(RegExp(r'\(.*?\)|[*:₹]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    const alias = {'qty': ['quantity', 'qty'], 'quantity': ['quantity', 'qty'], 'customer': ['customer', 'party'], 'supplier': ['supplier', 'party'], 'party': ['party', 'customer', 'supplier'], 'product': ['product'], 'rate': ['rate'], 'per rate': ['rate'], 'amount': ['amount'], 'date': ['date'], 'bill type': ['bill type'], 'bill no': ['bill no', 'bill number']};
+    bool names(String l) {
+      final n = norm(l);
+      if (n.isEmpty) return false;
+      final words = alias[n] ?? alias[n.split(' ').first] ?? [n];
+      return words.any((w) => RegExp('\\b${RegExp.escape(w)}\\b').hasMatch(m));
+    }
+    FocusNode? hit;
+    final named = [for (final n in o) if (_info[n] != null && names(_info[n]!.entryLabel)) n];
+    if (named.isNotEmpty) hit = line != null && line >= 1 && line <= named.length ? named[line - 1] : named.first;
+    hit ??= o.where((n) => _info[n]?.entryMissing ?? false).firstOrNull;
+    if (hit == null) return false;
+    final h = hit;
+    EntryKeys.btn.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (h.context != null && h.canRequestFocus) {
+        h.requestFocus();
+        final c = h.context;
+        if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 150), alignment: .3);
+      }
+    });
+    return true;
+  }
+
+  /// round 104: the form a message during its save belongs to (the open one on top)
+  static EntryKeysState? get saving {
+    for (final f in _forms.reversed) {
+      if (f._isTop) return f;
+    }
+    return null;
   }
 
   Rect? _rectOf(BuildContext? c) {
@@ -239,6 +315,8 @@ class EntryKeysState extends State<EntryKeys> {
   @override
   void initState() {
     super.initState();
+    _forms.add(this);
+    FocusKeeper.install();
     _self.addListener(_selfFocus);
     if (!desktopApp || !widget.autoFocus) return;
     // after the page is laid out (and once more after the opening animation) the first input gets the cursor,
@@ -254,6 +332,7 @@ class EntryKeysState extends State<EntryKeys> {
 
   @override
   void dispose() {
+    _forms.remove(this);
     if (EntryKeys.btn.value?.$1 == this) EntryKeys.btn.value = null;
     _self.removeListener(_selfFocus);
     _self.dispose();
@@ -411,8 +490,14 @@ class KeyTap extends StatefulWidget {
   final Widget child;
   final FutureOr<void> Function()? onOpen;
   final bool filled, skipIfNone;
+  /// round 104: the first time the keyboard reaches this (empty) box it opens by itself (the Product box of a Challan /
+  /// Purchase line → the Select Product list), without Enter or a click
+  final bool autoOpen;
   final String? hint;
-  const KeyTap({super.key, required this.child, required this.onOpen, this.filled = false, this.skipIfNone = false, this.hint});
+  const KeyTap({super.key, required this.child, required this.onOpen, this.filled = false, this.skipIfNone = false, this.autoOpen = false, this.hint});
+
+  /// round 104: turns [autoOpen] off everywhere (tests of the older keys)
+  static bool autoOpenOff = false;
   @override
   State<KeyTap> createState() => _KeyTapState();
 }
@@ -423,13 +508,20 @@ class _KeyTapState extends State<KeyTap> with EntryNode<KeyTap> {
   FocusNode get entryFocus => focus;
   @override
   bool get entryTap => true;
-  bool _busy = false;
+  bool _busy = false, _autoDone = false;
 
   @override
   void initState() {
     super.initState();
     focus.addListener(() {
       if (mounted) setState(() {});
+      // round 104: reached by the keyboard for the first time and still empty → open the list by itself
+      if (focus.hasFocus && widget.autoOpen && !widget.filled && !_autoDone && !KeyTap.autoOpenOff && entry != null) {
+        _autoDone = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && focus.hasFocus && !widget.filled) _open();
+        });
+      }
     });
   }
 
@@ -545,7 +637,12 @@ mixin EntryNode<W extends StatefulWidget> on State<W> {
   bool get entryTap => false;
   /// round 103: the input the cursor starts on when the form opens (e.g. the Bill type)
   bool get entryFirst => false;
+  /// round 104: the input's label and whether it is required and still empty (see [EntryKeysState.focusMissing])
+  String get entryLabel => '';
+  bool get entryMissing => false;
   EntryKeysState? entry;
+  /// round 104: the pop-up this input is in (when it is not in an entry form)
+  ModalKeysState? modal;
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -553,19 +650,28 @@ mixin EntryNode<W extends StatefulWidget> on State<W> {
     if (!identical(s, entry)) {
       entry?.unregister(entryFocus);
       entry = s;
-      s?.register(entryFocus, tap: entryTap, first: entryFirst);
+      s?.register(entryFocus, tap: entryTap, first: entryFirst, info: this);
+    }
+    final m = s == null ? ModalKeys.maybe(context) : null;
+    if (!identical(m, modal)) {
+      modal?.unregister(entryFocus);
+      modal = m;
+      m?.register(entryFocus);
     }
   }
 
   @override
   void dispose() {
     entry?.unregister(entryFocus);
+    modal?.unregister(entryFocus);
     super.dispose();
   }
 
-  /// Enter: the next input of the form (or the Save button after the last one); outside a form the usual next focus
+  /// Enter: the next input of the form (or the Save button after the last one); in a pop-up the next input, then its
+  /// OK / Save (round 104); elsewhere the usual next focus
   void entryEnter() {
     if (entry != null && entry!.next(from: entryFocus, enter: true)) return;
+    if (modal != null && modal!.next(from: entryFocus)) return;
     FocusScope.of(context).nextFocus();
   }
 }
@@ -661,5 +767,318 @@ class _KeyChoiceState extends State<KeyChoice> with EntryNode<KeyChoice> {
         child: widget.child,
       ),
     );
+  }
+}
+
+// ───────────────────────── Round 104: pop-ups (modals) by keyboard ─────────────────────────
+// Desktop app only. Every pop-up of the app (openModal, askConfirm, askPrompt, the GST + STP password, …) is a
+// [ModalKeys] area:
+//  • the first input gets the cursor when it opens; a pop-up with no input puts the keyboard on its OK / Save button
+//    (drawn with a ring), so Enter presses it;
+//  • Enter in an input goes to the next input; Enter in the LAST input goes to the OK / Save button (ring) – in a
+//    pop-up with ONE input (a password, a name) Enter presses OK / Save at once;
+//  • on the buttons: ← / → / Tab / ↑ / ↓ move between them, Enter / Space press, Backspace goes back to the last input;
+//  • an entry form inside a pop-up (Receipt, Payment …) keeps its own keys ([EntryKeys]).
+class ModalKeys extends StatefulWidget {
+  final Widget child;
+  const ModalKeys({super.key, required this.child});
+  static ModalKeysState? maybe(BuildContext c) => desktopApp ? c.getInheritedWidgetOfExactType<_ModalScope>()?.s : null;
+  @override
+  State<ModalKeys> createState() => ModalKeysState();
+}
+
+class _ModalScope extends InheritedWidget {
+  final ModalKeysState s;
+  const _ModalScope({required this.s, required super.child});
+  @override
+  bool updateShouldNotify(_ModalScope old) => old.s != s;
+}
+
+class _MBtn {
+  final VoidCallback onTap;
+  final bool primary;
+  _MBtn(this.onTap, this.primary);
+}
+
+class ModalKeysState extends State<ModalKeys> {
+  final _nodes = <FocusNode>{};
+  final _btns = <Element, _MBtn>{};
+  /// the button the keyboard is on (ring), null = on the inputs
+  final chosen = ValueNotifier<Element?>(null);
+  late final FocusNode _self = FocusNode(debugLabel: 'modalKeys', skipTraversal: true);
+  FocusNode? _last;
+
+  void register(FocusNode n) {
+    _nodes.add(n);
+    n.addListener(() => _seen(n));
+  }
+
+  void _seen(FocusNode n) {
+    if (n.hasFocus && _nodes.contains(n)) _last = n;
+  }
+
+  void unregister(FocusNode n) {
+    _nodes.remove(n);
+    if (_last == n) _last = null;
+  }
+
+  /// a Btn of this pop-up (called from its build); [onTap] null = disabled
+  void button(BuildContext c, VoidCallback? onTap, bool primary) {
+    final e = c as Element;
+    if (onTap == null) {
+      _btns.remove(e);
+      if (chosen.value == e) chosen.value = null;
+    } else {
+      _btns[e] = _MBtn(onTap, primary);
+    }
+  }
+
+  void forget(BuildContext c) {
+    _btns.remove(c);
+    if (chosen.value == c) chosen.value = null;
+  }
+
+  static Rect? _rect(BuildContext? c) {
+    if (c == null || !c.mounted) return null;
+    final r = c.findRenderObject();
+    if (r is! RenderBox || !r.attached || !r.hasSize || r.size.isEmpty) return null;
+    return r.localToGlobal(Offset.zero) & r.size;
+  }
+
+  List<FocusNode> get order {
+    final l = <(Rect, FocusNode)>[];
+    for (final n in _nodes) {
+      if (!n.canRequestFocus || n.skipTraversal) continue;
+      final r = _rect(n.context);
+      if (r != null) l.add((r, n));
+    }
+    l.sort((a, b) => EntryKeysState._reading(a.$1, b.$1));
+    return [for (final x in l) x.$2];
+  }
+
+  List<Element> get buttons {
+    final l = <(Rect, Element)>[];
+    for (final e in _btns.keys.toList()) {
+      if (!e.mounted) {
+        _btns.remove(e);
+        continue;
+      }
+      final r = _rect(e);
+      if (r != null) l.add((r, e));
+    }
+    l.sort((a, b) => EntryKeysState._reading(a.$1, b.$1));
+    return [for (final x in l) x.$2];
+  }
+
+  /// the OK / Save of the pop-up: its last primary button, else the last button of its bottom row
+  Element? get defaultBtn {
+    final b = buttons;
+    if (b.isEmpty) return null;
+    final p = b.where((e) => _btns[e]!.primary).toList();
+    return p.isNotEmpty ? p.last : b.last;
+  }
+
+  bool get onButtons => chosen.value != null && _self.hasPrimaryFocus;
+
+  void toButtons([Element? e]) {
+    final t = e ?? defaultBtn;
+    if (t == null) return;
+    chosen.value = t;
+    _self.requestFocus();
+  }
+
+  void press([Element? e]) {
+    final t = e ?? defaultBtn;
+    final b = t == null ? null : _btns[t];
+    chosen.value = null;
+    b?.onTap();
+  }
+
+  /// Enter in an input of the pop-up
+  bool next({FocusNode? from, bool back = false}) {
+    final o = order;
+    final p = FocusManager.instance.primaryFocus;
+    final c = from != null && o.contains(from) ? from : o.where((n) => n == p || (p != null && p.ancestors.contains(n))).firstOrNull;
+    final i = c == null ? -1 : o.indexOf(c);
+    if (back) {
+      if (i > 0) {
+        o[i - 1].requestFocus();
+        return true;
+      }
+      return false;
+    }
+    if (i >= 0 && i < o.length - 1) {
+      o[i + 1].requestFocus();
+      return true;
+    }
+    if (defaultBtn == null) return false;
+    if (o.length <= 1) {
+      press();
+    } else {
+      toButtons();
+    }
+    return true;
+  }
+
+  /// nothing of the pop-up has the keyboard: the first input (or the last one used), else its OK button
+  void focusStart({bool restore = false}) {
+    if (!mounted) return;
+    final p = FocusManager.instance.primaryFocus;
+    if (p != null && (p == _self || p.ancestors.contains(_self))) return;
+    final o = order;
+    if (o.isNotEmpty) {
+      (restore && _last != null && o.contains(_last) ? _last! : o.first).requestFocus();
+    } else if (defaultBtn != null) {
+      toButtons();
+    } else {
+      _self.requestFocus();
+    }
+  }
+
+  bool get _isTop {
+    if (!mounted) return false;
+    final r = ModalRoute.of(context);
+    return r == null || r.isCurrent;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scopes.add(this);
+    FocusKeeper.install();
+    _self.addListener(() {
+      if (!_self.hasPrimaryFocus && chosen.value != null) chosen.value = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => WidgetsBinding.instance.addPostFrameCallback((_) => focusStart()));
+    _t = Timer(const Duration(milliseconds: 260), focusStart); // once more after the opening animation
+  }
+
+  Timer? _t;
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    _scopes.remove(this);
+    _self.dispose();
+    chosen.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final enter = k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+    if (onButtons) {
+      if ((enter || k == LogicalKeyboardKey.space) && !hw.isShiftPressed) {
+        if (e is KeyDownEvent) press(chosen.value);
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.tab || k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+        final b = buttons;
+        if (b.isNotEmpty) {
+          final i = b.indexOf(chosen.value!);
+          final back = k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowUp || (k == LogicalKeyboardKey.tab && hw.isShiftPressed);
+          chosen.value = b[((i < 0 ? 0 : i) + (back ? -1 : 1)) % b.length];
+        }
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.backspace || (enter && hw.isShiftPressed)) {
+        final o = order;
+        if (o.isNotEmpty) {
+          chosen.value = null;
+          (_last != null && o.contains(_last) ? _last! : o.last).requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+    if (!enter || hw.isShiftPressed || e is! KeyDownEvent) return KeyEventResult.ignored;
+    // Enter with nothing of the pop-up's own inputs / buttons under the keyboard (the pop-up itself): OK / Save
+    final p = FocusManager.instance.primaryFocus;
+    if (p == null || p == _self || p is FocusScopeNode) {
+      if (defaultBtn == null) return KeyEventResult.ignored;
+      press();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!desktopApp) return widget.child;
+    return _ModalScope(s: this, child: Focus(focusNode: _self, onKeyEvent: _key, child: widget.child));
+  }
+}
+
+final _scopes = <ModalKeysState>[];
+final _forms = <EntryKeysState>[];
+
+/// round 104 (desktop): the ring of a pop-up's button while the keyboard is on it (wraps [Btn])
+class ModalBtnRing extends StatelessWidget {
+  final Widget child;
+  final BuildContext owner;
+  final ModalKeysState s;
+  const ModalBtnRing({super.key, required this.child, required this.owner, required this.s});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Element?>(
+        valueListenable: s.chosen,
+        builder: (_, v, ch) => Container(
+          key: v == owner ? const ValueKey('modalBtn-on') : null,
+          foregroundDecoration: v == owner
+              ? BoxDecoration(border: Border.all(color: C.tx, width: 2.5, strokeAlign: BorderSide.strokeAlignOutside), borderRadius: BorderRadius.circular(9))
+              : null,
+          child: ch,
+        ),
+        child: child,
+      );
+}
+
+/// round 104 (desktop): the keyboard is never left nowhere. When nothing has it any more (a click on an empty part of
+/// the window, a button that was clicked went away, a pop-up closed) it goes back to the input last used in the open
+/// pop-up, else in the entry form of the page, else to that form's first input.
+class FocusKeeper {
+  static FocusManager? _on;
+  static void install() {
+    if (!desktopApp || identical(_on, FocusManager.instance)) return;
+    _on = FocusManager.instance;
+    FocusManager.instance.addListener(_changed);
+  }
+
+  static bool get _lost {
+    final p = FocusManager.instance.primaryFocus;
+    if (p == null || p is FocusScopeNode) return true;
+    // the form itself (not on its Save / Cancel) or the pop-up itself (not on a button): nothing to type into
+    if (_forms.any((f) => f._self == p && EntryKeys.btn.value?.$1 != f)) return true;
+    if (_scopes.any((m) => m._self == p && m.chosen.value == null)) return true;
+    return false;
+  }
+
+  static void _changed() {
+    if (!_lost) return;
+    // two frames later (no timer): a pop-up that is opening, or a click that is moving the keyboard, wins
+    WidgetsBinding.instance.addPostFrameCallback((_) => WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_lost) restore();
+        }));
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// gives the keyboard back; returns true when something took it
+  static bool restore() {
+    for (final m in _scopes.reversed) {
+      if (m._isTop) {
+        m.focusStart(restore: true);
+        return true;
+      }
+    }
+    if (_scopes.any((m) => m.mounted)) return false; // a pop-up is open but not on top (e.g. a menu over it)
+    for (final f in _forms.reversed) {
+      if (f._isTop) {
+        f.restoreFocus();
+        return true;
+      }
+    }
+    return false;
   }
 }

@@ -246,7 +246,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
         'billNo': '',
         'nar': '',
         'bill': 'GST',
-        'inc': false, // round 50: Exclusive GST unless Inclusive is picked
+        // round 50: Exclusive GST unless Inclusive is picked. Round 104 (desktop app): Inclusive GST by default, like a
+        // challan – → (Right arrow) on the choice switches to Exclusive
+        'inc': desktopApp,
         'round': '',
         'dlv': '', // round 53: Freight amount
         'disc': '', // round 55: claim discount
@@ -1064,6 +1066,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
           // round 103 (desktop): Enter on an empty Product box opens the product list; on a filled one it goes on
           KeyTap(
             filled: has,
+            autoOpen: true, // round 104: the first time the cursor comes here the Select Product list opens by itself
             onOpen: () => _change(i),
             child: Material(
             color: has ? C.card : C.acSoft,

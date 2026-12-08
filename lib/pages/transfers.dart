@@ -1538,7 +1538,9 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     return KeyedSubtree(
       key: ValueKey('gej${l['k']}'),
       child: LayoutBuilder(builder: (ctx, bc) {
-        if (bc.maxWidth < 520) {
+        // round 104 (desktop): Party and Amount on one line also in the two-column layout (the columns are narrower
+        // than 520, so they were one under the other)
+        if (bc.maxWidth < (desktopApp ? 300 : 520)) {
           return Container(
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
@@ -1549,7 +1551,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         return Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 38, child: Padding(padding: const EdgeInsets.only(top: 30), child: tag)),
+            SizedBox(width: bc.maxWidth < 520 ? 34 : 38, child: Padding(padding: const EdgeInsets.only(top: 30), child: tag)),
             Expanded(flex: 3, child: who),
             const SizedBox(width: 8),
             Expanded(flex: 2, child: amtF),

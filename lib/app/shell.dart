@@ -2187,8 +2187,8 @@ class PendingPage extends StatelessWidget {
 }
 
 // ───────── server address (desktop / Android) ─────────
-/// the server address is set once at install time, so it is not shown on screen: a long press on the logo of the
-/// sign-in page (or "Change server" on the connection error screen) opens this box
+/// the server address is set once at install time, so it is not shown on screen: a double click (round 104) or a long
+/// press on the logo of the sign-in page (or "Change server" on the connection error screen) opens this box
 void openServerBox() => openModal(
   (ctx) => const Padding(padding: EdgeInsets.only(bottom: 4), child: ServerBox()),
   title: 'Server address',
@@ -2245,7 +2245,9 @@ class _ServerBoxState extends State<ServerBox> {
             child: SizedBox(
               height: Z.hIn,
               child: TextField(
+                key: const ValueKey('server-url'),
                 controller: tc,
+                autofocus: true, // round 104: type at once; Enter = Use
                 style: ts(size: Z.fsSm),
                 decoration: inputDeco(ph: 'https://accounts.myshop.in'),
                 onSubmitted: (_) => _test(),
@@ -2282,7 +2284,7 @@ class InsecureNote extends StatelessWidget {
         Ic('AlertTriangle', size: 14, color: C.warn),
         const SizedBox(width: 6),
         Expanded(
-          child: Text('Not a secure connection (http://). Ask for the server\'s https:// address and set it by long-pressing the logo.',
+          child: Text('Not a secure connection (http://). Ask for the server\'s https:// address and set it by double-clicking the logo on the sign-in page.',
               style: ts(size: Z.fsXs, color: C.warn)),
         ),
       ]),

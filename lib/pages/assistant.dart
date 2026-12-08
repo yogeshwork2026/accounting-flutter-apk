@@ -2521,7 +2521,9 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         final db = store.db;
         final pr = db == null ? null : productsOf(db).where((q) => str(q['name']) == x).firstOrNull;
         if (pr != null) {
-          final per = aiSqPer(pr); // round 100: a Sq.Ft product – qty in pieces, rate per sq.ft
+          // round 100: a Sq.Ft product – qty in pieces, rate per sq.ft. Round 104: not on a Purchase – its qty is in the
+          // product's own unit (Pcs or Sq.Ft) like the manual Purchase form
+          final per = widget.form['module'] == 'Purchase' ? 0.0 : aiSqPer(pr);
           l['unit'] = per > 0 ? aiPieceUnit(pr) : str(pr['unit']);
           if (per > 0) {
             l['sq'] = numStr(per);

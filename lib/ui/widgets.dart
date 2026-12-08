@@ -388,7 +388,11 @@ class Btn extends StatelessWidget {
       final ic = icon ?? actIconOf(label ?? '');
       if (ic != null) return _iconOnly(ic);
     }
-    final w = Hover(
+    // round 104 (desktop): a button with a name in a pop-up – Enter / the arrows can reach it (ModalKeys)
+    final mk = ModalKeys.maybe(context);
+    final inModal = mk != null && label != null && label!.trim().isNotEmpty;
+    if (inModal) mk.button(context, onTap, kind == BtnKind.primary);
+    final w0 = Hover(
       onTap: onTap,
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
       builder: (h) {
@@ -449,6 +453,7 @@ class Btn extends StatelessWidget {
         );
       },
     );
+    final w = inModal ? ModalBtnRing(owner: context, s: mk, child: w0) : w0;
     return tip != null ? Tooltip(message: tip!, child: w) : w;
   }
 }
@@ -2153,6 +2158,8 @@ void notify(String m, [String? t]) {
           : 'bad');
   final msg = k == 'ok' ? m : friendly(m);
   Toasts.push(msg, k == 'bad' && _infoRe.hasMatch(msg) ? 'info' : k);
+  // round 104 (desktop): a Save stopped by a missing / wrong input → the cursor goes to that input
+  if (desktopApp && k != 'ok' && anySaveRunning) EntryKeysState.saving?.focusMissing(m);
   if (k == 'ok') {
     Toasts.logHook(m);
     Tried.clear();
@@ -2603,6 +2610,10 @@ class _FldState extends State<Fld> with EntryNode<Fld> {
   late final FocusNode focus = widget.fn ?? FocusNode();
   @override
   FocusNode get entryFocus => focus;
+  @override
+  String get entryLabel => widget.l;
+  @override
+  bool get entryMissing => widget.req && !widget.dis && str(widget.v).trim().isEmpty;
   @override
   void initState() {
     super.initState();
@@ -4264,7 +4275,7 @@ class ModalBox extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 880 : 520)),
-        child: FootHost(build: (_, bar) => Padding(
+        child: ModalKeys(child: FootHost(build: (_, bar) => Padding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
           child: FormScope(
             id: context,
@@ -4301,7 +4312,7 @@ class ModalBox extends StatelessWidget {
               ],
             ),
           ),
-        )),
+        ))),
       ),
     );
   }

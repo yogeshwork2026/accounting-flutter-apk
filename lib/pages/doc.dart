@@ -1915,6 +1915,7 @@ class _DocFormState extends State<DocForm> {
           // or goes on to the Qty when the line has its product (F2 / Space change it)
           KeyTap(
             filled: has,
+            autoOpen: billOn, // round 104: the first time the cursor comes here the Select Product list opens by itself
             onOpen: !has && !billOn ? null : () => addProduct(i),
             child: Material(
             color: has ? C.card : (billOn ? C.acSoft : C.mutedBg),

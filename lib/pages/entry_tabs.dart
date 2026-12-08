@@ -156,7 +156,8 @@ class EntryTabsState extends State<EntryTabs> with Refetch {
 
   @override
   Widget build(BuildContext context) {
-    want('pend', '$reload', () async {
+    want('pend', '$reload/${store.dataVersion}', // round 104: also after a delete / save anywhere
+         () async {
       try {
         final r = await Api.api('/approvals', params: {'status': 'Pending', 'module': module});
         setS(() {
@@ -169,7 +170,8 @@ class EntryTabsState extends State<EntryTabs> with Refetch {
       }
     });
     if (admin) {
-      want('del', '$reload', () async {
+      want('del', '$reload/${store.dataVersion}', // round 104: a General Entry deleted from the list shows here at once
+         () async {
         try {
           final r = await Api.api('/trash', params: {'module': module});
           setS(() {

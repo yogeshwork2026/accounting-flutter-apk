@@ -14,7 +14,7 @@
 #define HasRedist FileExists(SourcePath + "vc_redist.x64.exe")
 ; round 103: the version shown in Windows "Apps" (ISCC /DAppVer=1.0.104 … to set another)
 #ifndef AppVer
-  #define AppVer "1.0.103"
+  #define AppVer "1.0.104"
 #endif
 
 [Setup]

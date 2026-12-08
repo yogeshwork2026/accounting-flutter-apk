@@ -159,12 +159,19 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
         Row(children: [
-          Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(9)),
-              alignment: Alignment.center,
-              child: const Ic('Package', size: 17, color: Colors.white)),
+          // round 104: double-click the logo next to "Accounting" → Server address (desktop app)
+          GestureDetector(
+            key: const ValueKey('login-logo-hero'),
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: openServerBox,
+            onLongPress: openServerBox,
+            child: Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(9)),
+                alignment: Alignment.center,
+                child: const Ic('Package', size: 17, color: Colors.white)),
+          ),
           const SizedBox(width: 10),
           Text('Accounting', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
         ]),
@@ -203,41 +210,16 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _panel() => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 40),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-          Align(alignment: Alignment.centerLeft, child: GestureDetector(onLongPress: openServerBox, child: const Logo(size: 44))),
+          Align(alignment: Alignment.centerLeft, child: GestureDetector(key: const ValueKey('login-logo'), behavior: HitTestBehavior.opaque, onDoubleTap: openServerBox, onLongPress: openServerBox, child: const Logo(size: 44))),
           const SizedBox(height: 14),
           Text('Welcome back', style: ts(size: 20, w: FontWeight.w600, ls: -.3)),
           Padding(padding: const EdgeInsets.only(top: 2, bottom: 14), child: Text('Sign in to your accounting workspace', style: ts(color: C.mu))),
-          _field('Username or email', u, 'User', 'e.g. admin', eu, auto: true),
+          _field('Username or email', u, 'User', 'Your username', eu, auto: true),
           _field('Password', p, 'Lock', '••••••••', ep, pw: true),
           const InsecureNote(), // round 97: http:// to a public server address is shown as not secure
           const SizedBox(height: 6),
           Btn.primary(busy ? 'Signing in…' : 'Sign in', icon: 'LogIn', full: true, onTap: busy ? null : _submit),
-          // round 46: no separate Super Admin link – the Super Admin signs in here too and gets the Super Admin screen
-          Container(
-            margin: const EdgeInsets.only(top: 16),
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-            decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(8)),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(padding: const EdgeInsets.only(top: 1), child: Ic('Info', size: 14, color: C.acIc)),
-              const SizedBox(width: 8),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Default admin login:', style: ts(size: 11, color: C.tx2)),
-                const SizedBox(height: 6),
-                Hover(
-                  onTap: () => setState(() {
-                    u.text = 'admin';
-                    p.text = 'admin123';
-                    eu = ep = null;
-                  }),
-                  builder: (h) => Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-                    decoration: BoxDecoration(color: C.card, border: Border.all(color: h ? C.acIc : C.bdIn), borderRadius: BorderRadius.circular(99)),
-                    child: Text('admin', style: ts(size: 10.5, color: h ? C.acTx : C.tx2)),
-                  ),
-                ),
-              ]),
-            ]),
-          ),
+          // round 104: the "Default admin login" box is gone (no login details on the sign-in page)
         ]),
       );
 
@@ -295,7 +277,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Text('Welcome back', style: ts(size: 22, w: FontWeight.w700, ls: -.3)),
                   Padding(padding: const EdgeInsets.only(top: 3, bottom: 20), child: Text('Sign in to your accounting workspace', style: ts(size: 14, color: C.mu))),
-                  _field('Username or email', u, 'User', 'e.g. admin', eu, big: true),
+                  _field('Username or email', u, 'User', 'Your username', eu, big: true),
                   const SizedBox(height: 4),
                   _field('Password', p, 'Lock', '••••••••', ep, pw: true, big: true),
                   const InsecureNote(), // round 97: http:// to a public server address is shown as not secure
