@@ -1,5 +1,5 @@
 // Round 102: the desktop app's keyboard entry (Windows / Linux) – first input focused, Enter / Tab to the next input,
-// dropdowns open on focus, typed dates, the General Entry search for Credit and Debit, Accept? Y / N. The phone app
+// dropdowns open on focus, typed dates, the General Entry search for Credit and Debit, (round 103: Enter on the last input → Save). The phone app
 // (Android) stays as before.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -95,7 +95,7 @@ void main() {
     expect(find.byKey(const ValueKey('gejAddcr')), findsOneWidget);
   });
 
-  testWidgets('desktop General Entry: date typed, Credit and Debit lines from the search, Enter all the way, Accept?', (t) async {
+  testWidgets('desktop General Entry: date typed, Credit and Debit lines from the search, Enter all the way to Save', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
       await open(t, const JournalEntryForm());
@@ -145,13 +145,11 @@ void main() {
       expect(focusLabel(), 'geSearchDr');
       await key(t, LogicalKeyboardKey.enter);
       expect(focusLabel(), 'geNarration');
-      // Enter on the last input → Accept? (N stays on the form)
+      // Enter on the last input → the Save button (round 103: no "Accept?" box any more)
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
-      expect(find.text('Accept?'), findsOneWidget);
-      await key(t, LogicalKeyboardKey.keyN);
-      await t.pumpAndSettle();
       expect(find.text('Accept?'), findsNothing);
+      expect(EntryKeys.btn.value?.$2, 'save');
       expect(find.text('Cr 1'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 1));

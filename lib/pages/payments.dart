@@ -144,7 +144,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
       widget.done?.call();
     }
 
-    void save() {
+    void saveNow() {
       setState(() => sh = true);
       if (party.isEmpty) return notify('Select the customer');
       if (bill.isEmpty) return notify('Select the account');
@@ -189,7 +189,14 @@ class _ReceiptFormState extends State<ReceiptForm> {
       reset();
     }
 
-    return EntryKeys(onSave: save, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    // round 103 (desktop): one save only; Cancel (button / keyboard) closes the form, or clears it when it is on a page
+    void save() => saveOnce(this, saveNow);
+    void cancel() => widget.done != null ? widget.done!() : setState(() {
+          f = _blank();
+          sh = false;
+        });
+
+    return EntryKeys(onSave: save, onCancel: cancel, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: 3, children: [
         // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
         PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
@@ -224,7 +231,8 @@ class _ReceiptFormState extends State<ReceiptForm> {
       const SizedBox(height: 10),
       PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, children: [
         if (out > 0.005) Btn('Fill full outstanding', icon: 'Wand', onTap: () => set('amt', numStr(out))),
-        Btn.primary('Save receipt', icon: 'Save', onTap: save),
+        if (desktopApp) EntryBtn.cancel(child: Btn('Cancel', onTap: cancel)),
+        EntryBtn.save(child: Btn.primary('Save receipt', icon: 'Save', onTap: save)),
       ])),
     ]));
   }
@@ -814,7 +822,7 @@ class _PaymentFormState extends State<PaymentForm> {
             ? 'Total is more than the balance ${money(lim)}'
             : '';
 
-    void save() {
+    void saveNow() {
       setState(() => sh = true);
       if (party.isEmpty) return notify('Select the supplier');
       if (against.isEmpty) return notify('Select against');
@@ -906,7 +914,14 @@ class _PaymentFormState extends State<PaymentForm> {
         : '${bTot > 0.005 ? 'Receivable ${money(bTot)}' : 'Payable now ${money((-bTot).clamp(0.0, double.infinity))}'} · GST ${balTag(bGst)}${Api.gstOnly ? '' : ' · STP ${balTag(bCash)}'}'; // round 92
     final totalOpenInv = r2(sum(open, (i) => n0(i['bal'])));
 
-    return EntryKeys(onSave: save, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    // round 103 (desktop): one save only; Cancel (button / keyboard) closes the form, or clears it when it is on a page
+    void save() => saveOnce(this, saveNow);
+    void cancel() => widget.done != null ? widget.done!() : setState(() {
+          f = _blank();
+          sh = false;
+        });
+
+    return EntryKeys(onSave: save, onCancel: cancel, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: against == 'ACC' ? 4 : 3, children: [
         PartyBox(
             l: 'Supplier',
@@ -1013,7 +1028,8 @@ class _PaymentFormState extends State<PaymentForm> {
           Btn('Fill full due', icon: 'Wand', onTap: () => setState(() {
                 if (fRows.length == 1 && str(fRows[0]['m']).isNotEmpty) f['rows'] = [{...fRows[0], 'amt': numStr(lim), 'auto': false}];
               })),
-        Btn.primary('Save payment', icon: 'Save', onTap: save),
+        if (desktopApp) EntryBtn.cancel(child: Btn('Cancel', onTap: cancel)),
+        EntryBtn.save(child: Btn.primary('Save payment', icon: 'Save', onTap: save)),
       ])),
     ]));
   }

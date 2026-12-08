@@ -754,7 +754,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Alternative mobile', [str(p['altMobile']), str(p['altMobile2'])].where((x) => x.isNotEmpty).join(', ')], // round 98
           ['GSTIN', str(p['gst'])],
           ['Bill', gst ? 'Tax (GST)' : 'STP'],
-          if (gst) ['Supply', truthy(c['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'],
+          if (gst && (!noIgst || truthy(c['inter']))) ['Supply', truthy(c['inter']) ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'], // round 103: desktop – shown only for an older IGST bill
           if (gst) ['Rates', inc ? 'Inclusive of GST' : 'Exclusive of GST'],
           ['Status', str(c['status'])],
           ['Made by', str(c['by'])],

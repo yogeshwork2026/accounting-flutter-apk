@@ -213,7 +213,8 @@ class BillChoice extends StatelessWidget {
           ),
         ),
         // round 102: desktop entry form – ← / → or Space switch Tax / STP, Enter goes on
-        KeyChoice(v: v, c: c, opts: Api.gstOnly ? const ['GST'] : const ['GST', 'CASH'], child: LayoutBuilder(
+        // round 103: ↑ / ↓ too; the cursor starts here when there are two bill types
+        KeyChoice(v: v, c: c, first: true, opts: Api.gstOnly ? const ['GST'] : const ['GST', 'CASH'], child: LayoutBuilder(
           builder: (ctx, cons) {
             final a = _opt('GST', 'Tax Challan', 'GST added on rates · shows in GST reports', 'FileText');
             // round 91: STP challans are made in the GST + STP view only
@@ -734,6 +735,7 @@ class DocForm extends StatefulWidget {
 }
 
 class _DocFormState extends State<DocForm> {
+  final _ek = GlobalKey<EntryKeysState>(); // round 103 (desktop): the keyboard layer of this form
   M get db0 => store.db!;
   M? get init => widget.init;
   String get kind => widget.kind;
@@ -880,6 +882,7 @@ class _DocFormState extends State<DocForm> {
       items = [blankLine(d)];
       _draftAgo = '';
       _draftLast = '';
+      _oneBill();
     });
     notify('Draft discarded');
   }
@@ -914,6 +917,12 @@ class _DocFormState extends State<DocForm> {
         truthy(l['pid']) && sqPcs(prod(d, l['pid'])) && (l['uu'] != prod(d, l['pid'])['alt'] || l['rm'] != 's') ? relLine(d, relLine(d, l, 'uu', str(prod(d, l['pid'])['alt'])), 'rm', 's') : l,
     ];
     _draftRestore();
+    _oneBill();
+  }
+
+  /// round 103 (desktop): only one bill type (GST mode → Tax Challan) – it is picked by itself
+  void _oneBill() {
+    if (desktopApp && Api.gstOnly && bill.isEmpty) bill = 'GST';
   }
 
   double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
@@ -1048,11 +1057,15 @@ class _DocFormState extends State<DocForm> {
       .toList();
 
   bool interOf(M d) {
+    if (noIgst) return false; // round 103 (desktop): CGST + SGST only, no IGST
     final pObj = partyById(d, party);
     return bill == 'GST' && (ov ?? isInter(firstSettings(d), pObj));
   }
 
-  Future<void> save() async {
+  /// round 103 (desktop): saved once only, however many times Save / Ctrl + S / Enter is pressed
+  Future<void> save() => saveOnce(this, _saveNow);
+
+  Future<void> _saveNow() async {
     final d = db, me = ctl.me, gst = bill == 'GST', c0 = firstSettings(d) ?? {};
     if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or STP Challan');
     if (date.isEmpty) return notify('Select the date');
@@ -1287,7 +1300,7 @@ class _DocFormState extends State<DocForm> {
     final red = kc && party.isNotEmpty && stop.isEmpty && dueRed(d, party) ? dueNote(d, party) : '';
     final profit = profitOf(d, {'bill': bill, if (incOn) 'inc': true, 'items': ok, ...discFields()});
     _draftSoon();
-    return EntryKeys(onSave: save, onAdd: addProduct, child: CallbackShortcuts(
+    return EntryKeys(key: _ek, onSave: save, onAdd: addProduct, child: CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.keyS, control: true): save, const SingleActivator(LogicalKeyboardKey.keyN, alt: true): addProduct},
       child: Focus(
         autofocus: true,
@@ -1346,7 +1359,7 @@ class _DocFormState extends State<DocForm> {
                       onNew: newParty,
                       e: credit.isNotEmpty ? '⚠ $credit' : (red.isNotEmpty ? '⚠ $red' : null),
                     ),
-                    if (gst)
+                    if (gst && !noIgst) // round 103: the desktop app is CGST + SGST only (no Supply type / IGST)
                       Fld(
                         l: 'Supply type',
                         v: inter ? 'I' : 'S',
@@ -1486,8 +1499,8 @@ class _DocFormState extends State<DocForm> {
                 ),
               ),
               children: [
-                Btn('Cancel', onTap: () => Navigator.of(context).pop()),
-                Btn.primary(
+                EntryBtn.cancel(child: Btn('Cancel', onTap: () => Navigator.of(context).pop())),
+                EntryBtn.save(child: Btn.primary(
                   init != null
                       ? 'Save changes'
                       : 'Save ${kind == 'quote'
@@ -1497,7 +1510,7 @@ class _DocFormState extends State<DocForm> {
                             : 'challan'}',
                   icon: 'Save',
                   onTap: save,
-                ),
+                )),
               ],
             ),
           ],
@@ -1711,7 +1724,7 @@ class _DocFormState extends State<DocForm> {
       if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 250), alignment: .2);
       // round 102 (desktop): after products are added from the keyboard the cursor goes to the first one's Qty
       if (keys && c != null && mounted) {
-        final ek = EntryKeys.maybe(context);
+        final ek = _ek.currentState; // round 103: the form's own keyboard layer (it is below this State)
         if (ek != null) Future.delayed(const Duration(milliseconds: 300), () => c.mounted ? ek.focusInside(c) : null);
       }
     });
@@ -1898,7 +1911,12 @@ class _DocFormState extends State<DocForm> {
             ),
           ),
           const SizedBox(height: 5),
-          Material(
+          // round 103 (desktop): the keyboard reaches the Product box – Enter opens the product list (on an empty line),
+          // or goes on to the Qty when the line has its product (F2 / Space change it)
+          KeyTap(
+            filled: has,
+            onOpen: !has && !billOn ? null : () => addProduct(i),
+            child: Material(
             color: has ? C.card : (billOn ? C.acSoft : C.mutedBg),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
@@ -1952,7 +1970,7 @@ class _DocFormState extends State<DocForm> {
                 ),
               ),
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -1990,7 +2008,7 @@ class _DocFormState extends State<DocForm> {
     padding: const EdgeInsets.only(top: 2, bottom: 12),
     child: Center(
       child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: [
-        Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null),
+        KeyTap(skipIfNone: true, onOpen: billOn ? addProduct : null, child: Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null)),
         if (canNewProduct) _newProductBtn(),
       ]),
     ),
@@ -2036,7 +2054,8 @@ class _DocFormState extends State<DocForm> {
       return Tooltip(message: tip, child: w);
     }
 
-    final add = b('Add product', 'Plus', billOn ? addProduct : null, billOn ? 'Alt + N' : noBillMsg, prim: true);
+    // round 103 (desktop): Enter on Add product opens the product list; Esc there (nothing added) goes on to the next input
+    final add = KeyTap(skipIfNone: true, onOpen: billOn ? addProduct : null, child: b('Add product', 'Plus', billOn ? addProduct : null, billOn ? 'Alt + N' : noBillMsg, prim: true));
     final mk = canNewProduct ? b('Create new product', 'Package', billOn ? createNewProduct : null, billOn ? 'Make a product that is not in the list yet' : noBillMsg) : null;
     return Padding(
       key: const ValueKey('r99-prod-btns'),
@@ -2092,9 +2111,10 @@ class _DocFormState extends State<DocForm> {
   Widget _line(M d, int i, List<M> G, bool gst) {
     final it = items[i];
     final amt = lineAmt(d, it, gst);
-    return AnimatedContainer(
+    // round 103: a plain Container – the animated one painted a half-way border (bottom line → rounded box) that
+    // Flutter cannot draw (an error in the log while a line was being highlighted)
+    return Container(
       key: lineKeys.putIfAbsent(i, () => GlobalKey()),
-      duration: const Duration(milliseconds: 220),
       padding: EdgeInsets.fromLTRB(hi == i ? 8 : 0, hi == i ? 8 : 0, hi == i ? 8 : 0, 10),
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -2208,11 +2228,14 @@ class _ConvertFormState extends State<ConvertForm> {
   String date = today();
 
   bool get inter {
+    if (noIgst) return false; // round 103 (desktop): CGST + SGST only
     final party = partyById(db, q['party']);
     return bill == 'GST' && (ov ?? (q['bill'] == 'GST' && q['inter'] != null ? truthy(q['inter']) : isInter(firstSettings(db), party)));
   }
 
-  Future<void> go() async {
+  Future<void> go() => saveOnce(this, _go); // round 103 (desktop): one save only
+
+  Future<void> _go() async {
     final me = ctl.me, co = firstSettings(db) ?? {};
     final inc = bill == 'GST' && truthy(q['inc']);
     final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items']});
@@ -2285,7 +2308,7 @@ class _ConvertFormState extends State<ConvertForm> {
       children: [
         BillChoice(v: bill, c: (v) => setState(() => bill = v)),
         Fld(l: 'Challan date', t: 'date', minDate: Api.entryMinDate, req: true, v: date, c: (v) => setState(() => date = v)),
-        if (bill == 'GST')
+        if (bill == 'GST' && !noIgst)
           Fld(
             l: 'Supply type',
             v: inter ? 'I' : 'S',

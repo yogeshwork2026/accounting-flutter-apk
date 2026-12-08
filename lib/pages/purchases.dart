@@ -187,6 +187,7 @@ void Function(String)? devPurchaseFreight; // round 53
 void Function(M)? devPurchaseSet; // round 55
 
 class _PurchaseFormState extends State<PurchaseForm> {
+  final _ek = GlobalKey<EntryKeysState>(); // round 103 (desktop): the keyboard layer of this form
   M get db => store.db!;
   M? v0;
   late M h;
@@ -423,7 +424,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
   Widget build(BuildContext context) {
     final me = ctl.me, G = godowns(db);
     final sup = str(h['sup']), bill = str(h['bill']), gstBill = bill == 'GST', inc = h['inc'] == true;
-    final inter = gstBill && isInter(firstSettings(db), partyById(db, sup));
+    final inter = gstBill && !noIgst && isInter(firstSettings(db), partyById(db, sup)); // round 103: desktop CGST + SGST only
     final okL = lines.where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (n0(l['totRate']) > 0 || n0(l['rv']) > 0)).toList();
     double typedOf(M l) {
       final q = lineVals(prod(db, l['pid']), l);
@@ -481,7 +482,9 @@ class _PurchaseFormState extends State<PurchaseForm> {
     final paidSoFar = v0 != null ? r2(n0(v0!['paid'])) : 0.0;
     final outstandingAmt = r2(math.max(0, tot - paidSoFar));
 
-    Future<void> save() async {
+    // round 103 (desktop): one save only, however many times Save / Ctrl + S / Enter is pressed
+    late final Future<void> Function() save;
+    Future<void> saveNow() async {
       if (str(h['date']).isEmpty) return notify('Select the purchase date');
       if (sup.isEmpty) return notify('Select the supplier');
       // round 50: the supplier bill no. is optional (Add, Approve and Edit); a bill no. typed is still checked for a repeat
@@ -610,6 +613,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
       if (context.mounted) Navigator.of(context).pop();
     }
 
+    save = () => saveOnce(this, saveNow);
+
     void newSup() => openModal(
       (ctx) => PartyForm(
         kind: 'Supplier',
@@ -625,8 +630,55 @@ class _PurchaseFormState extends State<PurchaseForm> {
       wide: true,
     );
 
+    Widget billRow() =>
+                Wrap(
+                  spacing: 18,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: 'Bill type',
+                                style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2),
+                              ),
+                              TextSpan(
+                                text: ' *',
+                                style: ts(size: Z.fsSm, color: C.bad),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Seg(
+                          v: bill,
+                          c: (v) => set('bill', v),
+                          first: true, // round 103 (desktop): the cursor starts on the Bill type when there are two
+                          o: [
+                            const ['GST', 'GST bill (with tax)'],
+                            if (!Api.gstOnly || bill == 'CASH') const ['CASH', 'STP bill (no tax)'], // round 91: GST + STP view
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (gstBill)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          inter ? 'Supply: Inter-state · IGST' : 'Supply: Intra-state · CGST + SGST',
+                          style: ts(color: C.mu),
+                        ),
+                      ),
+                  ],
+                );
+
     _draftSoon();
-    return EntryKeys(onSave: save, onAdd: _addMany, child: CallbackShortcuts(
+    return EntryKeys(key: _ek, onSave: save, onAdd: _addMany, child: CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
         const SingleActivator(LogicalKeyboardKey.keyN, alt: true): _addMany,
@@ -651,6 +703,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
               d: 'Date, supplier, supplier bill and bill type',
               cols: 1,
               children: [
+                // round 103 (desktop): the Bill type comes first – the cursor starts there (↑ / ↓ switch GST / STP)
+                if (desktopApp) billRow(),
                 Grid(
                   cols: G.length > 1 ? 4 : 3,
                   children: [
@@ -689,50 +743,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                   ph: 'e.g. Goods for the Sharma site, transport paid by supplier',
                   noCheck: true,
                 ),
-                Wrap(
-                  spacing: 18,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: 'Bill type',
-                                style: ts(size: Z.fsSm, w: FontWeight.w600, color: C.tx2),
-                              ),
-                              TextSpan(
-                                text: ' *',
-                                style: ts(size: Z.fsSm, color: C.bad),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Seg(
-                          v: bill,
-                          c: (v) => set('bill', v),
-                          o: [
-                            const ['GST', 'GST bill (with tax)'],
-                            if (!Api.gstOnly || bill == 'CASH') const ['CASH', 'STP bill (no tax)'], // round 91: GST + STP view
-                          ],
-                        ),
-                      ],
-                    ),
-                    if (gstBill)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text(
-                          inter ? 'Supply: Inter-state · IGST' : 'Supply: Intra-state · CGST + SGST',
-                          style: ts(color: C.mu),
-                        ),
-                      ),
-                  ],
-                ),
+                if (!desktopApp) billRow(),
               ],
             ),
             FormSec(
@@ -749,7 +760,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                   Center(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: _addMany),
+                      child: KeyTap(skipIfNone: true, onOpen: _addMany, child: Btn('Add product', icon: 'Plus', tip: 'Alt + N', onTap: _addMany)),
                     ),
                   ),
               ],
@@ -844,8 +855,8 @@ class _PurchaseFormState extends State<PurchaseForm> {
                 ),
               ),
               children: [
-                Btn('Cancel', onTap: () => Navigator.of(context).pop()),
-                Btn.primary(
+                EntryBtn.cancel(child: Btn('Cancel', onTap: () => Navigator.of(context).pop())),
+                EntryBtn.save(child: Btn.primary(
                   v0 != null
                       ? 'Save changes'
                       : me?['role'] == 'admin' && !widget.forApproval
@@ -853,7 +864,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                       : 'Save for approval',
                   icon: 'Save',
                   onTap: save,
-                ),
+                )),
               ],
             ),
           ],
@@ -978,7 +989,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
   /// a product on two or more lines is changed on the form, and ticking it on the page adds one more line of it.
   Future<void> _addMany() async {
     final pre = docSingles(lines);
-    final ek = EntryKeys.maybe(context), before = ek?.snap();
+    final ek = _ek.currentState, before = ek?.snap(); // round 103: the form's own keyboard layer (below this State)
     final got = await pickProductsPage(stock: true, pre: pre);
     if (got == null || !mounted) return;
     // round 102 (desktop): the cursor goes to the first new line's Qty
@@ -1050,7 +1061,11 @@ class _PurchaseFormState extends State<PurchaseForm> {
             TextSpan(text: ' *', style: ts(size: Z.fsSm, color: C.bad)),
           ])),
           const SizedBox(height: 5),
-          Material(
+          // round 103 (desktop): Enter on an empty Product box opens the product list; on a filled one it goes on
+          KeyTap(
+            filled: has,
+            onOpen: () => _change(i),
+            child: Material(
             color: has ? C.card : C.acSoft,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
@@ -1080,7 +1095,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
                 ]),
               ),
             ),
-          ),
+          )),
         ],
       ),
     );

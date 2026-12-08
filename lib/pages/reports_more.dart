@@ -1317,7 +1317,11 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
     final rows = maps(data['rows']);
     double T(String k) => r2(sum(rows, (r) => n0(r[k])));
     final net = T('out') - T('inp');
-    String trio(dynamic l) => asList(l).map(money).join(' / ');
+    // round 103 (desktop): CGST / SGST only – the IGST part is left out unless an older bill really has IGST
+    final hideI = noIgst &&
+        rows.every((r) => n0(asList(r['o']).elementAtOrNull(2)).abs() < 0.005 && n0(asList(r['i']).elementAtOrNull(2)).abs() < 0.005);
+    String trio(dynamic l) => (hideI ? asList(l).take(2) : asList(l)).map(money).join(' / ');
+    final trioH = hideI ? 'CGST / SGST' : 'CGST / SGST / IGST';
 
     final tRows = <List<dynamic>>[];
     final taps = <VoidCallback?>[];
@@ -1354,7 +1358,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
             }
           },
           empty: 'No GST orders or invoices recorded in ${r['l']}.',
-          h: const ['Date', 'Order / Bill No', 'Type', 'Party', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total GST'],
+          h: ['Date', 'Order / Bill No', 'Type', 'Party', 'Taxable', 'CGST', 'SGST', if (!hideI) 'IGST', 'Total GST'],
           rows: [
             for (final t in maps(r['txns']))
               [
@@ -1372,7 +1376,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
                 money(t['taxable']),
                 money(t['cgst']),
                 money(t['sgst']),
-                money(t['igst']),
+                if (!hideI) money(t['igst']),
                 Text(money(t['tax']), style: ts(w: FontWeight.w600)),
               ],
           ],
@@ -1381,7 +1385,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
               : () {
                   final tx = maps(r['txns']);
                   double s(String k) => sum(tx, (x) => n0(x[k]));
-                  return ['Total in ${r['l']}', '', '', '', money(s('taxable')), money(s('cgst')), money(s('sgst')), money(s('igst')), money(s('tax'))];
+                  return ['Total in ${r['l']}', '', '', '', money(s('taxable')), money(s('cgst')), money(s('sgst')), if (!hideI) money(s('igst')), money(s('tax'))];
                 }(),
         ),
       ),
@@ -1409,7 +1413,7 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
     void pdf() => openTablePdf(
       'gst-summary-$y',
       [_coName(db), 'GST summary · FY $y'],
-      ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'],
+      ['Month', 'Collected ($trioH)', 'Paid ($trioH)', 'Collected', 'Paid', 'Net payable'],
       [
         for (final r in rows) [str(r['l']), trio(r['o']), trio(r['i']), money(r['out']), money(r['inp']), money(n0(r['out']) - n0(r['inp']))],
       ],
@@ -1461,12 +1465,12 @@ class _GstSummaryPageState extends State<GstSummaryPage> with Refetch {
               // round 6 (phone): a tapped month opens its orders right under it, not at the end of the page
               if (phone && rows.isNotEmpty)
                 for (var i = 0; i < rows.length; i++) ...[
-                  Tbl(h: const ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'], rows: [tRows[i]], onRow: (_) => taps[i]?.call()),
+                  Tbl(h: ['Month', 'Collected ($trioH)', 'Paid ($trioH)', 'Collected', 'Paid', 'Net payable'], rows: [tRows[i]], onRow: (_) => taps[i]?.call()),
                   if (openM.contains(str(rows[i]['l']))) Padding(padding: const EdgeInsets.only(bottom: 14), child: detailOf(rows[i])),
                 ]
               else
                 Tbl(
-                  h: const ['Month', 'Collected (CGST / SGST / IGST)', 'Paid (CGST / SGST / IGST)', 'Collected', 'Paid', 'Net payable'],
+                  h: ['Month', 'Collected ($trioH)', 'Paid ($trioH)', 'Collected', 'Paid', 'Net payable'],
                   rows: tRows,
                   onRow: (i) => taps[i]?.call(),
                   empty: 'No GST in this year',

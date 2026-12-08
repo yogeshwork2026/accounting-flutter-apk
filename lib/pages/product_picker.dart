@@ -280,6 +280,9 @@ class ProductPickerState extends State<ProductPicker> {
     });
   }
 
+  // round 103: Enter takes the highlighted product and goes back to the form (its Qty) – the way Tally picks a stock
+  // item. Several products: Shift + Enter (or Insert) ticks the highlighted one and stays; Ctrl + Enter adds all
+  // ticked. Page Up / Page Down jump 5. Esc goes back (the ticked ones are kept).
   KeyEventResult _keys(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final hw = HardwareKeyboard.instance, ctrl = hw.isControlPressed || hw.isMetaPressed;
@@ -288,25 +291,52 @@ class ProductPickerState extends State<ProductPicker> {
       _kMove(1);
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.arrowUp && !ctrl && kh >= 0) {
+    if (k == LogicalKeyboardKey.arrowUp && !ctrl) {
       _kMove(-1);
       return KeyEventResult.handled;
     }
+    if (k == LogicalKeyboardKey.pageDown && !ctrl) {
+      _kMove(5);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.pageUp && !ctrl) {
+      _kMove(-5);
+      return KeyEventResult.handled;
+    }
     final enter = k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+    if (e is KeyRepeatEvent && (enter || k == LogicalKeyboardKey.insert)) return KeyEventResult.handled;
     if (enter && ctrl && widget.sel != null) {
       final sel = widget.sel!;
       if (sel.qty.isEmpty && widget.pre.isEmpty) return KeyEventResult.handled;
       Navigator.of(context).pop([for (final x in sel.qty.entries) (x.key, x.value)]);
       return KeyEventResult.handled;
     }
-    if (enter && !ctrl && rows.isNotEmpty) {
+    final tick = (enter && hw.isShiftPressed) || k == LogicalKeyboardKey.insert;
+    if ((enter || tick) && !ctrl && rows.isEmpty) return KeyEventResult.handled;
+    if ((enter || tick) && !ctrl && rows.isNotEmpty) {
       final r = rows[kh < 0 ? 0 : kh.clamp(0, rows.length - 1)];
-      final id = str(r['id']);
-      if (widget.sel != null) {
-        widget.sel!.toggle(id, str(r['name']));
-        if (kh < 0) setState(() => kh = 0);
-      } else if (widget.one != null) {
-        widget.one!.toggle(id, str(r['name']));
+      final id = str(r['id']), name = str(r['name']);
+      if (kh < 0) setState(() => kh = 0);
+      final sel = widget.sel, one = widget.one;
+      if (sel != null) {
+        if (tick) {
+          _setQ(id, sel.has(id) ? 0 : 1);
+          return KeyEventResult.handled;
+        }
+        // Enter: this product (ticked if it was not) and every other ticked one go on the form
+        if (!sel.has(id)) {
+          sel.names[id] = name;
+          _setQ(id, 1);
+        }
+        Navigator.of(context).pop([for (final x in sel.qty.entries) (x.key, x.value)]);
+      } else if (one != null) {
+        if (widget.added.contains(id)) {
+          notify('${name.ifEmpty('This product')} is already on the challan – change its Qty there');
+        } else if (id == one.current) {
+          Navigator.of(context).pop();
+        } else {
+          Navigator.of(context).pop(id);
+        }
       } else {
         pick(id);
       }
@@ -319,6 +349,7 @@ class ProductPickerState extends State<ProductPicker> {
     final g = reset ? ++gen : gen;
     if (reset) {
       rows.clear();
+      kh = -1;
       page = 0;
       pages = 1;
       offline = false;
@@ -337,6 +368,7 @@ class ProductPickerState extends State<ProductPicker> {
       if (g != gen || !mounted) return;
       setState(() {
         rows.addAll(maps(r['rows']));
+        if (desktopApp && reset && rows.isNotEmpty) kh = 0; // round 103: the first product is highlighted
         page++;
         pages = n0(r['pages'] ?? 1).toInt().clamp(1, 1 << 30);
         total = n0(r['total'] ?? rows.length).toInt();
@@ -356,6 +388,7 @@ class ProductPickerState extends State<ProductPicker> {
           ..clear()
           ..addAll(all.take(100).map((p) => {...p, 'stock': stockQtyFast(db, p['id'])}));
         total = rows.length;
+        if (desktopApp) kh = rows.isEmpty ? -1 : 0; // round 103: the first product is highlighted
       });
     } finally {
       if (g == gen && mounted) {
@@ -388,7 +421,7 @@ class ProductPickerState extends State<ProductPicker> {
           builder: (_, cons) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SearchIn(v: q, c: _search, ph: desktopApp ? 'Search product · ↑ ↓ choose · Enter tick · Ctrl + Enter add' : 'Search product, size, HSN or category', maxWidth: cons.maxWidth, autoFocus: desktopApp),
+              SearchIn(v: q, c: _search, ph: desktopApp ? 'Search product · ↑ ↓ choose · Enter add · Shift + Enter tick more · Esc back' : 'Search product, size, HSN or category', maxWidth: cons.maxWidth, autoFocus: desktopApp),
               const SizedBox(height: 10),
               Select(
                 v: cat,

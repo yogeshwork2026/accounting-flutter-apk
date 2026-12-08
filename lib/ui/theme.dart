@@ -239,6 +239,10 @@ bool get desktopApp => defaultTargetPlatform == TargetPlatform.windows || defaul
 bool deskUi(BuildContext c) => desktopApp && !isPhone(c);
 bool get deskLayout => desktopApp && !phoneLayout;
 
+/// round 103: the desktop app works out GST as CGST + SGST only (intra-state) – no Supply type choice and no IGST on
+/// its forms, totals and reports. The phone app is unchanged.
+bool get noIgst => desktopApp;
+
 ThemeData buildTheme() {
   final c = C;
   return ThemeData(

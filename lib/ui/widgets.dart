@@ -1759,11 +1759,14 @@ class Seg extends StatelessWidget {
   final String? offTip;
   /// round 66: the options share the whole width evenly (the phone's Approvals tabs); no empty space at the right
   final bool fill;
-  const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip, this.fill = false});
+  /// round 103 (desktop entry form): the cursor starts here (Bill type)
+  final bool first;
+  const Seg({super.key, required this.v, required this.c, required this.o, this.off = const {}, this.offTip, this.fill = false, this.first = false});
   // phone: slides sideways instead of running off the screen
   @override
   Widget build(BuildContext context) => KeyChoice(
     v: v,
+    first: first,
     c: (x) {
       if (v != x) tabSwitched();
       c(x);
@@ -3080,8 +3083,10 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
     if (k == LogicalKeyboardKey.backspace) {
       if (typed.isNotEmpty) {
         setState(() => typed = typed.substring(0, typed.length - 1));
-      } else if (widget.clearable) {
+      } else if (widget.clearable && widget.v.isNotEmpty) {
         widget.c('');
+      } else {
+        return KeyEventResult.ignored; // round 103: the entry form goes back to the input before (Tally)
       }
       return KeyEventResult.handled;
     }
@@ -3433,7 +3438,9 @@ class _ComboState extends State<Combo> with EntryNode<Combo> {
     }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       final l = list;
-      final picked = ctl.isShowing && hi < l.length ? l[hi] : null;
+      var picked = ctl.isShowing && hi < l.length ? l[hi] : null;
+      // round 103 (desktop entry form): Enter with nothing typed never opens "+ New …" by itself – it goes on
+      if (picked != null && picked[0] == '__new' && entry != null && q.text.trim().isEmpty) picked = null;
       if (picked != null) {
         _pick(picked);
       } else {
@@ -3452,6 +3459,11 @@ class _ComboState extends State<Combo> with EntryNode<Combo> {
     if (k == LogicalKeyboardKey.escape && ctl.isShowing) {
       _close();
       return KeyEventResult.handled;
+    }
+    // round 103 (desktop entry form): Backspace with nothing typed closes the list and goes back to the input before
+    if (k == LogicalKeyboardKey.backspace && entry != null && q.text.isEmpty) {
+      if (ctl.isShowing) _close();
+      return KeyEventResult.ignored;
     }
     if (k == LogicalKeyboardKey.backspace && !ctl.isShowing && !widget.ns && widget.v.isNotEmpty && q.text.isEmpty) {
       widget.c('');

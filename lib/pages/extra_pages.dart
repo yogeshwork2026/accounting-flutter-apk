@@ -807,7 +807,9 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
       empty: 'No bills',
     );
     double t(int i) => sum(rows, (r) => n0(r[i]));
-    final cols = [5, 6, 7, 8, 9, 10, 11, if (admin) 12];
+    // round 103 (desktop): no IGST column (CGST + SGST only) unless an older bill really has IGST
+    final hideI = noIgst && t(8).abs() < 0.005;
+    final cols = [5, 6, 7, if (!hideI) 8, 9, 10, 11, if (admin) 12];
     final phone = isPhone(context);
     void export() => csv('sales-register', [
       'Date',
@@ -924,7 +926,7 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
             empty: 'No bills',
             // round 21: tap a bill to open its Challan Details page
             onRow: (i) => openChallanNo(data[i]['no'], id: data[i]['id']),
-            h: ['S No', 'Date', 'No', 'Party', 'GSTIN', 'Bill', 'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Due', if (admin) 'Profit'],
+            h: ['S No', 'Date', 'No', 'Party', 'GSTIN', 'Bill', 'Taxable', 'CGST', 'SGST', if (!hideI) 'IGST', 'Total', 'Paid', 'Due', if (admin) 'Profit'],
             rows: [
               for (var i = 0; i < rows.length; i++)
                 [

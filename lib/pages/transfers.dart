@@ -1285,7 +1285,10 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     return e.isEmpty;
   }
 
-  Future<void> save() async {
+  /// round 103 (desktop): one save only
+  Future<void> save() => saveOnce(this, _saveNow);
+
+  Future<void> _saveNow() async {
     if (busy || !check()) return;
     setState(() => busy = true);
     try {
@@ -1335,6 +1338,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     final pr = geJProfit(lines);
     return EntryKeys(
       onSave: save,
+      onCancel: widget.onCancel,
       autoFocus: widget.autoFocus,
       onAdd: () => _srch[_of('cr').isEmpty ? 'cr' : 'dr']!.requestFocus(),
       child: CallbackShortcuts(
@@ -1343,8 +1347,23 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         Grid(cols: 3, children: [
           Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => s('date', v), e: str(err['date'])),
         ]),
-        _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'),
-        _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'),
+        // round 103 (desktop): a two-column table – Credit (Cr.) – To on the left, Debit (Dr.) – By on the right. Enter
+        // goes down the Credit column first, then the Debit column.
+        if (deskLayout)
+          LayoutBuilder(builder: (_, bc) => bc.maxWidth >= 760
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(key: const ValueKey('geColCr'), child: EntryCol(child: _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'))),
+                  const SizedBox(width: 12),
+                  Expanded(key: const ValueKey('geColDr'), child: EntryCol(child: _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'))),
+                ])
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'),
+                  _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'),
+                ]))
+        else ...[
+          _section('cr', 'Credit (Cr.) – To', 'ArrowUpRight'),
+          _section('dr', 'Debit (Dr.) – By', 'ArrowDownLeft'),
+        ],
         _bar(),
         Fld(l: 'Narration (optional)', fn: _narFn, v: f['nar'], c: (v) => s('nar', v), ph: 'e.g. Freight charged to the customer', noCheck: true),
         const SizedBox(height: 6),
@@ -1374,9 +1393,9 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         ),
         const SizedBox(height: 10),
         PinnedFoot(child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Btn.primary(init?['id'] != null ? 'Update entry' : 'Save entry', icon: 'Save', onTap: busy ? null : save),
-          if (widget.onCancel != null) Btn('Cancel', onTap: widget.onCancel),
-          if (!isPhone(context)) Text(desktopApp ? 'Ctrl + S or Ctrl + Enter = save · Enter = next field' : 'Ctrl + S = save', style: ts(size: 12, color: C.mu)),
+          EntryBtn.save(child: Btn.primary(init?['id'] != null ? 'Update entry' : 'Save entry', icon: 'Save', onTap: busy ? null : save)),
+          if (widget.onCancel != null) EntryBtn.cancel(child: Btn('Cancel', onTap: widget.onCancel)),
+          if (!isPhone(context)) Text(desktopApp ? 'Ctrl + S or Ctrl + Enter = save · Enter = next field · Backspace = back · Esc = close' : 'Ctrl + S = save', style: ts(size: 12, color: C.mu)),
         ])),
       ]),
     ));
