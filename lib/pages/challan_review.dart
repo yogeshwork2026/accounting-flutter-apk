@@ -45,7 +45,7 @@ class _ChallanReviewState extends State<ChallanReview> {
     return [
       for (final x in maps(f?['lines']))
         if (str(x['product']).trim().isNotEmpty)
-          {'id': '${_seq++}', 'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), if (n0(x['sq']) > 0) 'sq': numStr(n0(x['sq']))},
+          {'id': '${_seq++}', 'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), if (n0(x['sq']) > 0) 'sq': numRaw(n0(x['sq']))} // round 107: full sq.ft per piece,
     ];
   }();
   late List<Map<String, String>> lines = [for (final l in lines0) {...l}];
@@ -113,7 +113,7 @@ class _ChallanReviewState extends State<ChallanReview> {
     final per = aiSqPer(p);
     l['unit'] = per > 0 ? aiPieceUnit(p) : str(p['unit']);
     if (per > 0) {
-      l['sq'] = numStr(per);
+      l['sq'] = numRaw(per); // round 107
     } else {
       l.remove('sq');
     }

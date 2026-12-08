@@ -22,7 +22,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
-import '../core/logic.dart' show money, numStr, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
+import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/icons.dart';
@@ -1104,6 +1104,7 @@ class _AssistantPageState extends State<AssistantPage> {
       prompt: 'Ask the assistant',
       dis: chat.busy,
       size: 18,
+      tabStop: true, // round 107: Tab – input → microphone → Send
     );
     final header = _embedded
         ? Padding(
@@ -1376,8 +1377,10 @@ class _AssistantPageState extends State<AssistantPage> {
               final can = !chat.busy && (input.text.trim().isNotEmpty || chat.staged != null);
               return Tooltip(
                 message: 'Send',
-                child: InkWell(mouseCursor: kClick, 
-                  borderRadius: BorderRadius.circular(20),
+                // round 107: Tab reaches it after the microphone; Enter or Space on it sends (a ring shows it has the focus)
+                child: FocusRing(
+                  key: const ValueKey('aiSend'),
+                  radius: 20,
                   onTap: can ? _send : null,
                   child: Container(
                     width: 40,
@@ -2098,7 +2101,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
                   'gst': str(x['gst']),
                   'unit': str(x['unit']),
                   'saved': str(x['saved']),
-                  if (n0(x['sq']) > 0) 'sq': numStr(n0(x['sq'])),
+                  if (n0(x['sq']) > 0) 'sq': numRaw(n0(x['sq'])), // round 107: full sq.ft per piece (12.0038 was shown and used as 12)
                   // round 105: the unit the user picked for a Sq.Ft product (pcs / sqft) and its sq.ft per piece
                   if (str(x['qu']).isNotEmpty) 'qu': str(x['qu']),
                   if (str(x['pu']).isNotEmpty) 'pu': str(x['pu']),
@@ -2540,7 +2543,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           final per = widget.form['module'] == 'Purchase' ? 0.0 : aiSqPer(pr);
           l['unit'] = per > 0 ? aiPieceUnit(pr) : str(pr['unit']);
           if (per > 0) {
-            l['sq'] = numStr(per);
+            l['sq'] = numRaw(per); // round 107
             l['per'] = per.toString();
             l['pu'] = aiPieceUnit(pr);
             l['qu'] = 'pcs'; // round 105: a product picked on the form starts in pieces (the PCS / SQFT switch changes it)
@@ -2657,7 +2660,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         } else {
           l['qu'] = 'pcs';
           l['unit'] = aiPieceUnitOf(l);
-          l['sq'] = numStr(per);
+          l['sq'] = numRaw(per); // round 107
           if (q > 0) l['qty'] = aiNearWhole(q / per);
         }
         _ctl(i).$1.text = str(l['qty']);

@@ -138,8 +138,9 @@ void main() {
     final name = find.widgetWithText(TextField, 'Enter customer name');
     expect(gst, findsOneWidget);
     expect(co, findsOneWidget);
-    // order on the page: GST number, then Company name, then the name
-    expect(t.getTopLeft(gst).dy, lessThan(t.getTopLeft(co).dy));
+    // order on the page: GST number, then Company name (round 107: on the same line), then the name
+    expect(t.getTopLeft(gst).dy, t.getTopLeft(co).dy);
+    expect(t.getTopLeft(gst).dx, lessThan(t.getTopLeft(co).dx));
     expect(t.getTopLeft(co).dy, lessThan(t.getTopLeft(name).dy));
     expect(find.text('URP · Unregistered'), findsOneWidget);
     await t.enterText(name, 'Ramesh Hardware');

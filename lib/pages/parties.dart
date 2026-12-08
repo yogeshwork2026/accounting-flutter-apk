@@ -371,12 +371,13 @@ class _PartyFormState extends State<PartyForm> {
             ic: 'FileText',
             t: 'GST registration',
             d: 'Optional · a GSTIN fills the company name; without one the party is URP (Unregistered Person)',
-            cols: 1,
+            cols: 2, // round 107: GST number and Company name on one line
             action: KeyedSubtree(
               key: const ValueKey('partyUrpTag'),
               child: truthy(f['gst']) ? toneTag('GST registered', 'ok') : toneTag('URP · Unregistered', 'warn'),
             ),
             children: [
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               Fld(
                 l: 'GST number',
                 e: er('gst'),
@@ -400,6 +401,7 @@ class _PartyFormState extends State<PartyForm> {
                     Expanded(child: Text(_gstMsg, style: ts(size: 12, color: _gstBusy ? C.mu : C.warn))),
                   ]),
                 ),
+              ]),
               Fld(
                 l: 'Company name',
                 v: f['company'],

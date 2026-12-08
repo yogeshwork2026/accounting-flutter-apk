@@ -131,7 +131,7 @@ class PlywoodApp extends StatelessWidget {
               systemNavigationBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
             ),
             // round 92: every touch / click is activity (GST + STP stays open while the app is being used)
-            child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => StpGuard.poke(), child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: DeskKeys(root: navKey, shell: () => shellNavKey, home: _escHome, child: child))), const Positioned.fill(child: BusyOverlay()), const ToastHost()]))),
+            child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => StpGuard.poke(), child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: DeskKeys(root: navKey, shell: () => shellNavKey, home: _escHome, child: SelectAll(child: child)))), const Positioned.fill(child: BusyOverlay()), const ToastHost()]))),
           ),
           home: const _Root(),
         ),
@@ -304,4 +304,29 @@ class _ConnErrorState extends State<ConnError> {
       ),
     );
   }
+}
+
+
+/// round 107: text can be selected with the mouse (drag, double-click a word) and copied (Ctrl + C or the right-click
+/// menu) on every page, form, table and dialog – the whole app sits in one SelectionArea. It has its own Overlay (the
+/// selection handles and the Copy menu need one, and the app's Navigator is below it). Text keeps the arrow / hand of
+/// what it sits on (a button stays the hand, round 106), so the cursor does not turn into an I-beam over buttons.
+class SelectAll extends StatefulWidget {
+  final Widget child;
+  const SelectAll({super.key, required this.child});
+  @override
+  State<SelectAll> createState() => _SelectAllState();
+}
+
+class _SelectAllState extends State<SelectAll> {
+  late final OverlayEntry _e = OverlayEntry(builder: (_) => DefaultSelectionStyle.merge(mouseCursor: MouseCursor.defer, child: SelectionArea(child: widget.child)));
+
+  @override
+  void didUpdateWidget(SelectAll old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.child, widget.child)) _e.markNeedsBuild();
+  }
+
+  @override
+  Widget build(BuildContext context) => Overlay(initialEntries: [_e]);
 }

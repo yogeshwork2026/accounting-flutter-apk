@@ -2926,14 +2926,17 @@ Widget? micBtn(
   bool dis = false,
   double size = 16,
   String Function(String said)? fit,
+  /// round 107: Tab stops on it on the desktop app too (the AI Assistant: input → microphone → Send)
+  bool tabStop = false,
 }) {
   if (!Voice.available || dis) return null;
   return Tooltip(
     message: 'Speak to type',
-    child: InkWell(mouseCursor: kClick, 
-      borderRadius: BorderRadius.circular(16),
+    child: FocusRing(
+      radius: 16,
+      key: tabStop ? const ValueKey('micTabStop') : null,
       // round 102: on the desktop app Tab / Enter skip the microphone (a click still works)
-      canRequestFocus: !desktopApp,
+      canFocus: !desktopApp || tabStop,
       onTap: () async {
         try {
           Voice.lastAlternatives = const [];
@@ -2950,6 +2953,39 @@ Widget? micBtn(
         padding: const EdgeInsets.all(7),
         child: Ic('Mic', size: size, color: C.acTx),
       ),
+    ),
+  );
+}
+
+/// round 107: a round clickable thing that shows a ring while it has the keyboard focus (Tab), so the user sees where
+/// Enter / Space will act. The hand cursor over it (round 106).
+class FocusRing extends StatefulWidget {
+  final VoidCallback? onTap;
+  final Widget child;
+  final double radius;
+  final bool canFocus;
+  const FocusRing({super.key, required this.onTap, required this.child, this.radius = 20, this.canFocus = true});
+  @override
+  State<FocusRing> createState() => _FocusRingState();
+}
+
+class _FocusRingState extends State<FocusRing> {
+  bool on = false;
+  @override
+  Widget build(BuildContext context) => InkWell(
+    mouseCursor: kClick,
+    borderRadius: BorderRadius.circular(widget.radius),
+    canRequestFocus: widget.canFocus,
+    focusColor: Colors.transparent,
+    onFocusChange: (f) => setState(() => on = f),
+    onTap: widget.onTap,
+    child: DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(widget.radius),
+        border: on ? Border.all(color: C.ac, width: 2) : null,
+      ),
+      child: widget.child,
     ),
   );
 }
