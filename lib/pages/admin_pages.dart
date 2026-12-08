@@ -358,7 +358,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               const SizedBox(height: 14),
               const Sec('Dashboard Card Permissions'),
               for (final c in ORDER_CARDS)
-                InkWell(
+                InkWell(mouseCursor: kClick, 
                   onTap: () => ss(() => on.contains('v.${c[0]}') ? on.remove('v.${c[0]}') : on.add('v.${c[0]}')),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),

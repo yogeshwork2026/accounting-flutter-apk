@@ -118,15 +118,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
         if (b) _newBelow = false;
       });
     });
-    focus.onKeyEvent = (n, e) {
-      if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && !isPhone(context)) {
-        Future.delayed(const Duration(milliseconds: 40), () {
-          if (mounted) _send();
-        });
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    };
+    // round 106: Enter makes a new line (desktop and phone); only the Send button sends
     _load(around: str(widget.a.nav?['msg']).ifEmpty(''));
   }
 
@@ -549,7 +541,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
     final side = phone ? 28.0 : 64.0;
     final ds = asMap(m['dispatch']), dst = str(ds['status']);
     final Widget dispatchBtn = dst == 'done'
-        ? InkWell(
+        ? InkWell(mouseCursor: kClick, 
             borderRadius: BorderRadius.circular(10),
             onTap: () => _thread(m),
             child: Container(
@@ -591,7 +583,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
         _OrderImage(id: id, onTap: () => _openFile(m)),
       ] else if (f != null) ...[
         const SizedBox(height: 6),
-        InkWell(
+        InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(10),
           onTap: () => _openFile(m),
           child: Container(
@@ -634,7 +626,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
           borderRadius: BorderRadius.only(topLeft: const Radius.circular(14), topRight: const Radius.circular(14), bottomLeft: Radius.circular(mine ? 14 : 4), bottomRight: Radius.circular(mine ? 4 : 14)),
           border: Border.all(color: light ? C.warn : (lock != null ? C.bdIn : C.bd), width: light ? 2 : 1),
         ),
-        child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => _thread(m), child: body), // round 85: tap → its AI thread
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => _thread(m), child: body)), // round 85: tap → its AI thread (round 106: pointer cursor)
       ),
     );
   }
@@ -723,7 +715,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                             Positioned(
                               right: -6,
                               top: -6,
-                              child: InkWell(
+                              child: InkWell(mouseCursor: kClick, 
                                 key: ValueKey('unstage$i'),
                                 onTap: sending ? null : () => setState(() => staged = [...staged]..removeAt(i)),
                                 child: Container(width: 18, height: 18, decoration: BoxDecoration(color: C.bad, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)), alignment: Alignment.center, child: Ic('X', size: 10, color: Colors.white, stroke: 2.5)),
@@ -736,7 +728,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                           padding: const EdgeInsets.only(top: 4),
                           child: Tooltip(
                             message: 'Add another photo',
-                            child: InkWell(
+                            child: InkWell(mouseCursor: kClick, 
                               key: const ValueKey('addPhoto'),
                               borderRadius: BorderRadius.circular(8),
                               onTap: sending ? null : _attachMenu,
@@ -765,7 +757,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Tooltip(
           message: 'Send a photo or document',
-          child: InkWell(
+          child: InkWell(mouseCursor: kClick, 
             borderRadius: BorderRadius.circular(20),
             onTap: sending ? null : _attachMenu,
             child: Container(width: 40, height: 40, decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(20)), alignment: Alignment.center, child: Ic('Paperclip', size: 19, color: C.acTx, stroke: 2)),
@@ -787,10 +779,11 @@ class _OrderChatPageState extends State<OrderChatPage> {
                   minLines: 1,
                   maxLines: 5,
                   enabled: !sending,
-                  textInputAction: phone ? TextInputAction.newline : TextInputAction.send,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline, // round 106: Enter = new line
                   style: ts(size: 14.5),
                   decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
-                  onSubmitted: (_) => _send(),
+                  // round 106: no send on Enter – the Send button sends
                 ),
               ),
               if (staged.isNotEmpty && Voice.available)
@@ -798,7 +791,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                   padding: const EdgeInsets.only(left: 4, bottom: 3),
                   child: Tooltip(
                     message: listening ? 'Listening…' : 'Speak – sent with the photo',
-                    child: InkWell(
+                    child: InkWell(mouseCursor: kClick, 
                       key: const ValueKey('orderMic'),
                       customBorder: const CircleBorder(),
                       onTap: listening || sending ? null : _voice,
@@ -822,7 +815,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
             final can = !sending && (input.text.trim().isNotEmpty || staged.isNotEmpty);
             Widget micB({bool soft = false}) => Tooltip(
                   message: listening ? 'Listening…' : (staged.isNotEmpty ? 'Speak – sent with the photo' : 'Speak the order'),
-                  child: InkWell(
+                  child: InkWell(mouseCursor: kClick, 
                     key: const ValueKey('orderMic'),
                     borderRadius: BorderRadius.circular(20),
                     onTap: listening || sending ? null : _voice,
@@ -839,7 +832,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
             if (!sending && input.text.trim().isEmpty && staged.isEmpty && Voice.available) return micB();
             final send = Tooltip(
               message: 'Send',
-              child: InkWell(
+              child: InkWell(mouseCursor: kClick, 
                 borderRadius: BorderRadius.circular(20),
                 onTap: can ? _send : null,
                 child: Container(
@@ -916,7 +909,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                         color: C.card,
                         elevation: 3,
                         shape: const StadiumBorder(),
-                        child: InkWell(
+                        child: InkWell(mouseCursor: kClick, 
                           customBorder: const StadiumBorder(),
                           onTap: () => setState(_toEnd),
                           child: Padding(
@@ -955,7 +948,7 @@ class _OrderImage extends StatelessWidget {
           child: FutureBuilder<Uint8List>(
             future: OrderFiles.bytes(id),
             builder: (_, s) => s.hasData
-                ? InkWell(onTap: onTap, child: Image.memory(s.data!, fit: BoxFit.cover, cacheWidth: 520))
+                ? InkWell(mouseCursor: kClick, onTap: onTap, child: Image.memory(s.data!, fit: BoxFit.cover, cacheWidth: 520))
                 : Container(
                     color: C.mutedBg,
                     alignment: Alignment.center,
@@ -985,7 +978,7 @@ class _PhotoGrid extends StatelessWidget {
           child: SizedBox(
             width: size,
             height: size,
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               onTap: () => onTap(ids[i], i < names.length ? names[i] : 'Photo ${i + 1}'),
               child: Stack(fit: StackFit.expand, children: [
                 FutureBuilder<Uint8List>(
@@ -1018,7 +1011,7 @@ class _SmallBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final off = onTap == null;
     final fg = off ? C.mu : (primary || warn ? Colors.white : C.tx2);
-    final w = InkWell(
+    final w = InkWell(mouseCursor: kClick, 
       borderRadius: BorderRadius.circular(99),
       onTap: onTap,
       child: Container(
@@ -1166,16 +1159,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
     // round 85: no loader – the last known state (or the message itself) shows at once, the server answer follows
     final ds = asMap(widget.msg['dispatch']);
     st = _DispatchThread.cache[widget.id] ?? {'status': str(ds['status']), 'challanNo': ds['challanNo'], 'challanId': ds['challanId'], 'view': const []};
-    // round 85: desktop – Enter sends, Shift+Enter makes a new line
-    focus.onKeyEvent = (n, e) {
-      if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && !isPhone(context)) {
-        Future.delayed(const Duration(milliseconds: 40), () {
-          if (mounted) _send();
-        });
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    };
+    // round 106: Enter makes a new line (desktop and phone); only the Send button sends
     _get();
     sub = Live.events.listen((e) {
       if (e.type == 'chat' && str(e.data['id']) == widget.id && (str(e.data['type']) == 'state' || str(e.data['type']) == 'unlock' || str(e.data['type']) == 'gone') && !busy) _get();
@@ -1455,6 +1439,8 @@ class _DispatchThreadState extends State<_DispatchThread> {
                     enabled: !working,
                     minLines: 1,
                     maxLines: 4,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline, // round 106: Enter = new line
                     style: ts(size: 14),
                     decoration: InputDecoration(
                       isDense: true,
@@ -1467,7 +1453,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
                       suffixIcon: Voice.available
                           ? Tooltip(
                               message: listening ? 'Listening…' : 'Speak – the words are typed here',
-                              child: InkWell(
+                              child: InkWell(mouseCursor: kClick, 
                                 key: const ValueKey('threadMic'),
                                 borderRadius: BorderRadius.circular(17),
                                 onTap: working || listening ? null : _voice,
@@ -1482,7 +1468,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
                             )
                           : null,
                     ),
-                    onSubmitted: (_) => _send(),
+                    // round 106: no send on Enter – the Send button sends
                   ),
                 ),
               ),
@@ -1491,7 +1477,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
                 listenable: input,
                 builder: (_, _) {
                   final can = !working && input.text.trim().isNotEmpty;
-                  return InkWell(
+                  return InkWell(mouseCursor: kClick, 
                     key: const ValueKey('threadSend'),
                     borderRadius: BorderRadius.circular(20),
                     onTap: can ? _send : null,

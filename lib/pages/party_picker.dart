@@ -89,7 +89,7 @@ class PartyBox extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
               side: BorderSide(color: e != null ? C.bad : (p == null ? C.ac.withValues(alpha: .5) : C.bdIn)),
             ),
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(8),
               onTap: open,
               child: Container(
@@ -249,7 +249,7 @@ class _PartyPickerState extends State<PartyPicker> {
       ),
       child: Material(
         type: MaterialType.transparency,
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(12),
           onTap: () => Navigator.of(context).pop(''),
           child: Padding(
@@ -281,7 +281,7 @@ class _PartyPickerState extends State<PartyPicker> {
       ),
       child: Material(
         type: MaterialType.transparency,
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(12),
           onTap: () => Navigator.of(context).pop(str(p['id'])),
           child: Padding(
@@ -343,7 +343,7 @@ class PartyFilterBox extends StatelessWidget {
     final box = Material(
       color: C.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: p == null ? C.bdIn : C.ac)),
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(8),
         onTap: open,
         child: Container(

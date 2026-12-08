@@ -492,7 +492,7 @@ class _CatGroup extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          InkWell(
+          InkWell(mouseCursor: kClick, 
             borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
             onTap: onTap,
             child: Padding(
@@ -542,7 +542,7 @@ class _SubRow extends StatelessWidget {
   final List<Widget> actions;
   const _SubRow({required this.name, required this.value, required this.stock, required this.products, required this.onTap, required this.actions});
   @override
-  Widget build(BuildContext context) => InkWell(
+  Widget build(BuildContext context) => InkWell(mouseCursor: kClick, 
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),

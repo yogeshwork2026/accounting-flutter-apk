@@ -284,7 +284,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
                 ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
-                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing GST, phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'GST parties missing phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
             // round 98: Incomplete products (left) and Waiting for your approval (right), on the next row on a phone
             if (pa.containsKey('incompleteProducts'))
               tile('Incomplete products', '${n0(pa['incompleteProducts']).toInt()}',
@@ -323,7 +323,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), boxShadow: C.sh),
         child: Material(
           type: MaterialType.transparency,
-          child: InkWell(
+          child: InkWell(mouseCursor: kClick, 
             borderRadius: BorderRadius.circular(14),
             onTap: () => ctl.go(page, {'back': 'Dashboard'}),
             child: Container(

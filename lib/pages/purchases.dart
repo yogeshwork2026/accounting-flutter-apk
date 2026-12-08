@@ -1074,7 +1074,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
               borderRadius: BorderRadius.circular(8),
               side: BorderSide(color: has ? C.bd : C.ac.withValues(alpha: .5)),
             ),
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(8),
               onTap: () => _change(i),
               child: Container(
@@ -1114,6 +1114,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
           final qtyF = Fld(
             l: 'Qty${us.length == 1 ? ' (${p['unit']})' : ''}',
             t: 'number',
+            wheel: true, // round 105: mouse wheel ↑ / ↓ changes the qty
             req: true,
             v: l['uq'],
             c: (x) => ln(i, 'uq', x),

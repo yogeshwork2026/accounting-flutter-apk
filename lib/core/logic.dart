@@ -2140,6 +2140,9 @@ final _gstParts = [
   [13, 14, RegExp(r'^Z$'), 'Character 14 must be the letter Z'],
   [14, 15, RegExp(r'^[0-9A-Z]$'), 'Character 15 must be a digit or letter'],
 ];
+/// round 106: a party with no GST number is URP (Unregistered Person)
+bool partyUrp(M? p) => str(p?['gst']).trim().isEmpty;
+
 String vGst(String? s0) {
   final s = (s0 ?? '').toUpperCase();
   if (s.isEmpty) return '';

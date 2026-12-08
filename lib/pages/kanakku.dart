@@ -213,7 +213,7 @@ class PartyOverview extends StatelessWidget {
     final other = str(dr ? v['cr'] : v['dr']);
     final showOther = v['type'] != 'Opening' && other.isNotEmpty && !other.startsWith('P:') && !RegExp(r'^(Sales|Purchase)').hasMatch(other);
     // round 38: a recent transaction opens its details
-    return InkWell(onTap: () => openTxn(v), child: Container(
+    return InkWell(mouseCursor: kClick, onTap: () => openTxn(v), child: Container(
       padding: const EdgeInsets.symmetric(vertical: 7),
       decoration: BoxDecoration(border: lastRow ? null : Border(bottom: BorderSide(color: C.bd))),
       child: Row(children: [

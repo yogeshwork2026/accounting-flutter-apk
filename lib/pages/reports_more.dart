@@ -1115,7 +1115,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           side: BorderSide(color: C.bdCard),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           onTap: () => openPartyLedger(id),
           child: SizedBox(
             height: _cardH,

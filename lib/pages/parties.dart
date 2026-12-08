@@ -161,6 +161,47 @@ class _PartyFormState extends State<PartyForm> {
   final bool canVia = true;
   late M f;
   late bool sh = widget.showErr;
+  // round 106: the GST details fetched for the typed GSTIN – the Company name is filled from them (and can be changed)
+  String _gstAsked = '', _gstMsg = '';
+  bool _gstBusy = false, _gstBad = false;
+  String _coAuto = ''; // the company name last filled in by the lookup (a name the user typed is never replaced)
+
+  Future<void> _fetchGst() async {
+    final g = str(f['gst']);
+    if (g.length != 15 || vGst(g).isNotEmpty || g == _gstAsked) return;
+    _gstAsked = g;
+    setState(() {
+      _gstBusy = true;
+      _gstBad = false;
+      _gstMsg = 'Fetching the registered company details…';
+    });
+    try {
+      final r = asMap(await Api.gstLookup(g));
+      if (!mounted || str(f['gst']) != g) return;
+      final co = str(r['company']).ifEmpty(str(r['tradeName'])).ifEmpty(str(r['legalName'])).trim();
+      setState(() {
+        final cur = str(f['company']).trim();
+        if (co.isNotEmpty && (cur.isEmpty || cur == _coAuto)) {
+          f['company'] = co;
+          _coAuto = co;
+        }
+        _gstMsg = [
+          if (str(r['legalName']).isNotEmpty) 'Registered: ${r['legalName']}',
+          if (str(r['tradeName']).isNotEmpty && str(r['tradeName']) != str(r['legalName'])) 'Trade name: ${r['tradeName']}',
+          if (str(r['status']).isNotEmpty) str(r['status']),
+          if (str(r['state']).isNotEmpty) str(r['state']),
+        ].join(' · ');
+      });
+    } catch (e) {
+      if (!mounted || str(f['gst']) != g) return;
+      setState(() {
+        _gstBad = true;
+        _gstMsg = e is ApiError ? e.message : 'Could not fetch the GST details – type the company name yourself';
+      });
+    } finally {
+      if (mounted) setState(() => _gstBusy = false);
+    }
+  }
   // round 34: Opening balance and Credit limit start closed; an existing value opens them
   late bool obOpen = n0(f['obG']) != 0 || n0(f['obC']) != 0;
   late bool clOpen = str(f['creditLimit']).isNotEmpty || str(f['creditDays']).isNotEmpty;
@@ -219,13 +260,27 @@ class _PartyFormState extends State<PartyForm> {
     }
   }
 
-  void s(String key, String v) => setState(
-    () => f[key] = key == 'gst'
-        ? v.toUpperCase().replaceAll(RegExp(r'\s'), '')
-        : key == 'mobile' || key == 'altMobile' || key == 'altMobile2'
-        ? v.replaceAll(RegExp(r'\s'), '')
-        : v,
-  );
+  void s(String key, String v) {
+    setState(
+      () => f[key] = key == 'gst'
+          ? v.toUpperCase().replaceAll(RegExp(r'\s'), '')
+          : key == 'mobile' || key == 'altMobile' || key == 'altMobile2'
+          ? v.replaceAll(RegExp(r'\s'), '')
+          : v,
+    );
+    // round 106: a full, valid GSTIN → fetch its registered company details; cleared → URP again
+    if (key == 'gst') {
+      if (str(f['gst']).length == 15) {
+        _fetchGst();
+      } else if (_gstMsg.isNotEmpty || _gstBusy) {
+        setState(() {
+          _gstMsg = '';
+          _gstBad = false;
+          _gstAsked = '';
+        });
+      }
+    }
+  }
 
   M obErrs(bool show) {
     final o = <String, dynamic>{};
@@ -283,6 +338,7 @@ class _PartyFormState extends State<PartyForm> {
       'altMobile2': str(f['altMobile2']).trim(),
       'email': str(f['email']).trim(),
       'gst': str(f['gst']).trim().toUpperCase(),
+      'urp': str(f['gst']).trim().isEmpty, // round 106: no GST number → URP (Unregistered Person)
       'address': str(f['address']).trim(),
       'loc': str(f['loc']).ifEmpty('City'),
       'group': str(f['group']).trim(),
@@ -309,6 +365,50 @@ class _PartyFormState extends State<PartyForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // round 106: the GST number first (optional), the Company name under it (optional, filled from the GSTIN and
+          // can be changed); no GST number = URP (Unregistered Person)
+          FormSec(
+            ic: 'FileText',
+            t: 'GST registration',
+            d: 'Optional · a GSTIN fills the company name; without one the party is URP (Unregistered Person)',
+            cols: 1,
+            action: KeyedSubtree(
+              key: const ValueKey('partyUrpTag'),
+              child: truthy(f['gst']) ? toneTag('GST registered', 'ok') : toneTag('URP · Unregistered', 'warn'),
+            ),
+            children: [
+              Fld(
+                l: 'GST number',
+                e: er('gst'),
+                okm: _gstBusy || _gstMsg.isNotEmpty ? null : okG,
+                v: f['gst'],
+                c: (v) => s('gst', v),
+                ml: 15,
+                ph: 'e.g. 22ABCDE1234F1Z5',
+                hint: _gstMsg.isNotEmpty && !_gstBad && !_gstBusy
+                    ? _gstMsg
+                    : 'Optional · 15 characters; the first 2 digits are the state code. Leave empty for URP',
+                autoFocus: true,
+              ),
+              if (_gstBusy || (_gstBad && _gstMsg.isNotEmpty))
+                Padding(
+                  key: const ValueKey('partyGstMsg'),
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    if (_gstBusy) const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)) else Ic('AlertTriangle', size: 13, color: C.warn),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(_gstMsg, style: ts(size: 12, color: _gstBusy ? C.mu : C.warn))),
+                  ]),
+                ),
+              Fld(
+                l: 'Company name',
+                v: f['company'],
+                c: (v) => s('company', v),
+                ph: truthy(f['gst']) ? 'Filled from the GST number · you can change it' : 'Optional · registered company / firm name',
+                hint: _coAuto.isNotEmpty && str(f['company']) == _coAuto ? 'From the GST registration · you can change it' : 'Optional',
+              ),
+            ],
+          ),
           FormSec(
             ic: 'User',
             t: '$T details',
@@ -323,9 +423,8 @@ class _PartyFormState extends State<PartyForm> {
                 v: f['name'],
                 c: (v) => s('name', v),
                 ph: 'Enter ${T.toLowerCase()} name',
-                autoFocus: true,
               ),
-              // round 98: no Company name field (the firm is typed in the Name); a saved company name is kept as it is
+              // round 106: the Company name is back – in GST registration above, under the GST number
               Fld(
                 l: 'Mobile no',
                 req: true,
@@ -386,21 +485,11 @@ class _PartyFormState extends State<PartyForm> {
           ),
           FormSec(
             ic: 'MapPin',
-            t: 'Tax & address',
-            d: 'GSTIN decides CGST + SGST or IGST',
+            t: 'Address',
+            d: 'Where the party is',
             cols: 3,
-            fullRow: const [3],
+            fullRow: const [2],
             children: [
-              Fld(
-                l: 'GST no',
-                e: er('gst'),
-                okm: okG,
-                v: f['gst'],
-                c: (v) => s('gst', v),
-                ml: 15,
-                ph: 'e.g. 22ABCDE1234F1Z5',
-                hint: 'Optional · 15 characters; the first 2 digits are the state code',
-              ),
               Fld(
                 l: 'City / Outer',
                 req: true,
@@ -1057,7 +1146,7 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
     if (type.isNotEmpty) ('Type', type == 'Supplier' ? 'Creditor (Supplier)' : type == 'Customer' ? 'Debtor (Customer)' : type),
     if (str(p['company']).isNotEmpty) ('Company', str(p['company'])),
     if (str(p['mobile']).isNotEmpty) ('Mobile', str(p['mobile'])),
-    if (str(p['gst']).isNotEmpty) ('GST No.', str(p['gst']).toUpperCase()),
+    ('GST No.', str(p['gst']).isNotEmpty ? str(p['gst']).toUpperCase() : 'URP (Unregistered)'), // round 106
     if (str(p['group'] ?? p['area']).isNotEmpty) ('Area / category', str(p['group'] ?? p['area'])),
     if (addr.isNotEmpty) ('Address', addr),
     ('GST balance', crdr(gstB)),
@@ -1129,7 +1218,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             borderRadius: BorderRadius.circular(phone ? 14 : 12),
             side: BorderSide(color: on ? C.ac : C.bdCard, width: on ? 1.6 : 1),
           ),
-          child: InkWell(
+          child: InkWell(mouseCursor: kClick, 
             borderRadius: BorderRadius.circular(phone ? 14 : 12),
             onTap: () => setState(() => f = k),
             child: Padding(

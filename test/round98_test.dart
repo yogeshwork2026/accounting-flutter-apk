@@ -34,14 +34,14 @@ void main() {
     store.db = book();
   });
 
-  testWidgets('Debtor form: no Company name, two optional alternative mobile numbers', (t) async {
+  testWidgets('Debtor form: two optional alternative mobile numbers', (t) async {
     t.view.physicalSize = const Size(1400, 2600);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     M? saved;
     await t.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: PartyForm(kind: 'Debtor', init: partiesOf(store.db!).first, save: (f) => saved = f)))));
     await t.pump();
-    expect(find.text('Company name'), findsNothing);
+    expect(find.textContaining('Company name'), findsOneWidget); // round 106: back, under the GST number (optional)
     expect(find.textContaining('Alternative mobile no 1'), findsOneWidget);
     expect(find.textContaining('Alternative mobile no 2'), findsOneWidget);
     expect(saved, isNull);

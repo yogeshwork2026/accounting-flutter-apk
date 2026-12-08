@@ -103,10 +103,10 @@ class _SuperAdminHomeState extends State<SuperAdminHome> {
               tab = i;
             }),
             destinations: [
-              NavigationDestination(icon: Ic('LayoutDashboard', size: 20, color: C.mu), selectedIcon: Ic('LayoutDashboard', size: 20, color: C.acIc), label: 'Dashboard'),
-              NavigationDestination(icon: Ic('Store', size: 20, color: C.mu), selectedIcon: Ic('Store', size: 20, color: C.acIc), label: 'Shops'),
-              NavigationDestination(icon: Ic('Users', size: 20, color: C.mu), selectedIcon: Ic('Users', size: 20, color: C.acIc), label: 'Users'),
-              NavigationDestination(icon: Ic('User', size: 20, color: C.mu), selectedIcon: Ic('User', size: 20, color: C.acIc), label: 'My Profile'),
+              NavigationDestination(icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('LayoutDashboard', size: 20, color: C.mu)), selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('LayoutDashboard', size: 20, color: C.acIc)), label: 'Dashboard'),
+              NavigationDestination(icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('Store', size: 20, color: C.mu)), selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('Store', size: 20, color: C.acIc)), label: 'Shops'),
+              NavigationDestination(icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('Users', size: 20, color: C.mu)), selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('Users', size: 20, color: C.acIc)), label: 'Users'),
+              NavigationDestination(icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('User', size: 20, color: C.mu)), selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('User', size: 20, color: C.acIc)), label: 'My Profile'),
             ],
           ),
         ]),
@@ -150,7 +150,7 @@ class _ShopMenu extends StatelessWidget {
     );
     return PopupMenuButton<String>(
       tooltip: 'More',
-      icon: Ic('MoreVertical', size: 20, color: C.mu),
+      icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('MoreVertical', size: 20, color: C.mu)), // round 106
       color: C.card,
       onSelected: (v) {
         switch (v) {
@@ -188,7 +188,7 @@ class _ShopCard extends StatelessWidget {
     child: Material(
       color: C.card,
       borderRadius: BorderRadius.circular(12),
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         key: ValueKey('shop-card-${shop['id']}'),
         borderRadius: BorderRadius.circular(12),
         onTap: () => _details(shop, changed),

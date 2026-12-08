@@ -319,9 +319,12 @@ class _BiltyBoxState extends State<BiltyBox> {
     Widget thumb() {
       if (p.bytes != null) return Image.memory(p.bytes!, height: 120, fit: BoxFit.cover);
       if (!p.remove && url != null) {
-        return GestureDetector(
-          onTap: () => showBilty(url!),
-          child: Image.network(url!, height: 120, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 120, width: 120, child: Center(child: Icon(Icons.broken_image_outlined)))),
+        return MouseRegion(
+          cursor: SystemMouseCursors.click, // round 106
+          child: GestureDetector(
+            onTap: () => showBilty(url!),
+            child: Image.network(url!, height: 120, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 120, width: 120, child: Center(child: Icon(Icons.broken_image_outlined)))),
+          ),
         );
       }
       if (!p.remove && loadingUrl) return const SizedBox(height: 60, width: 60, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));

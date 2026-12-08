@@ -1213,6 +1213,11 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         '_s': true,
       };
     });
+    // round 106 (phone): the keyboard closes so the new line (and its Amount) shows
+    if (!desktopApp) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return;
+    }
     final fn = _amtOf(lines[i]);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && fn.context != null) fn.requestFocus();
@@ -1444,21 +1449,36 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
                   child: Row(children: [Ic(ic, size: 16, color: C.mu), const SizedBox(width: 8), Text(w)]),
                 ),
             ],
-            child: Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.add, size: 20, color: Colors.white),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click, // round 106: the pointer over the (+)
+              child: Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: C.ac, borderRadius: BorderRadius.circular(8)),
+                child: const Icon(Icons.add, size: 20, color: Colors.white),
+              ),
             ),
           ),
         ]),
+        // round 106 (phone): the same search as the desktop app – Party, Expense, Income and Bank in one box, under the
+        // section title; a tap on a result adds the line filled in
+        if (!desktopApp) ...[
+          const SizedBox(height: 6),
+          GeSearch(
+            side: side,
+            focus: _srch[side]!,
+            hits: () => geHits(db, heads),
+            onPick: (h) => addHit(side, h),
+            onSkip: () {},
+          ),
+        ],
         const SizedBox(height: 6),
         for (final i in idx) _line(i),
         if (idx.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Text(str(err[side]).ifEmpty('Nothing added yet – tap + to add a Party, an Expense, an Income or a Bank'), style: ts(size: 12.5, color: str(err[side]).isNotEmpty ? C.bad : C.mu)),
+            child: Text(str(err[side]).ifEmpty(desktopApp ? 'Nothing added yet – tap + to add a Party, an Expense, an Income or a Bank' : 'Nothing added yet – search above, or tap + to add a Party, an Expense, an Income or a Bank'), style: ts(size: 12.5, color: str(err[side]).isNotEmpty ? C.bad : C.mu)),
           ),
         Align(alignment: Alignment.centerRight, child: Text('Total ${side == 'dr' ? 'Debit' : 'Credit'}: ${money(tot(side))}', style: ts(w: FontWeight.w700))),
       ]),
@@ -1911,6 +1931,11 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
             controller: ctl,
             focusNode: widget.focus,
             onChanged: _find,
+            // round 106 (phone): the keyboard's Done / Search key adds the first result
+            onSubmitted: desktopApp ? null : (_) {
+              if (found.isNotEmpty) _pick(found.first);
+            },
+            textInputAction: desktopApp ? null : TextInputAction.search,
             style: ts(),
             decoration: inputDeco(
               ph: 'Search party, expense, income or bank…',
@@ -1950,7 +1975,7 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
                         ),
                       ),
                     ),
-                  Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text('↑ ↓ choose · Enter adds the line · Esc clears', style: ts(size: 11, color: C.mu))),
+                  Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text(desktopApp ? '↑ ↓ choose · Enter adds the line · Esc clears' : 'Tap a result to add the line', style: ts(size: 11, color: C.mu))),
                 ]),
         ),
     ]);

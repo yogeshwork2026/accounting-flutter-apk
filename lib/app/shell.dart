@@ -1245,7 +1245,7 @@ class _ShellState extends State<Shell> {
       child: Material(
         color: on ? C.acSoft : Colors.transparent,
         borderRadius: BorderRadius.circular(99),
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(99),
           onTap: onTap,
           child: SizedBox(
@@ -1537,19 +1537,19 @@ class _ShellState extends State<Shell> {
       destinations: [
         for (final x in items)
           NavigationDestination(
-            icon: Ic(x.$2, size: 22, color: C.tx2),
-            selectedIcon: Ic(x.$3, size: 22, color: C.acTx, stroke: 2),
+            icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic(x.$2, size: 22, color: C.tx2)),
+            selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic(x.$3, size: 22, color: C.acTx, stroke: 2)),
             label: x.$4,
           ),
         canPur
             ? NavigationDestination(
-                icon: Ic('ArrowLeftRight', size: 22, color: C.tx2),
-                selectedIcon: offBar ? Ic('ArrowLeftRight', size: 22, color: C.tx2) : Ic('ArrowLeftRight', size: 22, color: C.acTx, stroke: 2),
+                icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('ArrowLeftRight', size: 22, color: C.tx2)),
+                selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: offBar ? Ic('ArrowLeftRight', size: 22, color: C.tx2) : Ic('ArrowLeftRight', size: 22, color: C.acTx, stroke: 2)),
                 label: 'Transfer',
               )
             : NavigationDestination(
-                icon: Ic('LayoutGrid', size: 22, color: C.tx2),
-                selectedIcon: Ic('LayoutGrid', size: 22, color: C.acTx, stroke: 2),
+                icon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('LayoutGrid', size: 22, color: C.tx2)),
+                selectedIcon: MouseRegion(cursor: SystemMouseCursors.click, child: Ic('LayoutGrid', size: 22, color: C.acTx, stroke: 2)),
                 label: 'Menu',
               ),
       ],

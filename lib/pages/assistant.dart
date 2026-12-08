@@ -985,17 +985,7 @@ class _AssistantPageState extends State<AssistantPage> {
     chat.addListener(_changed);
     if (!_embedded) AiChat.devPickDate = _pickDate;
     _draft = chat.draftNo;
-    focus.onKeyEvent = (n, e) {
-      // desktop: Enter sends, Shift + Enter makes a new line
-      if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.enter && !HardwareKeyboard.instance.isShiftPressed && !isPhone(context)) {
-        // round 37: a moment later, so the last letters typed reach the box before it is sent
-        Future.delayed(const Duration(milliseconds: 60), () {
-          if (mounted) _send();
-        });
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    };
+    // round 106: Enter makes a new line (desktop and phone); only the Send button sends
     scroll.addListener(() {
       final b = !scroll.hasClients || scroll.offset < 60;
       if (b != _atBottom) setState(() {
@@ -1226,7 +1216,7 @@ class _AssistantPageState extends State<AssistantPage> {
               color: C.card,
               elevation: 3,
               shape: const StadiumBorder(),
-              child: InkWell(
+              child: InkWell(mouseCursor: kClick, 
                 customBorder: const StadiumBorder(),
                 onTap: () => _toEnd(),
                 child: Padding(
@@ -1250,7 +1240,7 @@ class _AssistantPageState extends State<AssistantPage> {
           borderRadius: BorderRadius.circular(8),
           child: x['pdf'] == true
               ? Container(width: 52, height: 52, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx))
-              : InkWell(
+              : InkWell(mouseCursor: kClick, 
                   onTap: () => showImagePreview(context, bytes: x['bytes'] as Uint8List, title: str(x['name'])),
                   child: Image.memory(x['bytes'] as Uint8List, width: 52, height: 52, fit: BoxFit.cover, cacheWidth: 160),
                 ),
@@ -1288,7 +1278,7 @@ class _AssistantPageState extends State<AssistantPage> {
                               Positioned(
                                 right: -6,
                                 top: -6,
-                                child: InkWell(
+                                child: InkWell(mouseCursor: kClick, 
                                   onTap: chat.busy ? null : () => chat.unstage(x),
                                   child: Container(width: 20, height: 20, decoration: BoxDecoration(color: Colors.black.withValues(alpha: .6), shape: BoxShape.circle), alignment: Alignment.center, child: Ic('X', size: 12, color: Colors.white, stroke: 2.4)),
                                 ),
@@ -1296,7 +1286,7 @@ class _AssistantPageState extends State<AssistantPage> {
                             ]),
                           ),
                         if (!chat.busy && many < 8)
-                          InkWell(
+                          InkWell(mouseCursor: kClick, 
                             borderRadius: BorderRadius.circular(8),
                             onTap: () => _addPage(),
                             child: Container(width: 52, height: 52, decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(8)), alignment: Alignment.center, child: Ic('Plus', size: 20, color: C.acTx)),
@@ -1331,12 +1321,15 @@ class _AssistantPageState extends State<AssistantPage> {
               if (phone || _camDesktop) PopupMenuItem(value: 'cam', child: _MenuRow('Camera', 'Take a photo', 'Photo of a bill → the AI reads it and fills the form')),
               PopupMenuItem(value: 'new', child: _MenuRow('Plus', 'New conversation', 'Start a fresh chat')),
             ],
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(20)),
-              alignment: Alignment.center,
-              child: Ic('Plus', size: 20, color: C.acTx, stroke: 2),
+            child: MouseRegion(
+              cursor: chat.busy ? SystemMouseCursors.basic : SystemMouseCursors.click, // round 106: the pointer over the (+)
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(20)),
+                alignment: Alignment.center,
+                child: Ic('Plus', size: 20, color: C.acTx, stroke: 2),
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1358,7 +1351,8 @@ class _AssistantPageState extends State<AssistantPage> {
                       enabled: !chat.busy,
                       minLines: 1,
                       maxLines: 5,
-                      textInputAction: phone ? TextInputAction.newline : TextInputAction.send,
+                      keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline, // round 106: Enter = new line
                       style: ts(size: 14.5),
                       decoration: InputDecoration(
                         isDense: true,
@@ -1367,7 +1361,7 @@ class _AssistantPageState extends State<AssistantPage> {
                         hintStyle: ts(size: 14, color: C.ph),
                         contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       ),
-                      onSubmitted: (_) => _send(),
+                      // round 106: no send on Enter – the Send button sends
                     ),
                   ),
                   if (mic != null) mic,
@@ -1382,7 +1376,7 @@ class _AssistantPageState extends State<AssistantPage> {
               final can = !chat.busy && (input.text.trim().isNotEmpty || chat.staged != null);
               return Tooltip(
                 message: 'Send',
-                child: InkWell(
+                child: InkWell(mouseCursor: kClick, 
                   borderRadius: BorderRadius.circular(20),
                   onTap: can ? _send : null,
                   child: Container(
@@ -1670,7 +1664,7 @@ class _AttView extends StatelessWidget {
     final w = small ? (isPhone(context) ? 96.0 : 120.0) : (isPhone(context) ? 210.0 : 260.0);
     return Tooltip(
       message: 'Open the photo',
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(10),
         onTap: img == null ? null : () => showImagePreview(context, bytes: img, title: str(a['name'])),
         child: ClipRRect(
@@ -2093,7 +2087,24 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     if (f == null) return <Map<String, String>>[];
     final given = asList(f['lines']);
     final l = given.isNotEmpty
-        ? [for (final x in given) if (x is Map) {'product': str(x['product']), 'qty': str(x['qty']), 'rate': str(x['rate']), 'gst': str(x['gst']), 'unit': str(x['unit']), 'saved': str(x['saved']), if (n0(x['sq']) > 0) 'sq': numStr(n0(x['sq']))}]
+        ? [
+            for (final x in given)
+              if (x is Map)
+                {
+                  'product': str(x['product']),
+                  // round 105: pieces worked out from sq.ft are shown whole when they are that close (0.99968 → 1)
+                  'qty': n0(x['sq']) > 0 && str(x['qty']).isNotEmpty ? aiNearWhole(n0(x['qty']).toDouble()) : str(x['qty']),
+                  'rate': str(x['rate']),
+                  'gst': str(x['gst']),
+                  'unit': str(x['unit']),
+                  'saved': str(x['saved']),
+                  if (n0(x['sq']) > 0) 'sq': numStr(n0(x['sq'])),
+                  // round 105: the unit the user picked for a Sq.Ft product (pcs / sqft) and its sq.ft per piece
+                  if (str(x['qu']).isNotEmpty) 'qu': str(x['qu']),
+                  if (str(x['pu']).isNotEmpty) 'pu': str(x['pu']),
+                  if (n0(x['sq']) > 0 || n0(x['per']) > 0) 'per': (n0(x['sq']) > 0 ? n0(x['sq']) : n0(x['per'])).toString(),
+                }
+          ]
         : parseItemLines(str(f['value']));
     if (l.isEmpty) l.add({'product': '', 'qty': '', 'rate': '', 'gst': ''});
     widget.form['_lines'] = l;
@@ -2210,7 +2221,10 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     updateKeepAlive();
     AiChat.of(context).confirmForm(widget.form, {
       'fields': {for (final f in fields) if (str(f['type']) != 'items') str(f['key']): _vis(f) ? (v[str(f['key'])] ?? '').trim() : ''},
-      'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
+      'lines': [
+        for (final l in filled)
+          {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim(), if (str(l['qu']).isNotEmpty) 'qu': str(l['qu'])}
+      ],
       if (incSwitch) 'inc': inc, // round 63
     });
   }
@@ -2455,7 +2469,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           if (!narrow)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Qty', w: 78), const SizedBox(width: 6), head(gstBill && incSwitch ? (inc ? 'Rate (incl. GST)' : 'Rate (excl. GST)') : str(widget.form['rateLabel']).ifEmpty('Rate (₹)'), w: 96), if (fin) ...[const SizedBox(width: 6), head('Amount', w: 84)], const SizedBox(width: 34)]),
+              child: Row(children: [Expanded(child: head('Product name')), const SizedBox(width: 6), head('Qty', w: _wQty), const SizedBox(width: 6), head(gstBill && incSwitch ? (inc ? 'Rate (incl. GST)' : 'Rate (excl. GST)') : str(widget.form['rateLabel']).ifEmpty('Rate (₹)'), w: _wRate), if (fin) ...[const SizedBox(width: 6), head('Amount', w: _wAmt)], const SizedBox(width: 34)]),
             ),
           for (var i = 0; i < lines.length; i++) _itemRow(i, products, dis, narrow),
           if (!dis)
@@ -2527,8 +2541,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           l['unit'] = per > 0 ? aiPieceUnit(pr) : str(pr['unit']);
           if (per > 0) {
             l['sq'] = numStr(per);
+            l['per'] = per.toString();
+            l['pu'] = aiPieceUnit(pr);
+            l['qu'] = 'pcs'; // round 105: a product picked on the form starts in pieces (the PCS / SQFT switch changes it)
           } else {
             l.remove('sq');
+            l.remove('per');
+            l.remove('qu');
           }
           l['gst'] = str(pr['gst']);
           final sv = widget.form['module'] == 'Purchase' ? 0.0 : n0(pr['sell']).toDouble();
@@ -2546,24 +2565,38 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       ],
       ph: 'Product name',
     );
+    // round 105: on a wide form the column heads say Qty / Rate, so the boxes show only the number (the "Qty" / "Rate ₹"
+    // inside the box hid the value: "Qty 1(" for 10)
     final qty = _mini('Qty', qC, dis, (x) {
       l['qty'] = x;
       _syncItems();
-    });
+    }, label: narrow);
     final rate = _mini('Rate', rC, dis, (x) {
       l['rate'] = x;
       _syncItems();
-    }, hint: fin && rateOptional ? tt('approval par', 'at approval') : null);
+    }, hint: fin && rateOptional ? tt('approval par', 'at approval') : null, label: narrow);
     final amt = n0(l['qty']) * _sqOf(l) * n0(l['rate']);
-    final amount = SizedBox(width: narrow ? null : 84, child: Text(str(l['product']).isEmpty ? '' : money(amt), textAlign: TextAlign.right, style: ts(size: 13, w: FontWeight.w600)));
+    final amount = SizedBox(width: narrow ? null : _wAmt, child: Text(str(l['product']).isEmpty ? '' : money(amt), textAlign: TextAlign.right, style: ts(size: 13, w: FontWeight.w600)));
     final saved = str(l['saved']), unit = str(l['unit']);
+    // round 105: a Sq.Ft product with a piece size – its qty is in PCS or in SQFT, as the user said; the switch changes it
+    final per = n0(l['per']) > 0 ? n0(l['per']).toDouble() : (n0(l['sq']) > 0 ? n0(l['sq']).toDouble() : 0.0);
+    final sqftMode = str(l['qu']) == 'sqft';
     final hint = fin && p.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.only(top: 2, left: 2),
-            child: Text(
-              [if (n0(l['sq']) > 0) '${numStr(n0(l['qty']))} $unit = ${numStr(r2(n0(l['qty']) * _sqOf(l)))} sq.ft · rate per sq.ft' else if (unit.isNotEmpty) '${tt('Unit', 'Unit')}: $unit', if (saved.isNotEmpty && str(l['rate']).trim() != saved) '${tt('Saved rate', 'Saved rate')}: ₹$saved', if (gstBill && str(l['gst']).isNotEmpty) 'GST ${l['gst']}%'].join(' · '),
-              style: ts(size: 11.5, color: C.mu),
-            ),
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 2, children: [
+              if (per > 0 && widget.form['module'] != 'Purchase' && !dis) _unitSwitch(i, per, sqftMode),
+              Text(
+                [
+                  if (sqftMode && per > 0) '${numStr(n0(l['qty']))} sq.ft = ${aiNearWhole(n0(l['qty']) / per)} ${aiPieceUnitOf(l)} · rate per sq.ft'
+                  else if (n0(l['sq']) > 0) '${numStr(n0(l['qty']))} $unit = ${numStr(r2(n0(l['qty']) * _sqOf(l)))} sq.ft · rate per sq.ft'
+                  else if (unit.isNotEmpty) '${tt('Unit', 'Unit')}: $unit',
+                  if (saved.isNotEmpty && str(l['rate']).trim() != saved) '${tt('Saved rate', 'Saved rate')}: ₹$saved',
+                  if (gstBill && str(l['gst']).isNotEmpty) 'GST ${l['gst']}%'
+                ].join(' · '),
+                style: ts(size: 11.5, color: C.mu),
+              ),
+            ]),
           )
         : null;
     final del = SizedBox(
@@ -2597,7 +2630,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
                 Row(children: [Expanded(child: qty), const SizedBox(width: 6), Expanded(child: rate), del]),
                 if (fin && p.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3, right: 34), child: Row(children: [Expanded(child: Text(tt('Amount', 'Amount'), style: ts(size: 12, color: C.mu))), amount])),
               ])
-            : Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 78, child: qty), const SizedBox(width: 6), SizedBox(width: 96, child: rate), if (fin) ...[const SizedBox(width: 6), amount], del]),
+            : Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: _wQty, child: qty), const SizedBox(width: 6), SizedBox(width: _wRate, child: rate), if (fin) ...[const SizedBox(width: 6), amount], del]),
         ?hint,
       ]),
     );
@@ -2605,7 +2638,50 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
 
   // round 37: one controller per box for the life of the card (a new one on every redraw lost the cursor and, on
   // phones, the letters being typed)
-  Widget _mini(String ph, TextEditingController c, bool dis, void Function(String) set, {String? hint}) => TextField(
+  // round 105: wider Qty / Rate / Amount columns, so a qty such as 10 or 0.5 and a rate such as ₹1,050.75 show in full
+  static const double _wQty = 104, _wRate = 124, _wAmt = 96;
+
+  /// round 105: PCS / SQFT for a line of a Sq.Ft product: the qty is turned into the other unit (12 Pcs × 32 = 384 sq.ft;
+  /// 384 sq.ft ÷ 32 = 12 Pcs, a near-whole count shown whole); the rate stays per sq.ft, so the amount does not change
+  Widget _unitSwitch(int i, double per, bool sqft) {
+    final l = lines[i];
+    void to(bool toSq) {
+      if (toSq == sqft) return;
+      setState(() {
+        final q = n0(l['qty']).toDouble();
+        if (toSq) {
+          l['qu'] = 'sqft';
+          l['unit'] = 'Sq.ft';
+          l.remove('sq');
+          if (q > 0) l['qty'] = numStr(r2(q * per));
+        } else {
+          l['qu'] = 'pcs';
+          l['unit'] = aiPieceUnitOf(l);
+          l['sq'] = numStr(per);
+          if (q > 0) l['qty'] = aiNearWhole(q / per);
+        }
+        _ctl(i).$1.text = str(l['qty']);
+        _syncItems();
+      });
+    }
+
+    Widget chip(String t, bool on, VoidCallback tap) => InkWell(mouseCursor: kClick, 
+          onTap: tap,
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: on ? C.acSoft : C.card, border: Border.all(color: on ? C.ac : C.bd), borderRadius: BorderRadius.circular(6)),
+            child: Text(t, style: ts(size: 11, w: on ? FontWeight.w700 : FontWeight.w500, color: on ? C.acTx : C.mu)),
+          ),
+        );
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      chip(aiPieceUnitOf(l).toUpperCase(), !sqft, () => to(false)),
+      const SizedBox(width: 4),
+      chip('SQFT', sqft, () => to(true)),
+    ]);
+  }
+
+  Widget _mini(String ph, TextEditingController c, bool dis, void Function(String) set, {String? hint, bool label = true}) => TextField(
     controller: c,
     enabled: !dis,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -2615,7 +2691,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       hintText: c.text.trim().isNotEmpty ? '' : (hint ?? ph),
       hintStyle: ts(size: 13, color: C.ph),
       // the label stays in sight after a number is typed
-      prefixText: ph == 'Rate' ? 'Rate ₹ ' : '$ph ',
+      prefixText: !label ? (ph == 'Rate' ? '₹ ' : null) : ph == 'Rate' ? 'Rate ₹ ' : '$ph ',
       prefixStyle: ts(size: 12.5, color: C.mu),
       // round 43: speak the qty / rate
       suffixIcon: micBtn((said) {
@@ -2626,7 +2702,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
       suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
       filled: true,
       fillColor: C.card,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+      contentPadding: EdgeInsets.symmetric(horizontal: label ? 10 : 8, vertical: 11),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: C.bdIn)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: C.bdIn)),
     ),
@@ -3294,7 +3370,7 @@ class _PickListState extends State<PickList> {
           if (q.text.isNotEmpty) IconBtn('X', tip: t('Saaf karein', 'Clear'), onTap: () => setState(() => q.clear())),
           ?mic,
           const SizedBox(width: 4),
-          InkWell(
+          InkWell(mouseCursor: kClick, 
             borderRadius: BorderRadius.circular(8),
             onTap: () => setState(() => open = !open),
             child: Padding(
@@ -3318,7 +3394,7 @@ class _PickListState extends State<PickList> {
                 controller: sc,
                 shrinkWrap: true,
                 itemCount: list.length > shownN ? shownN : list.length,
-                itemBuilder: (_, i) => InkWell(
+                itemBuilder: (_, i) => InkWell(mouseCursor: kClick, 
                   onTap: () => widget.onPick(list[i]),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
@@ -3369,4 +3445,21 @@ Uint8List? _shrinkJpeg(Uint8List bytes) {
   final long = im.width > im.height ? im.width : im.height;
   if (long > 1600) im = im.width >= im.height ? img.copyResize(im, width: 1600) : img.copyResize(im, height: 1600);
   return Uint8List.fromList(img.encodeJpg(im, quality: 80));
+}
+
+
+/// round 105: pieces worked out from sq.ft → the whole number when that close (0.99968 → "1", 2.9996 → "3"); a real
+/// fraction is kept (0.5, 1.25, 2.9). The same rule as the server (lib/sqUnit.js nearWhole).
+String aiNearWhole(double n) {
+  if (!(n > 0)) return numStr(n);
+  final w = n.roundToDouble();
+  if (w >= 1 && (n - w).abs() <= 0.01 + w * 0.001) return w.toInt().toString();
+  final r = (n * 10000).roundToDouble() / 10000;
+  return r == r.roundToDouble() ? r.toInt().toString() : r.toString();
+}
+
+/// the piece unit of a form line ("Pcs" unless the server sent another, e.g. "Sheet")
+String aiPieceUnitOf(Map<String, String> l) {
+  final u = str(l['pu']).isNotEmpty ? str(l['pu']) : str(l['unit']);
+  return u.isEmpty || RegExp(r'^sq', caseSensitive: false).hasMatch(u) ? 'Pcs' : u;
 }

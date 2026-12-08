@@ -397,6 +397,7 @@ List<Widget> qtyRate(
   final qty = Fld(
     l: pcs ? (row ? 'Qty ($pcN)' : 'Qty ($pcN · ${numStr(af)} sq.ft)') : 'Qty${truthy(l['pid']) && us.length == 1 ? ' (${p['unit']})' : ''}',
     t: 'number',
+    wheel: true, // round 105: mouse wheel ↑ / ↓ changes the qty
     req: true,
     v: l['uq'],
     c: (x) => set('uq', x),
@@ -471,7 +472,7 @@ Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, 
       for (final h in H)
         Tooltip(
           message: 'Use ${money(h[1])}',
-          child: InkWell(
+          child: InkWell(mouseCursor: kClick, 
             onTap: () => use(n0(h[1])),
             child: Text.rich(
               TextSpan(
@@ -1819,7 +1820,7 @@ class _DocFormState extends State<DocForm> {
               const SizedBox(width: 6),
               Text(money(amt), style: ts(w: FontWeight.w700)),
               // round 28: the pencil changes this line's product (keeps the qty) without deleting the line
-              InkWell(
+              InkWell(mouseCursor: kClick, 
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => addProduct(i),
                 child: Padding(
@@ -1831,7 +1832,7 @@ class _DocFormState extends State<DocForm> {
                 ),
               ),
               // round 64: the same product once more (a second line, e.g. at another rate)
-              InkWell(
+              InkWell(mouseCursor: kClick, 
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => copyLine(i),
                 child: Padding(
@@ -1842,7 +1843,7 @@ class _DocFormState extends State<DocForm> {
                   ),
                 ),
               ),
-              InkWell(
+              InkWell(mouseCursor: kClick, 
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => removeLine(i),
                 child: Padding(
@@ -1923,7 +1924,7 @@ class _DocFormState extends State<DocForm> {
               borderRadius: BorderRadius.circular(8),
               side: BorderSide(color: has || !billOn ? C.bd : C.ac.withValues(alpha: .5)),
             ),
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(8),
               onTap: !has && !billOn ? null : () => addProduct(i),
               child: Container(
@@ -1992,7 +1993,7 @@ class _DocFormState extends State<DocForm> {
     child: Material(
       color: C.acSoft,
       shape: CircleBorder(side: BorderSide(color: C.ac.withValues(alpha: .45))),
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         customBorder: const CircleBorder(),
         onTap: addProduct,
         child: SizedBox(

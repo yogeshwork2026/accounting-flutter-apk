@@ -399,7 +399,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
             // round 65: a tap anywhere on the card opens the request
             child: Material(
               color: Colors.transparent,
-              child: InkWell(
+              child: InkWell(mouseCursor: kClick, 
                 key: ValueKey('appr-card-${str(b['batch'])}'),
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => _view(b),

@@ -144,7 +144,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
       bool today = false,
       required VoidCallback tap,
       double w = 78,
-    }) => InkWell(
+    }) => InkWell(mouseCursor: kClick, 
       onTap: tap,
       borderRadius: BorderRadius.circular(9),
       child: Container(

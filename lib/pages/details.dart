@@ -860,6 +860,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [str(p['company']), str(p['code'])].where((x) => x.isNotEmpty).join(' · '),
           [
             toneTag(cust ? 'Debtor (customer)' : 'Creditor (supplier)', cust ? 'ok' : 'warn'),
+            // round 106: GST registered (its GSTIN) or URP – Unregistered Person
+            partyUrp(p) ? toneTag('URP · Unregistered', 'warn') : toneTag('GST registered', 'ok', icon: 'CheckCircle'),
             // round 21: 30 / 45 days payment due
             if (cust && dueStop(db, id).isNotEmpty)
               toneTag('Due ${dueAge(db, id)} days · challans stopped', 'bad', icon: 'AlertTriangle')
@@ -906,11 +908,13 @@ class _DetailPageState extends State<DetailPage> with Refetch {
         _kv('Details', [
           ['Code', str(p['code'])],
           ['Name', str(p['name'])],
+          // round 106: GST number, company name and URP status
+          ['GST number', str(p['gst']).toUpperCase().ifEmpty('Not entered')],
+          ['GST status', partyUrp(p) ? 'URP – Unregistered Person' : 'Registered · state code ${str(p['gst']).substring(0, 2)}'],
           ['Company', str(p['company'])],
           ['Mobile', str(p['mobile'])],
           ['Alternative mobile', [str(p['altMobile']), str(p['altMobile2'])].where((x) => x.isNotEmpty).join(', ')], // round 98
-          ['GSTIN', str(p['gst'])],
-          ['PAN', str(p['pan'])],
+          ['PAN', str(p['pan']).ifEmpty(str(p['gst']).length == 15 ? str(p['gst']).substring(2, 12).toUpperCase() : '')],
           ['Email', str(p['email'])],
           ['Area / group', str(p['group'] ?? p['area'])],
           ['Address', str(p['address'])],
@@ -1584,7 +1588,7 @@ class _FoldCardState extends State<FoldCard> {
         children: [
           Material(
             color: Colors.transparent,
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               onTap: () => setState(() => open = !open),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 52),

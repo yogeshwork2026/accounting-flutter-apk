@@ -113,6 +113,7 @@ class DataLayer {
               'altMobile2': str(p['altMobile2']),
               'address': str(p['address']),
               'gst': str(p['gst']),
+              'urp': str(p['gst']).trim().isEmpty, // round 106: no GSTIN → URP (the server keeps it too)
               'group': str(p['area'] ?? p['group']),
               'loc': truthy(p['loc']) ? p['loc'] : 'City',
               'code': str(p['code']),
@@ -197,6 +198,7 @@ class DataLayer {
         if (p['altMobile2'] != null) 'altMobile2': str(p['altMobile2']),
         'address': p['address'],
         'gst': p['gst'],
+        'urp': str(p['gst']).trim().isEmpty, // round 106
         'area': truthy(p['group']) ? p['group'] : p['area'],
         'loc': p['loc'],
         'creditLimit': p['creditLimit'],

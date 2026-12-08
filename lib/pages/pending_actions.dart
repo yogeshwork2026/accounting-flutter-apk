@@ -201,7 +201,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         if (!loading && l.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(tab == 'stock' ? 'No product has negative stock' : tab == 'products' ? 'Every product is complete' : 'Every dealer is complete', style: ts(color: C.mu)))),
         for (final r in l)
-          InkWell(
+          InkWell(mouseCursor: kClick, 
             onTap: () => _open(r),
             child: Container(
               margin: const EdgeInsets.only(bottom: 8),

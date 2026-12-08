@@ -13,6 +13,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'details.dart' show openDetail;
+import 'parties.dart' show openPartyLedger;
 import 'payments.dart' show rcptRow;
 import 'purchases.dart' show openPurchaseView;
 import 'statement.dart' show openAccountStatement;
@@ -22,11 +23,11 @@ class GlobalSearchButton extends StatelessWidget {
   const GlobalSearchButton({super.key});
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: 'Search challans, receipts, payments, purchases and bank',
+    message: 'Search parties, challans, receipts, payments, purchases and bank',
     child: Material(
       color: C.card,
       borderRadius: BorderRadius.circular(10),
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         key: const ValueKey('global-search'),
         borderRadius: BorderRadius.circular(10),
         onTap: () => openGlobalSearch(),
@@ -76,8 +77,8 @@ class SearchHit {
   const SearchHit({required this.module, required this.page, required this.no, required this.name, required this.date, required this.amount, required this.row, this.sub = ''});
 }
 
-const _MODULES = ['Challan', 'Receipt', 'Payment', 'Purchase', 'Bank'];
-const _ICON = {'Challan': 'Receipt', 'Sale': 'IndianRupee', 'Receipt': 'ArrowDownLeft', 'Payment': 'ArrowUpRight', 'Purchase': 'ShoppingCart', 'Bank': 'Landmark'};
+const _MODULES = ['Party', 'Challan', 'Receipt', 'Payment', 'Purchase', 'Bank']; // round 106: Party first
+const _ICON = {'Party': 'Users', 'Challan': 'Receipt', 'Sale': 'IndianRupee', 'Receipt': 'ArrowDownLeft', 'Payment': 'ArrowUpRight', 'Purchase': 'ShoppingCart', 'Bank': 'Landmark'};
 
 String _amtKey(num v) {
   final d = v.abs().toDouble();
@@ -126,6 +127,23 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
     if (s > 0) out[mod]!.add((s, h));
   }
 
+  // round 106: Parties (debtors / creditors) – by name, company, code, mobile or GST number; a click opens the ledger
+  for (final p in partiesOf(db)) {
+    final sup = p['type'] == 'Supplier';
+    if (!can(sup ? 'Suppliers' : 'Customers')) continue;
+    final name = str(p['name']);
+    final s = _score(q, no: str(p['code']), names: [name, str(p['company']), str(p['mobile']), str(p['altMobile']), str(p['altMobile2']), str(p['gst'])], amount: double.nan);
+    add('Party', s > 0 ? s + 3 : 0, SearchHit(
+      module: 'Party',
+      page: sup ? 'Suppliers' : 'Customers',
+      no: str(p['code']),
+      name: name,
+      date: '',
+      amount: double.nan,
+      row: p,
+      sub: [sup ? 'Creditor' : 'Debtor', if (str(p['mobile']).isNotEmpty) str(p['mobile']), str(p['gst']).isNotEmpty ? str(p['gst']).toUpperCase() : 'URP', if (str(p['company']).isNotEmpty && str(p['company']) != name) str(p['company'])].join(' · '),
+    ));
+  }
   // Challans (and sales without challan)
   if (can('Challans') || can('Sales')) {
     for (final c in challansOf(db)) {
@@ -205,6 +223,11 @@ Future<void> openHit(SearchHit h) async {
   final db = store.db;
   if (db == null) return;
   final current = ctl.tab;
+  // round 106: a party → its ledger (over the page that is open)
+  if (h.module == 'Party') {
+    openPartyLedger(h.row['id']);
+    return;
+  }
   if (h.module == 'Bank' && h.row['bankId'] != null) {
     // a bank account: Bank Details with its statement open
     if (current == 'Bank Details') return openAccountStatement(str(h.row['bankId']));
@@ -303,7 +326,7 @@ class _GlobalSearchState extends State<_GlobalSearch> {
                 decoration: InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
-                  hintText: 'Search challan, receipt, payment, purchase, bank – by name, number or amount',
+                  hintText: 'Search party, challan, receipt, payment, purchase, bank – by name, number or amount',
                   hintStyle: ts(size: 14, color: C.mu),
                 ),
                 onChanged: _run,
@@ -328,7 +351,7 @@ class _GlobalSearchState extends State<_GlobalSearch> {
           child: q.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(22),
-                  child: Text('Type a party or bank name, a number (GST-0012, RCP-0005, PAY-0003, PUR-0010) or an amount (4500).', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+                  child: Text('Type a party name, mobile or GST number (a party opens its ledger), a bank name, a number (GST-0012, RCP-0005, PAY-0003, PUR-0010) or an amount (4500).', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
                 )
               : shown.isEmpty
               ? Padding(
@@ -349,7 +372,7 @@ class _GlobalSearchState extends State<_GlobalSearch> {
 
   String _label(String m) => m == 'Challan' ? 'Challan' : m;
 
-  Widget _chip(String t, bool on, VoidCallback tap) => InkWell(
+  Widget _chip(String t, bool on, VoidCallback tap) => InkWell(mouseCursor: kClick, 
     borderRadius: BorderRadius.circular(999),
     onTap: tap,
     child: Container(
@@ -363,7 +386,7 @@ class _GlobalSearchState extends State<_GlobalSearch> {
     ),
   );
 
-  Widget _row(SearchHit h) => InkWell(
+  Widget _row(SearchHit h) => InkWell(mouseCursor: kClick, 
     key: ValueKey('hit-${h.module}-${h.no}-${str(h.row['id'])}'),
     borderRadius: BorderRadius.circular(8),
     onTap: () => _pick(h),

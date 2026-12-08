@@ -347,7 +347,7 @@ class _BookPageState extends State<BookPage> with Refetch {
             decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
             child: Row(children: [
               Expanded(
-                child: InkWell(
+                child: InkWell(mouseCursor: kClick, 
                   onTap: () => setState(() {
                     cat = c;
                     tab = 'txn';
@@ -363,7 +363,7 @@ class _BookPageState extends State<BookPage> with Refetch {
                   padding: const EdgeInsets.only(right: 6),
                   child: Tooltip(
                     message: 'Switch to ${isDirectCat(c) ? 'Indirect' : 'Direct'}',
-                    child: InkWell(
+                    child: InkWell(mouseCursor: kClick, 
                       onTap: () => flip(c),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

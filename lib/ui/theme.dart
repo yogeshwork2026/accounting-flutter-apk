@@ -243,6 +243,10 @@ bool get deskLayout => desktopApp && !phoneLayout;
 /// its forms, totals and reports. The phone app is unchanged.
 bool get noIgst => desktopApp;
 
+/// round 106: the hand cursor over a clickable thing, the arrow when it is disabled
+const WidgetStateMouseCursor kClick = WidgetStateMouseCursor.clickable;
+const WidgetStateProperty<MouseCursor?> kClickProp = WidgetStateMouseCursor.clickable;
+
 ThemeData buildTheme() {
   final c = C;
   return ThemeData(
@@ -259,6 +263,20 @@ ThemeData buildTheme() {
     highlightColor: _touch ? c.ac.withValues(alpha: .06) : Colors.transparent,
     splashColor: c.ac.withValues(alpha: .12),
     hoverColor: c.mutedBg,
+    // round 106: the pointer (hand) cursor over everything that can be clicked. Flutter shows the arrow over buttons on
+    // Windows / Linux (it shows the hand on the web only), so the button themes ask for the hand – the arrow again when
+    // the button is disabled. InkWells of the app set the same (see [kClick]).
+    elevatedButtonTheme: const ElevatedButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    textButtonTheme: const TextButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    outlinedButtonTheme: const OutlinedButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    filledButtonTheme: const FilledButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    iconButtonTheme: const IconButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    menuButtonTheme: const MenuButtonThemeData(style: ButtonStyle(mouseCursor: kClickProp)),
+    listTileTheme: const ListTileThemeData(mouseCursor: kClick),
+    checkboxTheme: const CheckboxThemeData(mouseCursor: kClick),
+    radioTheme: const RadioThemeData(mouseCursor: kClick),
+    switchTheme: const SwitchThemeData(mouseCursor: kClick),
+    popupMenuTheme: const PopupMenuThemeData(mouseCursor: kClick),
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: ZoomPageTransitionsBuilder(allowEnterRouteSnapshotting: false),

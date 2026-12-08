@@ -218,7 +218,7 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(c, style: ts(w: FontWeight.w500)),
                 const SizedBox(width: 6),
-                InkWell(
+                InkWell(mouseCursor: kClick, 
                   onTap: () => flip(c),
                   child: Tooltip(
                       message: 'Switch to ${head(c) == 'Direct' ? 'Indirect' : 'Direct'}',

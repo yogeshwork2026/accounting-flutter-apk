@@ -564,7 +564,7 @@ class ProductPickerState extends State<ProductPicker> {
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: C.ac.withValues(alpha: .5)),
       ),
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(8),
         onTap: f,
         child: SizedBox(
@@ -700,7 +700,7 @@ extension _OneBar on ProductPickerState {
               style: ts(size: Z.fsSm, color: C.mu),
             )
           else
-            InkWell(
+            InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(8),
               onTap: one.clear,
               child: Row(

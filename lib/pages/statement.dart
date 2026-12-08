@@ -274,7 +274,7 @@ class _ByDate extends StatelessWidget {
             () {
               final r = list[i], t = str(r['type']), col = typeCol(t);
               final dr = n0(r['debit']), cr = n0(r['credit']);
-              return InkWell(
+              return InkWell(mouseCursor: kClick, 
                 onTap: () => openStmtRow(r),
                 hoverColor: C.acSoft,
                 child: Container(
@@ -589,7 +589,7 @@ Widget catCard(String name, num amt, int count, {bool on = false, VoidCallback? 
       child: Material(
         color: on ? C.acSoft : C.card,
         borderRadius: BorderRadius.circular(12),
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(12),
           onTap: tap,
           child: Container(

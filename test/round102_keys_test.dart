@@ -89,9 +89,9 @@ void main() {
     expect(h.any((x) => x.kind == 'bank' && x.value == 'Cash' && x.cat == 'Cash'), isTrue);
   });
 
-  testWidgets('phone app: no search, no keyboard layer (as before)', (t) async {
+  testWidgets('phone app: the search is there too (round 106), no keyboard layer', (t) async {
     await open(t, const JournalEntryForm());
-    expect(find.byKey(const ValueKey('geSearchcr')), findsNothing);
+    expect(find.byKey(const ValueKey('geSearchcr')), findsOneWidget); // round 106: the phone has the same search
     expect(find.byKey(const ValueKey('gejAddcr')), findsOneWidget);
   });
 

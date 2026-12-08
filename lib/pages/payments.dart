@@ -99,6 +99,14 @@ String modeText(M db, M? v) {
 
 Widget _hintT(String s, {Color? color}) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(s, style: ts(size: Z.fsXs, color: color ?? C.mu)));
 
+/// round 105: the amount a new receipt starts with – what the party still owes on the account (Tax / STP) picked;
+/// empty when nothing is due
+String receiptAutoAmount(M db, String party, String bill) {
+  if (party.isEmpty || bill.isEmpty) return '';
+  final o = r2(outstanding(db, party, bill));
+  return o > 0.005 ? numStr(o) : '';
+}
+
 /// New receipt form: on the Receipt page and from the Create menu
 class ReceiptForm extends StatefulWidget {
   final VoidCallback? done;
@@ -113,7 +121,16 @@ class _ReceiptFormState extends State<ReceiptForm> {
   static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'partMode': Api.gstOnly ? '' : 'Cash', 'chq': '', 'note': ''}; // round 92: GST mode has no STP account
   late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
   bool sh = false;
-  void set(String k, String v) => setState(() => f[k] = v);
+  // round 105: the Amount follows the party's outstanding of the account picked until the user types an amount
+  late bool _amtAuto = str(f['amt']).trim().isEmpty;
+  void set(String k, String v) => setState(() {
+        f[k] = v;
+        if (k == 'amt') _amtAuto = false;
+        if ((k == 'party' || k == 'bill') && (_amtAuto || str(f['amt']).trim().isEmpty)) {
+          f['amt'] = receiptAutoAmount(db, str(f['party']), str(f['bill']));
+          _amtAuto = true;
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +157,8 @@ class _ReceiptFormState extends State<ReceiptForm> {
       setState(() {
         f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? (Api.gstOnly ? '' : 'Cash') : mode};
         sh = false;
+        _amtAuto = true; // round 105: the next receipt starts with what is still due
+        f['amt'] = receiptAutoAmount(db, party, bill);
       });
       widget.done?.call();
     }
@@ -194,6 +213,7 @@ class _ReceiptFormState extends State<ReceiptForm> {
     void cancel() => widget.done != null ? widget.done!() : setState(() {
           f = _blank();
           sh = false;
+          _amtAuto = true;
         });
 
     return EntryKeys(onSave: save, onCancel: cancel, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -209,7 +229,15 @@ class _ReceiptFormState extends State<ReceiptForm> {
             o: billOpts(ACCT, str(f['bill'])).map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
             hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : Api.gstOnly ? 'Tax challans' : 'Tax challans and STP challans are kept in separate accounts'),
         Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => set('date', v)),
-        Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: amtE, v: f['amt'], c: (v) => set('amt', v)),
+        Fld(
+            l: 'Amount (₹)',
+            height: Z.hPay,
+            t: 'number',
+            req: true,
+            e: amtE,
+            v: f['amt'],
+            c: (v) => set('amt', v),
+            hint: amtE.isEmpty && _amtAuto && party.isNotEmpty && str(f['amt']).isNotEmpty ? 'Outstanding of this account · change it if needed' : null),
         Fld(l: 'Received in', height: Z.hPay, req: true, ns: true, v: mode, c: (v) => set('mode', v), o: rcptModes(db, advInfo), hint: mode == 'Cheque' ? 'Kept in "Cheques in hand" until you deposit it in a bank' : null),
         if (isAdv && remBal > 0.005)
           Fld(l: 'Receive remaining via', req: true, ns: true, v: remMode, c: (v) => set('partMode', v), o: _remModes(db, advPool, advInfo, 'Cheque (in hand)'), hint: 'Advance pays ${money(advUsed)} · Remaining ${money(remBal)}'),
@@ -763,8 +791,9 @@ class _PaymentFormState extends State<PaymentForm> {
     final rows = fRows.map((x) {
       final k = payKindP(x['m']);
       final typed = str(x['amt']).isEmpty ? null : r2(n0(x['amt']));
+      // round 105: the amount shows (filled with the due) before the method is picked too
       var amt = k.isEmpty
-          ? 0.0
+          ? (typed ?? 0.0)
           : typed ??
               (lim != null
                   ? (k == 'advance' ? [left, advOf(x['m'])].reduce((a, b) => a < b ? a : b) : left).clamp(0.0, double.infinity)
@@ -786,8 +815,6 @@ class _PaymentFormState extends State<PaymentForm> {
       if (limit == null) return rs;
       var l = limit;
       return rs.map((x) {
-        final k = payKindP(x['m']);
-        if (k.isEmpty) return x;
         final isAuto = x['auto'] == true || str(x['amt']).isEmpty;
         final amt = isAuto ? r2([l, canPay(x['m'])].reduce((p, q) => p < q ? p : q).clamp(0.0, double.infinity)) : r2(n0(x['amt']));
         l = r2(l - amt);
@@ -806,7 +833,12 @@ class _PaymentFormState extends State<PaymentForm> {
     final last = rows.isNotEmpty ? rows.last : null;
     final canAdd = last != null && str(last['k']).isNotEmpty && (remaining == null || remaining > 0.005) && opts.any((o) => !used.contains(str(o[0])));
     void setRow(int i, String k, String v) => setState(() {
-          final rs = [for (var j = 0; j < fRows.length; j++) j == i ? <String, dynamic>{...fRows[j], k: v, 'auto': k == 'm', if (k == 'm') 'amt': ''} : fRows[j]];
+          // round 105: picking the method keeps an amount the user typed; a filled-in one is worked out again
+          bool wasAuto(M r) => r['auto'] == true || str(r['amt']).isEmpty;
+          final rs = [
+            for (var j = 0; j < fRows.length; j++)
+              j == i ? <String, dynamic>{...fRows[j], k: v, 'auto': k == 'm' && wasAuto(fRows[j]), if (k == 'm' && wasAuto(fRows[j])) 'amt': ''} : fRows[j]
+          ];
           f['rows'] = k == 'm' ? autoFill(rs, lim) : rs;
         });
     void addRow() => setState(() {
@@ -946,6 +978,7 @@ class _PaymentFormState extends State<PaymentForm> {
                           : 'ACC';
               setState(() {
                 f = {...f, 'party': v, 'against': defAgainst, 'rows': <M>[{'m': '', 'amt': ''}]};
+                _lastLim = ''; // round 105: fill the bill's due at once
               });
             },
             hint: partyHint),
@@ -954,7 +987,10 @@ class _PaymentFormState extends State<PaymentForm> {
             req: true,
             ns: true,
             v: against,
-            c: (v) => setState(() => f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]}),
+            c: (v) => setState(() {
+                  f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]};
+                  _lastLim = ''; // round 105: the amount follows the bill picked
+                }),
             o: againstOpts,
             hint: lim != null
                 ? 'Against amount: ${money(lim)}'
@@ -992,9 +1028,7 @@ class _PaymentFormState extends State<PaymentForm> {
                             : rows[i]['k'] == 'advance'
                                 ? 'Advance available: ${money(advOf(rows[i]['m']))}'
                                 : null),
-                str(rows[i]['k']).isEmpty
-                    ? Padding(padding: const EdgeInsets.only(top: 30), child: Text('Pick a method to enter the amount', style: ts(color: C.mu)))
-                    : Fld(
+                Fld(
                         l: 'Amount (₹)',
                         height: Z.hPay,
                         req: true,

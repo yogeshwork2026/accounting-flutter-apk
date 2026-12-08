@@ -548,6 +548,8 @@ class Api {
   static Future<dynamic> settingsGet() => api('/settings');
   static Future<dynamic> settingsUpdate(M body) => api('/settings', method: 'PUT', body: body);
   static Future<dynamic> headsGet() => api('/heads');
+  /// round 106: the registered details of a GSTIN (legal / trade name, status, state) – fills a party's Company name
+  static Future<dynamic> gstLookup(String gstin) => api('/parties/gst-lookup/${Uri.encodeComponent(gstin)}');
   static Future<dynamic> headsReplace(M body) => api('/heads', method: 'PUT', body: body);
   static Future<dynamic> logsList(M params) => api('/logs', params: params);
   static Future<dynamic> logsCreate(M body) => api('/logs', method: 'POST', body: body);

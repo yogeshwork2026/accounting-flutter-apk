@@ -1908,7 +1908,7 @@ class _PrintSetupState extends State<PrintSetup> {
   Widget build(BuildContext context) {
     Widget opt(String id, String sub) {
       final on = p.id == id;
-      return InkWell(
+      return InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(10),
         onTap: () async {
           if (id == 'custom') {

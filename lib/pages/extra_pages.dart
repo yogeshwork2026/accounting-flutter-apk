@@ -412,7 +412,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     }
 
     Widget sumCell(String k, String v, Color? c, [VoidCallback? on]) => Expanded(
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         onTap: on,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,7 +1190,7 @@ class _CompanyProfileState extends State<CompanyProfile> {
                           const ['gst', 'GST invoice'],
                           if (!Api.gstOnly) const ['cash', 'STP invoice'], // round 92: STP settings in GST + STP mode only
                         ])
-                          InkWell(
+                          InkWell(mouseCursor: kClick, 
                             onTap: () => tick(i, k[0], !truthy(ls[i][k[0]])),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,

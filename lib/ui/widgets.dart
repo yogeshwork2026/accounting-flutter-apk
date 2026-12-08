@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerSignalEvent, GestureBinding;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox, RenderTable, TableCellParentData;
 import 'package:flutter/services.dart';
@@ -673,7 +674,7 @@ class Stat extends StatelessWidget with TwoUp {
       decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
       child: Material(
       type: MaterialType.transparency,
-      child: InkWell(
+      child: InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(12),
         onTap: on,
         child: Container(
@@ -742,7 +743,7 @@ class Stat extends StatelessWidget with TwoUp {
       return Material(
         color: C.card,
         borderRadius: BorderRadius.circular(14),
-        child: InkWell(
+        child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(14),
           onTap: on,
           child: Container(
@@ -2023,7 +2024,7 @@ class _PhoneTabsState extends State<_PhoneTabs> {
   /// all on a thin line. Up to three tabs share the width; more tabs scroll sideways.
   Widget _tab(List<String> x, {bool fill = false}) {
     final sel = widget.v == x[0];
-    return InkWell(
+    return InkWell(mouseCursor: kClick, 
       key: sel ? on : null,
       onTap: () {
         if (widget.v != x[0]) tabSwitched();
@@ -2228,7 +2229,7 @@ class _ToastCardState extends State<_ToastCard> with SingleTickerProviderStateMi
           padding: const EdgeInsets.only(bottom: 8),
           child: Material(
             color: Colors.transparent,
-            child: InkWell(
+            child: InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(14),
               onTap: () => Toasts.list.value = Toasts.list.value.where((y) => y.id != x.id).toList(),
               child: Container(
@@ -2547,6 +2548,14 @@ List<Opt> opts(List<dynamic> o) => o
     )
     .toList();
 
+/// round 105: the value after one mouse-wheel step (+1 / −1), never below 0; decimals are kept (2.5 → 3.5)
+String wheelStep(String cur, int dir) {
+  final n = double.tryParse(cur.trim()) ?? 0;
+  final v = math.max(0.0, n + dir);
+  final r = (v * 10000).roundToDouble() / 10000;
+  return r == r.roundToDouble() ? r.toInt().toString() : r.toString();
+}
+
 class Fld extends StatefulWidget {
   final String l;
   final dynamic v;
@@ -2570,6 +2579,9 @@ class Fld extends StatefulWidget {
   /// round 102: a focus node of the caller (to put the cursor here) and what Enter does instead of the next field
   final FocusNode? fn;
   final void Function()? onEnter;
+  /// round 105: a number box whose value goes up / down by 1 with the mouse wheel while the cursor is in it
+  /// (Challan / Purchase Qty)
+  final bool wheel;
   const Fld({
     super.key,
     required this.l,
@@ -2600,6 +2612,7 @@ class Fld extends StatefulWidget {
     this.clearable = false,
     this.fn,
     this.onEnter,
+    this.wheel = false,
   });
   @override
   State<Fld> createState() => _FldState();
@@ -2638,6 +2651,18 @@ class _FldState extends State<Fld> with EntryNode<Fld> {
   }
 
   bool _same(String a, String b) => a.toLowerCase() == b.toLowerCase();
+
+  /// round 105: mouse wheel up → +1, down → −1 (never below 0) while the cursor is in this box; the page does not
+  /// scroll then. With the cursor elsewhere the wheel scrolls the page as before.
+  void _onWheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || !focus.hasFocus || e.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (ev) {
+      if (!mounted) return;
+      final next = wheelStep(ctl.text, (ev as PointerScrollEvent).scrollDelta.dy < 0 ? 1 : -1);
+      ctl.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: next.length));
+      widget.c(next);
+    });
+  }
 
   /// round 5: GSTIN / PAN / IFSC / vehicle no take capital letters only, and the keyboard opens in capitals
   bool get _upper =>
@@ -2848,7 +2873,8 @@ class _FldState extends State<Fld> with EntryNode<Fld> {
               ),
       ).copyWith(constraints: multi ? null : BoxConstraints.tightFor(height: widget.height ?? Z.hIn)), // round 40: same height everywhere
     );
-    final box = multi ? field : SizedBox(height: widget.height ?? Z.hIn, child: stdDensity(context, field));
+    final box0 = multi ? field : SizedBox(height: widget.height ?? Z.hIn, child: stdDensity(context, field));
+    final box = widget.wheel && t == 'number' && !widget.dis ? Listener(onPointerSignal: _onWheel, child: box0) : box0;
     if (widget.dl != null && widget.dl!.isNotEmpty) {
       return RawAutocomplete<String>(
         textEditingController: ctl,
@@ -2904,7 +2930,7 @@ Widget? micBtn(
   if (!Voice.available || dis) return null;
   return Tooltip(
     message: 'Speak to type',
-    child: InkWell(
+    child: InkWell(mouseCursor: kClick, 
       borderRadius: BorderRadius.circular(16),
       // round 102: on the desktop app Tab / Enter skip the microphone (a click still works)
       canRequestFocus: !desktopApp,
@@ -3854,7 +3880,7 @@ class _PickSheetState extends State<_PickSheet> {
                   return Material(
                     color: sel ? C.acSoft : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
+                    child: InkWell(mouseCursor: kClick, 
                       borderRadius: BorderRadius.circular(10),
                       onTap: () => Navigator.of(context).pop(x),
                       child: ConstrainedBox(
@@ -4681,7 +4707,7 @@ extension on FormSec {
       ? head
       : Material(
           type: MaterialType.transparency,
-          child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onToggle, child: head),
+          child: InkWell(mouseCursor: kClick, borderRadius: BorderRadius.circular(12), onTap: onToggle, child: head),
         );
 }
 
@@ -5034,6 +5060,7 @@ class _FilterSheetState extends State<_FilterSheet> {
           children: [
             for (final p in PRESETS)
               ChoiceChip(
+                mouseCursor: kClick, // round 106
                 label: Text(
                   p[1],
                   style: ts(
@@ -5271,7 +5298,7 @@ class _FilterBarView extends StatelessWidget {
               child: Material(
                 color: C.card,
                 borderRadius: BorderRadius.circular(10),
-                child: InkWell(
+                child: InkWell(mouseCursor: kClick, 
                   borderRadius: BorderRadius.circular(10),
                   onTap: open,
                   child: Container(
@@ -5832,7 +5859,7 @@ Future<void> _actionSheet(String title, List<_Act> acts) => showModalBottomSheet
               ),
             ),
           for (final a in acts)
-            InkWell(
+            InkWell(mouseCursor: kClick, 
               borderRadius: BorderRadius.circular(10),
               onTap: a.onTap == null
                   ? null
@@ -6331,7 +6358,7 @@ Widget _sqBtn(String icon, String tip, VoidCallback? onTap, {bool primary = fals
   child: Material(
     color: primary ? C.ac : C.card,
     borderRadius: BorderRadius.circular(10),
-    child: InkWell(
+    child: InkWell(mouseCursor: kClick, 
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Container(
@@ -6401,7 +6428,7 @@ Widget ledgerLine({
       ? line
       : Material(
           color: Colors.transparent,
-          child: InkWell(onTap: onTap, child: line),
+          child: InkWell(mouseCursor: kClick, onTap: onTap, child: line),
         );
   if (onEdit == null) return main;
   return IntrinsicHeight(

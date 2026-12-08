@@ -78,7 +78,7 @@ class _BankDetailsPageState extends State<BankDetailsPage> with Refetch {
           padding: const EdgeInsets.only(top: 3),
           child: Text.rich(TextSpan(children: [TextSpan(text: '$k  ', style: ts(size: 11.5, color: C.mu)), TextSpan(text: v, style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2))]),
               maxLines: k == 'Holder' ? 2 : 1, overflow: TextOverflow.ellipsis));
-      return InkWell(
+      return InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(12),
         onTap: () => pick(str(b['id'])),
         child: Container(
