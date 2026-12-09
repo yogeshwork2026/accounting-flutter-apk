@@ -171,11 +171,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
       await t.pump();
       expect(lookups, ['24AAACA1234B1Z5']);
-      expect(find.text('Anand Plywood House'), findsOneWidget); // in the Company name box
+      expect(find.text('Anand Plywood House'), findsNWidgets(2)); // in the Company name box (round 108: and the empty party name)
       expect(find.text('GST registered'), findsOneWidget);
       expect(find.textContaining('Registered: ANAND PLY PRIVATE LIMITED'), findsOneWidget);
       // the user changes the company name
-      await t.enterText(find.text('Anand Plywood House'), 'Anand Ply (Raipur)');
+      await t.enterText(find.text('Anand Plywood House').first, 'Anand Ply (Raipur)');
       await t.pump();
       final st = t.state(find.byType(PartyForm)) as dynamic;
       st.s('name', 'Anand');

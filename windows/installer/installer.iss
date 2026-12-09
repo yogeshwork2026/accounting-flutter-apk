@@ -12,9 +12,9 @@
   #error "build\windows\x64\runner\Release\plywood_accounts.exe not found - run flutter build windows --release first"
 #endif
 #define HasRedist FileExists(SourcePath + "vc_redist.x64.exe")
-; round 103: the version shown in Windows "Apps" (ISCC /DAppVer=1.0.107 … to set another)
+; round 103: the version shown in Windows "Apps" (ISCC /DAppVer=1.0.108 … to set another)
 #ifndef AppVer
-  #define AppVer "1.0.107"
+  #define AppVer "1.0.108"
 #endif
 
 [Setup]

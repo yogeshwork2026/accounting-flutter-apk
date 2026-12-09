@@ -16,6 +16,17 @@ import 'common.dart';
 import 'registry.dart' show createForm;
 import 'print.dart' show shareTablePdf;
 
+/// round 108: a product counted in pieces (PCS) – the Product form shows no sq.ft box for it
+bool isPcsUnit(dynamic u) => RegExp(r'^(pcs?|pieces?|nos?)\.?$', caseSensitive: false).hasMatch(str(u).trim());
+
+/// round 108: the HSN code, unit and selling price set on a category (a sub-category's own first, then its main category's)
+M catDefaultsOf(M db, dynamic cat, dynamic sub) {
+  M? c(dynamic id) => truthy(id) ? catsOf(db).where((x) => eqId(x['id'], id)).firstOrNull : null;
+  final s0 = c(sub), c0 = c(cat);
+  String pick(String k) => str(s0?[k]).trim().ifEmpty(str(c0?[k]).trim());
+  return {'hsn': pick('hsn'), 'unit': pick('unit'), 'sell': pick('sell').isEmpty ? '' : numRaw(n0(pick('sell')))};
+}
+
 String gdName(M db, dynamic id) => str(godowns(db).where((g) => eqId(g['id'], id)).firstOrNull?['name'] ?? id);
 
 M prodErr(M f, M db, bool sh) {
@@ -35,6 +46,8 @@ M prodErr(M f, M db, bool sh) {
   if (t('unit').isEmpty && sh) e['unit'] = 'Primary unit is required';
   if (isSqUnit(f['unit'])) {
     // round 7: kept in sq.ft – 1 sq.ft per unit, nothing to enter
+  } else if (isPcsUnit(f['unit'])) {
+    // round 108: PCS – no sq.ft box, nothing to enter
   } else if (t('sqft').isEmpty) {
     if (sh) e['sqft'] = 'Sq.ft per unit is required';
   } else if (bad('sqft')) {
@@ -68,7 +81,8 @@ M prodErr(M f, M db, bool sh) {
 
 // purchases and challans made after the opening (so a new target quantity replaces the stock instead of adding to it)
 double _txnNet(M db, dynamic id) {
-  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && !truthy(x['adj']) && !truthy(x['pend'])), (x) => n0(x['qty']));
+  // round 108: in GST mode the stock moved by STP entries comes as one hidden line (stpStk) – it is not opening stock
+  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])), (x) => n0(x['qty']));
   final sold = sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], id)), (i) => n0(i['qty'])));
   return buy - sold;
 }
@@ -92,6 +106,30 @@ class _ProductFormState extends State<ProductForm> {
   M? get init => widget.init;
   late M f;
   bool sh = false, busy = false;
+  /// round 108: the values last filled in from the category (a value the user typed is never replaced)
+  M _fromCat = {};
+
+  /// round 108: the category's HSN code, unit and selling price go into the boxes that are empty or still hold the
+  /// previous category's value
+  void _catFill() {
+    final d = catDefaultsOf(db, f['cat'], f['sub']);
+    for (final k in const ['hsn', 'unit', 'sell']) {
+      final v = str(d[k]);
+      if (v.isEmpty) continue;
+      final cur = str(f[k]).trim();
+      final fresh = cur.isEmpty || cur == str(_fromCat[k]) || (k == 'unit' && init == null && cur == 'Sheet' && !_fromCat.containsKey('unit'));
+      if (!fresh || cur == v) continue;
+      if (k == 'unit') {
+        s('unit', v, notify: false);
+      } else {
+        f[k] = v;
+      }
+      _fromCat[k] = v;
+    }
+  }
+
+  /// for tests: the same fill as picking a category
+  void catFillForTest() => _catFill();
 
   dynamic parentOf(dynamic id) => catsOf(db).where((c) => eqId(c['id'], id)).firstOrNull?['parent'];
 
@@ -123,7 +161,15 @@ class _ProductFormState extends State<ProductForm> {
     }
   }
 
-  void s(String k, String v) => setState(() {
+  void s(String k, String v, {bool notify = true}) {
+    if (!notify) return _set(k, v);
+    setState(() {
+      _set(k, v);
+      if (k == 'sub') _catFill(); // round 108
+    });
+  }
+
+  void _set(String k, String v) {
         final prev = {...f};
         f[k] = v;
         // round 7: a product kept in sq.ft is 1 sq.ft per unit; its pieces are set with "Sq.ft per piece"
@@ -140,7 +186,7 @@ class _ProductFormState extends State<ProductForm> {
           final sq = sizeSqft(v);
           f['sqft'] = sq != 0 ? numRaw(sq) : '';
         }
-      });
+  }
 
   void save() {
     setState(() => sh = true);
@@ -239,6 +285,7 @@ class _ProductFormState extends State<ProductForm> {
                   c: (v) => setState(() {
                         f['cat'] = v;
                         f['sub'] = '';
+                        _catFill(); // round 108: the category's HSN code, unit and selling price
                       }),
                   o: catsOf(db).where((c) => !truthy(c['parent'])).map((c) => [c['id'], c['name']]).toList()),
               if (subs.isNotEmpty)
@@ -254,11 +301,11 @@ class _ProductFormState extends State<ProductForm> {
                     hint: '"${catsOf(db).where((c) => eqId(c['id'], f['cat'])).firstOrNull?['name'] ?? ''}" has sub-categories'),
               Fld(l: 'Product name', req: true, e: er('name'), v: f['name'], c: (v) => s('name', v), ph: 'e.g. 18mm 8x4 BWP', autoFocus: init == null),
             ]),
-            Grid(cols: 2, children: [
+            Grid(cols: isPcsUnit(f['unit']) ? 1 : 2, children: [
               Fld(l: 'Primary unit (stock kept in this)', req: true, ns: true, e: er('unit'), v: f['unit'], c: (v) => s('unit', v), o: UNITS),
               if (isSqUnit(f['unit']))
                 Fld(l: 'Sq.ft per piece', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in sq.ft (with the pieces it makes)')
-              else
+              else if (!isPcsUnit(f['unit'])) // round 108: PCS needs no sq.ft box
                 Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
             ]),
           ]),

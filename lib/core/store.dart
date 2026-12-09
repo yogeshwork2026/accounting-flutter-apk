@@ -52,7 +52,7 @@ class DataLayer {
         }).toList();
         var settings = maps(full['settings']);
         if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Accounting', 'banks': [], 'godowns': []}];
-        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo']) {
+        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo', 'waAuto', 'waTemplate', 'waNumber', 'waLang', 'waReady', 'waDefaults']) {
           if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
         }
         if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';
@@ -100,7 +100,18 @@ class DataLayer {
       }
       throw ApiError('Could not load data from the server: ${e.message}', status: e.status, offline: e.offline); // round 99: keep why
     }
-    final cats = maps(res[2]).map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], if (truthy(c['parentId'])) 'parent': c['parentId']}).toList();
+    final cats = maps(res[2])
+        .map((c) => <String, dynamic>{
+              'id': c['id'],
+              'code': str(c['code']),
+              'name': c['name'],
+              if (truthy(c['parentId'])) 'parent': c['parentId'],
+              // round 108: the defaults of the category's products
+              if (truthy(c['hsn'])) 'hsn': str(c['hsn']),
+              if (truthy(c['unit'])) 'unit': str(c['unit']),
+              if (c['sell'] != null && c['sell'] != '') 'sell': n0(c['sell']),
+            })
+        .toList();
     final parties = maps(res[0])
         .map((p) => <String, dynamic>{
               'id': p['id'],
@@ -227,7 +238,15 @@ class DataLayer {
         'obQty': p['obQty'] != null && p['obQty'] != '' ? n0(p['obQty']) : 0,
         'obRate': p['obRate'] != null && p['obRate'] != '' ? n0(p['obRate']) : 0,
       };
-  static M _catBody(M c) => {'id': c['id'], if (truthy(c['code'])) 'code': c['code'], 'name': c['name'], 'parentId': truthy(c['parent']) ? c['parent'] : null};
+  static M _catBody(M c) => {
+        'id': c['id'],
+        if (truthy(c['code'])) 'code': c['code'],
+        'name': c['name'],
+        'parentId': truthy(c['parent']) ? c['parent'] : null,
+        // round 108: sent only when the book has them (left out = kept on the server)
+        for (final k in const ['hsn', 'unit', 'sell'])
+          if (c.containsKey(k)) k: c[k],
+      };
   static M _bankBody(M b) => {'id': b['id'], 'name': b['name'], 'kind': b['kind']};
   static M _godownBody(M g) => {'id': g['id'], 'name': g['name']};
   static List<M> _banksOf(M? d) => maps(firstSettings(d)?['banks']);
@@ -635,8 +654,10 @@ class AppStore extends ChangeNotifier {
       toast?.call(e is ApiError && e.auth ? 'Session expired — please log in again' : (e is ApiError ? e.message : 'Save failed — please retry'));
     };
     try {
-      _loadedRev = await Api.checkRev(force: true);
+      // round 108 (speed): the change number and the book are asked for at the same time (one wait, not two)
+      final rev = Api.checkRev(force: true).then<String?>((v) => v, onError: (_) => null);
       final d = await DataLayer.loadAll();
+      _loadedRev = await rev;
       trace('load: got db');
       _raw = d;
       db = deepCopy(d) as M;

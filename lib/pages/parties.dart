@@ -165,6 +165,7 @@ class _PartyFormState extends State<PartyForm> {
   String _gstAsked = '', _gstMsg = '';
   bool _gstBusy = false, _gstBad = false;
   String _coAuto = ''; // the company name last filled in by the lookup (a name the user typed is never replaced)
+  final M _gstAuto = {}; // round 108: the other boxes last filled in by the lookup
 
   Future<void> _fetchGst() async {
     final g = str(f['gst']);
@@ -185,6 +186,23 @@ class _PartyFormState extends State<PartyForm> {
           f['company'] = co;
           _coAuto = co;
         }
+        // round 108: the rest of the registration goes into the boxes that are still empty (or hold the last lookup's
+        // value) – the party name, address, e-mail and mobile; everything stays editable
+        void fill(String k, String v) {
+          v = v.trim();
+          if (v.isEmpty) return;
+          final now = str(f[k]).trim();
+          if (now.isEmpty || now == str(_gstAuto[k])) {
+            f[k] = v;
+            _gstAuto[k] = v;
+          }
+        }
+
+        fill('name', co);
+        fill('address', [str(r['address']), if (str(r['pincode']).isNotEmpty && !str(r['address']).contains(str(r['pincode']))) str(r['pincode'])].where((x) => x.isNotEmpty).join(', '));
+        if (vEmail(str(r['email'])).isEmpty) fill('email', str(r['email']).toLowerCase());
+        final mob = str(r['mobile']).replaceAll(RegExp(r'\D'), '');
+        if (mob.length >= 10) fill('mobile', mob.substring(mob.length - 10));
         _gstMsg = [
           if (str(r['legalName']).isNotEmpty) 'Registered: ${r['legalName']}',
           if (str(r['tradeName']).isNotEmpty && str(r['tradeName']) != str(r['legalName'])) 'Trade name: ${r['tradeName']}',
@@ -196,7 +214,9 @@ class _PartyFormState extends State<PartyForm> {
       if (!mounted || str(f['gst']) != g) return;
       setState(() {
         _gstBad = true;
-        _gstMsg = e is ApiError ? e.message : 'Could not fetch the GST details – type the company name yourself';
+        // round 108: the lookup never stops the form – a failed / slow GST service only shows this line
+        _gstMsg = e is ApiError && e.message.isNotEmpty && !e.offline ? e.message : 'Could not fetch the GST details – type the company name yourself';
+        _gstAsked = ''; // the same GSTIN may be tried again
       });
     } finally {
       if (mounted) setState(() => _gstBusy = false);

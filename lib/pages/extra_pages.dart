@@ -1316,6 +1316,33 @@ class _CompanyProfileState extends State<CompanyProfile> {
                   onChanged: (v) => _patch({'waAfterOk': v == true}, ''),
                   title: Text("After approving a challan, offer WhatsApp with the challan details and the party's updated balance", style: ts()),
                 ),
+                // round 108: WhatsApp (MSG91) sent by the server when a challan is approved, with the challan PDF
+                const SizedBox(height: 6),
+                Text('WhatsApp to the party on approval (MSG91)', style: ts(w: FontWeight.w700)),
+                CheckTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: f['waAuto'] != false,
+                  onChanged: (v) => _patch({'waAuto': v == true}, v == true ? 'WhatsApp on approval turned on' : 'WhatsApp on approval turned off'),
+                  title: Text('When a challan is approved, send the MSG91 WhatsApp template with the challan PDF to the party\'s mobile', style: ts()),
+                ),
+                Wrap(spacing: 12, children: [
+                  Fld(
+                      l: 'Template name',
+                      v: str(f['waTemplate']),
+                      c: (v) => setState(() => f['waTemplate'] = v),
+                      ph: str(asMap(f['waDefaults'])['template']).ifEmpty('pdf_attachment_gst_stp_update'),
+                      noCaps: true,
+                      width: 300),
+                  Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), c: (v) => setState(() => f['waNumber'] = v), ph: str(asMap(f['waDefaults'])['number']).ifEmpty('91XXXXXXXXXX'), width: 200),
+                  Fld(l: 'Language code', v: str(f['waLang']), c: (v) => setState(() => f['waLang'] = v), ph: str(asMap(f['waDefaults'])['lang']).ifEmpty('en'), noCaps: true, width: 120),
+                  btnFldW(Btn('Save WhatsApp', icon: 'Save', onTap: () => _patch({'waTemplate': str(f['waTemplate']).trim(), 'waNumber': str(f['waNumber']).trim(), 'waLang': str(f['waLang']).trim()}, 'Saved WhatsApp settings'))),
+                ]),
+                Text(
+                  '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan. Empty boxes use the server\'s .env values. '
+                  '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; a failed message is shown and written to the Activity Log – the approval is never affected.'}',
+                  style: ts(size: Z.fsXs, color: f['waReady'] == false ? C.warn : C.mu),
+                ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
@@ -1778,3 +1805,7 @@ class _GodownsState extends State<Godowns> with Refetch {
     );
   }
 }
+
+
+/// round 108: a button lined up with the inputs of a field row
+Widget btnFldW(Widget b) => Padding(padding: const EdgeInsets.only(top: 21), child: b);

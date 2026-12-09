@@ -19,6 +19,24 @@ String catErr(String n, M db, dynamic id, dynamic parent) {
   return '';
 }
 
+/// round 108: the optional HSN code, unit and selling price of a category (the defaults of its products)
+List<Widget> catDefaultFields(M d, void Function(String k, String v) set, {double? width}) => [
+      Fld(l: 'HSN code (optional)', v: str(d['hsn']), c: (v) => set('hsn', v), e: vHsn(str(d['hsn']).trim()).isEmpty ? null : vHsn(str(d['hsn']).trim()), ml: 8, ph: '4, 6 or 8 digits', width: width),
+      Fld(l: 'Unit (optional)', ns: true, v: str(d['unit']), c: (v) => set('unit', v), o: [
+        ['', '— none —'],
+        ...UNITS.map((u) => [u, u])
+      ], width: width),
+      Fld(l: 'Selling price (₹, optional)', t: 'number', v: str(d['sell']), c: (v) => set('sell', v), e: str(d['sell']).trim().isNotEmpty && !(num0(d['sell']) >= 0) ? 'Must be 0 or more' : null, ph: '0.00', width: width),
+    ];
+
+/// round 108: what the server is sent for the defaults ('' clears one)
+M catDefaultBody(M d) => {
+      'hsn': str(d['hsn']).trim(),
+      'unit': str(d['unit']).trim(),
+      'sell': str(d['sell']).trim(),
+    };
+String catDefaultErr(M d) => vHsn(str(d['hsn']).trim()).ifEmpty(str(d['sell']).trim().isNotEmpty && !(num0(d['sell']) >= 0) ? 'Selling price must be 0 or more' : '');
+
 /// a button lined up with the inputs of a field row (.fld.btn-fld)
 Widget btnFld(Widget b) => Padding(padding: const EdgeInsets.only(top: 21), child: b);
 
@@ -32,6 +50,7 @@ class CategoriesPage extends StatefulWidget {
 class _CategoriesPageState extends State<CategoriesPage> with Refetch {
   String mode = 'new', cn = '', sub = '', pc = '', q = '', tf = '', pf = '';
   M stk = {};
+  M defs = {}; // round 108: HSN code, unit, selling price typed on the add form
   List<M>? cats;
   bool busy = true /* skeleton until the first load */;
   bool stkReady = false;
@@ -62,7 +81,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     // numbers (it used to draw from the old book, then redraw with new figures and order)
     final firstLoad = cats == null || !stkReady;
     final active = (cats != null && cats!.isNotEmpty ? cats! : catsOf(db))
-        .map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], 'parent': truthy(c['parent']) ? c['parent'] : (truthy(c['parentId']) ? c['parentId'] : null)})
+        .map((c) => <String, dynamic>{'id': c['id'], 'code': str(c['code']), 'name': c['name'], 'parent': truthy(c['parent']) ? c['parent'] : (truthy(c['parentId']) ? c['parentId'] : null), 'hsn': str(c['hsn']), 'unit': str(c['unit']), 'sell': c['sell'] == null ? '' : c['sell']})
         .toList();
     final adb = {...db, 'cats': active};
     List<M> kids(M c) => active.where((x) => eqId(x['parent'], c['id'])).toList();
@@ -79,8 +98,12 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     String lvl(dynamic id) => isSub(id) ? 'Sub-category' : 'Category';
     final tops = active.where((c) => !truthy(c['parent'])).toList();
 
-    Future<bool> addNewWith(String name0, String sub0) async {
+    Future<bool> addNewWith(String name0, String sub0, [M def = const {}]) async {
       final name = name0.trim();
+      if (catDefaultErr(def).isNotEmpty) {
+        notify(catDefaultErr(def));
+        return false;
+      }
       if (name.isEmpty) {
         notify('Enter the category name');
         return false;
@@ -91,7 +114,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
       }
       final sn = sub0.trim();
       try {
-        final created = await Api.categories.create({'name': name});
+        final created = await Api.categories.create({'name': name, ...catDefaultBody(def)});
         final id = asMap(created)['id'];
         if (sn.isNotEmpty) await Api.categories.create({'name': sn, 'parentId': id});
         setState(() => reload++);
@@ -105,21 +128,26 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     }
 
     Future<void> addNew() async {
-      if (await addNewWith(cn, sub)) setS(() => cn = sub = '');
+      if (await addNewWith(cn, sub, defs)) setS(() {
+        cn = sub = '';
+        defs = {};
+      });
     }
 
-    Future<bool> addSubWith(String pc, String sub0) async {
+    Future<bool> addSubWith(String pc, String sub0, [M def = const {}]) async {
       bool no(String m) {
         notify(m);
         return false;
       }
+
+      if (catDefaultErr(def).isNotEmpty) return no(catDefaultErr(def));
 
       if (pc.isEmpty) return no('Select the category');
       final sn = sub0.trim();
       if (sn.isEmpty) return no('Enter the sub-category name');
       if (active.any((c) => eqId(c['parent'], pc) && str(c['name']).toLowerCase() == sn.toLowerCase())) return no('Sub-category "$sn" already exists here');
       try {
-        await Api.categories.create({'name': sn, 'parentId': pc});
+        await Api.categories.create({'name': sn, 'parentId': pc, ...catDefaultBody(def)});
         setState(() => reload++);
         await store.up();
         notify('Saved sub-category ${catName(adb, pc)} › $sn');
@@ -131,7 +159,10 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
     }
 
     Future<void> addSub() async {
-      if (await addSubWith(pc, sub)) setS(() => sub = '');
+      if (await addSubWith(pc, sub, defs)) setS(() {
+        sub = '';
+        defs = {};
+      });
     }
 
     Future<void> del(M c) async {
@@ -147,6 +178,12 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
       } catch (e) {
         notify(e is ApiError ? e.message : 'Could not delete category');
       }
+    }
+
+    // round 108: the category's own defaults, shown in the list
+    String defTxt(M c) {
+      final t = [if (str(c['hsn']).isNotEmpty) str(c['hsn']), if (str(c['unit']).isNotEmpty) str(c['unit']), if (str(c['sell']).isNotEmpty) money(n0(c['sell']))].join(' · ');
+      return t.isEmpty ? '–' : t;
     }
 
     void edit(M c0) => openModal((ctx) => _EditCat(c0: c0, adb: adb, lvl: lvl(c0['id']), count: ps(c0).length, done: () => setS(() => reload++)), title: 'Edit ${lvl(c0['id']).toLowerCase()}', maxWidth: 520);
@@ -258,7 +295,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                 amount: money(val(c)),
                 amountLbl: 'Stock value',
                 amountColor: C.acTx,
-                facts: [('Products', '${ps(c).length}'), ('Stock', stockTxt(c)), if (!s && kids(c).isNotEmpty) ('Sub', '${kids(c).length}')],
+                facts: [('Products', '${ps(c).length}'), ('Stock', stockTxt(c)), if (!s && kids(c).isNotEmpty) ('Sub', '${kids(c).length}'), if (defTxt(c) != '–') ('Defaults', defTxt(c))],
                 menuTitle: str(c['name']),
                 onTap: () => openProducts(c),
                 actions: [
@@ -284,6 +321,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                   c: (m) => setState(() {
                         mode = m;
                         cn = sub = pc = '';
+                        defs = {};
                       }),
                   o: const [
                     ['new', 'New category'],
@@ -294,14 +332,18 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
               if (mode == 'new') ...[
                 Fld(l: 'Category name', req: true, v: cn, c: (v) => setState(() => cn = v), ph: 'e.g. Plywood', width: 260),
                 Fld(l: 'Sub-category name (optional)', v: sub, c: (v) => setState(() => sub = v), ph: 'e.g. 18 mm', width: 260),
+                ...catDefaultFields(defs, (k, v) => setState(() => defs = {...defs, k: v}), width: 180),
                 btnFld(Btn.primary('Add category', icon: 'Plus', onTap: addNew, height: Z.hIn)),
               ] else ...[
                 Fld(l: 'Category', req: true, v: pc, c: (v) => setState(() => pc = v), o: tops.map((c) => [c['id'], c['name']]).toList(), width: 260),
                 Fld(l: 'Sub-category name', req: true, v: sub, c: (v) => setState(() => sub = v), ph: 'e.g. 18 mm', width: 260),
+                ...catDefaultFields(defs, (k, v) => setState(() => defs = {...defs, k: v}), width: 180),
                 btnFld(Btn.primary('Add sub-category', icon: 'Plus', onTap: addSub, height: Z.hIn)),
               ],
             ]),
-            Text(mode == 'new' ? 'Adds a main category. Fill the sub-category only if you want one inside it (optional).' : 'Adds a sub-category inside the category you pick.',
+            Text(
+                (mode == 'new' ? 'Adds a main category. Fill the sub-category only if you want one inside it (optional).' : 'Adds a sub-category inside the category you pick.') +
+                    ' HSN code, unit and selling price are optional: new products of this category start with them.',
                 style: ts(size: Z.fsXs, color: C.mu)),
           ]),
         ),
@@ -332,8 +374,8 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
             pageRows: true, // round 66: page numbers on the desktop app
             loading: firstLoad,
             empty: 'No categories found',
-            h: const ['S No', 'Code', 'Name', 'Type', 'Sub-categories', 'Products', 'Stock qty', 'Stock value', ''],
-            numCols: const {4, 5, 6},
+            h: const ['S No', 'Code', 'Name', 'Type', 'HSN · Unit · Price', 'Sub-categories', 'Products', 'Stock qty', 'Stock value', ''],
+            numCols: const {5, 6, 7},
             onRow: (i) => openProducts(list[i]),
             rows: [
               for (var i = 0; i < list.length; i++)
@@ -350,6 +392,7 @@ class _CategoriesPageState extends State<CategoriesPage> with Refetch {
                       ])),
                     ),
                     s ? Tag(lvl(c['id'])) : Tag(lvl(c['id']), fg: C.info, bg: C.infoBg, border: C.infoBd),
+                    defTxt(c),
                     s ? '–' : (kids(c).isEmpty ? '–' : '${kids(c).length}'),
                     '${ps(c).length}',
                     stockTxt(c),
@@ -388,7 +431,8 @@ class _EditCat extends StatefulWidget {
 }
 
 class _EditCatState extends State<_EditCat> {
-  late M ed = {...widget.c0};
+  late M ed = {...widget.c0, 'sell': widget.c0['sell'] == null || widget.c0['sell'] == '' ? '' : numRaw(n0(widget.c0['sell']))};
+  bool busy = false;
   @override
   Widget build(BuildContext context) {
     final name = str(ed['name']);
@@ -397,20 +441,21 @@ class _EditCatState extends State<_EditCat> {
       final er = catErr(name, widget.adb, ed['id'], ed['parent']);
       if (er.isNotEmpty) return notify(er);
       final code = str(ed['code']).trim().toUpperCase();
+      if (catDefaultErr(ed).isNotEmpty) return notify(catDefaultErr(ed));
+      if (busy) return;
+      setState(() => busy = true);
       try {
-        await Api.categories.update(str(ed['id']), {'name': name.trim(), 'code': code});
-        store.up((d) {
-          final t = maps(d['cats']).where((c) => eqId(c['id'], ed['id'])).firstOrNull;
-          if (t != null) {
-            t['name'] = name.trim();
-            if (code.isNotEmpty) t['code'] = code;
-          }
-        });
+        final r = asMap(await Api.categories.update(str(ed['id']), {'name': name.trim(), 'code': code, ...catDefaultBody(ed)}));
+        // round 108: a changed HSN code / unit / selling price was written to the products too – the book is read again
+        await store.up();
         widget.done();
-        notify('Saved ${widget.lvl.toLowerCase()} ${name.trim()}');
+        final n = n0(r['applied']).toInt();
+        notify('Saved ${widget.lvl.toLowerCase()} ${name.trim()}${n > 0 ? ' · updated $n product${n == 1 ? '' : 's'}' : ''}', 'ok');
         if (context.mounted) Navigator.of(context).pop();
       } catch (e) {
         notify(e is ApiError ? e.message : 'Could not update category');
+      } finally {
+        if (mounted) setState(() => busy = false);
       }
     }
 
@@ -425,9 +470,12 @@ class _EditCatState extends State<_EditCat> {
             c: (v) => setState(() => ed['name'] = v),
             width: 260),
       ]),
-      Text('${widget.count} product(s) will show the new name.', style: ts(size: Z.fsXs, color: C.mu)),
+      const SizedBox(height: 6),
+      Wrap(spacing: 12, children: catDefaultFields(ed, (k, v) => setState(() => ed[k] = v), width: 180)),
+      Text('${widget.count} product(s) will show the new name. A changed HSN code, unit or selling price is written to all ${widget.count} product(s) of this ${widget.lvl.toLowerCase()} (each product can still be changed on its own form).',
+          style: ts(size: Z.fsXs, color: C.mu)),
       const SizedBox(height: 10),
-      Btn.primary('Save changes', icon: 'Save', onTap: save),
+      Btn.primary(busy ? 'Saving…' : 'Save changes', icon: 'Save', onTap: busy ? null : save),
     ]);
   }
 }
@@ -436,8 +484,8 @@ class _EditCatState extends State<_EditCat> {
 /// round 5: the add category / sub-category form, in a bottom sheet on the phone
 class _AddCatForm extends StatefulWidget {
   final List<M> tops;
-  final Future<bool> Function(String name, String sub) addNew;
-  final Future<bool> Function(String parent, String sub) addSub;
+  final Future<bool> Function(String name, String sub, [M def]) addNew;
+  final Future<bool> Function(String parent, String sub, [M def]) addSub;
   const _AddCatForm({required this.tops, required this.addNew, required this.addSub});
   @override
   State<_AddCatForm> createState() => _AddCatFormState();
@@ -445,10 +493,11 @@ class _AddCatForm extends StatefulWidget {
 
 class _AddCatFormState extends State<_AddCatForm> {
   String mode = 'new', cn = '', sub = '', pc = '';
+  M defs = {};
   bool busy = false;
   Future<void> go() async {
     setState(() => busy = true);
-    final ok = mode == 'new' ? await widget.addNew(cn, sub) : await widget.addSub(pc, sub);
+    final ok = mode == 'new' ? await widget.addNew(cn, sub, defs) : await widget.addSub(pc, sub, defs);
     if (!mounted) return;
     setState(() => busy = false);
     if (ok) Navigator.of(context).pop();
@@ -474,6 +523,7 @@ class _AddCatFormState extends State<_AddCatForm> {
           Fld(l: 'Category', req: true, v: pc, c: (v) => setState(() => pc = v), o: widget.tops.map((c) => [c['id'], c['name']]).toList()),
           Fld(l: 'Sub-category name', req: true, v: sub, c: (v) => setState(() => sub = v), ph: 'e.g. 18 mm'),
         ],
+        ...catDefaultFields(defs, (k, v) => setState(() => defs = {...defs, k: v})),
         const SizedBox(height: 8),
         Btn.primary(busy ? 'Saving…' : (mode == 'new' ? 'Add category' : 'Add sub-category'), icon: 'Plus', full: true, onTap: busy ? null : go),
       ]);

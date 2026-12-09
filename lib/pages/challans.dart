@@ -2,6 +2,7 @@
 // with approve (optionally collecting money), delete and cancel. Print, receipts, edit, return and payment edit come with
 // the Challans stage (see PORT_CHECKLIST.md).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -887,6 +888,7 @@ class _ApproveFormState extends State<ApproveForm> {
         if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
       }
       var rno = '', ano = '';
+      final cid = str(c['id']);
       store.up((d) {
         if (noRate.isNotEmpty) {
           final h = challansOf(d).firstWhere((x) => eqId(x['id'], c['id']));
@@ -918,6 +920,9 @@ class _ApproveFormState extends State<ApproveForm> {
             'date': dt,
           });
         }
+      }).then((_) {
+        // round 108: WhatsApp to the party – only after the server has saved the approval (not when it waits for the Admin)
+        if (!DataLayer.lastFailed && !DataLayer.lastQueued) sendApprovalWhatsapp(cid);
       });
       notify(
         '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to STP account' : ''}${ano.isNotEmpty ? ' · ${money(adjAmt)} adjusted from $acct advance ($ano)' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
@@ -1622,4 +1627,34 @@ String rangeLabel(String from, String to) {
       ? fmtD(from)
       : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
   return preset == null ? dates : '$preset · $dates';
+}
+
+
+/// round 108: after a challan is approved, the server sends the MSG91 WhatsApp template with the challan PDF to the
+/// party's mobile (Settings › Company profile › WhatsApp). The PDF is the one the app prints. Sent once per challan (the
+/// server checks); a failure shows a message and never changes the approval. Not set up / turned off → nothing happens.
+final Set<String> _waBusy = {};
+Future<void> sendApprovalWhatsapp(String id) async {
+  final co = firstSettings(store.db) ?? {};
+  if (co['waAuto'] == false || co['waReady'] == false) return;
+  if (!_waBusy.add(id)) return; // Approve pressed twice on this device
+  try {
+    final ch = challansOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;
+    if (ch == null || ch['status'] != 'Approved') return;
+    final bytes = await buildDocPdf(store.db!, ch, 'challan', await coNow());
+    final r = await Api.challanWhatsapp(id, base64Encode(bytes));
+    final m = asMap(r is Map && r['data'] is Map ? r['data'] : r);
+    if (truthy(m['sent'])) {
+      notify(str(m['message']).ifEmpty('WhatsApp sent'), 'ok');
+    } else if (!truthy(m['already']) && !truthy(m['off']) && str(m['message']).isNotEmpty) {
+      notify(str(m['message']), 'bad');
+    }
+  } on ApiError catch (e) {
+    if (e.status == 503) return; // WhatsApp is not set up on the server
+    notify('WhatsApp not sent: ${e.message}', 'bad');
+  } catch (e) {
+    trace('approval WhatsApp: $e');
+  } finally {
+    _waBusy.remove(id);
+  }
 }

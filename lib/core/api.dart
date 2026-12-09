@@ -81,7 +81,7 @@ class Api {
 
   static Map<String, String> _headers([String method = 'GET', String path = '']) {
     // round 87: Alter (Approvals page) and the Party Ledger's Edit – only the writes of the entry's own form
-    final w = method != 'GET' && path.isNotEmpty && !RegExp(r'^/(approvals|logs|ai|auth|order-chat|push)\b').hasMatch(path);
+    final w = method != 'GET' && path.isNotEmpty && !RegExp(r'^/(approvals|logs|ai|auth|order-chat|push)\b').hasMatch(path) && !path.endsWith('/whatsapp'); // round 108: the WhatsApp of an approval is never an approval request
     return {
       'Content-Type': 'application/json',
       if (_token != null) 'Authorization': 'Bearer $_token',
@@ -549,6 +549,8 @@ class Api {
   static Future<dynamic> settingsUpdate(M body) => api('/settings', method: 'PUT', body: body);
   static Future<dynamic> headsGet() => api('/heads');
   /// round 106: the registered details of a GSTIN (legal / trade name, status, state) – fills a party's Company name
+  /// round 108: WhatsApp (MSG91) to the party of an approved challan, with the challan PDF (base64)
+  static Future<dynamic> challanWhatsapp(String id, String pdfBase64) => api('/challans/${Uri.encodeComponent(id)}/whatsapp', method: 'POST', body: {'pdf': pdfBase64}, timeout: const Duration(seconds: 60));
   static Future<dynamic> gstLookup(String gstin) => api('/parties/gst-lookup/${Uri.encodeComponent(gstin)}');
   static Future<dynamic> headsReplace(M body) => api('/heads', method: 'PUT', body: body);
   static Future<dynamic> logsList(M params) => api('/logs', params: params);
