@@ -1329,7 +1329,10 @@ class _CompanyProfileState extends State<CompanyProfile> {
                 Wrap(spacing: 12, children: [
                   Fld(
                       l: 'Template name',
-                      v: str(f['waTemplate']),
+                      // round 109: MSG91_WA_TEMPLATE in the server .env picks the template; then this box is fixed
+                      v: asMap(f['waDefaults'])['templateFromEnv'] == true ? str(asMap(f['waDefaults'])['template']) : str(f['waTemplate']),
+                      dis: asMap(f['waDefaults'])['templateFromEnv'] == true,
+                      hint: asMap(f['waDefaults'])['templateFromEnv'] == true ? 'Set by MSG91_WA_TEMPLATE in the server .env' : null,
                       c: (v) => setState(() => f['waTemplate'] = v),
                       ph: str(asMap(f['waDefaults'])['template']).ifEmpty('pdf_attachment_gst_stp_update'),
                       noCaps: true,
@@ -1339,8 +1342,9 @@ class _CompanyProfileState extends State<CompanyProfile> {
                   btnFldW(Btn('Save WhatsApp', icon: 'Save', onTap: () => _patch({'waTemplate': str(f['waTemplate']).trim(), 'waNumber': str(f['waNumber']).trim(), 'waLang': str(f['waLang']).trim()}, 'Saved WhatsApp settings'))),
                 ]),
                 Text(
-                  '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan. Empty boxes use the server\'s .env values. '
-                  '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; a failed message is shown and written to the Activity Log – the approval is never affected.'}',
+                  '${str(asMap(f['waDefaults'])['template']) == 'birthday_wishes_template' ? 'Testing template: {{1}} = party name, {{2}} = challan no with GST and STP amounts, button = the challan PDF link.' : '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan.'} Empty boxes use the server\'s .env values. '
+                  '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; a failed message is shown and written to the Activity Log – the approval is never affected.'}'
+                  '${f['waReady'] != false && asMap(f['waDefaults'])['tracking'] != true ? ' Delivery cannot be confirmed until MSG91_WEBHOOK_SECRET is set and the MSG91 delivery webhook points to this server.' : ''}',
                   style: ts(size: Z.fsXs, color: f['waReady'] == false ? C.warn : C.mu),
                 ),
                 const SizedBox(height: 10),

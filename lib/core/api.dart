@@ -551,7 +551,35 @@ class Api {
   /// round 106: the registered details of a GSTIN (legal / trade name, status, state) – fills a party's Company name
   /// round 108: WhatsApp (MSG91) to the party of an approved challan, with the challan PDF (base64)
   static Future<dynamic> challanWhatsapp(String id, String pdfBase64) => api('/challans/${Uri.encodeComponent(id)}/whatsapp', method: 'POST', body: {'pdf': pdfBase64}, timeout: const Duration(seconds: 60));
-  static Future<dynamic> gstLookup(String gstin) => api('/parties/gst-lookup/${Uri.encodeComponent(gstin)}');
+  /// round 109: the WhatsApp state of a challan (accepted / sent / delivered / read / failed + MSG91's reason)
+  static Future<dynamic> challanWhatsappState(String id) => api('/challans/${Uri.encodeComponent(id)}/whatsapp');
+  /// round 109: the GST / WhatsApp API logs (Admin)
+  static Future<dynamic> apiLogs(String which, {int limit = 200}) => api('/api-logs', params: {'api': which, 'limit': limit});
+  /// round 109: the GST details of a complete GSTIN. The same GSTIN typed again within 5 minutes is answered from the
+  /// answer kept here – no new request (the server keeps one for 5 minutes too, for the other devices). A "no
+  /// registration found" answer is kept as well; a network / server error is not, so it may be tried again.
+  static Future<dynamic> gstLookup(String gstin) async {
+    final g = gstin.replaceAll(RegExp(r'\s'), '').toUpperCase();
+    final now = DateTime.now();
+    gstCache.removeWhere((_, v) => now.difference(v.at) >= gstCacheFor);
+    final hit = gstCache[g];
+    if (hit != null) {
+      if (hit.err != null) throw hit.err!;
+      return hit.data;
+    }
+    try {
+      // straight to the server (not the app's list cache, which follows the shop's change number, not 5 minutes)
+      final r = await _get('/parties/gst-lookup/${Uri.encodeComponent(g)}', null, null);
+      gstCache[g] = (at: DateTime.now(), data: r, err: null);
+      return r;
+    } on ApiError catch (e) {
+      if (e.status == 404 || e.status == 400) gstCache[g] = (at: DateTime.now(), data: null, err: e);
+      rethrow;
+    }
+  }
+
+  static const gstCacheFor = Duration(minutes: 5);
+  static final Map<String, ({DateTime at, dynamic data, ApiError? err})> gstCache = {};
   static Future<dynamic> headsReplace(M body) => api('/heads', method: 'PUT', body: body);
   static Future<dynamic> logsList(M params) => api('/logs', params: params);
   static Future<dynamic> logsCreate(M body) => api('/logs', method: 'POST', body: body);

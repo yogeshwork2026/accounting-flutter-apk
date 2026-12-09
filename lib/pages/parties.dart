@@ -330,7 +330,9 @@ class _PartyFormState extends State<PartyForm> {
     return o;
   }
 
+  bool _saved = false; // round 109: one save per form (a double click / Enter + click saved twice and closed twice)
   void onSave() {
+    if (_saved) return;
     setState(() => sh = true);
     final errs = {...partyErr(f, db, true), ...obErrs(true)};
     if (errs.isNotEmpty) {
@@ -348,6 +350,11 @@ class _PartyFormState extends State<PartyForm> {
         .where((p) => !eqId(p['id'], init?['id']) && str(p['code']).toUpperCase() == finalCode)
         .firstOrNull;
     if (dup != null) return notify('Party code "$finalCode" already exists for ${dup['name']}. Code must be unique.');
+    _saved = true;
+    // the page stays open when the save refused it (e.g. the opening balance check) → it may be pressed again
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _saved = false;
+    });
     widget.save({
       ...f,
       'code': finalCode,
@@ -677,16 +684,28 @@ class _PartyFormState extends State<PartyForm> {
   }
 }
 
+/// round 109: closes the Debtor / Creditor form page from inside it. On the desktop the form opens in the shell's own
+/// navigator (under the header and sidebar), so closing it through the app's root navigator removed the whole app –
+/// the black screen after "Save debtor". The form's own context finds the navigator that really holds it; a second
+/// press (double click, Enter + click) finds nothing left to close and does nothing.
+void closeFormPage(BuildContext ctx) {
+  if (!ctx.mounted) return;
+  final route = ModalRoute.of(ctx);
+  final nav = Navigator.maybeOf(ctx);
+  if (route == null || nav == null || !route.isCurrent || !nav.canPop()) return;
+  nav.pop();
+}
+
 /// round 54: the Edit party page on its own (from Pending Actions / the Dashboard's Incomplete dealers card) – saved
 /// the same way as on the Debtors / Creditors page
 void openPartyEdit(M p, {VoidCallback? done}) {
-  void save(M f) {
+  void save(M f, BuildContext ctx) {
     final t = deepCopy(store.db) as M;
     final r = saveParty(t, f);
     if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
       return notify('Opening balance cannot be less than what is already paid against it');
     store.up((d) => saveParty(d, f));
-    Navigator.of(rootCtx).pop();
+    closeFormPage(ctx);
     () async {
       await DataLayer.whenSaved();
       ctl.fetchAlerts();
@@ -697,7 +716,7 @@ void openPartyEdit(M p, {VoidCallback? done}) {
 
   final sup = p['type'] == 'Supplier';
   openModal(
-    (ctx) => PartyForm(init: p, kind: sup ? 'Creditor' : 'Debtor', save: save),
+    (ctx) => PartyForm(init: p, kind: sup ? 'Creditor' : 'Debtor', save: (f) => save(f, ctx)),
     title: 'Edit ${sup ? 'Supplier' : 'Customer'}: ${p['name']}',
     page: true,
     wide: true,
@@ -728,13 +747,13 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     ctl.fetchAlerts();
   }
 
-  void _save(M f) {
+  void _save(M f, BuildContext ctx) {
     final t = deepCopy(store.db) as M;
     final r = saveParty(t, f);
     if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
       return notify('Opening balance cannot be less than what is already paid against it');
     store.up((d) => saveParty(d, f));
-    Navigator.of(rootCtx).pop();
+    closeFormPage(ctx);
     _refetch();
     notify('Saved ${str(f['type']).toLowerCase()} ${f['name']}');
   }
@@ -748,7 +767,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
               ? 'Creditor'
               : 'Customer'}';
     openModal(
-      (ctx) => PartyForm(init: p, kind: kind, save: _save),
+      (ctx) => PartyForm(init: p, kind: kind, save: (f) => _save(f, ctx)),
       title: title,
       page: true,
       wide: true,
