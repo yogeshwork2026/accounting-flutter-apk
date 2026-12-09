@@ -27,10 +27,10 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/live.dart';
 import '../core/voice.dart';
+import '../ui/dictation.dart';
 import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
-import '../ui/voice_dialog.dart' show listenDesktop;
 import '../ui/widgets.dart';
 import 'assistant.dart' show AiChat, showImagePreview;
 import 'common.dart';
@@ -126,6 +126,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
   void dispose() {
     sub?.cancel();
     _readT?.cancel();
+    dict.dispose();
     input.dispose();
     focus.dispose();
     scroll.dispose();
@@ -246,31 +247,17 @@ class _OrderChatPageState extends State<OrderChatPage> {
   }
 
   // ── sending ──
-  // round 83/84: the mic of the input bar – speak, and the words are sent as a message at once
-  bool listening = false;
-  Future<void> _voice() async {
-    if (listening || sending) return;
-    setState(() => listening = true);
-    try {
-      final said = Voice.isDesktop ? await listenDesktop(prompt: 'Speak the order') : await Voice.listen(prompt: 'Speak the order');
-      final t = (said ?? '').trim();
-      if (t.isNotEmpty && mounted) {
-        // round 84: what was heard is sent at once (no Send press needed)
-        final old = input.text.trim();
-        input.text = old.isEmpty ? t : '$old $t';
-        await _send();
-      }
-    } on VoiceError catch (e) {
-      notify(e.message);
-    } catch (_) {
-      notify('Could not hear you. Please try again or type the order.');
-    } finally {
-      if (mounted) setState(() => listening = false);
-    }
+  // round 110: the mic of the input bar only types – the words go into the box as they are heard; a pause never sends,
+  // speaking again after a pause adds to the same box. Only the Send button sends (round 84 sent at once).
+  late final dict = Dictation(input, convert: voiceSentence)..addListener(_dictChanged);
+  bool get listening => dict.active;
+  void _dictChanged() {
+    if (mounted) setState(() {});
   }
 
   // round 85: the message shows at once (no spinner on the Send button); the server call runs in the background
   Future<void> _send() async {
+    await dict.stop(); // round 110: Send ends the listening
     final t = input.text.trim();
     final all = List<M>.from(staged);
     final f = all.firstOrNull;
@@ -770,7 +757,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
             decoration: BoxDecoration(color: C.bg, border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(20)),
             // round 99: a photo / PDF is attached → the Mic is inside the box, at its right end (speak the party name /
             // Cash or STP / the order: it is sent together with the photo)
-            padding: EdgeInsets.only(left: 12, right: staged.isNotEmpty && Voice.available ? 4 : 12),
+            padding: EdgeInsets.only(left: 12, right: Dictation.available && (staged.isNotEmpty || listening || input.text.trim().isNotEmpty) ? 4 : 12),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(
                 child: TextField(
@@ -782,28 +769,16 @@ class _OrderChatPageState extends State<OrderChatPage> {
                   keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.newline, // round 106: Enter = new line
                   style: ts(size: 14.5),
-                  decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
+                  decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: listening ? 'Listening… speak – pauses are fine, then press Send' : staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
                   // round 106: no send on Enter – the Send button sends
                 ),
               ),
-              if (staged.isNotEmpty && Voice.available)
+              // round 110: once there is text (or a photo, or it is listening) the mic sits inside the box and Send is next
+              // to it: tap it to stop listening, or to speak more into the same box
+              if (Dictation.available && (staged.isNotEmpty || listening || input.text.trim().isNotEmpty))
                 Padding(
                   padding: const EdgeInsets.only(left: 4, bottom: 3),
-                  child: Tooltip(
-                    message: listening ? 'Listening…' : 'Speak – sent with the photo',
-                    child: InkWell(mouseCursor: kClick, 
-                      key: const ValueKey('orderMic'),
-                      customBorder: const CircleBorder(),
-                      onTap: listening || sending ? null : _voice,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(color: listening ? C.bad : C.acSoft, shape: BoxShape.circle),
-                        alignment: Alignment.center,
-                        child: listening ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Ic('Mic', size: 17, color: C.acTx, stroke: 2),
-                      ),
-                    ),
-                  ),
+                  child: DictationMic(dict, disabled: sending, box: 32, icon: 17, btnKey: const ValueKey('orderMic'), idleTip: staged.isNotEmpty ? 'Speak – sent with the photo when you press Send' : 'Speak – the words are added to the box'),
                 ),
             ]),
           ),
@@ -813,23 +788,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
           listenable: input,
           builder: (_, __) {
             final can = !sending && (input.text.trim().isNotEmpty || staged.isNotEmpty);
-            Widget micB({bool soft = false}) => Tooltip(
-                  message: listening ? 'Listening…' : (staged.isNotEmpty ? 'Speak – sent with the photo' : 'Speak the order'),
-                  child: InkWell(mouseCursor: kClick, 
-                    key: const ValueKey('orderMic'),
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: listening || sending ? null : _voice,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(color: listening ? C.bad : (soft ? C.acSoft : C.ac), borderRadius: BorderRadius.circular(20)),
-                      alignment: Alignment.center,
-                      child: listening ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: soft ? C.bad : Colors.white)) : Ic('Mic', size: 18, color: soft ? C.acTx : Colors.white, stroke: 2),
-                    ),
-                  ),
-                );
+            Widget micB() => DictationMic(dict, disabled: sending, box: 40, icon: 18, filled: true, btnKey: const ValueKey('orderMic'), idleTip: 'Speak the order (the words are typed in the box)');
             // round 83: empty box (and no file) → the Mic button; as soon as there is text → the Send button
-            if (!sending && input.text.trim().isEmpty && staged.isEmpty && Voice.available) return micB();
+            if (!sending && input.text.trim().isEmpty && staged.isEmpty && !listening && Dictation.available) return micB();
             final send = Tooltip(
               message: 'Send',
               child: InkWell(mouseCursor: kClick, 
@@ -1144,7 +1105,13 @@ class _DispatchThread extends StatefulWidget {
 
 class _DispatchThreadState extends State<_DispatchThread> {
   M st = {};
-  bool busy = false, listening = false;
+  bool busy = false;
+  // round 110: the mic types into the box and keeps listening through pauses; Send sends
+  late final dict = Dictation(input, convert: voiceSentence)..addListener(_dictChanged);
+  bool get listening => dict.active;
+  void _dictChanged() {
+    if (mounted) setState(() {});
+  }
   String err = '';
   final input = TextEditingController();
   final scroll = ScrollController();
@@ -1169,6 +1136,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
   @override
   void dispose() {
     sub?.cancel();
+    dict.dispose();
     input.dispose();
     focus.dispose();
     scroll.dispose();
@@ -1279,32 +1247,11 @@ class _DispatchThreadState extends State<_DispatchThread> {
   }
 
   void _send() {
+    dict.stop(); // round 110: Send ends the listening
     final t = input.text.trim();
     if (t.isEmpty) return;
     input.clear();
     _reply({'text': t});
-  }
-
-  Future<void> _voice() async {
-    if (listening) return;
-    setState(() => listening = true);
-    try {
-      final said = Voice.isDesktop ? await listenDesktop(prompt: 'Speak your answer') : await Voice.listen(prompt: 'Speak your answer');
-      final t = (said ?? '').trim();
-      // round 96: what is heard is written in the box (check / change it, then press Send) – not sent by itself
-      if (t.isNotEmpty && mounted) {
-        final old = input.text.trimRight();
-        input.text = old.isEmpty ? t : '$old $t';
-        input.selection = TextSelection.collapsed(offset: input.text.length);
-        focus.requestFocus();
-      }
-    } on VoiceError catch (e) {
-      notify(e.message);
-    } catch (_) {
-      notify('Could not hear you. Please try again or type.');
-    } finally {
-      if (mounted) setState(() => listening = false);
-    }
   }
 
   Widget _line(M v) {
@@ -1445,27 +1392,13 @@ class _DispatchThreadState extends State<_DispatchThread> {
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
-                      hintText: listening ? 'Listening… speak now' : 'Type what is missing…',
+                      hintText: listening ? 'Listening… speak – pauses are fine, then press Send' : 'Type what is missing…',
                       hintStyle: ts(size: 14, color: listening ? C.bad : C.ph),
                       contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       // round 96: the mic sits inside the box – speak, the words are written here, then press Send
                       suffixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                      suffixIcon: Voice.available
-                          ? Tooltip(
-                              message: listening ? 'Listening…' : 'Speak – the words are typed here',
-                              child: InkWell(mouseCursor: kClick, 
-                                key: const ValueKey('threadMic'),
-                                borderRadius: BorderRadius.circular(17),
-                                onTap: working || listening ? null : _voice,
-                                child: SizedBox(
-                                  width: 34,
-                                  height: 34,
-                                  child: Center(
-                                    child: listening ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: C.bad)) : Ic('Mic', size: 18, color: working ? C.mu : C.acTx, stroke: 2),
-                                  ),
-                                ),
-                              ),
-                            )
+                      suffixIcon: Dictation.available
+                          ? DictationMic(dict, disabled: working, box: 34, icon: 18, btnKey: const ValueKey('threadMic'))
                           : null,
                     ),
                     // round 106: no send on Enter – the Send button sends

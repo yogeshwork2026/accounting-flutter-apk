@@ -170,6 +170,8 @@ class _PartyFormState extends State<PartyForm> {
   Future<void> _fetchGst() async {
     final g = str(f['gst']);
     if (g.length != 15 || vGst(g).isNotEmpty || g == _gstAsked) return;
+    // round 110: Settings › Printing Setup › GST Data API unticked → the API is never called
+    if (!gstApiOn(store.db)) return;
     _gstAsked = g;
     setState(() {
       _gstBusy = true;
@@ -215,7 +217,8 @@ class _PartyFormState extends State<PartyForm> {
       setState(() {
         _gstBad = true;
         // round 108: the lookup never stops the form – a failed / slow GST service only shows this line
-        _gstMsg = e is ApiError && e.message.isNotEmpty && !e.offline ? e.message : 'Could not fetch the GST details – type the company name yourself';
+        // round 110: any failure (no answer, an error page, a broken reply) is only this line – never a crash
+        _gstMsg = e is ApiError && e.message.isNotEmpty && !e.offline && e.message.length < 300 ? e.message : 'Could not fetch the GST details – type the company name yourself';
         _gstAsked = ''; // the same GSTIN may be tried again
       });
     } finally {

@@ -210,6 +210,9 @@ String fmtBankName(dynamic name, [String kind = 'Bank']) {
   return str(name).trim().replaceFirst(RegExp(r'^Bank\s*-\s*', caseSensitive: false), '').trim();
 }
 
+/// round 110: Settings › Printing Setup › GST Data API – on unless the Admin unticked it
+bool gstApiOn(M? db) => firstSettings(db)?['gstApi'] != false;
+
 M? firstSettings(M? db) {
   final s = asList(db?['settings']);
   return s.isEmpty

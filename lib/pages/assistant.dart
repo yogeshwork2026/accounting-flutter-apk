@@ -25,6 +25,7 @@ import '../core/js.dart';
 import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
+import '../ui/dictation.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -969,6 +970,7 @@ class _AssistantPageState extends State<AssistantPage> {
   late final AiChat chat = widget.chat ?? AiChat.i;
   bool get _embedded => widget.chat != null;
   final input = TextEditingController();
+  late final dict = Dictation(input, convert: voiceSentence); // round 110
   final focus = FocusNode();
   final scroll = ScrollController();
   int _seen = 0, _draft = 0;
@@ -983,6 +985,7 @@ class _AssistantPageState extends State<AssistantPage> {
     super.initState();
     chat.attach();
     chat.addListener(_changed);
+    dict.addListener(_dictChanged); // round 110: the box's hint says when it is listening
     if (!_embedded) AiChat.devPickDate = _pickDate;
     _draft = chat.draftNo;
     // round 106: Enter makes a new line (desktop and phone); only the Send button sends
@@ -1038,15 +1041,22 @@ class _AssistantPageState extends State<AssistantPage> {
   @override
   void dispose() {
     chat.removeListener(_changed);
+    dict.dispose();
     input.dispose();
     focus.dispose();
     scroll.dispose();
     super.dispose();
   }
 
+  bool _wasListening = false;
+  void _dictChanged() {
+    if (mounted && dict.active != _wasListening) setState(() => _wasListening = dict.active);
+  }
+
   void _send([String? t]) {
     final text = t ?? input.text;
     if ((text.trim().isEmpty && chat.staged == null) || chat.busy) return;
+    if (t == null) dict.stop(); // round 110: Send ends the listening; nothing heard later goes into the next message
     if (t == null) input.clear();
     _refocus = focus.hasFocus || t == null;
     chat.send(text);
@@ -1093,19 +1103,14 @@ class _AssistantPageState extends State<AssistantPage> {
   Widget build(BuildContext context) {
     final phone = isPhone(context);
     final lf = chat.lastFormIdx;
-    final mic = micBtn(
-      (said) {
-        // round 37: number words become digits ("five pieces" → "5 pieces", "nine eight seven…" → "987…"), so the
-        // values said go into the right form fields; text already typed in the box is kept in front of it
-        final heard = voiceSentence(said);
-        input.text = [input.text.trim(), heard].where((x) => x.isNotEmpty).join(' ');
-        _send();
-      },
-      prompt: 'Ask the assistant',
-      dis: chat.busy,
-      size: 18,
-      tabStop: true, // round 107: Tab – input → microphone → Send
-    );
+    // round 110: the mic only types: the words go into the box as they are heard, a pause never sends, speaking again
+    // after a pause adds to the same box; the Send button sends. (round 37: number words become digits.)
+    final Widget? mic = Dictation.available
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: DictationMic(dict, disabled: chat.busy, box: 34, icon: 18, btnKey: const ValueKey('micTabStop'), tabStop: true), // round 107: Tab – input → microphone → Send
+          )
+        : null;
     final header = _embedded
         ? Padding(
             padding: EdgeInsets.only(bottom: phone ? 6 : 10),
@@ -1358,7 +1363,7 @@ class _AssistantPageState extends State<AssistantPage> {
                       decoration: InputDecoration(
                         isDense: true,
                         border: InputBorder.none,
-                        hintText: st != null ? 'Add a message with it (optional)…' : p != null ? 'Type yes to save, or a change…' : 'Type instruction or ask anything…',
+                        hintText: dict.active ? 'Listening… speak – pauses are fine, then press Send' : st != null ? 'Add a message with it (optional)…' : p != null ? 'Type yes to save, or a change…' : 'Type instruction or ask anything…',
                         hintStyle: ts(size: 14, color: C.ph),
                         contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       ),

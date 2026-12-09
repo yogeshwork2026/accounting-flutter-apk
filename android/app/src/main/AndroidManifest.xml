@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <!-- round 81: push notifications (Pending Orders / SPH Orders, approvals) – Android 13+ asks the user once -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- round 110: the chat boxes listen inside the app (continuous dictation) – Android asks the user once -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application
         android:label="Accounting"
         android:usesCleartextTraffic="true"
@@ -62,6 +64,10 @@
         <!-- round 9: voice input (mic buttons) uses the phone's speech recognition -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH"/>
+        </intent>
+        <!-- round 110: SpeechRecognizer.isRecognitionAvailable needs to see the speech service (Android 11+) -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

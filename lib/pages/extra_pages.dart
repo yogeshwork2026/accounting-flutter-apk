@@ -957,7 +957,8 @@ const STATES = [
   'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman & Nicobar', 'Chandigarh', 'Dadra & Nagar Haveli and Daman & Diu', 'Delhi', 'Jammu & Kashmir', 'Ladakh',
   'Lakshadweep', 'Puducherry',
 ];
-const _CO_FIELDS = ['name', 'phone', 'phone2', 'email', 'website', 'gst', 'pan', 'address', 'city', 'state', 'pincode', 'bank', 'terms'];
+// round 110: bank details and terms are saved on Settings › Printing Setup (not with the profile, so neither overwrites the other)
+const _CO_FIELDS = ['name', 'phone', 'phone2', 'email', 'website', 'gst', 'pan', 'address', 'city', 'state', 'pincode'];
 
 class SettingsPage extends StatefulWidget {
   final PageArgs a;
@@ -981,7 +982,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ['profile', 'Company profile', 'Building'],
             ['banks', 'Bank, OD & UPI accounts', 'Landmark'],
             ['godowns', 'Godowns', 'Package'],
-            ['printing', 'Printing setup', 'Printer'],
+            ['printing', 'Printing Setup', 'Printer'], // round 110: Printing Setup › Printing, WhatsApp messages, GST data API
           ],
         ),
       ),
@@ -989,9 +990,222 @@ class _SettingsPageState extends State<SettingsPage> {
       if (tab == 'profile') const CompanyProfile(),
       if (tab == 'banks') const BankAccounts(),
       if (tab == 'godowns') const Godowns(),
-      if (tab == 'printing') const AppCard(title: 'Printing setup', ic: 'Printer', child: PrintSetup()),
+      if (tab == 'printing') const PrintingSetupTab(),
     ],
   );
+}
+
+/// round 110: Settings › Printing Setup – A. Printing Setup (paper / printer, bank details and terms printed on the
+/// invoice, the STP logo tick), B. WhatsApp Message Settings (every event that sends a WhatsApp, each with its own
+/// tick) and C. GST Data API Settings (the GST details lookup on / off). Only the Admin can change them (the server
+/// checks); a failed save shows a message and the tick goes back.
+class PrintingSetupTab extends StatefulWidget {
+  const PrintingSetupTab({super.key});
+  @override
+  State<PrintingSetupTab> createState() => _PrintingSetupTabState();
+}
+
+class _PrintingSetupTabState extends State<PrintingSetupTab> {
+  late M f = {...?firstSettings(store.db)};
+  bool loaded = false, savingPrint = false, printDirty = false;
+  final Set<String> _busy = {};
+
+  @override
+  void initState() {
+    super.initState();
+    Api.settingsGet()
+        .then((res) {
+          if (mounted && res is Map) {
+            setState(() {
+              f = {...f, ...Map<String, dynamic>.from(res)};
+              loaded = true;
+            });
+          }
+        })
+        .catchError((_) {
+          if (mounted) setState(() => loaded = true);
+        });
+  }
+
+  bool get admin => isAdmin(ctl.me);
+
+  Future<void> _patch(M body, String ok) async {
+    final key = body.keys.join(',');
+    if (!_busy.add(key)) return;
+    final old = {for (final k in body.keys) k: f[k]};
+    setState(() => f = {...f, ...body}); // the tick moves at once …
+    try {
+      final saved = await Api.settingsUpdate(body);
+      if (mounted && saved is Map) setState(() => f = {...f, ...Map<String, dynamic>.from(saved)});
+      await store.up();
+      if (ok.isNotEmpty) notify(ok, 'ok');
+    } catch (e) {
+      if (mounted) setState(() => f = {...f, ...old}); // … and goes back when the server did not save it
+      notify(_err(e, 'Could not update the setting'));
+    } finally {
+      _busy.remove(key);
+    }
+  }
+
+  Future<void> _savePrint() async {
+    setState(() => savingPrint = true);
+    try {
+      final body = {'bank': str(f['bank']).trim(), 'terms': str(f['terms']).trim()};
+      final saved = await Api.settingsUpdate(body);
+      if (mounted) {
+        setState(() {
+          if (saved is Map) f = {...f, ...Map<String, dynamic>.from(saved)};
+          printDirty = false;
+        });
+      }
+      await store.up();
+      notify('Saved printing details', 'ok');
+    } catch (e) {
+      notify(_err(e, 'Could not save the printing details'));
+    } finally {
+      if (mounted) setState(() => savingPrint = false);
+    }
+  }
+
+  Widget _tick({required bool value, required String title, String? sub, required void Function(bool v) onChanged, Key? key}) => CheckTile(
+    key: key,
+    contentPadding: EdgeInsets.zero,
+    controlAffinity: ListTileControlAffinity.leading,
+    value: value,
+    onChanged: admin ? (v) => onChanged(v == true) : null,
+    title: Text(title, style: ts(w: FontWeight.w700)),
+    subtitle: sub == null ? null : Text(sub, style: ts(size: Z.fsXs, color: C.mu)),
+  );
+
+  /// the events that send a WhatsApp – from the server (round 110); an older server: the one event it has
+  List<M> get waEvents {
+    final l = f['waEvents'];
+    if (l is List && l.isNotEmpty) return maps(l);
+    return [
+      {'key': 'waAuto', 'event': 'challanApproved', 'label': 'Challan approved', 'detail': "When a challan or a direct sale is approved, the MSG91 WhatsApp template with the challan PDF goes to the party's mobile", 'on': f['waAuto'] != false},
+    ];
+  }
+
+  Widget _printing() => AppCard(
+    title: 'A. Printing Setup',
+    ic: 'Printer',
+    action: printDirty ? toneTag('Unsaved changes', 'warn') : null,
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Paper and printer (this device)', style: ts(w: FontWeight.w700)),
+      const SizedBox(height: 6),
+      const PrintSetup(),
+      const SizedBox(height: 14),
+      Text('Printed on the invoice', style: ts(w: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Grid(cols: 2, children: [
+        Fld(l: 'Bank details (shown on GST invoices)', v: str(f['bank']), dis: !admin, c: (v) => setState(() {
+              printDirty = true;
+              f['bank'] = v;
+            }), ph: 'Bank, A/c no, IFSC'),
+        Fld(l: 'Terms & conditions', v: str(f['terms']), dis: !admin, c: (v) => setState(() {
+              printDirty = true;
+              f['terms'] = v;
+            }), ph: 'Goods once sold will not be taken back.'),
+      ]),
+      if (admin)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Btn.primary(savingPrint ? 'Saving…' : 'Save printing details', icon: 'Save', onTap: savingPrint || !printDirty ? null : _savePrint),
+        ),
+      if (!Api.gstOnly) ...[
+        // round 92: the STP (Kachha) setting is in GST + STP mode only
+        const SizedBox(height: 8),
+        _tick(
+          value: truthy(f['cashShowCo']),
+          title: 'Show company name & logo on STP (Kachha) challan',
+          sub: 'Ticked: the logo, company name, address and phone numbers print on STP (Kachha) challans. Unticked: STP challans print without them. Tax challans always show them, quotations never do.',
+          onChanged: (v) => _patch({'cashShowCo': v}, v ? 'Saved: company name & logo will show on STP challans' : 'Saved: company name & logo hidden on STP challans'),
+        ),
+      ],
+      const SizedBox(height: 6),
+      Text('Company logos and the Kachha challan company details are on Settings › Company profile.', style: ts(size: Z.fsXs, color: C.mu)),
+    ]),
+  );
+
+  Widget _whatsapp() {
+    final d = asMap(f['waDefaults']);
+    final fromEnv = d['templateFromEnv'] == true;
+    return AppCard(
+      title: 'B. WhatsApp Message Settings',
+      ic: 'Send',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Each event below sends a WhatsApp message to the party by itself. Ticked: the message is sent for that event. Unticked: it is not sent.',
+            style: ts(size: Z.fsXs, color: C.mu)),
+        const SizedBox(height: 6),
+        for (final e in waEvents)
+          _tick(
+            key: ValueKey('waEvent-${str(e['event'])}'),
+            value: e['on'] != false,
+            title: str(e['label']),
+            sub: str(e['detail']),
+            onChanged: (v) {
+              final k = str(e['key']).ifEmpty('waAuto');
+              final list = [for (final x in waEvents) str(x['key']) == k ? {...x, 'on': v} : x];
+              _patch({k: v, 'waEvents': list}, v ? 'WhatsApp on "${e['label']}" turned on' : 'WhatsApp on "${e['label']}" turned off');
+            },
+          ),
+        const SizedBox(height: 10),
+        Text('MSG91 template', style: ts(w: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 12, children: [
+          Fld(
+              l: 'Template name',
+              // round 109: MSG91_WA_TEMPLATE in the server .env picks the template; then this box is fixed
+              v: fromEnv ? str(d['template']) : str(f['waTemplate']),
+              dis: fromEnv || !admin,
+              hint: fromEnv ? 'Set by MSG91_WA_TEMPLATE in the server .env' : null,
+              c: (v) => setState(() => f['waTemplate'] = v),
+              ph: str(d['template']).ifEmpty('pdf_attachment_gst_stp_update'),
+              noCaps: true,
+              width: 300),
+          Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), dis: !admin, c: (v) => setState(() => f['waNumber'] = v), ph: str(d['number']).ifEmpty('91XXXXXXXXXX'), width: 200),
+          Fld(l: 'Language code', v: str(f['waLang']), dis: !admin, c: (v) => setState(() => f['waLang'] = v), ph: str(d['lang']).ifEmpty('en'), noCaps: true, width: 120),
+          if (admin) btnFldW(Btn('Save WhatsApp', icon: 'Save', onTap: () => _patch({'waTemplate': str(f['waTemplate']).trim(), 'waNumber': str(f['waNumber']).trim(), 'waLang': str(f['waLang']).trim()}, 'Saved WhatsApp settings'))),
+        ]),
+        Text(
+          '${str(d['template']) == 'birthday_wishes_template' ? 'Testing template: {{1}} = party name, {{2}} = challan no with GST and STP amounts, button = the challan PDF link.' : '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan.'} Empty boxes use the server\'s .env values. '
+          '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; if WhatsApp (MSG91) fails or does not answer, a message is shown and written to the Activity Log – the approval is never affected.'}'
+          '${f['waReady'] != false && d['tracking'] != true ? ' Delivery cannot be confirmed until MSG91_WEBHOOK_SECRET is set and the MSG91 delivery webhook points to this server.' : ''}',
+          style: ts(size: Z.fsXs, color: f['waReady'] == false ? C.warn : C.mu),
+        ),
+      ]),
+    );
+  }
+
+  Widget _gst() => AppCard(
+    title: 'C. GST Data API Settings',
+    ic: 'Search',
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _tick(
+        key: const ValueKey('gstApiTick'),
+        value: f['gstApi'] != false,
+        title: 'Fetch the company details when a GST number is typed',
+        sub: 'Ticked: when a complete 15-character GSTIN is typed on a Debtor / Creditor, the GST data API fills the company name, address, e-mail and mobile. '
+            'Unticked: the GST data API is never called – type the details yourself.',
+        onChanged: (v) => _patch({'gstApi': v}, v ? 'GST data API turned on' : 'GST data API turned off – GST numbers are not looked up'),
+      ),
+      Text('If the GST data API fails or does not answer, a short line shows under the GSTIN box and the form keeps working.', style: ts(size: Z.fsXs, color: C.mu)),
+    ]),
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (!admin)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text('Only the Admin can change these settings.', style: ts(size: Z.fsXs, color: C.warn)),
+      ),
+    _printing(),
+    const SizedBox(height: 14),
+    _whatsapp(),
+    const SizedBox(height: 14),
+    _gst(),
+  ]);
 }
 
 final Map<String, Uint8List> _logoCache = {};
@@ -1055,17 +1269,6 @@ class _CompanyProfileState extends State<CompanyProfile> {
       notify(_err(e, 'Could not save company profile'));
     } finally {
       if (mounted) setState(() => saving = false);
-    }
-  }
-
-  Future<void> _patch(M body, String ok) async {
-    try {
-      await Api.settingsUpdate(body);
-      setState(() => f = {...f, ...body});
-      await store.up();
-      if (ok.isNotEmpty) notify(ok, 'ok');
-    } catch (e) {
-      notify(_err(e, 'Could not update setting'));
     }
   }
 
@@ -1288,65 +1491,7 @@ class _CompanyProfileState extends State<CompanyProfile> {
                     fld('Pincode', 'pincode', ml: 6, ph: '492001'),
                   ],
                 ),
-                sec('Printing'),
-                Grid(
-                  cols: 2,
-                  children: [
-                    fld('Bank details (shown on GST invoices)', 'bank', ph: 'Bank, A/c no, IFSC'),
-                    fld('Terms & conditions', 'terms', ph: 'Goods once sold will not be taken back.'),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (!Api.gstOnly) // round 92: the STP (Kachha) setting is in GST + STP mode only
-                CheckTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: truthy(f['cashShowCo']),
-                  onChanged: (v) => _patch({'cashShowCo': v == true}, v == true ? 'Saved: company name & logo will show on STP challans' : 'Saved: company name & logo hidden on STP challans'),
-                  title: Text('Show company name & logo on STP (Kachha) challan', style: ts(w: FontWeight.w700)),
-                  subtitle: Text(
-                    'Ticked: the logo, company name, address and phone numbers print on STP (Kachha) challans. Unticked: STP challans print without them. Tax challans always show them, quotations never do.',
-                    style: ts(size: Z.fsXs, color: C.mu),
-                  ),
-                ),
-                CheckTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: f['waAfterOk'] != false,
-                  onChanged: (v) => _patch({'waAfterOk': v == true}, ''),
-                  title: Text("After approving a challan, offer WhatsApp with the challan details and the party's updated balance", style: ts()),
-                ),
-                // round 108: WhatsApp (MSG91) sent by the server when a challan is approved, with the challan PDF
-                const SizedBox(height: 6),
-                Text('WhatsApp to the party on approval (MSG91)', style: ts(w: FontWeight.w700)),
-                CheckTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: f['waAuto'] != false,
-                  onChanged: (v) => _patch({'waAuto': v == true}, v == true ? 'WhatsApp on approval turned on' : 'WhatsApp on approval turned off'),
-                  title: Text('When a challan is approved, send the MSG91 WhatsApp template with the challan PDF to the party\'s mobile', style: ts()),
-                ),
-                Wrap(spacing: 12, children: [
-                  Fld(
-                      l: 'Template name',
-                      // round 109: MSG91_WA_TEMPLATE in the server .env picks the template; then this box is fixed
-                      v: asMap(f['waDefaults'])['templateFromEnv'] == true ? str(asMap(f['waDefaults'])['template']) : str(f['waTemplate']),
-                      dis: asMap(f['waDefaults'])['templateFromEnv'] == true,
-                      hint: asMap(f['waDefaults'])['templateFromEnv'] == true ? 'Set by MSG91_WA_TEMPLATE in the server .env' : null,
-                      c: (v) => setState(() => f['waTemplate'] = v),
-                      ph: str(asMap(f['waDefaults'])['template']).ifEmpty('pdf_attachment_gst_stp_update'),
-                      noCaps: true,
-                      width: 300),
-                  Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), c: (v) => setState(() => f['waNumber'] = v), ph: str(asMap(f['waDefaults'])['number']).ifEmpty('91XXXXXXXXXX'), width: 200),
-                  Fld(l: 'Language code', v: str(f['waLang']), c: (v) => setState(() => f['waLang'] = v), ph: str(asMap(f['waDefaults'])['lang']).ifEmpty('en'), noCaps: true, width: 120),
-                  btnFldW(Btn('Save WhatsApp', icon: 'Save', onTap: () => _patch({'waTemplate': str(f['waTemplate']).trim(), 'waNumber': str(f['waNumber']).trim(), 'waLang': str(f['waLang']).trim()}, 'Saved WhatsApp settings'))),
-                ]),
-                Text(
-                  '${str(asMap(f['waDefaults'])['template']) == 'birthday_wishes_template' ? 'Testing template: {{1}} = party name, {{2}} = challan no with GST and STP amounts, button = the challan PDF link.' : '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan.'} Empty boxes use the server\'s .env values. '
-                  '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; a failed message is shown and written to the Activity Log – the approval is never affected.'}'
-                  '${f['waReady'] != false && asMap(f['waDefaults'])['tracking'] != true ? ' Delivery cannot be confirmed until MSG91_WEBHOOK_SECRET is set and the MSG91 delivery webhook points to this server.' : ''}',
-                  style: ts(size: Z.fsXs, color: f['waReady'] == false ? C.warn : C.mu),
-                ),
+                // round 110: bank details, terms, the STP logo tick and the WhatsApp settings moved to Settings › Printing Setup
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,

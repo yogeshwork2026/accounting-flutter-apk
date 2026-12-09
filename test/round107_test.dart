@@ -99,6 +99,7 @@ void main() {
     addTearDown(mouse.removePointer);
     await t.pump();
     expect(RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1), SystemMouseCursors.click);
+    debugDefaultTargetPlatformOverride = null; // round 110: reset inside the test (newer Flutter checks before tear-down)
   });
 
   testWidgets('desktop AI Assistant: Tab goes message box → microphone → Send; Enter keeps making a new line', (t) async {
@@ -139,5 +140,6 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.newline);
     await t.pump();
     expect(t.widget<TextField>(box).controller!.text, startsWith('hello'));
+    debugDefaultTargetPlatformOverride = null; // round 110: reset inside the test (newer Flutter checks before tear-down)
   });
 }

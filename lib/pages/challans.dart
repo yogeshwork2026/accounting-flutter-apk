@@ -1655,6 +1655,7 @@ Future<void> _waFollow(String id, String no) async {
 
 Future<void> sendApprovalWhatsapp(String id) async {
   final co = firstSettings(store.db) ?? {};
+  // round 110: Settings › Printing Setup › WhatsApp Message Settings › "Challan approved" unticked → nothing is sent
   if (co['waAuto'] == false || co['waReady'] == false) return;
   if (!_waBusy.add(id)) return; // Approve pressed twice on this device
   try {
@@ -1678,7 +1679,9 @@ Future<void> sendApprovalWhatsapp(String id) async {
     if (e.status == 503) return; // WhatsApp is not set up on the server
     notify('WhatsApp not sent: ${e.message}', 'bad');
   } catch (e) {
+    // round 110: anything else (the PDF, a broken reply…) – one line, the app and the approval carry on
     trace('approval WhatsApp: $e');
+    notify('WhatsApp not sent for this challan (it could not be prepared). The approval is saved.', 'bad');
   } finally {
     _waBusy.remove(id);
   }

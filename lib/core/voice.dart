@@ -41,6 +41,49 @@ class Voice {
   }
 }
 
+/// round 110: continuous dictation on the phone (Android's own SpeechRecognizer, no "Speak now" pop-up). The words
+/// are sent to [onEvent] as they are heard: ('partial', text), ('final', text) at each pause, ('state', 'listening'),
+/// ('error', message) and ('end', why). It goes on listening after every pause until [dictateStop].
+class VoiceDictation {
+  static const _ch = Voice._ch;
+  static void Function(String kind, String value)? onEvent;
+  static bool _wired = false;
+  static void _wire() {
+    if (_wired) return;
+    _wired = true;
+    _ch.setMethodCallHandler((call) async {
+      final kind = call.method.startsWith('dict') ? call.method.substring(4).toLowerCase() : call.method;
+      try {
+        onEvent?.call(kind, call.arguments?.toString() ?? '');
+      } catch (_) {
+        // a dictation event never breaks the app
+      }
+      return null;
+    });
+  }
+
+  /// 'ok' (listening), 'unavailable' (no speech service: use [Voice.listen]) or 'denied' (no microphone permission)
+  static Future<String> start({String lang = 'en-IN'}) async {
+    _wire();
+    try {
+      return (await _ch.invokeMethod<String>('dictateStart', {'lang': lang})) ?? 'unavailable';
+    } on MissingPluginException {
+      return 'unavailable';
+    } on PlatformException catch (e) {
+      if (e.code == 'NO_METHOD') return 'unavailable';
+      throw VoiceError(e.message ?? 'Voice typing is not available on this phone');
+    }
+  }
+
+  static Future<void> stop() async {
+    try {
+      await _ch.invokeMethod('dictateStop');
+    } catch (_) {
+      // already stopped
+    }
+  }
+}
+
 class VoiceError implements Exception {
   final String message;
   VoiceError(this.message);
