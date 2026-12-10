@@ -555,6 +555,7 @@ class AppStore extends ChangeNotifier {
   /// a purchase, a change made on another phone…) still reloads the book, so balances stay exact.
   bool _applyWrite(WriteInfo w) {
     if (db == null || !w.clean || w.before == null || w.after == null || w.before != _loadedRev) return false;
+    if (w.method == 'PUT' && w.path.split('?').first == '/settings') return _applySettings(w);
     final m = RegExp(r'^/(vouchers|challans)(?:/([^/?]+))?$').firstMatch(w.path.split('?').first);
     if (m == null) return false;
     final table = m.group(1)!, id = m.group(2);
@@ -607,6 +608,30 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     return true;
   }
+  /// round 113 (speed): a saved switch of Settings (WhatsApp after approval, GST data API, MSG91 number) goes straight
+  /// into the book's settings – the whole book is not loaded again for one tick. Anything else still reloads.
+  static const _flagKeys = {'waAuto', 'gstApi', 'waNumber', 'waEvents', 'waReady', 'waAllowed', 'gstAllowed'};
+  bool _applySettings(WriteInfo w) {
+    if (w.writes != 1 || w.data is! Map) return false;
+    final data = Map<String, dynamic>.from(w.data as Map);
+    final sent = w.sent;
+    if (sent == null || sent.isEmpty || !sent.keys.every(_flagKeys.contains)) return false;
+    M patch(M? book) {
+      final b = book ?? <String, dynamic>{};
+      final list = maps(b['settings']).toList();
+      if (list.isEmpty) return b;
+      list[0] = {...list[0], for (final k in _flagKeys) if (data.containsKey(k) && data[k] != null) k: data[k]};
+      return {...b, 'settings': list};
+    }
+
+    db = patch(db);
+    if (_raw != null) _raw = patch(_raw);
+    _loadedRev = w.after;
+    trace('settings switch applied to the book: ${sent.keys.join(',')}');
+    notifyListeners();
+    return true;
+  }
+
   /// round 39: the server's change number when the book was last loaded (null: unknown / older server)
   String? _loadedRev;
 
@@ -738,7 +763,9 @@ class AppStore extends ChangeNotifier {
       final d = await DataLayer.loadAll();
       _loadedRev = r0;
       // nothing changed on the server: keep the screen as it is (no second round of page reloads)
-      if (db != null && jsonOf(d) == jsonOf(_raw)) return;
+      // round 113 (speed): only checked when the change number could not be read – the server's number already said
+      // that something changed, and writing two whole books out as text to compare them froze the app for a moment
+      if (db != null && r0 == null && jsonOf(d) == jsonOf(_raw)) return;
       _raw = d;
       db = deepCopy(d) as M;
       _settled = false;

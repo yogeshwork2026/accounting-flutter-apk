@@ -1249,6 +1249,68 @@ class LazyRows extends StatelessWidget {
   }
 }
 
+/// round 113 (speed): a long list inside the page's scroll that is drawn [step] rows at a time. Only the first rows are
+/// built when the page opens; the next ones are added as the user scrolls near the end (one scroll listener for the
+/// whole list – LazyChunk keeps one per block). Each row is its own RepaintBoundary, so scrolling repaints nothing.
+/// Used by Pending Actions on phones, where a list of hundreds of incomplete products made the app hang.
+class GrowList extends StatefulWidget {
+  final int count, step;
+  final Widget Function(BuildContext context, int i) item;
+  const GrowList({super.key, required this.count, required this.item, this.step = 30});
+  @override
+  State<GrowList> createState() => _GrowListState();
+}
+
+class _GrowListState extends State<GrowList> {
+  late int shown = widget.step;
+  ScrollPosition? pos;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final p = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+    if (p != pos) {
+      pos?.removeListener(_check);
+      pos = p;
+      pos?.addListener(_check);
+    }
+  }
+
+  @override
+  void didUpdateWidget(GrowList old) {
+    super.didUpdateWidget(old);
+    // a new search / tab: start again from the top rows
+    if (widget.count < old.count && shown > widget.step) shown = widget.step;
+  }
+
+  void _check() {
+    final p = pos;
+    if (!mounted || p == null || !p.hasContentDimensions || shown >= widget.count) return;
+    if (p.extentAfter < 900) setState(() => shown += widget.step);
+  }
+
+  @override
+  void dispose() {
+    pos?.removeListener(_check);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = math.min(shown, widget.count);
+    // the page is shorter than the screen → add the next rows after this frame
+    if (n < widget.count) WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      for (var i = 0; i < n; i++) RepaintBoundary(key: ValueKey('gr$i'), child: widget.item(context, i)),
+      if (n < widget.count)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Center(child: Text('Showing $n of ${widget.count} · scroll for more', style: ts(size: 11.5, color: C.mu))),
+        ),
+    ]);
+  }
+}
+
 class Tbl extends StatelessWidget {
   final List<dynamic> h;
   final List<List<dynamic>> rows;

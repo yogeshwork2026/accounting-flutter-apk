@@ -3,6 +3,7 @@
 // every read and write goes to the live API. Entries left in an old offline outbox are still sent once, then it is empty.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -51,6 +52,9 @@ class Api {
   }
 
   static String get base => '${serverUrl()}/api';
+
+  /// round 113: answers bigger than this (bytes) are decoded on a background thread
+  static int bigJson = 256 * 1024;
 
   /// round 97: build with  --dart-define=HTTPS_ONLY=true  (once the server has HTTPS) and the app refuses a plain
   /// http:// server address that is not on this computer or the local network
@@ -221,7 +225,10 @@ class Api {
     dynamic d;
     try {
       final sw = Stopwatch()..start();
-      d = jsonDecode(utf8.decode(r.bodyBytes));
+      // round 113 (speed): a big answer (the whole book) is read on a background thread, so the screen does not
+      // freeze while it is decoded (it took the app's only UI thread for a moment on every reload)
+      final bytes = r.bodyBytes;
+      d = bytes.length > bigJson ? await Isolate.run(() => jsonDecode(utf8.decode(bytes))) : jsonDecode(utf8.decode(bytes));
       if (r.bodyBytes.length > 50000) trace('decode $path ${r.bodyBytes.length}B ${sw.elapsedMilliseconds}ms');
     } catch (_) {
       d = <String, dynamic>{};
@@ -247,7 +254,7 @@ class Api {
       // since that copy (the server says so); then the whole book is not loaded again
       final after = r.headers['x-book-rev'];
       if (after != null) {
-        final info = WriteInfo(path, method, d is Map && d.containsKey('data') ? d['data'] : d, r.headers['x-book-rev-before'], after, int.tryParse(r.headers['x-book-writes'] ?? '') ?? -1, r.headers['x-book-clean'] == '1');
+        final info = WriteInfo(path, method, d is Map && d.containsKey('data') ? d['data'] : d, r.headers['x-book-rev-before'], after, int.tryParse(r.headers['x-book-writes'] ?? '') ?? -1, r.headers['x-book-clean'] == '1', body is Map ? Map<String, dynamic>.from(body) : null);
         try {
           if (onWrite?.call(info) == true) {
             _rev = after; // our own change: known, not "another device changed something"
@@ -624,7 +631,10 @@ class WriteInfo {
   final String? before, after;
   final int writes;
   final bool clean;
-  WriteInfo(this.path, this.method, this.data, this.before, this.after, this.writes, this.clean);
+
+  /// round 113: the body that was sent (a Settings switch is put into the book from it)
+  final M? sent;
+  WriteInfo(this.path, this.method, this.data, this.before, this.after, this.writes, this.clean, [this.sent]);
 }
 
 class _Hit {
