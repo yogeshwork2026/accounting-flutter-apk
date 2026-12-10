@@ -150,6 +150,18 @@ class PartyForm extends StatefulWidget {
   State<PartyForm> createState() => _PartyFormState();
 }
 
+/// round 111: GST names come in CAPITALS ("SHREE TRADERS") – shown as "Shree Traders"; short words such as PVT, LTD,
+/// LLP, HUF stay in capitals
+String titleCaseGst(String v) {
+  const keep = {'PVT', 'LTD', 'LLP', 'HUF', 'OPC', 'MS', 'M/S', 'II', 'III', 'GST'};
+  return v.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).map((w) {
+    final u = w.toUpperCase();
+    if (keep.contains(u.replaceAll(RegExp(r'[.,]'), ''))) return u;
+    if (w != u) return w; // already mixed case: as given
+    return w[0] + w.substring(1).toLowerCase();
+  }).join(' ');
+}
+
 class _PartyFormState extends State<PartyForm> {
   late final M db = store.db!;
   M? get init => widget.init;
@@ -181,12 +193,14 @@ class _PartyFormState extends State<PartyForm> {
     try {
       final r = asMap(await Api.gstLookup(g));
       if (!mounted || str(f['gst']) != g) return;
-      final co = str(r['company']).ifEmpty(str(r['tradeName'])).ifEmpty(str(r['legalName'])).trim();
+      // round 111: Company name = trade_name, Party name = legal_name (each falls back to the other)
+      final co = str(r['tradeName']).ifEmpty(str(r['company'])).ifEmpty(str(r['legalName'])).trim();
+      final legal = str(r['legalName']).ifEmpty(str(r['partyName'])).ifEmpty(co).trim();
       setState(() {
         final cur = str(f['company']).trim();
         if (co.isNotEmpty && (cur.isEmpty || cur == _coAuto)) {
-          f['company'] = co;
-          _coAuto = co;
+          f['company'] = titleCaseGst(co);
+          _coAuto = titleCaseGst(co);
         }
         // round 108: the rest of the registration goes into the boxes that are still empty (or hold the last lookup's
         // value) – the party name, address, e-mail and mobile; everything stays editable
@@ -200,8 +214,11 @@ class _PartyFormState extends State<PartyForm> {
           }
         }
 
-        fill('name', co);
-        fill('address', [str(r['address']), if (str(r['pincode']).isNotEmpty && !str(r['address']).contains(str(r['pincode']))) str(r['pincode'])].where((x) => x.isNotEmpty).join(', '));
+        fill('name', titleCaseGst(legal));
+        fill('address', str(r['address']));
+        fill('city', titleCaseGst(str(r['city'])));
+        fill('state', titleCaseGst(str(r['state'])));
+        fill('pincode', str(r['pincode']).replaceAll(RegExp(r'\D'), ''));
         if (vEmail(str(r['email'])).isEmpty) fill('email', str(r['email']).toLowerCase());
         final mob = str(r['mobile']).replaceAll(RegExp(r'\D'), '');
         if (mob.length >= 10) fill('mobile', mob.substring(mob.length - 10));
@@ -260,6 +277,7 @@ class _PartyFormState extends State<PartyForm> {
       'altMobile': '',
       'altMobile2': '',
       'address': '',
+      'city': '', 'state': '', 'pincode': '', // round 111
       'company': '',
       'gst': '',
       'loc': 'City',
@@ -370,6 +388,9 @@ class _PartyFormState extends State<PartyForm> {
       'gst': str(f['gst']).trim().toUpperCase(),
       'urp': str(f['gst']).trim().isEmpty, // round 106: no GST number → URP (Unregistered Person)
       'address': str(f['address']).trim(),
+      'city': str(f['city']).trim(), // round 111
+      'state': str(f['state']).trim(),
+      'pincode': str(f['pincode']).replaceAll(RegExp(r'\D'), ''),
       'loc': str(f['loc']).ifEmpty('City'),
       'group': str(f['group']).trim(),
       'creditLimit': str(f['creditLimit']).isEmpty ? '' : num0(f['creditLimit']),
@@ -550,6 +571,10 @@ class _PartyFormState extends State<PartyForm> {
                 c: (v) => s('address', v),
                 ph: 'Full street address, shop / office / warehouse location',
               ),
+              // round 111: filled from the GST details when a GSTIN is typed (all optional)
+              Fld(l: 'City', v: f['city'], c: (v) => s('city', v), ph: 'e.g. Raipur'),
+              Fld(l: 'State', v: f['state'], c: (v) => s('state', v), ph: 'e.g. Chhattisgarh'),
+              Fld(l: 'Pincode', t: 'number', v: f['pincode'], c: (v) => s('pincode', v), ml: 6, ph: '492001'),
             ],
           ),
           FormSec(

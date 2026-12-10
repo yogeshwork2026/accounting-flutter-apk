@@ -4,7 +4,7 @@ import "dart:io" show Platform;
 import "dart:isolate" show Isolate;
 import "dart:typed_data";
 
-import "package:flutter/foundation.dart" show kDebugMode;
+import "package:flutter/foundation.dart" show kDebugMode, defaultTargetPlatform, TargetPlatform;
 import "package:flutter/material.dart";
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show rootBundle;
@@ -1360,6 +1360,27 @@ Future<void> sharePdfBytes(String name, Future<Uint8List> Function(M co, Paper p
   if (share) return sendPdf(file, () async => build(await coNow(), report ? Paper.saved.forReport : Paper.saved));
   await _pdfModal(_PdfView(name: file, build: build, report: report), title: name);
 }
+
+/// round 112: a phone / tablet app (Android, iPhone) – it has the system share sheet; a computer does not
+bool get mobileShare => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
+/// round 112: Print – the PDF goes straight to the printer dialog (no preview screen), on the report paper
+Future<void> printPdfNow(String name, Future<Uint8List> Function(M co, Paper paper) build) async {
+  final file = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]+'), '-').trim().ifEmpty('print');
+  try {
+    Toasts.push('Preparing the PDF…', 'info');
+    final pp = Paper.saved.forReport;
+    final bytes = await build(await coNow(), pp);
+    final f = pp.fmt.height == double.infinity ? PdfPageFormat(pp.fmt.width, 297 * PdfPageFormat.mm) : pp.fmt;
+    await Printing.layoutPdf(onLayout: (_) async => bytes, name: file, format: f, dynamicLayout: false);
+  } catch (e) {
+    notify('Could not open printing: $e');
+  }
+}
+
+/// round 112: Download – the PDF is saved (phone: Downloads folder; computer: Downloads), no preview
+Future<void> downloadPdfNow(String name, Future<Uint8List> Function(M co, Paper paper) build) =>
+    savePdf(name, () async => build(await coNow(), Paper.saved.forReport));
 
 /// round 48: the company details for a PDF made without the preview (the same as the preview loads)
 Future<M> coNow() async {

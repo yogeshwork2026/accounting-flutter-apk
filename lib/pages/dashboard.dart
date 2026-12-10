@@ -288,7 +288,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             // round 98: Incomplete products (left) and Waiting for your approval (right), on the next row on a phone
             if (pa.containsKey('incompleteProducts'))
               tile('Incomplete products', '${n0(pa['incompleteProducts']).toInt()}',
-                  ic: 'Package', tone: n0(pa['incompleteProducts']) > 0 ? 'bad' : 'ok', sub: 'Missing HSN, name, selling price or sq.ft', page: 'Pending Actions', on: () => pendingEdit('products', n0(pa['incompleteProducts']).toInt())),
+                  ic: 'Package', tone: n0(pa['incompleteProducts']) > 0 ? 'bad' : 'ok', sub: 'Missing HSN, name, selling price (sq.ft: Sq.Ft products only)', page: 'Pending Actions', on: () => pendingEdit('products', n0(pa['incompleteProducts']).toInt())),
             if (n0(cn['approvals']) > 0 || pa.containsKey('incompleteProducts'))
               tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: n0(cn['approvals']) > 0 ? 'bad' : 'ok', sub: n0(cn['approvals']) > 0 ? 'Managers\' changes – they count after approval' : 'Nothing waiting', page: 'Approvals'),
           ]),

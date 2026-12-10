@@ -2,7 +2,6 @@
 
 Needs the round 60 backend (run its migration).
 
-
 - [x] Top: **From parties** – Add party, each with its own Amount; From total under the box.
 - [x] Below: **To parties / Expenses** – Add party and Add expense, each with its own Amount; To total under the box.
 - [x] The single Amount field is gone; Date, Mode, Reference, Narration and GST / Cash stay.

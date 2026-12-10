@@ -158,8 +158,11 @@ void main() {
       await t.pump();
       final f = st.f as M;
       expect(f['company'], 'Shree Traders');
-      expect(f['name'], 'Shree Traders');
-      expect(f['address'], '12, MG Road, Jaipur, 302001');
+      expect(f['name'], 'Kamal Kumar'); // round 111: Party Name = the legal name, Company = the trade name
+      // round 111: the pincode has its own box now (and state / city), so it is no longer added to the address
+      expect(f['address'], '12, MG Road, Jaipur');
+      expect(f['pincode'], '302001');
+      expect(f['state'], 'Rajasthan');
       expect(f['email'], 'shree@traders.in');
       expect(f['mobile'], '9000000000');
     }, server);

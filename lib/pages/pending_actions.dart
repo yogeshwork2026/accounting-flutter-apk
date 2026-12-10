@@ -2,7 +2,7 @@
 //   Negative Stock      – products whose stock is below zero (the whole stock, or one godown)
 //   Incomplete Dealers  – customers and suppliers without a company name, GST number, phone number, email,
 //                         date of birth or anniversary date (round 82); round 98: the company name no longer counts
-//   Incomplete Products – round 98: products without an HSN code, name, selling price or sq.ft per unit
+//   Incomplete Products – round 98: products without an HSN code, name, selling price; round 111: sq.ft per piece for Sq.Ft products only
 // The lists come from GET /api/reports/pending-actions and are worked out from the same book as the Stock page.
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
@@ -67,8 +67,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
   Future<void> export() async {
     final l = rows;
     if (tab == 'products') {
-      await csv('incomplete-products', ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per unit', 'Missing'], [
-        for (final r in l) [str(r['code']), str(r['name']), str(r['category']), str(r['hsn']), r['sell'] == null ? '' : n0(r['sell']), str(r['unit']), r['sqft'] == null ? '' : n0(r['sqft']), asList(r['missing']).map(str).join(', ')],
+      await csv('incomplete-products', ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per piece (Sq.Ft only)', 'Missing'], [
+        for (final r in l) [str(r['code']), str(r['name']), str(r['category']), str(r['hsn']), r['sell'] == null ? '' : n0(r['sell']), str(r['unit']), isSqUnit(r['unit']) && n0(r['af']) > 0 ? n0(r['af']) : '', asList(r['missing']).map(str).join(', ')],
       ]);
     } else if (tab == 'stock') {
       await csv('negative-stock', ['Code', 'Product', 'Category', 'Stock', 'Unit', 'Godowns below zero'], [
@@ -124,18 +124,19 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     final note = tab == 'stock'
         ? 'Products whose stock has gone below zero. Check the challans and purchases of these products, or adjust the stock.'
         : tab == 'products'
-        ? 'Products with a missing HSN code, product name, selling price or sq.ft per unit. Tap one to open it and fill in the details.'
+        ? 'Products with a missing HSN code, product name, selling price, or (Sq.Ft products only) sq.ft per piece. Tap one to open it and fill in the details.'
         : 'Customers and suppliers with a missing GST number, phone number, email, date of birth or anniversary date. Tap one to open it and fill in the details.';
     final loading = busy && lists[tab] == null;
     String sellTx(M r) => r['sell'] == null || n0(r['sell']) <= 0 ? '–' : money(r['sell']);
-    String sqTx(M r) => isSqUnit(r['unit']) ? '1 (Sq.Ft)' : (r['sqft'] == null ? '–' : numStr(n0(r['sqft'])));
+    // round 111: the sq.ft column is only for Sq.Ft products (their sq.ft per piece); Pcs products show –
+    String sqTx(M r) => isSqUnit(r['unit']) ? (n0(r['af']) > 0 ? numStr(n0(r['af'])) : '–') : '–';
     final table = tab == 'products'
         ? Tbl(
             pageRows: true,
             loading: loading,
             empty: 'Every product has all details filled in',
             onRow: (i) => _open(l[i]),
-            h: const ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per unit', 'Missing'],
+            h: const ['Code', 'Product', 'Category', 'HSN code', 'Selling price', 'Unit', 'Sq.ft per piece (Sq.Ft only)', 'Missing'],
             rows: [
               for (final r in l)
                 [

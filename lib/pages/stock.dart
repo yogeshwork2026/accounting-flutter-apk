@@ -115,8 +115,16 @@ class _ProductFormState extends State<ProductForm> {
     final d = catDefaultsOf(db, f['cat'], f['sub']);
     for (final k in const ['hsn', 'unit', 'sell']) {
       final v = str(d[k]);
-      if (v.isEmpty) continue;
       final cur = str(f[k]).trim();
+      // round 111: a category with no HSN code leaves the HSN box blank (the previous category's HSN is taken out;
+      // an HSN the user typed stays)
+      if (v.isEmpty) {
+        if (k == 'hsn' && cur.isNotEmpty && cur == str(_fromCat['hsn'])) {
+          f['hsn'] = '';
+          _fromCat.remove('hsn');
+        }
+        continue;
+      }
       final fresh = cur.isEmpty || cur == str(_fromCat[k]) || (k == 'unit' && init == null && cur == 'Sheet' && !_fromCat.containsKey('unit'));
       if (!fresh || cur == v) continue;
       if (k == 'unit') {

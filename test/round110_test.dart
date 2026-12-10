@@ -215,7 +215,7 @@ void main() {
     });
   }
 
-  testWidgets('Settings: the tab is called Printing Setup and has A. Printing, B. WhatsApp per event, C. GST data API', (t) async {
+  testWidgets('Settings: the tab is called Settings (round 111) and has A. Printing, B. WhatsApp per event, C. GST data API', (t) async {
     await http.runWithClient(() async {
       store.db = book();
       t.view.physicalSize = const Size(1300, 2400);
@@ -223,7 +223,7 @@ void main() {
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(theme: buildTheme(), home: const Scaffold(body: SingleChildScrollView(child: SettingsPage(PageArgs(nav: {'tab': 'printing'}))))));
       await t.pump(const Duration(milliseconds: 300));
-      expect(find.text('Printing Setup'), findsWidgets);
+      expect(find.text('Settings'), findsWidgets);
       expect(find.text('A. Printing Setup'), findsOneWidget);
       expect(find.text('B. WhatsApp Message Settings'), findsOneWidget);
       expect(find.text('C. GST Data API Settings'), findsOneWidget);
@@ -295,12 +295,12 @@ void main() {
     }, () => server(gstBroken: true));
   });
 
-  testWidgets('WhatsApp API broken (500, not JSON): one red line, no crash', (t) async {
+  testWidgets('WhatsApp API broken (500, not JSON): no crash, and (round 111) no toast – only the log', (t) async {
     await http.runWithClient(() async {
       store.db = book();
       await t.runAsync(() => sendApprovalWhatsapp('H1'));
       expect(t.takeException(), isNull);
-      expect(toasts().any((x) => x.$2 == 'bad' && x.$1.startsWith('WhatsApp not sent')), isTrue);
+      expect(toasts().where((x) => x.$1.contains('WhatsApp')), isEmpty);
     }, () => server(waBroken: true));
   });
 }

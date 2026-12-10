@@ -1,5 +1,8 @@
 // Port of more.jsx: Challan Report (daily / weekly / monthly), Opening Balance (Cash & Bank), Debtors & Creditors, GST Summary.
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import '../core/paper.dart' show Paper;
 
 import '../core/api.dart';
 import '../core/js.dart';
@@ -581,6 +584,21 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   late String tab = _DC.containsKey(widget.a.nav?['tab']) ? str(widget.a.nav!['tab']) : 'all';
   late String gf = str(widget.a.nav?['group']);
   String q = '', tf = '', lf = '', _fk = '';
+
+  /// round 112: the period of the balances – '' from = from the beginning, '' to = up to today (also from the Outstanding
+  /// cards: nav from / to)
+  late String from = _ymdOk(widget.a.nav?['from']), to = _ymdOk(widget.a.nav?['to']);
+  static String _ymdOk(dynamic v) => RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(str(v)) ? str(v) : '';
+  String get _preset => from.isEmpty && (to.isEmpty || to == today())
+      ? 'today'
+      : from.isEmpty && to == addDays(today(), -1)
+      ? 'yesterday'
+      : 'custom';
+  String get _period => from.isEmpty && (to.isEmpty || to == today())
+      ? 'From the beginning up to today'
+      : from.isEmpty
+      ? 'From the beginning up to ${fmtD(to)}'
+      : '${fmtD(from)} to ${to.isEmpty ? 'today' : fmtD(to)}';
   int page = 1;
   bool busy = true /* skeleton until the first load */, busyAll = true, pdfBusy = false;
 
@@ -650,18 +668,68 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   /// while the counts matched the whole text, and the Debtors / Creditors counts ignored the search and filters).
   List<M> _rowsOf(String g) => dcFilter(everyone, group: g, type: tf, loc: lf, search: q);
 
-  String get _filterNote => [if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
+  String get _filterNote => [_period, if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
 
   /// round 21: the Debtors & Creditors PDF of one category, or of all categories together ('')
-  Future<void> _pdf(String g, {bool share = true}) async {
+  /// round 112: how = 'print' (printer dialog), 'download' (saved PDF) or 'share' (the phone's share sheet)
+  Future<void> _out(String g, String how) async {
     if (busyAll) return notify('Loading debtors and creditors… try again in a moment');
     final rows = _rowsOf(g);
-    if (rows.isEmpty) return notify('No debtors or creditors${g.isEmpty ? '' : ' in $g'} to share');
-    final name = 'Debtors-Creditors-${g.isEmpty ? 'All-categories' : g}-${dmy(today())}';
-    await sharePdfBytes(
-      name,
-      (co, pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp),
-      share: share,
+    if (rows.isEmpty) return notify('No debtors or creditors${g.isEmpty ? '' : ' in $g'} for this period');
+    final name = 'Debtors-Creditors-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
+    Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp);
+    switch (how) {
+      case 'print':
+        return printPdfNow(name, build);
+      case 'download':
+        return downloadPdfNow(name, build);
+      default:
+        return sharePdfBytes(name, build);
+    }
+  }
+
+  /// round 112: Print and Download everywhere; Share only on the phone app (it opens the system share sheet)
+  List<Widget> _outBtns(String g, {bool sm = false, bool labels = true, String suffix = ''}) => [
+    Btn(labels ? 'Print$suffix' : null, key: ValueKey('dcPrint-$g'), icon: 'Printer', sm: sm, tip: 'Print${g.isEmpty ? ' all categories' : ' $g'}', onTap: () => _out(g, 'print')),
+    Btn(labels ? 'Download$suffix' : null, key: ValueKey('dcDownload-$g'), icon: 'Download', sm: sm, tip: 'Download the PDF${g.isEmpty ? ' of all categories' : ' of $g'}', onTap: () => _out(g, 'download')),
+    if (mobileShare) Btn(labels ? 'Share$suffix' : null, key: ValueKey('dcShare-$g'), icon: 'Share2', sm: sm, tip: 'Share the PDF (WhatsApp, Gmail…)', onTap: () => _out(g, 'share')),
+  ];
+
+  /// round 112: the period – up to today, up to yesterday, or any From / To dates
+  Widget _periodBar(bool phone) {
+    void setP(String f, String t) => setState(() {
+      from = f;
+      to = t;
+      page = 1;
+    });
+    final seg = Seg(
+      key: const ValueKey('dcPeriod'),
+      v: _preset,
+      c: (v) {
+        if (v == 'today') setP('', '');
+        if (v == 'yesterday') setP('', addDays(today(), -1));
+        if (v == 'custom' && _preset != 'custom') setP(from.isEmpty ? '${today().substring(0, 8)}01' : from, to.isEmpty ? today() : to);
+      },
+      o: const [
+        ['today', 'Till today'],
+        ['yesterday', 'Till yesterday'],
+        ['custom', 'Custom'],
+      ],
+    );
+    final w = phone ? 150.0 : 170.0;
+    return Wrap(
+      spacing: 10,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.end,
+      children: [
+        Padding(padding: const EdgeInsets.only(bottom: 12), child: seg),
+        SizedBox(width: w, child: Fld(key: const ValueKey('dcFrom'), l: 'From date', t: 'date', v: from, ph: 'Beginning', c: (v) => setP(_ymdOk(v), to))),
+        SizedBox(width: w, child: Fld(key: const ValueKey('dcTo'), l: 'To date', t: 'date', v: to.isEmpty ? today() : to, c: (v) => setP(from, _ymdOk(v) == today() ? '' : _ymdOk(v)))),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Text(_period, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
+        ),
+      ],
     );
   }
 
@@ -677,9 +745,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     page = keepPage(page);
     // round 31: every debtor and creditor is loaded ONCE (and again only after a save); the tabs, categories, filters and
     // search work on that list here – no API call (and no loader) for each tab switch
-    want('dcAll', 'all', () async {
+    want('dcAll', 'all|$from|$to', () async {
+      setS(() => busyAll = true);
       try {
-        final r = await Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000});
+        // round 112: the balances of the chosen period (from / to)
+        final r = await Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000, if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to});
         setS(() {
           everyone = maps(r is Map ? r['rows'] : r);
           _allSm = r is Map ? asMap(r['summary']) : {};
@@ -733,14 +803,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       ],
     );
 
-    Widget pdfBtns(String g, {bool sm = true}) => Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        Btn('PDF', icon: 'Printer', sm: sm, tip: 'Open the PDF${g.isEmpty ? ' of all categories' : ' of $g'}', onTap: () => _pdf(g, share: false)),
-        Btn('Share', icon: 'Share2', sm: sm, tip: 'Share the PDF${g.isEmpty ? ' of all categories' : ' of $g'}', onTap: () => _pdf(g)),
-      ],
-    );
+    Widget pdfBtns(String g, {bool sm = true}) => Wrap(spacing: 6, runSpacing: 4, children: _outBtns(g, sm: sm, labels: false));
 
     // ── one row per category ──
     Widget catTable() {
@@ -964,9 +1027,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area'),
             buttons: [
               sqBtn('Filter', 'Filters', _filters, badge: (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1)),
-              // round 22: PDF in place of Export; Share stays as it was
-              sqBtn('Printer', gf.isEmpty ? 'PDF – all categories' : 'PDF – $gf', () => _pdf(gf, share: false)),
-              sqBtn('Share2', gf.isEmpty ? 'Share PDF – all categories' : 'Share PDF – $gf', () => _pdf(gf)),
+              // round 112: Print, Download and Share (the phone's share sheet)
+              sqBtn('Printer', gf.isEmpty ? 'Print – all categories' : 'Print – $gf', () => _out(gf, 'print')),
+              sqBtn('Download', gf.isEmpty ? 'Download PDF – all categories' : 'Download PDF – $gf', () => _out(gf, 'download')),
+              if (mobileShare) sqBtn('Share2', gf.isEmpty ? 'Share PDF – all categories' : 'Share PDF – $gf', () => _out(gf, 'share')),
             ],
           )
         else
@@ -1004,6 +1068,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               ),
             ],
           ),
+        const SizedBox(height: 4),
+        _periodBar(phone), // round 112: From / To date
         const SizedBox(height: 4),
         StatStrip([
           Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll, on: () => setState(() {
@@ -1045,9 +1111,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                           vw = 'cat';
                         }),
                       ),
-                    Btn(gf.isEmpty ? 'PDF – all categories' : 'PDF – $gf', icon: 'Printer', onTap: () => _pdf(gf, share: false)),
-                    Btn(gf.isEmpty ? 'Share – all categories' : 'Share – $gf', icon: 'Share2', onTap: () => _pdf(gf)),
-                    if (!catView) Btn('Export PDF', icon: 'Download', onTap: () => _export(list, tv)),
+                    ..._outBtns(gf, suffix: gf.isEmpty ? ' – all' : ''),
+                    if (!catView) Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () => _export(list, tv)),
                   ],
                 ),
           child: Column(
@@ -1057,7 +1122,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               catTabs,
               if (catView) ...[
                 Text(
-                  'Every category in its own row. Tap a category to see its debtors and creditors; PDF / Share sends that category, the buttons on top send all categories together.',
+                  'Every category in its own row. Tap a category to see its debtors and creditors. The buttons on a row print / download${mobileShare ? ' / share' : ''} that category; the buttons on top do all categories together.',
                   style: ts(size: Z.fsXs, color: C.mu),
                 ),
                 const SizedBox(height: 8),

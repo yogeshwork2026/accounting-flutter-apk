@@ -16,6 +16,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart' show CardGrid;
+import 'superadmin_files.dart';
 import 'superadmin_storage.dart';
 
 String _created(M s) => str(s['createdAt']).length >= 10 ? fmtD(str(s['createdAt']).substring(0, 10)) : '–';
@@ -118,6 +119,7 @@ class _SuperAdminHomeState extends State<SuperAdminHome> {
 // ───────── shared actions on one shop ─────────
 void _editShop(M? s, VoidCallback done) => openModal((ctx) => ShopForm(shop: s, done: done), title: s == null ? 'Add shop' : 'Edit ${s['name']}', maxWidth: 640);
 void _adminPw(M s) => openModal((ctx) => AdminPwForm(shop: s), title: 'Change admin password · ${s['name']}', maxWidth: 520);
+void _files(M s) => openModal((ctx) => ShopFilesForm(shopId: str(s['id']), shopName: str(s['name'])), title: 'Files & API access · ${s['name']}', wide: true); // round 111
 void _storage(M s) => openModal((ctx) => StorageForm(shopId: str(s['id']), shopName: str(s['name'])), title: 'Cloud storage · ${s['name']}', wide: true);
 void _details(M s, VoidCallback changed) => openModal((ctx) => _ShopDetails(shopId: str(s['id']), changed: changed), title: str(s['name']).ifEmpty('Shop details'), page: true, maxWidth: 760);
 Future<void> _setStatus(M s, VoidCallback done) async {
@@ -162,6 +164,8 @@ class _ShopMenu extends StatelessWidget {
             _adminPw(shop);
           case 'storage':
             _storage(shop);
+          case 'files':
+            _files(shop);
           case 'status':
             _setStatus(shop, changed);
         }
@@ -171,6 +175,7 @@ class _ShopMenu extends StatelessWidget {
         item('edit', 'Pencil', 'Edit'),
         item('pw', 'KeyRound', 'Change admin password'),
         item('storage', 'Cloud', 'Cloud storage'),
+        item('files', 'Database', 'Files & API access'), // round 111
         active ? item('status', 'Ban', 'Suspend', bad: true) : item('status', 'CheckCircle', 'Activate'),
       ],
     );

@@ -159,37 +159,23 @@ void main() {
     }, server);
   });
 
-  testWidgets('approval WhatsApp: MSG91 "accepted" is not shown as sent; the delivery report decides', (t) async {
-    // accepted + tracking → no success toast at once; delivered later → one "delivered" line
-    await http.runWithClient(() async {
-      store.db = book();
-      await t.runAsync(() async {
-        await sendApprovalWhatsapp('H1');
-        expect(toasts().where((x) => x.$2 == 'ok'), isEmpty, reason: 'no success toast just because MSG91 took the request');
-        await Future.delayed(const Duration(seconds: 6));
-      });
-      expect(toasts().any((x) => x.$2 == 'ok' && x.$1.contains('delivered')), isTrue);
-    }, () => server(waBody: {'sent': true, 'accepted': true, 'tracking': true, 'status': 'accepted', 'message': 'queued'}, states: ['delivered']));
-  });
-
-  testWidgets('approval WhatsApp: a failed delivery report shows MSG91\'s reason', (t) async {
-    await http.runWithClient(() async {
-      store.db = book();
-      await t.runAsync(() async {
-        await sendApprovalWhatsapp('H1');
-        await Future.delayed(const Duration(seconds: 6));
-      });
-      expect(toasts().any((x) => x.$2 == 'bad' && x.$1.contains('132001')), isTrue);
-      expect(toasts().where((x) => x.$2 == 'ok'), isEmpty);
-    }, () => server(waBody: {'sent': true, 'accepted': true, 'tracking': true, 'status': 'accepted'}, states: ['failed']));
-  });
-
-  testWidgets('approval WhatsApp: no delivery webhook → an info line, never a success toast', (t) async {
-    await http.runWithClient(() async {
-      store.db = book();
-      await t.runAsync(() => sendApprovalWhatsapp('H1'));
-      expect(toasts().where((x) => x.$2 == 'ok'), isEmpty);
-      expect(toasts().any((x) => x.$2 == 'info'), isTrue);
-    }, () => server(waBody: {'sent': true, 'accepted': true, 'tracking': false, 'status': 'accepted', 'message': 'MSG91 accepted the WhatsApp to Kanti Trading Co; delivery cannot be confirmed'}));
-  });
+  // round 111: the WhatsApp of an approval is fire and forget – no toast for accepted, delivered, failed or "no
+  // webhook", and the app never asks for the delivery state
+  for (final c in [
+    ('accepted + delivery report', {'sent': true, 'accepted': true, 'tracking': true, 'status': 'accepted', 'message': 'queued'}, ['delivered']),
+    ('failed delivery report', {'sent': true, 'accepted': true, 'tracking': true, 'status': 'accepted'}, ['failed']),
+    ('no delivery webhook', {'sent': true, 'accepted': true, 'tracking': false, 'status': 'accepted', 'message': 'MSG91 accepted the WhatsApp to Kanti Trading Co; delivery cannot be confirmed'}, <String>[]),
+  ]) {
+    testWidgets('approval WhatsApp (${c.$1}): no toast at all, no waiting for the report (round 111)', (t) async {
+      await http.runWithClient(() async {
+        store.db = book();
+        await t.runAsync(() async {
+          await sendApprovalWhatsapp('H1');
+          await Future.delayed(const Duration(milliseconds: 300));
+        });
+        expect(toasts().where((x) => x.$1.contains('WhatsApp') || x.$1.contains('MSG91')), isEmpty);
+        expect(calls['/api/challans/H1/whatsapp'], 1); // the POST only – no GET of the delivery state
+      }, () => server(waBody: c.$2, states: c.$3));
+    });
+  }
 }

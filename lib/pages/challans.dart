@@ -1631,57 +1631,23 @@ String rangeLabel(String from, String to) {
 
 
 /// round 108: after a challan is approved, the server sends the MSG91 WhatsApp template with the challan PDF to the
-/// party's mobile (Settings › Company profile › WhatsApp). The PDF is the one the app prints. Sent once per challan (the
-/// server checks); a failure shows a message and never changes the approval. Not set up / turned off → nothing happens.
+/// party's mobile. The PDF is the one the app prints. Sent once per challan (the server checks).
+/// Round 111: fire and forget – the app hands the PDF over and never waits for MSG91 or shows a message about it;
+/// the server sends in the background and writes the result to the WhatsApp API log. The approval is never affected.
 final Set<String> _waBusy = {};
-
-/// round 109: asks the server for MSG91's delivery report of a challan's WhatsApp a few times (after 5, 15, 35 and 65 s).
-/// delivered / read → "WhatsApp delivered"; failed → the reason; still nothing after a minute → one quiet line.
-Future<void> _waFollow(String id, String no) async {
-  for (final wait in const [5, 10, 20, 30]) {
-    await Future.delayed(Duration(seconds: wait));
-    try {
-      final r = await Api.challanWhatsappState(id);
-      final m = asMap(r is Map && r['data'] is Map ? r['data'] : r);
-      final st = str(m['status']);
-      if (st == 'delivered' || st == 'read') return notify('WhatsApp for $no delivered to the customer', 'ok');
-      if (st == 'failed') return notify('WhatsApp for $no not delivered: ${str(m['error']).ifEmpty('MSG91 reported it as failed')}', 'bad');
-    } catch (e) {
-      trace('WhatsApp state: $e');
-    }
-  }
-  notify('WhatsApp for $no: no delivery report from MSG91 yet (see Activity › WhatsApp API log)', 'info');
-}
 
 Future<void> sendApprovalWhatsapp(String id) async {
   final co = firstSettings(store.db) ?? {};
-  // round 110: Settings › Printing Setup › WhatsApp Message Settings › "Challan approved" unticked → nothing is sent
-  if (co['waAuto'] == false || co['waReady'] == false) return;
+  // Settings › WhatsApp Message Settings › "Challan approved" unticked, not set up, or turned off by the Super Admin
+  if (co['waAuto'] == false || co['waReady'] == false || co['waAllowed'] == false) return;
   if (!_waBusy.add(id)) return; // Approve pressed twice on this device
   try {
     final ch = challansOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;
     if (ch == null || ch['status'] != 'Approved') return;
     final bytes = await buildDocPdf(store.db!, ch, 'challan', await coNow());
-    final r = await Api.challanWhatsapp(id, base64Encode(bytes));
-    final m = asMap(r is Map && r['data'] is Map ? r['data'] : r);
-    // round 109: MSG91 answering "in process" is NOT delivery – no success toast for it. With MSG91's delivery report
-    // (webhook) set up, the app waits for the real result: delivered → one short line, failed → MSG91's reason.
-    if (truthy(m['accepted'])) {
-      if (truthy(m['tracking'])) {
-        _waFollow(id, str(ch['no']));
-      } else {
-        notify(str(m['message']).ifEmpty('MSG91 accepted the WhatsApp request; delivery is not confirmed'), 'info');
-      }
-    } else if (!truthy(m['already']) && !truthy(m['off']) && str(m['message']).isNotEmpty) {
-      notify(str(m['message']), 'bad');
-    }
-  } on ApiError catch (e) {
-    if (e.status == 503) return; // WhatsApp is not set up on the server
-    notify('WhatsApp not sent: ${e.message}', 'bad');
+    await Api.challanWhatsapp(id, base64Encode(bytes)); // the server answers at once (202)
   } catch (e) {
-    // round 110: anything else (the PDF, a broken reply…) – one line, the app and the approval carry on
-    trace('approval WhatsApp: $e');
-    notify('WhatsApp not sent for this challan (it could not be prepared). The approval is saved.', 'bad');
+    trace('approval WhatsApp: $e'); // log only – no toast
   } finally {
     _waBusy.remove(id);
   }

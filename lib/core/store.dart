@@ -52,7 +52,7 @@ class DataLayer {
         }).toList();
         var settings = maps(full['settings']);
         if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Accounting', 'banks': [], 'godowns': []}];
-        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo', 'waAuto', 'waTemplate', 'waNumber', 'waLang', 'waReady', 'waDefaults', 'gstApi', 'waEvents']) { // round 110: gstApi, waEvents
+        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo', 'waAuto', 'waTemplate', 'waNumber', 'waLang', 'waReady', 'waDefaults', 'gstApi', 'waEvents', 'waAllowed', 'gstAllowed']) { // round 110: gstApi, waEvents; round 111: waAllowed, gstAllowed (Super Admin)
           if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
         }
         if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';

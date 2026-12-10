@@ -982,7 +982,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ['profile', 'Company profile', 'Building'],
             ['banks', 'Bank, OD & UPI accounts', 'Landmark'],
             ['godowns', 'Godowns', 'Package'],
-            ['printing', 'Printing Setup', 'Printer'], // round 110: Printing Setup › Printing, WhatsApp messages, GST data API
+            ['printing', 'Settings', 'Printer'], // round 111: renamed from Printing Setup › Printing, WhatsApp messages, GST data API
           ],
         ),
       ),
@@ -1127,52 +1127,35 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     ]),
   );
 
+  // round 111: only the useful lines – the event ticks, the MSG91 number and a warning when it cannot send
   Widget _whatsapp() {
     final d = asMap(f['waDefaults']);
-    final fromEnv = d['templateFromEnv'] == true;
+    final blocked = f['waAllowed'] == false; // round 111: the Super Admin turned WhatsApp off for this shop / user
     return AppCard(
       title: 'B. WhatsApp Message Settings',
       ic: 'Send',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Each event below sends a WhatsApp message to the party by itself. Ticked: the message is sent for that event. Unticked: it is not sent.',
-            style: ts(size: Z.fsXs, color: C.mu)),
-        const SizedBox(height: 6),
         for (final e in waEvents)
           _tick(
             key: ValueKey('waEvent-${str(e['event'])}'),
             value: e['on'] != false,
             title: str(e['label']),
-            sub: str(e['detail']),
             onChanged: (v) {
               final k = str(e['key']).ifEmpty('waAuto');
               final list = [for (final x in waEvents) str(x['key']) == k ? {...x, 'on': v} : x];
               _patch({k: v, 'waEvents': list}, v ? 'WhatsApp on "${e['label']}" turned on' : 'WhatsApp on "${e['label']}" turned off');
             },
           ),
-        const SizedBox(height: 10),
-        Text('MSG91 template', style: ts(w: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Wrap(spacing: 12, children: [
-          Fld(
-              l: 'Template name',
-              // round 109: MSG91_WA_TEMPLATE in the server .env picks the template; then this box is fixed
-              v: fromEnv ? str(d['template']) : str(f['waTemplate']),
-              dis: fromEnv || !admin,
-              hint: fromEnv ? 'Set by MSG91_WA_TEMPLATE in the server .env' : null,
-              c: (v) => setState(() => f['waTemplate'] = v),
-              ph: str(d['template']).ifEmpty('pdf_attachment_gst_stp_update'),
-              noCaps: true,
-              width: 300),
-          Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), dis: !admin, c: (v) => setState(() => f['waNumber'] = v), ph: str(d['number']).ifEmpty('91XXXXXXXXXX'), width: 200),
-          Fld(l: 'Language code', v: str(f['waLang']), dis: !admin, c: (v) => setState(() => f['waLang'] = v), ph: str(d['lang']).ifEmpty('en'), noCaps: true, width: 120),
-          if (admin) btnFldW(Btn('Save WhatsApp', icon: 'Save', onTap: () => _patch({'waTemplate': str(f['waTemplate']).trim(), 'waNumber': str(f['waNumber']).trim(), 'waLang': str(f['waLang']).trim()}, 'Saved WhatsApp settings'))),
+        const SizedBox(height: 6),
+        Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [
+          Fld(l: 'MSG91 template', v: str(d['template']).ifEmpty('pdf_attachment_gst_stp_update'), dis: true, c: (_) {}, noCaps: true, width: 300),
+          Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), dis: !admin, c: (v) => setState(() => f['waNumber'] = v), ph: str(d['number']).ifEmpty('919358500150'), width: 200),
+          if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
-        Text(
-          '${str(d['template']) == 'birthday_wishes_template' ? 'Testing template: {{1}} = party name, {{2}} = challan no with GST and STP amounts, button = the challan PDF link.' : '{{1}} = party name, {{2}} = GST amount, {{3}} = STP amount, PDF = the approved challan.'} Empty boxes use the server\'s .env values. '
-          '${f['waReady'] == false ? 'Not set up on the server yet: MSG91_AUTH_KEY (and PUBLIC_API_URL for the PDF) go in the backend .env.' : 'Sent once per challan; if WhatsApp (MSG91) fails or does not answer, a message is shown and written to the Activity Log – the approval is never affected.'}'
-          '${f['waReady'] != false && d['tracking'] != true ? ' Delivery cannot be confirmed until MSG91_WEBHOOK_SECRET is set and the MSG91 delivery webhook points to this server.' : ''}',
-          style: ts(size: Z.fsXs, color: f['waReady'] == false ? C.warn : C.mu),
-        ),
+        if (blocked)
+          Text('WhatsApp is turned off for you by the Super Admin.', style: ts(size: Z.fsXs, color: C.warn))
+        else if (f['waReady'] == false)
+          Text('Not set up on the server (MSG91 key / public address in the backend .env).', style: ts(size: Z.fsXs, color: C.warn)),
       ]),
     );
   }
@@ -1185,11 +1168,9 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
         key: const ValueKey('gstApiTick'),
         value: f['gstApi'] != false,
         title: 'Fetch the company details when a GST number is typed',
-        sub: 'Ticked: when a complete 15-character GSTIN is typed on a Debtor / Creditor, the GST data API fills the company name, address, e-mail and mobile. '
-            'Unticked: the GST data API is never called – type the details yourself.',
         onChanged: (v) => _patch({'gstApi': v}, v ? 'GST data API turned on' : 'GST data API turned off – GST numbers are not looked up'),
       ),
-      Text('If the GST data API fails or does not answer, a short line shows under the GSTIN box and the form keeps working.', style: ts(size: Z.fsXs, color: C.mu)),
+      if (f['gstAllowed'] == false) Text('The GST data API is turned off for you by the Super Admin.', style: ts(size: Z.fsXs, color: C.warn)),
     ]),
   );
 

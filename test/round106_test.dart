@@ -171,7 +171,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
       await t.pump();
       expect(lookups, ['24AAACA1234B1Z5']);
-      expect(find.text('Anand Plywood House'), findsNWidgets(2)); // in the Company name box (round 108: and the empty party name)
+      expect(find.text('Anand Plywood House'), findsOneWidget); // in the Company name box (trade name)
+      expect(find.text('Anand Ply Private Limited'), findsOneWidget); // round 111: the empty Party Name gets the legal name
       expect(find.text('GST registered'), findsOneWidget);
       expect(find.textContaining('Registered: ANAND PLY PRIVATE LIMITED'), findsOneWidget);
       // the user changes the company name

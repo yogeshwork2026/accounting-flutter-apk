@@ -1355,8 +1355,10 @@ class _AssistantPageState extends State<AssistantPage> {
                       controller: input,
                       focusNode: focus,
                       enabled: !chat.busy,
-                      minLines: 1,
-                      maxLines: 5,
+                      // round 111: a taller box – grows up to about a third of the screen (6–12 lines), so long dictated
+                      // text is readable without scrolling much
+                      minLines: dict.active ? 3 : 1,
+                      maxLines: (MediaQuery.sizeOf(context).height / 3 / 21).floor().clamp(6, 12),
                       keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.newline, // round 106: Enter = new line
                       style: ts(size: 14.5),
