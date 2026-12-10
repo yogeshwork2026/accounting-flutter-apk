@@ -56,6 +56,9 @@ class Api {
   /// round 113: answers bigger than this (bytes) are decoded on a background thread
   static int bigJson = 256 * 1024;
 
+  /// round 115: run on the background thread after a big /data answer is decoded (store.dart sets prepareBook)
+  static dynamic Function(dynamic)? dataPost;
+
   /// round 97: build with  --dart-define=HTTPS_ONLY=true  (once the server has HTTPS) and the app refuses a plain
   /// http:// server address that is not on this computer or the local network
   static const httpsOnly = bool.fromEnvironment('HTTPS_ONLY');
@@ -94,7 +97,18 @@ class Api {
       if (saveBatch != null) 'X-Save-Batch': saveBatch!,
       if (w && alters != null) 'X-Approval-Alter': alters!,
       if (w && alters == null && viaApproval) 'X-Approval-Request': '1',
+      'X-App': appKind, // round 114: the server's API log says which app called
     };
+  }
+
+  /// round 114: 'android' | 'ios' | 'windows' | 'linux' | 'macos' | 'web' (+ the app version when known)
+  static String get appKind {
+    if (kIsWeb) return 'web';
+    try {
+      return Platform.operatingSystem;
+    } catch (_) {
+      return 'app';
+    }
   }
 
   /// round 91: the view of the books – 'gst' (GST only, the default after every login and app start) or 'all'
@@ -167,11 +181,54 @@ class Api {
     }
     final uri = Uri.parse(base + path + _qs(params));
     active.value++;
+    final t0 = DateTime.now();
+    final sw = Stopwatch()..start();
     try {
-      return await _send(uri, path, method, body, timeout, tag);
+      final r = await _send(uri, path, method, body, timeout, tag);
+      _logCall(t0, sw, method, path, params, 'Success', tag?.notModified == true ? 304 : 200, '');
+      return r;
+    } catch (e) {
+      if (e is _NetError) {
+        _logCall(t0, sw, method, path, params, e.timeout ? 'Timeout' : 'Failed', null, e.timeout ? 'No answer from the server in time' : 'Could not reach the server (no internet / server down)');
+      } else if (e is ApiError) {
+        _logCall(t0, sw, method, path, params, 'Failed', e.status, e.message);
+      } else {
+        _logCall(t0, sw, method, path, params, 'Failed', null, '$e');
+      }
+      rethrow;
     } finally {
       active.value--;
     }
+  }
+
+  /// round 114: this device's own API calls of the last 12 hours (newest last, at most 2000) – the time includes the
+  /// network, so it shows what the user waited. Only the address, the query names, the time, the status and the error
+  /// are kept: no request body, no answer, no token.
+  static final List<M> callLog = [];
+  static final calls = ValueNotifier<int>(0);
+  static void _logCall(DateTime t0, Stopwatch sw, String method, String path, Map<String, dynamic>? params, String status, int? http, String error) {
+    try {
+      if (path.startsWith('/api-logs')) return; // the log page itself
+      final now = DateTime.now();
+      callLog.add({
+        'at': t0.toUtc().toIso8601String(),
+        'endAt': now.toUtc().toIso8601String(),
+        'method': method,
+        'endpoint': path,
+        if (params != null && params.isNotEmpty) 'query': [for (final k in params.keys) if (!RegExp(r'key|token|secret|pass', caseSensitive: false).hasMatch(k)) k].join(', '),
+        'ms': sw.elapsedMilliseconds,
+        'status': status,
+        if (http != null) 'http': http,
+        if (error.isNotEmpty) 'error': error.length > 300 ? error.substring(0, 300) : error,
+      });
+      final cut = now.subtract(const Duration(hours: 12)).toUtc().toIso8601String();
+      var drop = 0;
+      while (drop < callLog.length && (drop < callLog.length - 2000 || str(callLog[drop]['at']).compareTo(cut) < 0)) {
+        drop++;
+      }
+      if (drop > 0) callLog.removeRange(0, drop);
+      calls.value++;
+    } catch (_) {}
   }
 
   /// requests in flight (reads too): drives the thin progress bar under the top bar
@@ -203,7 +260,7 @@ class Api {
     } on http.ClientException {
       throw _NetError();
     } on TimeoutException {
-      throw _NetError();
+      throw _NetError(true);
     } on HandshakeException {
       throw _NetError();
     }
@@ -228,7 +285,14 @@ class Api {
       // round 113 (speed): a big answer (the whole book) is read on a background thread, so the screen does not
       // freeze while it is decoded (it took the app's only UI thread for a moment on every reload)
       final bytes = r.bodyBytes;
-      d = bytes.length > bigJson ? await Isolate.run(() => jsonDecode(utf8.decode(bytes))) : jsonDecode(utf8.decode(bytes));
+      // round 115: the whole book is also put into the app's shape there, with its copies (store.dart prepareBook)
+      final post = path == '/data' ? dataPost : null;
+      d = bytes.length > bigJson
+          ? await Isolate.run(() {
+              final x = jsonDecode(utf8.decode(bytes));
+              return post == null ? x : post(x);
+            })
+          : jsonDecode(utf8.decode(bytes));
       if (r.bodyBytes.length > 50000) trace('decode $path ${r.bodyBytes.length}B ${sw.elapsedMilliseconds}ms');
     } catch (_) {
       d = <String, dynamic>{};
@@ -418,7 +482,7 @@ class Api {
   static final _inflight = <String, Future<dynamic>>{};
   // round 86: order chats and push are always asked live (their writes do not move the book's change number, so a copy
   // kept here was shown with old counts / old messages)
-  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|data|settings|notifications|users/me|rev|order-chat|push)\b').hasMatch(path);
+  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|api-logs|data|settings|notifications|users/me|rev|order-chat|push)\b').hasMatch(path);
   static void clearCache() {
     cacheGen++;
     _cache.clear();
@@ -562,6 +626,9 @@ class Api {
   static Future<dynamic> challanWhatsappState(String id) => api('/challans/${Uri.encodeComponent(id)}/whatsapp');
   /// round 109: the GST / WhatsApp API logs (Admin)
   static Future<dynamic> apiLogs(String which, {int limit = 200}) => api('/api-logs', params: {'api': which, 'limit': limit});
+  /// round 114: the apps' API calls logged by the server (last 12 hours) and the summary per address
+  static Future<dynamic> appLogs({String only = '', String q = '', int limit = 300}) => api('/api-logs', params: {'api': 'app', 'limit': limit, 'only': only, 'q': q});
+  static Future<dynamic> appLogSummary() => api('/api-logs/summary');
   /// round 109: the GST details of a complete GSTIN. The same GSTIN typed again within 5 minutes is answered from the
   /// answer kept here – no new request (the server keeps one for 5 minutes too, for the other devices). A "no
   /// registration found" answer is kept as well; a network / server error is not, so it may be tried again.
@@ -621,7 +688,11 @@ class Crud {
   Future<dynamic> trash(String id) => Api.api('$base/$id', method: 'DELETE', params: {'trash': 1});
 }
 
-class _NetError implements Exception {}
+class _NetError implements Exception {
+  /// round 114: the server did not answer in time (the API log shows Timeout, not Offline)
+  final bool timeout;
+  _NetError([this.timeout = false]);
+}
 
 /// round 39: one kept GET answer – its data, the server's tag for it, and the change number it belongs to
 /// round 40: what a write's answer said (see [Api.onWrite])

@@ -54,7 +54,32 @@ dynamic deepCopy(dynamic x) {
 String jsonOf(dynamic x) => jsonEncode(x, toEncodable: (o) => o.toString());
 
 /// JSON.stringify-like equality (key order matters as in JS)
-bool same(dynamic a, dynamic b) => jsonOf(a) == jsonOf(b);
+/// round 115 (speed): compared value by value, stopping at the first difference. It wrote both sides out as JSON text
+/// first – on a save the app compared whole tables of the book that way, several times (seconds on a phone).
+/// Same result as before except that the order of a map's keys no longer matters, and 1 equals 1.0.
+bool same(dynamic a, dynamic b) => deepEq(a, b);
+
+bool deepEq(dynamic a, dynamic b) {
+  if (identical(a, b)) return true;
+  if (a is Map) {
+    if (b is! Map || a.length != b.length) return false;
+    for (final e in a.entries) {
+      final k = e.key;
+      if (!b.containsKey(k)) return false;
+      if (!deepEq(e.value, b[k])) return false;
+    }
+    return true;
+  }
+  if (a is List) {
+    if (b is! List || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!deepEq(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is num && b is num) return a == b || (a.isNaN && b.isNaN);
+  return a == b;
+}
 
 double sum<T>(Iterable<T> a, double Function(T) f) => a.fold(0.0, (s, x) => s + f(x));
 

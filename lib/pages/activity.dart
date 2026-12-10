@@ -31,6 +31,7 @@ class _ActivityPageState extends State<ActivityPage> {
               alignment: Alignment.centerLeft,
               child: Seg(v: tab, c: (v) => setState(() => tab = v), o: const [
                 ['', 'Activity log', 'Activity'],
+                ['app', 'App API log', 'Zap'], // round 114: every API call of the apps
                 ['gst', 'GST API log', 'FileText'],
                 ['whatsapp', 'WhatsApp API log', 'Send'],
               ]),
@@ -39,9 +40,264 @@ class _ActivityPageState extends State<ActivityPage> {
         if (tab.isEmpty) ...[
           FilterBar(v: fl, c: (v) => setState(() => fl = v)),
           ActivityLog(from: str(fl['from']), to: str(fl['to'])),
-        ] else
+        ] else if (tab == 'app')
+          const AppApiLogView()
+        else
           ApiLogView(key: ValueKey(tab), api: tab),
       ]);
+}
+
+/// round 114: every API call of the apps, last 12 hours – which address, when the request was sent and the answer came,
+/// what was sent (no secrets, no files), how long it took, Success / Failed / Timeout and the error. The answer itself
+/// is not kept (only its time). "All devices" is the server's log; "This device" is this app's own calls, with the
+/// network time included (what the user waited) and the calls that never reached the server.
+class AppApiLogView extends StatefulWidget {
+  const AppApiLogView({super.key});
+  @override
+  State<AppApiLogView> createState() => _AppApiLogViewState();
+}
+
+class _AppApiLogViewState extends State<AppApiLogView> {
+  String src = 'server', only = '', q = '';
+  bool busy = true;
+  String err = '';
+  List<M> rows = [];
+  M sum = {};
+  int total = 0, slowMs = 3000;
+  final Set<String> open = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (src == 'device') {
+      setState(() {
+        busy = false;
+        err = '';
+      });
+      return;
+    }
+    setState(() {
+      busy = true;
+      err = '';
+    });
+    try {
+      final got = await Future.wait([Api.appLogs(only: only, q: q), Api.appLogSummary()]);
+      final d = asMap(got[0]);
+      if (mounted) {
+        setState(() {
+          rows = maps(d['rows']);
+          total = n0(d['total']).toInt();
+          if (n0(d['slowMs']) > 0) slowMs = n0(d['slowMs']).toInt();
+          sum = asMap(got[1]);
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => err = e is ApiError ? e.message : 'Could not load the API log');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// this device's calls, filtered like the server's (newest first)
+  List<M> get _deviceRows {
+    final s = q.trim().toLowerCase();
+    return [
+      for (final r in Api.callLog.reversed)
+        if ((only.isEmpty || (only == 'failed' ? r['status'] == 'Failed' : only == 'timeout' ? r['status'] == 'Timeout' : n0(r['ms']) >= slowMs)) && (s.isEmpty || str(r['endpoint']).toLowerCase().contains(s))) r,
+    ];
+  }
+
+  /// the summary of this device's calls, in the shape the server gives
+  M get _deviceSum {
+    final m = <String, M>{};
+    for (final r in Api.callLog) {
+      final k = '${r['method']} ${str(r['endpoint']).split('?').first.replaceAll(RegExp(r'/[0-9a-fA-F-]{20,}'), '/:id')}';
+      final x = m.putIfAbsent(k, () => {'route': k, 'calls': 0, 'total': 0, 'maxMs': 0, 'failed': 0, 'timeout': 0});
+      x['calls'] = n0(x['calls']) + 1;
+      x['total'] = n0(x['total']) + n0(r['ms']);
+      if (n0(r['ms']) > n0(x['maxMs'])) x['maxMs'] = n0(r['ms']);
+      if (r['status'] == 'Failed') x['failed'] = n0(x['failed']) + 1;
+      if (r['status'] == 'Timeout') x['timeout'] = n0(x['timeout']) + 1;
+    }
+    final routes = [for (final x in m.values) {...x, 'avgMs': (n0(x['total']) / n0(x['calls'])).round()}]..sort((a, b) => n0(b['avgMs']).compareTo(n0(a['avgMs'])));
+    final all = Api.callLog;
+    return {
+      'calls': all.length,
+      'failed': all.where((r) => r['status'] == 'Failed').length,
+      'timeout': all.where((r) => r['status'] == 'Timeout').length,
+      'avgMs': all.isEmpty ? 0 : (all.fold<num>(0, (t, r) => t + n0(r['ms'])) / all.length).round(),
+      'routes': routes,
+    };
+  }
+
+  static String _hms(dynamic at) {
+    final d = istOf(at);
+    if (d == null) return '';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${fmtD(ymd(d))} ${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
+  }
+
+  static String _ms(dynamic v) {
+    final n = n0(v);
+    return n >= 1000 ? '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)} s' : '${n.toInt()} ms';
+  }
+
+  Color _col(String st) => st == 'Success' ? C.ok : st == 'Timeout' ? C.warn : C.bad;
+
+  @override
+  Widget build(BuildContext context) {
+    final device = src == 'device';
+    final list = device ? _deviceRows : rows;
+    final sm = device ? _deviceSum : sum;
+    final routes = maps(sm['routes']);
+    final phone = isPhone(context);
+    final filters = Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Seg(
+        key: const ValueKey('alSrc'),
+        v: src,
+        c: (v) {
+          setState(() => src = v);
+          _load();
+        },
+        o: const [
+          ['server', 'All devices'],
+          ['device', 'This device'],
+        ],
+      ),
+      Seg(
+        key: const ValueKey('alOnly'),
+        v: only,
+        c: (v) {
+          setState(() => only = v);
+          _load();
+        },
+        o: [
+          const ['', 'All'],
+          ['slow', 'Slow (${_ms(slowMs)}+)'],
+          const ['failed', 'Failed'],
+          const ['timeout', 'Timeout'],
+        ],
+      ),
+      SizedBox(
+        width: phone ? double.infinity : 240,
+        child: SearchIn(
+          v: q,
+          ph: 'Search API (e.g. /challans)',
+          c: (v) {
+            setState(() => q = v);
+            _load();
+          },
+        ),
+      ),
+      Btn('Refresh', icon: 'RotateCcw', onTap: busy ? null : _load),
+    ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AppCard(
+        title: 'API calls – last 12 hours',
+        ic: 'Zap',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+            device
+                ? 'The calls this app made, timed from the moment it asked until the answer arrived (network included). Calls that never reached the server (no internet, timeout) are here too.'
+                : 'Every API call of the desktop and phone apps, timed on the server. The answer itself is not saved, only how long it took. Keys, passwords, tokens and files are never logged. Older than 12 hours is deleted automatically.',
+            style: ts(size: Z.fsXs, color: C.mu),
+          ),
+          const SizedBox(height: 10),
+          Wrap(spacing: 10, runSpacing: 8, children: [
+            Tag('${n0(sm['calls']).toInt()} calls', fg: C.tx2),
+            Tag('Average ${_ms(sm['avgMs'])}', fg: C.tx2),
+            Tag('${n0(sm['failed']).toInt()} failed', fg: n0(sm['failed']) > 0 ? C.bad : C.tx2),
+            Tag('${n0(sm['timeout']).toInt()} timeout', fg: n0(sm['timeout']) > 0 ? C.warn : C.tx2),
+          ]),
+          const SizedBox(height: 10),
+          Tbl(
+            key: const ValueKey('alSummary'),
+            loading: busy && sm.isEmpty,
+            empty: 'No API calls in the last 12 hours',
+            h: const ['API (slowest first)', 'Calls', 'Average', 'Slowest', 'Failed', 'Timeout'],
+            numCols: const {1, 2, 3, 4, 5},
+            onRow: (i) {
+              setState(() => q = str(routes[i]['route']).split(' ').skip(1).join(' ').split('/:').first);
+              _load();
+            },
+            rows: [
+              for (final r in routes.take(40))
+                [
+                  str(r['route']),
+                  '${n0(r['calls']).toInt()}',
+                  Text(_ms(r['avgMs']), style: ts(w: FontWeight.w700, color: n0(r['avgMs']) >= slowMs ? C.bad : C.tx)),
+                  _ms(r['maxMs']),
+                  Text('${n0(r['failed']).toInt()}', style: ts(color: n0(r['failed']) > 0 ? C.bad : C.mu)),
+                  Text('${n0(r['timeout']).toInt()}', style: ts(color: n0(r['timeout']) > 0 ? C.warn : C.mu)),
+                ],
+            ],
+          ),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      AppCard(
+        title: device ? 'This device – calls' : 'All calls',
+        ic: 'List',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          filters,
+          const SizedBox(height: 10),
+          if (err.isNotEmpty) Padding(padding: const EdgeInsets.all(12), child: Text(err, style: ts(color: C.bad))),
+          if (busy && list.isEmpty)
+            const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+          else if (list.isEmpty && err.isEmpty)
+            Padding(padding: const EdgeInsets.all(20), child: Text('Nothing logged for this filter', textAlign: TextAlign.center, style: ts(color: C.mu)))
+          else ...[
+            if (!device && total > list.length) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Showing the newest ${list.length} of $total', style: ts(size: 12, color: C.mu))),
+            GrowList(key: ValueKey('al-$src-$only-$q-${list.length}'), count: list.length, item: (_, i) => _row(list[i])),
+          ],
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _row(M l) {
+    final st = str(l['status']).ifEmpty('Success');
+    final id = '${l['id'] ?? ''}${l['at']}${l['endpoint']}';
+    final isOpen = open.contains(id);
+    final facts = [
+      'Request ${_hms(l['at'])}',
+      'Response ${_hms(l['endAt'])}',
+      if (l['http'] != null) 'HTTP ${l['http']}',
+      if (str(l['user']).isNotEmpty) str(l['user']),
+      if (str(l['app']).isNotEmpty) str(l['app']),
+    ].join(' · ');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: st == 'Success' ? C.bdCard : _col(st).withValues(alpha: .4)), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Tag(st, fg: _col(st)),
+          const SizedBox(width: 8),
+          Expanded(child: SelectableText('${l['method']} ${l['endpoint']}', maxLines: 2, style: ts(size: 12, w: FontWeight.w600))),
+          const SizedBox(width: 8),
+          Text(_ms(l['ms']), style: ts(size: 12.5, w: FontWeight.w700, color: n0(l['ms']) >= slowMs ? C.bad : C.tx2)),
+        ]),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(facts, style: ts(size: 11.5, color: C.mu))),
+        if (str(l['query']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text('Query: ${l['query']}', style: ts(size: 11.5, color: C.mu))),
+        if (str(l['error']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText('Error: ${l['error']}', style: ts(size: 12, color: C.bad))),
+        if (l['request'] != null) ...[
+          Align(alignment: Alignment.centerLeft, child: LinkBtn(isOpen ? 'Hide request data' : 'Request data', onTap: () => setState(() => isOpen ? open.remove(id) : open.add(id)))),
+          if (isOpen)
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(8)),
+              child: SelectableText(const JsonEncoder.withIndent('  ').convert(l['request']), style: ts(size: 11.5).copyWith(fontFamily: 'monospace')),
+            ),
+        ],
+      ]),
+    );
+  }
 }
 
 /// round 109: the GST / MSG91 WhatsApp API log – every request (endpoint and details), the answer (status, time, the

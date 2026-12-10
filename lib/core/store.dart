@@ -24,13 +24,70 @@ dynamic normKey(dynamic val) {
   return t;
 }
 
+/// the /api/data answer → the book in the app's shape (opening stock of each product from its opening purchase)
+M mapBook(M full) {
+  final obMap = <String, M>{};
+  for (final p in maps(full['purchases'])) {
+    if (truthy(p['ob'])) {
+      obMap[str(p['pid'])] = {'qty': p['qty'], 'rate': p['rate'] ?? (n0(p['qty']) != 0 ? r2(n0(p['amt']) / n0(p['qty'])) : 0), 'amt': p['amt']};
+    }
+  }
+  final products = maps(full['products']).map((p) {
+    final ob = obMap[str(p['id'])];
+    return <String, dynamic>{...p, 'obQty': ob != null ? ob['qty'] : (p['obQty'] ?? 0), 'obRate': ob != null ? ob['rate'] : (p['obRate'] ?? 0), 'obAmt': ob != null ? ob['amt'] : (p['obAmt'] ?? 0)};
+  }).toList();
+  return <String, dynamic>{
+    'parties': maps(full['parties']),
+    'cats': maps(full['cats']),
+    'products': products,
+    'purchases': maps(full['purchases']),
+    'quotes': maps(full['quotes']),
+    'challans': maps(full['challans']),
+    'vouchers': maps(full['vouchers']),
+    'users': maps(full['users']),
+    'settings': maps(full['settings']),
+    'logs': maps(full['logs']),
+  };
+}
+
+/// round 115 (speed): runs on the background thread that decoded a big /api/data answer: the book in the app's shape
+/// and its two copies (the saved state and the screen's copy) are made there and handed over without copying, so the
+/// app's screen thread does no whole-book work when the book is loaded (it used to copy it twice, ~1 s on a phone).
+dynamic prepareBook(dynamic d) {
+  if (d is! Map || d['data'] is! Map || (d['data'] as Map)['products'] == null) return d;
+  final book = mapBook(asMap(d['data']));
+  return <String, dynamic>{...d.cast<String, dynamic>(), 'data': <String, dynamic>{'__pre': true, 'book': book, 'snap': deepCopy(book), 'copy': deepCopy(book)}};
+}
+
 class DataLayer {
   static M? _snapshot;
   static Future<void> _queue = Future.value();
   static void Function(Object e)? onError;
   static void Function(String msg)? onNote; // round 36
 
+  /// round 115: a ready second copy of the last loaded book (made on the background thread) – see takeCopy
+  static M? _copy;
+
+  /// the second copy of [book] made with it in the background, or a new copy
+  static M copyOf(M book) {
+    final c = _copy;
+    _copy = null;
+    return c ?? (deepCopy(book) as M);
+  }
+
+  /// the /settings answer's extra fields go into the book's settings row (what /data leaves out)
+  static void _mergeCo(M data, M co) {
+    var settings = maps(data['settings']);
+    if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Accounting', 'banks': [], 'godowns': []}];
+    for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo', 'waAuto', 'waTemplate', 'waNumber', 'waLang', 'waReady', 'waDefaults', 'gstApi', 'waEvents', 'waAllowed', 'gstAllowed']) { // round 110: gstApi, waEvents; round 111: waAllowed, gstAllowed (Super Admin)
+      if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
+    }
+    if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';
+    data['settings'] = settings;
+  }
+
   static Future<M> loadAll() async {
+    _copy = null;
     try {
       trace('loadAll start');
       // /data has the book; /settings adds what /data leaves out (Godown role permissions, Cash challan
@@ -39,35 +96,21 @@ class DataLayer {
       final full = got[0];
       final co = got[1] is Map ? asMap(got[1]) : <String, dynamic>{};
       trace('loadAll got ${full.runtimeType}');
+      // round 115 (speed): a big book comes already turned into the app's shape, with its two copies, from the
+      // background thread that decoded it (prepareBook) – the screen does not stop for the copies any more
+      if (full is Map && full['__pre'] == true) {
+        final data = asMap(full['book']), snap = asMap(full['snap']), copy = asMap(full['copy']);
+        for (final b in [data, snap, copy]) {
+          _mergeCo(b, co);
+        }
+        trace('loadAll prepared in the background');
+        _snapshot = snap;
+        _copy = copy;
+        return data;
+      }
       if (full is Map && full['products'] != null) {
-        final obMap = <String, M>{};
-        for (final p in maps(full['purchases'])) {
-          if (truthy(p['ob'])) {
-            obMap[str(p['pid'])] = {'qty': p['qty'], 'rate': p['rate'] ?? (n0(p['qty']) != 0 ? r2(n0(p['amt']) / n0(p['qty'])) : 0), 'amt': p['amt']};
-          }
-        }
-        final products = maps(full['products']).map((p) {
-          final ob = obMap[str(p['id'])];
-          return <String, dynamic>{...p, 'obQty': ob != null ? ob['qty'] : (p['obQty'] ?? 0), 'obRate': ob != null ? ob['rate'] : (p['obRate'] ?? 0), 'obAmt': ob != null ? ob['amt'] : (p['obAmt'] ?? 0)};
-        }).toList();
-        var settings = maps(full['settings']);
-        if (settings.isEmpty) settings = [{'id': 'co', 'ver': 7, 'name': 'Accounting', 'banks': [], 'godowns': []}];
-        for (final k in ['cashShowCo', 'rolePerms', 'phone2', 'logo', 'email', 'website', 'pan', 'city', 'state', 'pincode', 'logos', 'cashCo', 'waAuto', 'waTemplate', 'waNumber', 'waLang', 'waReady', 'waDefaults', 'gstApi', 'waEvents', 'waAllowed', 'gstAllowed']) { // round 110: gstApi, waEvents; round 111: waAllowed, gstAllowed (Super Admin)
-          if (co.containsKey(k) && co[k] != null && (co[k] != '' || settings[0][k] == null)) settings[0][k] = co[k];
-        }
-        if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';
-        final data = <String, dynamic>{
-          'parties': maps(full['parties']),
-          'cats': maps(full['cats']),
-          'products': products,
-          'purchases': maps(full['purchases']),
-          'quotes': maps(full['quotes']),
-          'challans': maps(full['challans']),
-          'vouchers': maps(full['vouchers']),
-          'users': maps(full['users']),
-          'settings': settings,
-          'logs': maps(full['logs']),
-        };
+        final data = mapBook(asMap(full));
+        _mergeCo(data, co);
         trace('loadAll mapped');
         _snapshot = deepCopy(data) as M;
         trace('loadAll copied');
@@ -340,9 +383,13 @@ class DataLayer {
   }
 
   static Future<void> _syncUpserts(Crud route, List<M> cur, List<M> prev, M Function(M) body, {void Function(String oldId, String newId)? onIdChange, bool Function(M b, M was)? skipUpdate, void Function(M row, String oldNo, String newNo)? onNoChange, List<String> noKeys = const ['no']}) async {
-    final old = {for (final r in prev) str(r['id']): jsonOf(body(r))};
+    // round 115 (speed): a row that is the same as in the saved copy is skipped at once. Every row of the table used
+    // to be turned into its request body and written out as text, on every save, for every table.
+    final prevById = {for (final r in prev) str(r['id']): r};
     for (final r in cur) {
-      final b = body(r), was = old[str(r['id'])];
+      final p = prevById[str(r['id'])];
+      if (p != null && deepEq(r, p)) continue;
+      final b = body(r), was = p == null ? null : jsonOf(body(p));
       if (was == null) {
         // Products / categories: the server picks the next free code itself. Sending a code on create hits a server check
         // that fails, so a hand-typed code is set with an update right after (the update path checks codes correctly).
@@ -409,9 +456,10 @@ class DataLayer {
   static Future<void> _persist(M data, M? prev0) async {
     final prev = prev0 ?? <String, dynamic>{};
     final c = asMap(firstSettings(data)), pc = asMap(firstSettings(prev));
-    await _syncUpserts(Api.categories, _catsSorted(data['cats']), _catsSorted(prev['cats']), _catBody);
-    await _syncUpserts(Api.products, maps(data['products']), maps(prev['products']), _productBody);
-    await _syncUpserts(Api.parties, maps(data['parties']), maps(prev['parties']), _partyBody, onIdChange: (oldId, newId) {
+    // round 115: a table that did not change at all is not looked at row by row
+    if (!same(data['cats'], prev['cats'])) await _syncUpserts(Api.categories, _catsSorted(data['cats']), _catsSorted(prev['cats']), _catBody);
+    if (!same(data['products'], prev['products'])) await _syncUpserts(Api.products, maps(data['products']), maps(prev['products']), _productBody);
+    if (!same(data['parties'], prev['parties'])) await _syncUpserts(Api.parties, maps(data['parties']), maps(prev['parties']), _partyBody, onIdChange: (oldId, newId) {
       for (final v in maps(data['vouchers'])) {
         if (truthy(v['ob']) && str(v['ob']).startsWith('P:$oldId#')) v['ob'] = str(v['ob']).replaceFirst('P:$oldId#', 'P:$newId#');
         if (v['dr'] == 'P:$oldId') v['dr'] = 'P:$newId';
@@ -539,15 +587,31 @@ class AppStore extends ChangeNotifier {
     // round 39: the server says the shop's data changed (another phone or PC saved something): load the book again
     // a moment later, and the open page refreshes with it
     Api.onWrite = _applyWrite;
+    Api.dataPost = prepareBook; // round 115: the book is made ready on the background thread
     _revSub = Api.revChanges.stream.listen((r) {
       if (db == null || r == _loadedRev) return;
-      _revT?.cancel();
-      _revT = Timer(const Duration(milliseconds: 1200), () => up());
+      // round 115 (speed): in a busy shop another phone or PC saves every few seconds, and each save made every open
+      // app load the whole book again. A change from elsewhere now reloads at most once every [bgGap] (the open page's
+      // lists and reports still refresh at once – they ask the server again); the first change after a quiet spell
+      // still reloads after 1.2 s.
+      final since = DateTime.now().difference(_lastBg);
+      final wait = since >= bgGap ? const Duration(milliseconds: 1200) : bgGap - since;
+      // the open page asks the server for its list / report again right away (small, the server has it ready)
+      if (since < bgGap) emitDataChanged();
+      if (_revT?.isActive == true) return; // one reload is already waiting: it picks this change up too
+      _revT = Timer(wait, () {
+        _lastBg = DateTime.now();
+        up();
+      });
     });
   }
 
   StreamSubscription? _revSub;
   Timer? _revT;
+  DateTime _lastBg = DateTime(2000);
+
+  /// round 115: the shortest time between two reloads of the book caused by changes made on other devices
+  static Duration bgGap = const Duration(seconds: 15);
 
   /// round 40 (optimistic update): a receipt, payment, expense, income, transfer or a new pending challan that the
   /// server saved – and that was the only change since the book was loaded – goes straight into the book from the
@@ -685,7 +749,7 @@ class AppStore extends ChangeNotifier {
       _loadedRev = await rev;
       trace('load: got db');
       _raw = d;
-      db = deepCopy(d) as M;
+      db = DataLayer.copyOf(d);
       _settled = false;
       err = '';
     } on ApiError catch (e) {
@@ -767,7 +831,7 @@ class AppStore extends ChangeNotifier {
       // that something changed, and writing two whole books out as text to compare them froze the app for a moment
       if (db != null && r0 == null && jsonOf(d) == jsonOf(_raw)) return;
       _raw = d;
-      db = deepCopy(d) as M;
+      db = DataLayer.copyOf(d);
       _settled = false;
       notifyListeners();
       emitDataChanged(true);
