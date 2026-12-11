@@ -23,10 +23,11 @@ import '../ui/widgets.dart';
 import 'books.dart' show HeadEntryForm;
 import 'common.dart';
 import 'doc.dart' show openDoc;
+import 'details.dart' show needEntry;
 import 'payments.dart' show ReceiptForm, PaymentForm, openEditRcpt, openEditPay, openRcptView, openPayView, rcptRow;
 import 'list_tools.dart';
 import 'print.dart' show openPrint, openVoucherPrint, shareDoc;
-import 'purchases.dart' show openPurchaseForm;
+import 'purchases.dart' show openPurchaseForm, needPurchase;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm, geLinesOf, geFromsOf, geFromText, geLineText, geJLinesOf;
 
@@ -677,6 +678,8 @@ List<List<String>> entryLines(String module, M v, {List<M> parts = const []}) {
 
 /// print an entry of these modules (Pending: the request as it would be saved; Deleted: the entry as it was)
 Future<void> printEntry(String module, M v, {List<M> parts = const [], bool pending = false, bool deleted = false}) async {
+  // round 119: a receipt's paper shows what it cleared – its customer's rows; the other papers need no book
+  if (module == 'receipt' && !await store.need(parties: [str(v['cr']).replaceFirst(RegExp('^P:', caseSensitive: false), '')])) return;
   final db = store.db!;
   if (module == 'receipt') return openRcptView(rcptRow(v, allocations(db)));
   if (module == 'payment') return openPayView(v);
@@ -715,6 +718,14 @@ Future<void> editRequest(String module, M d, {bool alter = false}) async {
   final target = str(m['targetId']);
   // a new entry: the form makes a new one (no id); an edit: the saved entry with the requested changes
   final M v = add ? ({...data}..remove('id')) : {...now, ...data, 'id': target};
+  // round 120: only the rows the form works on – the purchase and its supplier, the entry and its parties, the
+  // quotation's party (each form loads a party picked on it by itself)
+  final ok = switch (module) {
+    'purchase' => await needPurchase({'key': target, 'id': target, 'sup': data['sup'] ?? now['sup']}),
+    'quote' => await store.need(parties: [if (truthy(v['party'])) v['party'], if (truthy(now['party'])) now['party']]),
+    _ => await needEntry({...now, ...data, 'id': add ? '' : target}),
+  };
+  if (!ok) return;
   final word = ENTRY_TAB_WORD[module] ?? module;
   final title = alter
       ? 'Alter ${add ? 'new ' : ''}$word · ${str(d['by']).ifEmpty('request')} (then approve)'
@@ -881,6 +892,7 @@ class _DeletedEntriesState extends State<DeletedEntries> {
 /// the saved entry behind a row of the Expense / Income / Transfer / General Entry list: ('voucher', the voucher) or
 /// ('general', the general entry); null when it is not found
 Future<(String, M)?> bookEntry(M r) async {
+  if (!await needEntry(r)) return null; // round 119: the entry and its parties' rows
   final db = store.db;
   if (db == null) return null;
   Future<M?> ge({String id = '', String no = ''}) async {

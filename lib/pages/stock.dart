@@ -79,16 +79,18 @@ M prodErr(M f, M db, bool sh) {
   return e;
 }
 
-// purchases and challans made after the opening (so a new target quantity replaces the stock instead of adding to it)
-double _txnNet(M db, dynamic id) {
-  // round 108: in GST mode the stock moved by STP entries comes as one hidden line (stpStk) – it is not opening stock
-  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])), (x) => n0(x['qty']));
-  final sold = sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], id)), (i) => n0(i['qty'])));
-  return buy - sold;
-}
+double _txnNet(M db, dynamic id) => txnNet(db, id); // round 120: in logic.dart (with the server's total)
+
+/// round 120: the product forms work on the masters + the server's stock totals (an older server without them: the
+/// whole book, as before)
+Future<bool> stockReady() async => store.full || asMap(store.db?['_stkO'])['tn'] != null || await bookReady();
 
 /// round 54: the Edit product page on its own (from Pending Actions / the Dashboard's Negative stock card)
-void openProductEdit(M p, {VoidCallback? done}) => openModal((ctx) => ProductForm(init: p, done: done ?? () {}), title: 'Edit product: ${p['name']}', page: true, wide: true);
+void openProductEdit(M p, {VoidCallback? done}) async {
+  if (await stockReady()) _openProductEdit(p, done: done); // round 120
+}
+
+void _openProductEdit(M p, {VoidCallback? done}) => openModal((ctx) => ProductForm(init: p, done: done ?? () {}), title: 'Edit product: ${p['name']}', page: true, wide: true);
 
 class ProductForm extends StatefulWidget {
   final M? init;
@@ -246,7 +248,7 @@ class _ProductFormState extends State<ProductForm> {
     if (onSaved != null) {
       if (busy) return;
       setState(() => busy = true);
-      store.up(apply).then((_) {
+      store.upSlice(apply).then((_) {
         if (!mounted) return;
         setState(() => busy = false);
         if (DataLayer.lastFailed) return; // the server refused: the error was shown, the form stays open
@@ -262,7 +264,7 @@ class _ProductFormState extends State<ProductForm> {
       });
       return;
     }
-    store.up(apply);
+    store.upSlice(apply);
     notify('Saved product ${rec['name']}');
     Navigator.of(context).pop();
     widget.done();
@@ -461,9 +463,14 @@ class _StockPageState extends State<StockPage> with Refetch {
             // round 11: no sq.ft under products kept in pieces / sheets (sq.ft is only for Sq.Ft products)
           ].join(' · ');
 
-    void editProduct(M? p) => openModal((ctx) => ProductForm(init: p, done: _refetch), title: p != null ? 'Edit product: ${p['name']}' : 'New product', page: true, wide: true);
+    Future<void> editProduct(M? p) async {
+      if (!await stockReady()) return; // round 120
+      openModal((ctx) => ProductForm(init: p, done: _refetch), title: p != null ? 'Edit product: ${p['name']}' : 'New product', page: true, wide: true);
+    }
 
     Future<void> del(M p) async {
+      if (!await stockReady()) return; // round 120: the server refuses a product that has transactions
+      final db = store.db!;
       final used = purchasesOf(db).any((x) => eqId(x['pid'], p['id']) && !truthy(x['ob'])) ||
           challansOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id']))) ||
           quotesOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id'])));
@@ -471,7 +478,7 @@ class _StockPageState extends State<StockPage> with Refetch {
       if (!await askConfirm('Delete product ${p['name']}?')) return;
       try {
         await Api.products.remove(str(p['id']));
-        store.up((d) {
+        store.upSlice((d) {
           d['products'] = productsOf(d).where((x) => !eqId(x['id'], p['id'])).toList();
           d['purchases'] = purchasesOf(d).where((x) => !eqId(x['pid'], p['id'])).toList();
           d['vouchers'] = vouchersOf(d).where((v) => v['ob'] != 'S:${p['id']}').toList();
@@ -490,6 +497,8 @@ class _StockPageState extends State<StockPage> with Refetch {
       if (target == null || target < 0) return notify('Quantity must be 0 or more');
       final newSell = str(a['sell']).isEmpty ? '' : r2(num0(a['sell']).toDouble());
       if (newSell is double && newSell < 0) return notify('Enter a valid selling price');
+      if (!await stockReady()) return; // round 120: the new stock is worked out from the server's totals
+      final db = store.db!;
       final id = p['id'];
       final adjusted = r2(target - _txnNet(db, id));
       final inDb = productsOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? p;
@@ -499,7 +508,7 @@ class _StockPageState extends State<StockPage> with Refetch {
       if (stockQty(t, id) < 0) return notify('Stock cannot be negative: more has already been sold');
       setState(() => adjBusy = true);
       try {
-        await store.up((d) {
+        await store.upSlice((d) {
           final r = productsOf(d).where((x) => eqId(x['id'], id)).firstOrNull;
           if (r != null) {
             r['sell'] = newSell;
@@ -518,7 +527,8 @@ class _StockPageState extends State<StockPage> with Refetch {
       }
     }
 
-    void transfer(M p) {
+    Future<void> transfer(M p) async {
+      if (!await stockReady()) return; // round 120
       final from = gf.isNotEmpty ? gf : str(G[0]['id']);
       openModal((ctx) => _TransferForm(pid: p['id'], from: from, to: str(G.firstWhere((g) => g['id'] != from)['id']), done: _refetch), title: 'Transfer stock: ${prod(db, p['id'])['name']}', maxWidth: 560);
     }
@@ -908,7 +918,7 @@ class _TransferFormState extends State<_TransferForm> {
       if (tr['from'] == tr['to']) return notify('Pick two different godowns');
       if (n > have) return notify('Only ${numStr(have)} in ${gdName(db, tr['from'])}');
       if (!truthy(tr['date'])) return notify('Select the date');
-      store.up((d) => transferStock(d, widget.pid, str(tr['from']), str(tr['to']), n, str(tr['date'])));
+      store.upSlice((d) => transferStock(d, widget.pid, str(tr['from']), str(tr['to']), n, str(tr['date'])));
       Navigator.of(context).pop();
       widget.done();
       notify('Saved transfer of ${numStr(n)} ${p['unit']} ${p['name']} from ${gdName(db, tr['from'])} to ${gdName(db, tr['to'])}');

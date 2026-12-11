@@ -363,7 +363,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
     final chosen = acct == 'Cash' ? 'Dr' : side;
     final obD = date.ifEmpty(str(firstSettings(db)?['obDate']).ifEmpty(today()));
     final name = str(accts.firstWhere((x) => x[0] == acct, orElse: () => [acct, acct])[1]);
-    await store.up((d) {
+    await store.upSlice((d) {
       firstSettings(d)?['obDate'] = obD;
       addOb(d, acct, v, chosen, obD);
     });
@@ -374,7 +374,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
 
   Future<void> del(M r) async {
     if (!await askConfirm('Are you sure you want to delete the opening balance of ${money(r['amt'])} for ${r['name']}?', title: 'Confirm Delete', okText: 'Delete balance')) return;
-    await store.up((d) => removeObEntry(d, str(r['id'])));
+    await store.upSlice((d) => removeObEntry(d, str(r['id'])));
     notify('Deleted opening balance for ${r['name']}');
     await _after();
   }
@@ -405,7 +405,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
                     final chosen = r['acct'] == 'Cash' ? 'Dr' : e['side']!;
                     final obD = date.ifEmpty(today());
                     Navigator.of(ctx).pop();
-                    await store.up((d) {
+                    await store.upSlice((d) {
                       final s = firstSettings(d);
                       if (s != null && !truthy(s['obDate'])) s['obDate'] = obD;
                       updateObEntry(d, str(r['id']), str(r['acct']), v, chosen, obD);

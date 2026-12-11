@@ -600,8 +600,9 @@ String gdOf(M db, M x) {
   }
   return str(godowns(db)[0]['id']);
 }
-double stockQty(M db, dynamic pid, [String? gd]) =>
-    sum(
+double stockQty(M db, dynamic pid, [String? gd]) => db['_stkO'] != null
+    ? stockQtyFast(db, pid, gd) // round 119: only part of the book is on the phone – the rest comes as totals
+    : sum(
       purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend']) && (gd == null || gdOf(db, p) == gd)),
       (p) => n0(p['qty']),
     ) -
@@ -624,7 +625,33 @@ class _StockIdx {
 }
 
 final List<_StockIdx> _stockIdx = [];
+
+/// round 119 (no whole book on the phone): the stock of every product = what the rows on the phone add up to + the
+/// server's total of every row that is NOT on the phone (db['_stkO'], set by the store). Editing a loaded challan or
+/// purchase therefore moves the stock exactly as on the whole book.
+final List<(Object?, Map<String, double>, Map<String, double>)> _stockMix = [];
 Map<String, double> stockIndex(M db) {
+  final rows = _stockRows(db);
+  final o = db['_stkO'];
+  if (o is! Map) return rows;
+  for (final x in _stockMix) {
+    if (identical(x.$1, o) && identical(x.$2, rows)) return x.$3;
+  }
+  final q = <String, double>{...rows};
+  asMap(o['q']).forEach((k, v) => q[k] = (q[k] ?? 0) + n0(v));
+  _stockMix.insert(0, (o, rows, q));
+  if (_stockMix.length > 4) _stockMix.removeLast();
+  return q;
+}
+
+/// the stock the rows on the phone add up to (the whole stock when the whole book is on the phone)
+Map<String, double> stockRowsIndex(M db) => _stockRows(db);
+
+/// round 119: the number already used for each number prefix in rows that are not on the phone (new numbers go on
+/// from it). Empty when the whole book is on the phone.
+final Map<String, int> noFloor = {};
+
+Map<String, double> _stockRows(M db) {
   final pur = db['purchases'], ch = db['challans'], gds = co(db)['godowns'];
   final np = asList(pur).length, nc = asList(ch).length;
   for (final x in _stockIdx) {
@@ -656,8 +683,10 @@ double stockQtyFast(M db, dynamic pid, [String? gd]) => stockIndex(db)[gd == nul
 
 double avg(M db, dynamic pid) {
   final ps = purchasesOf(db).where((p) => eqId(p['pid'], pid) && !truthy(p['pend'])).toList();
-  final q = sum(ps, (p) => n0(p['qty']));
-  return q != 0 ? sum(ps, (p) => n0(p['amt'])) / q : 0;
+  // round 119: + the purchases that are not on the phone (server totals: [amount, qty])
+  final o = db['_stkO'] is Map ? asList(asMap(asMap(db['_stkO'])['aq'])[str(pid)]) : const [];
+  final q = sum(ps, (p) => n0(p['qty'])) + (o.length == 2 ? n0(o[1]) : 0);
+  return q != 0 ? (sum(ps, (p) => n0(p['amt'])) + (o.length == 2 ? n0(o[0]) : 0)) / q : 0;
 }
 
 /// first line that is short: {pid, gd, have}
@@ -847,7 +876,22 @@ Map<dynamic, Map<String, double>> _balIndex(M db) {
   return ix;
 }
 
-double bal(M db, String a, [String? bill]) {
+/// round 119: every account's balance from the rows on the phone only (no server totals)
+Map<dynamic, Map<String, double>> balRowsIndex(M db) => _balIndex(db);
+
+double bal(M db, String a, [String? bill]) => _balRows(db, a, bill) + _balOther(db, a, bill);
+
+/// round 119 (no whole book on the phone): the server's balance of the entries NOT on the phone (db['_balO'], set by
+/// the store) – the balance of Cash, a bank or any party not loaded is then still the whole shop's
+double _balOther(M db, String a, String? bill) {
+  final o = db['_balO'];
+  if (o is! Map) return 0;
+  final e = o[_nk(a)];
+  if (e is! Map) return 0;
+  return n0(bill == null || bill.isEmpty ? e[''] : e[bill]).toDouble();
+}
+
+double _balRows(M db, String a, [String? bill]) {
   if (memoOk(db)) {
     final e = memoDb(db, 'bal', () => _balIndex(db))[_nk(a)];
     if (e == null) return 0;
@@ -1850,7 +1894,7 @@ String nextNo(List<M> list, String prefix, [String key = 'no']) {
   final nums = list
       .where((x) => str(x[key]).startsWith(prefix))
       .map((x) => parseIntJs(str(x[key]).substring(prefix.length)));
-  final n = nums.fold<int>(0, (a, b) => math.max(a, b));
+  final n = math.max(nums.fold<int>(0, (a, b) => math.max(a, b)), noFloor[prefix] ?? 0);
   return prefix + (n + 1).toString().padLeft(4, '0');
 }
 
@@ -2268,6 +2312,29 @@ void setOb(M d, String acct, dynamic amt0, String side, [String? date]) {
       'ob': acct,
     });
   }
+}
+
+/// purchases and challans made after the opening (so a new target quantity replaces the stock instead of adding to it).
+/// round 120: + the server's total of the rows not on the phone (db['_stkO']['tn'])
+double txnNet(M db, dynamic id) => txnNetRows(db, id) + n0(asMap(asMap(db['_stkO'])['tn'])[str(id)]).toDouble();
+
+double txnNetRows(M db, dynamic id) {
+  // round 108: in GST mode the stock moved by STP entries comes as one hidden line (stpStk) – it is not opening stock
+  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])), (x) => n0(x['qty']));
+  final sold = sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], id)), (i) => n0(i['qty'])));
+  return buy - sold;
+}
+
+/// round 120: txnNetRows of every product the loaded rows touch
+Map<String, double> txnNetIndex(M db) {
+  final o = <String, double>{};
+  for (final x in purchasesOf(db)) {
+    if (!truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])) o[str(x['pid'])] = (o[str(x['pid'])] ?? 0) + n0(x['qty']);
+  }
+  for (final c in challansOf(db).where(live)) {
+    for (final i in maps(c['items'])) o[str(i['pid'])] = (o[str(i['pid'])] ?? 0) - n0(i['qty']);
+  }
+  return o;
 }
 
 M? getObStock(M db, dynamic pid) => purchasesOf(db).where((p) => truthy(p['ob']) && eqId(p['pid'], pid)).firstOrNull;

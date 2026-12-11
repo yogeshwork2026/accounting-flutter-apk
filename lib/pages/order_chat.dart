@@ -1044,7 +1044,13 @@ class OrderChatCache {
   static void put(String grp, List<M> rows, bool more, String party) => _c[grp] = {'rows': rows, 'more': more, 'party': party};
   static void clear() => _c.clear();
   /// loads a group's last messages in the background (after login / when the Dashboard cards come)
-  static Future<void> prefetch(String grp) async {
+  static final _pf = <String, Future<void>>{}; // round 116: a group's messages asked once at a time
+  static Future<void> prefetch(String grp) {
+    if (_c.containsKey(grp)) return Future.value();
+    return _pf[grp] ??= _prefetch(grp).whenComplete(() => _pf.remove(grp));
+  }
+
+  static Future<void> _prefetch(String grp) async {
     if (_c.containsKey(grp)) return;
     try {
       final d = asMap(await Api.api('/order-chat/$grp/messages', params: {'limit': 80}));

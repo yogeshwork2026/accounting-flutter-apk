@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -61,12 +62,12 @@ class Api {
 
   /// a fresh pool (the server address changed, or a connection stalled after the network changed). The old pool is
   /// closed gently: calls still running on it finish, its idle connections are dropped.
-  static void resetClient() {
+  static void resetClient({bool abort = false}) {
     final old = _io;
     _http = null;
     _io = null;
     try {
-      old?.close();
+      old?.close(force: abort); // abort: the calls still running are stopped too (Try again, logout)
     } catch (_) {}
   }
 
@@ -273,6 +274,48 @@ class Api {
   /// requests in flight (reads too): drives the thin progress bar under the top bar
   static final active = ValueNotifier<int>(0);
 
+  /// round 116: reads an answer; fails with a TimeoutException when no data comes for [idle] (the clock starts again with
+  /// every piece that arrives, so a slow answer that keeps coming is read to the end)
+  static Future<Uint8List> _readBody(Stream<List<int>> s, Duration idle, void Function(int n)? onChunk) {
+    final c = Completer<Uint8List>();
+    final b = BytesBuilder(copy: false);
+    Timer? t;
+    late StreamSubscription<List<int>> sub;
+    void arm() {
+      t?.cancel();
+      t = Timer(idle, () {
+        sub.cancel();
+        if (!c.isCompleted) c.completeError(TimeoutException('No data from the server for ${idle.inSeconds} s', idle));
+      });
+    }
+
+    sub = s.listen(
+      (d) {
+        b.add(d);
+        onChunk?.call(d.length);
+        arm();
+      },
+      onError: (Object e, StackTrace st) {
+        t?.cancel();
+        if (!c.isCompleted) c.completeError(e, st);
+      },
+      onDone: () {
+        t?.cancel();
+        if (!c.isCompleted) c.complete(b.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    arm();
+    return c.future;
+  }
+
+  /// round 116: a call fails when no data of its answer arrives for this long (see _send)
+  static Duration idleRead = const Duration(seconds: 30);
+
+  /// round 116: bytes of the book (/data) received so far – the "Loading your data…" screen shows them, so a slow
+  /// network can be seen to be moving
+  static final dataBytes = ValueNotifier<int>(0);
+
   /// round 116: the background decode lives in its own small function, so the closure sent to the background thread
   /// holds only the bytes and the shaping function – never anything of the call around it (a socket, the request…),
   /// which Dart cannot send to another thread. If the background thread fails (e.g. too little memory on a low-end
@@ -300,20 +343,27 @@ class Api {
       // round 39: ask "changed since this copy?" – the server answers 304 (nothing sent) when it did not
       if (tag?.sent != null) req.headers['If-None-Match'] = tag!.sent!;
       if (body != null) req.body = jsonOf(body);
-      // round 116: the time-out covers the WHOLE call – connecting, the headers AND reading the answer. Before, only
-      // the headers were timed: when a phone's network stalled in the middle of a big answer (the 3 MB book), the read
-      // waited for ever and the app stayed on "Loading your data…" / the loader with no error and no retry.
+      // round 116: the time limit [lim] is for the server to START answering. While the answer is being read, the
+      // call fails only when NO data arrives for [idleRead] – a slow phone network that is still bringing the book
+      // (50 KB/s) keeps going as long as it needs, but a network that stalled half-way no longer waits for ever.
+      // (Before round 116 a stalled read waited for ever; a whole-call limit would cut off slow but working phones.)
       final lim = timeout ?? const Duration(seconds: 45); // round 25: the AI may take longer
-      Future<http.Response> once(http.BaseRequest q) async => http.Response.fromStream(await client.send(q));
+      final big = path == '/data';
+      if (big) dataBytes.value = 0;
+      Future<http.Response> once(http.BaseRequest q) async {
+        final st = await client.send(q).timeout(lim);
+        final bytes = await _readBody(st.stream, idleRead, big ? (n) => dataBytes.value += n : null);
+        return http.Response.bytes(bytes, st.statusCode, request: st.request, headers: st.headers, isRedirect: st.isRedirect, persistentConnection: st.persistentConnection, reasonPhrase: st.reasonPhrase);
+      }
       try {
-        r = await once(req).timeout(lim);
+        r = await once(req);
       } on TimeoutException {
         rethrow;
       } catch (e) {
         // a kept-alive connection the server had just closed: a read is asked once more on a new connection
         if (method != 'GET' || !(e is SocketException || e is http.ClientException || e is HttpException)) rethrow;
         final again = http.Request(method, uri)..headers.addAll(req.headers);
-        r = await once(again).timeout(lim);
+        r = await once(again);
       }
       // round 91: the server answered in GST only although GST + STP was asked (the STP View tick was taken away):
       // the top bar shows GST only from now on, so it always says what is on the screen
@@ -346,9 +396,15 @@ class Api {
       return null;
     }
     if (r.statusCode == 401) {
-      await setToken(null);
-      await prefs.remove('me');
-      if (!path.startsWith('/auth/login')) scheduleMicrotask(() => onAuthFail?.call());
+      // round 116: only when the call was made with the token the app has NOW. A late 401 of a call made before a
+      // logout / new sign-in must not throw away the new login (the app then sat on "Loading your data…")
+      final sent = r.request?.headers['Authorization'];
+      final now = _token == null ? null : 'Bearer $_token';
+      if (sent == now || sent == null && now == null) {
+        await setToken(null);
+        await prefs.remove('me');
+        if (!path.startsWith('/auth/login')) scheduleMicrotask(() => onAuthFail?.call());
+      }
       throw ApiError('Session expired', status: 401, auth: true);
     }
     dynamic d;
@@ -653,6 +709,7 @@ class Api {
   }
 
   static Future<void> logout() async {
+    _token = null; // round 116: at once – nothing sent from now on carries the old login
     await prefs.remove('stpMode'); // round 100: the next start never opens in GST + STP
     clearCache();
     bookView.value = 'gst'; // round 91: the next login starts in GST only

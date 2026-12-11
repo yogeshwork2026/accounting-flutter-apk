@@ -269,7 +269,14 @@ class AppCtl extends ChangeNotifier {
   Future<void> logout() => _loggingOut ??= _logout().whenComplete(() => _loggingOut = null);
   Future<void> _logout() async {
     final hadToken = Api.getToken() != null;
-    final pushOff = hadToken ? Push.stop().timeout(const Duration(seconds: 5)).catchError((_) {}) : Future<void>.value(); // round 81: no more pushes for this login
+    // round 116: calls of the old login still running (e.g. the book still downloading on a slow network) are stopped,
+    // so they do not share the network with the next sign-in
+    Api.resetClient(abort: true);
+    // round 81: no more pushes for this login (the call takes the token with it when it starts, below it is dropped)
+    final pushOff = hadToken ? Push.stop().timeout(const Duration(seconds: 5)).catchError((_) {}) : Future<void>.value();
+    // round 116: the old token is dropped AT ONCE (before anything is awaited). It used to be dropped at the end of the
+    // logout – a sign-in made meanwhile then lost its new token and the app sat on "Loading your data…"
+    final cleared = Api.logout().catchError((_) {});
     me = null;
     tab = '';
     nav = null;
@@ -285,15 +292,20 @@ class AppCtl extends ChangeNotifier {
     alerts = [];
     alertSummary = {'totalAlerts': 0};
     try {
-      await pushOff; // sent with the old token before it is dropped
-    } catch (_) {}
-    try {
-      await Api.logout();
+      await cleared;
+      await pushOff;
     } catch (_) {}
     notifyListeners();
   }
 
-  Future<void> fetchAlerts([int page = 1, bool append = false]) async {
+  /// round 116: the first page asked again while it is still coming → the same call (start + live "hello")
+  Future<void>? _alertsRun;
+  Future<void> fetchAlerts([int page = 1, bool append = false]) {
+    if (page == 1 && !append) return _alertsRun ??= _fetchAlerts(1, false).whenComplete(() => _alertsRun = null);
+    return _fetchAlerts(page, append);
+  }
+
+  Future<void> _fetchAlerts(int page, bool append) async {
     if (isSuper) return;
     alertBusy = true;
     notifyListeners();
@@ -333,7 +345,11 @@ class AppCtl extends ChangeNotifier {
     loadOrderInfo();
   }
 
-  Future<void> loadOrderInfo({bool prefetch = true}) async {
+  /// round 116: one call at a time – the start, the live connection's "hello" and the Dashboard each asked for it at the
+  /// same moment (3 calls, each also loading both chats again)
+  Future<void>? _orderRun;
+  Future<void> loadOrderInfo({bool prefetch = true}) => _orderRun ??= _loadOrderInfo(prefetch).whenComplete(() => _orderRun = null);
+  Future<void> _loadOrderInfo(bool prefetch) async {
     if (me == null || isSuper) return;
     try {
       final d = await Api.api('/order-chat/info');

@@ -2366,7 +2366,8 @@ Future<void> switchBookView(String v) async {
   try {
     await DataLayer.whenSaved(); // nothing half-saved is carried into the other view
     await Api.setBookView(v, password: pw);
-    await store.load(onAuthFail: () => ctl.logout());
+    // round 116: a NEW load in the new view (a load of the old view still running must not be reused)
+    await store.load(onAuthFail: () => ctl.logout(), retry: true);
     store.emitDataChanged(true);
     ctl.fetchAlerts();
     // round 93: no message on a switch (only a wrong password is told)
@@ -2613,6 +2614,8 @@ class BookModeMenu extends StatelessWidget {
             onTap: () {
               if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
               close();
+              // round 121: inside the Dashboard's Filters sheet (phone) a switch to the other view closes the sheet too
+              if (beside && v != key) Navigator.of(context).maybePop();
               switchBookView(key);
             },
           ),

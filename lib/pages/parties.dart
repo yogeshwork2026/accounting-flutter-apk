@@ -726,13 +726,15 @@ void closeFormPage(BuildContext ctx) {
 
 /// round 54: the Edit party page on its own (from Pending Actions / the Dashboard's Incomplete dealers card) – saved
 /// the same way as on the Debtors / Creditors page
-void openPartyEdit(M p, {VoidCallback? done}) {
+void openPartyEdit(M p, {VoidCallback? done}) async {
+  // round 120: the party's own rows (its opening balance and what was paid against it) – not the whole book
+  if (truthy(p['id']) && !await store.need(parties: [p['id']])) return;
   void save(M f, BuildContext ctx) {
     final t = deepCopy(store.db) as M;
     final r = saveParty(t, f);
     if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
       return notify('Opening balance cannot be less than what is already paid against it');
-    store.up((d) => saveParty(d, f));
+    store.upSlice((d) => saveParty(d, f));
     closeFormPage(ctx);
     () async {
       await DataLayer.whenSaved();
@@ -780,13 +782,16 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     final r = saveParty(t, f);
     if (truthy(f['id']) && BILL_KEYS.any((b) => obDue(t, r['id'], b) < -0.005))
       return notify('Opening balance cannot be less than what is already paid against it');
-    store.up((d) => saveParty(d, f));
+    store.upSlice((d) => saveParty(d, f));
     closeFormPage(ctx);
     _refetch();
     notify('Saved ${str(f['type']).toLowerCase()} ${f['name']}');
   }
 
-  void _edit(M? p) {
+  Future<void> _edit(M? p) async {
+    // round 120: the opening balance is checked against the party's own rows
+    if (truthy(p?['id']) && !await store.need(parties: [p!['id']])) return;
+    if (truthy(p?['id'])) p = partiesOf(store.db!).where((x) => eqId(x['id'], p!['id'])).firstOrNull ?? p;
     final title = truthy(p?['id'])
         ? 'Edit ${p!['type'] == 'Supplier' ? 'Supplier' : 'Customer'}: ${p['name']}'
         : 'New ${kind == 'Debtor'
@@ -804,9 +809,10 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
 
   Future<void> _del(M p) async {
     if (!await askConfirm('Delete ${p['name']}?')) return;
+    // round 120: the server refuses a party that has transactions
     try {
       if (truthy(p['id'])) await Api.parties.remove(str(p['id']));
-      store.up((d) {
+      store.upSlice((d) {
         d['parties'] = partiesOf(d).where((x) => !eqId(x['id'], p['id'])).toList();
         d['vouchers'] = vouchersOf(d).where((v) => !str(v['ob']).startsWith('P:${p['id']}#')).toList();
       });
@@ -974,7 +980,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                 cell(str(p['code']).ifEmpty('–').toUpperCase(), 80),
                 ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 130, maxWidth: 180),
-                  child: partyWho(db, p['id'], str(p['name']), s: str(p['company'])),
+                  child: partyWho(db, p['id'], str(p['name']), s: str(p['company']), row: p),
                 ), // round 21: red when due 30+ days
                 cell(str(p['type']).ifEmpty('–'), 80),
                 cell(str(p['loc']).ifEmpty('City'), 90),
@@ -1057,7 +1063,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             ],
           ),
           // round 34: search on top → the 4 cards → tabs / filters → the list
-          PartyKpis(db: db, kind: kind, group: gf),
+          PartyKpis(db: db, kind: kind, group: gf, kpi: asMap(asMap(data['summary'])['kpi']).isEmpty ? null : asMap(asMap(data['summary'])['kpi'])),
           // round 20: the Area / category dropdown became tabs, right under the search (swipe left / right to change)
           if (groups.isNotEmpty) catTabs,
           // round 17: City / Outer filter on the phone too
@@ -1153,7 +1159,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             ],
           ),
         ),
-        PartyKpis(db: db, kind: kind, group: gf),
+        PartyKpis(db: db, kind: kind, group: gf, kpi: asMap(asMap(data['summary'])['kpi']).isEmpty ? null : asMap(asMap(data['summary'])['kpi'])),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1180,7 +1186,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
 /// address, category, balances), then every entry (GST and Cash) in date order. [share] sends it straight to the
 /// share sheet; otherwise the print preview opens. The Share of Debtors, Creditors and Debtors & Creditors uses it.
 Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
-  final db = store.db!;
+  final db = store.db!; // round 120: the rows come from the server's ledger; the party from the masters
   List<M> all;
   M r;
   try {
@@ -1237,7 +1243,11 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
   await sharePdfBytes(name, (_, pp) => bytes(pp), share: false);
 }
 
-void openPartyLedger(dynamic id) => openModal(
+void openPartyLedger(dynamic id) async {
+  if (await store.need(parties: [id])) _openPartyLedger(id); // round 120: the party's own rows
+}
+
+void _openPartyLedger(dynamic id) => openModal(
   (ctx) => PartyLedger(id: id),
   title: 'Ledger: ${pname(store.db!, id)}',
   maxWidth: 1180,

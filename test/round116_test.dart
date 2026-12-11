@@ -95,11 +95,13 @@ void main() {
       // never closed: the body stops in the middle, as on a phone whose network stalls
       return http.StreamedResponse(c.stream, 200, headers: {'content-type': 'application/json'});
     });
+    Api.idleRead = const Duration(milliseconds: 300);
+    addTearDown(() => Api.idleRead = const Duration(seconds: 30));
     await http.runWithClient(() async {
       final sw = Stopwatch()..start();
       Object? err;
       try {
-        await Api.api('/data', timeout: const Duration(milliseconds: 300));
+        await Api.api('/data');
       } catch (e) {
         err = e;
       }
@@ -107,6 +109,39 @@ void main() {
       expect((err as ApiError).offline, isTrue);
       expect(sw.elapsedMilliseconds, lessThan(5000));
     }, () => stalled);
+  });
+
+  test('a slow answer that keeps coming is NOT cut off (slow phone network), and its bytes are counted', () async {
+    Api.idleRead = const Duration(milliseconds: 300);
+    addTearDown(() => Api.idleRead = const Duration(seconds: 30));
+    final slow = MockClient.streaming((req, body) async {
+      final c = StreamController<List<int>>();
+      () async {
+        final txt = jsonEncode({'status': true, 'data': {'x': 'y' * 2000}});
+        for (var i = 0; i < txt.length; i += 200) {
+          await Future.delayed(const Duration(milliseconds: 100)); // every 0.1 s a little more, 1.1 s in all
+          c.add(utf8.encode(txt.substring(i, i + 200 > txt.length ? txt.length : i + 200)));
+        }
+        await c.close();
+      }();
+      return http.StreamedResponse(c.stream, 200, headers: {'content-type': 'application/json'});
+    });
+    await http.runWithClient(() async {
+      final d = await Api.api('/data', timeout: const Duration(milliseconds: 500));
+      expect(asMap(d)['x'], 'y' * 2000);
+      expect(Api.dataBytes.value, greaterThan(2000));
+    }, () => slow);
+  });
+
+  test('a late 401 of a call made with an OLD login does not sign out the new login', () async {
+    await Api.setToken('new');
+    final late401 = MockClient((req) async => http.Response(jsonEncode({'error': 'Session expired'}), 401, request: http.Request('GET', req.url)..headers['Authorization'] = 'Bearer old'));
+    await http.runWithClient(() async {
+      try {
+        await Api.api('/reports/alerts');
+      } catch (_) {}
+    }, () => late401);
+    expect(Api.getToken(), 'new');
   });
 
   test('a session that ended (401 on the book) goes to the sign-in page, not an endless "Loading your data…"', () async {

@@ -178,7 +178,9 @@ class _BookPageState extends State<BookPage> with Refetch {
     store.up();
   }
 
-  void openAdd() => openBottomForm('New $word', (ctx, close) {
+  Future<void> openAdd() => _openAdd(); // round 119: a new entry needs no whole book (balances come as totals)
+
+  Future<void> _openAdd() => openBottomForm('New $word', (ctx, close) {
         void done([_]) {
           close();
           _saved();
@@ -443,6 +445,8 @@ class _HeadEntryFormState extends State<HeadEntryForm> {
     if (str(f['mode']).isEmpty) return notify('Select $from');
     // round 63: the note / remark is optional in every module
     if (kind == 'Expense') {
+      // round 120: the entry being edited must be on the phone to be left out of the balance it is checked against
+      if (truthy(init?['id'])) await store.need(ids: [init!['id']]);
       final dbx = init != null ? {...db, 'vouchers': maps(db['vouchers']).where((v) => v['id'] != init!['id']).toList()} : db;
       final e = checkPayBalance(dbx, str(f['mode']), n0(f['amt']));
       if (e.isNotEmpty) return notify(e);

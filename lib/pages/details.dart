@@ -20,11 +20,51 @@ import 'books.dart' show HeadEntryForm;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm;
 import 'print.dart' show openPrint;
-import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel, openPurchaseForm;
+import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel, openPurchaseForm, needPurchase;
 import '../core/store.dart' show DataLayer;
 
 /// kind: challan | sale | quote | debtor | creditor | product | receipt | payment
-Future<void> openDetail(String kind, M row) {
+/// round 119: load an entry (by id) and the rows of the parties on its two sides
+Future<bool> needEntry(M row) async {
+  String acct(dynamic a) {
+    final s = str(a);
+    return s.length > 2 && s.substring(0, 2).toUpperCase() == 'P:' ? s.substring(2) : '';
+  }
+
+  final id = str(row['id']);
+  if (!await store.need(ids: [if (id.isNotEmpty) id], parties: [acct(row['dr']), acct(row['cr']), str(row['partyId'])])) return false;
+  final v = vouchersOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;
+  return v == null || await store.need(parties: [acct(v['dr']), acct(v['cr'])]);
+}
+
+/// round 119: the party whose rows a detail page works on ('' = it needs the whole book)
+String detailParty(String kind, M row) {
+  String acct(dynamic a) {
+    final s = str(a);
+    return s.length > 2 && s.substring(0, 2).toUpperCase() == 'P:' ? s.substring(2) : '';
+  }
+
+  return switch (kind) {
+    'challan' || 'sale' || 'quote' => str(row['party']),
+    'debtor' || 'creditor' => str(row['id']),
+    'receipt' => str(row['party']).ifEmpty(acct(row['cr'] ?? asMap(row['v'])['cr'])),
+    'purchase' => str(row['sup']),
+    'payment' => acct(row['dr']),
+    _ => '',
+  };
+}
+
+Future<void> openDetail(String kind, M row) async {
+  // round 119: a challan, quotation, party, receipt, payment or purchase needs only its party's rows
+  final pty = detailParty(kind, row);
+  if (!await (kind == 'purchase' ? needPurchase(row) : pty.isNotEmpty ? store.need(parties: [pty]) : kind == 'entry' ? needEntry(row) : Future.value(true))) return;
+  // round 120: a product's latest sales and purchases come from the server (its stock is already right on the phone)
+  if (kind == 'product' && !store.full && truthy(row['id'])) {
+    try {
+      final r = asMap(await Api.api('/data', params: {'part': 'product', 'id': str(row['id'])}));
+      if (r['part'] == 'product') row = {...row, '_recent': r};
+    } catch (_) {}
+  }
   final t = switch (kind) {
     'challan' => 'Challan ${row['no']}',
     'sale' => 'Sale ${row['no']}',
@@ -51,8 +91,10 @@ Future<void> openDetail(String kind, M row) {
 /// challans of different parties could carry the same number (made on two phones at the same moment), and the first
 /// one with that number used to open, i.e. another party's challan.
 Future<void> openChallanNo(dynamic no, {dynamic id, dynamic party}) async {
-  final db = store.db!, n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
   final pty = str(party).replaceFirst(RegExp(r'^P:', caseSensitive: false), '');
+  // round 119: the party's rows (a challan found on the server opens with its own party's rows, see openDetail)
+  if (pty.isNotEmpty && !await store.need(parties: [pty])) return;
+  final db = store.db!, n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
   M? c = id != null && str(id).isNotEmpty ? challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull : null;
   M? byNo(List<M> l) {
     final same = l.where((x) => str(x['no']) == n).toList();
@@ -90,6 +132,8 @@ String _partyOfEntry(M? v) {
 /// round 21: tapping a ledger / day book entry opens what made it – the challan (a sale opens the Sales Challan),
 /// the receipt, the payment voucher or the purchase invoice
 Future<void> openTxn(M row) async {
+  // round 119: the entry itself, then its party's rows (no whole book)
+  if (!await needEntry(row)) return;
   final db = store.db!, type = str(row['type']), ref = str(row['ref']).trim();
   final v = vouchersOf(db).where((x) => eqId(x['id'], row['id'])).firstOrNull;
   switch (type) {
@@ -132,6 +176,7 @@ Future<void> editLedgerTxn(M row) async {
   _ledgerEditing = true;
   try {
     await DataLayer.whenSaved();
+    if (!await needEntry(row)) return; // round 120: the entry and its parties – not the whole book
     await _editLedgerTxn(row);
   } finally {
     _ledgerEditing = false;
@@ -177,7 +222,8 @@ Future<void> _editLedgerTxn(M row) async {
         } catch (_) {}
       }
       if (h == null) return notify('The challan / sale behind this entry was not found');
-      if (challansOf(db).any((r) => truthy(r['ret']) && eqId(r['ret'], h!['id']) && !truthy(r['deleted']))) {
+      if (!await store.need(parties: [h['party']])) return; // round 120: its party's rows (returns, payments)
+      if (challansOf(store.db!).any((r) => truthy(r['ret']) && eqId(r['ret'], h!['id']) && !truthy(r['deleted']))) {
         return notify('This challan has a sale return. Delete the return first, then edit the challan.');
       }
       return await openDoc(truthy(h['direct']) || ref.toUpperCase().startsWith('SALE-') ? 'sale' : 'challan', init: h);
@@ -297,7 +343,7 @@ Future<void> openVoucherList(String title, List<M> vs, {String sub = ''}) {
 
 /// round 38: every receipt / payment that matches the page filter (all pages, not just the loaded ones)
 Future<void> openFilteredVouchers(String title, String type, M fl, String gf, String q, {M extra = const {}, bool Function(M v)? keep}) async {
-  final db = store.db!;
+  final db = store.db!; // round 120: the entries come from the server (the phone's rows only if that fails)
   List<M> rows;
   try {
     final all = <M>[];
@@ -1040,14 +1086,15 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     final id = p['id'], G = godowns(db), unit = str(p['unit']).ifEmpty('unit');
     final st = p['stock'] != null ? n0(p['stock']) : stockQtyFast(db, id), a = p['avgCost'] != null ? n0(p['avgCost']) : avg(db, id);
     final sales = <(M, M)>[];
-    for (final c in challansOf(db).reversed) {
+    final rc = p['_recent'] is Map ? asMap(p['_recent']) : null; // round 120: from the server when the book is not on the phone
+    for (final c in rc != null ? maps(rc['challans']) : challansOf(db).reversed) {
       if (c['status'] != 'Approved' || truthy(c['ret'])) continue;
       for (final i in maps(c['items'])) {
         if (eqId(i['pid'], id)) sales.add((c, i));
       }
       if (sales.length >= 8) break;
     }
-    final buys = purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList().reversed.take(8).toList();
+    final buys = (rc != null ? maps(rc['purchases']) : purchasesOf(db)).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList().reversed.take(8).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

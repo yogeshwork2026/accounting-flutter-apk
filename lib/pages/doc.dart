@@ -707,7 +707,10 @@ void devSaveSale() {
 }
 
 /// open the quotation / challan / sale form as a full page. Returns when it closes.
-Future<void> openDoc(String kind, {M? init}) {
+Future<void> openDoc(String kind, {M? init}) async {
+  // round 119: only the rows of the challan's (quotation's) party are loaded; another party picked on the form is
+  // loaded when it is picked
+  if (!await store.need(parties: [if (truthy(init?['party'])) init!['party']])) return;
   final okEdit = init != null && init['status'] == 'Approved' && kind != 'quote';
   final title = kind == 'quote'
       ? (truthy(init?['id']) && quotesOf(store.db!).any((x) => eqId(x['id'], init!['id'])) ? 'Edit quotation ${init!['no']}' : 'New Quotation')
@@ -892,12 +895,26 @@ class _DocFormState extends State<DocForm> {
   void dispose() {
     _draftWrite(); // leaving without saving keeps the draft
     if (identical(_devForm, this)) _devForm = null;
+    store.removeListener(_onStore);
     super.dispose();
+  }
+
+  // round 119: the party picked on the form has its rows loaded (dues, credit limit, last rates); the form redraws
+  void _onStore() {
+    if (mounted) setState(() {});
+  }
+
+  String _asked = '';
+  void _needParty() {
+    if (party.isEmpty || store.hasParty(party) || _asked == party) return;
+    _asked = party;
+    store.need(parties: [party]);
   }
 
   @override
   void initState() {
     super.initState();
+    store.addListener(_onStore);
     _devForm = this;
     ov = init != null ? truthy(init!['inter']) : null;
     final d = db;
@@ -1067,10 +1084,13 @@ class _DocFormState extends State<DocForm> {
   Future<void> save() => saveOnce(this, _saveNow);
 
   Future<void> _saveNow() async {
-    final d = db, me = ctl.me, gst = bill == 'GST', c0 = firstSettings(d) ?? {};
     if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or STP Challan');
     if (date.isEmpty) return notify('Select the date');
     if (party.isEmpty) return notify('Select the customer');
+    // round 119: the dues / credit limit / sale entries of this customer (and of the one it was before) are checked on
+    // its own rows
+    if (!await store.need(parties: [party, if (truthy(init?['party'])) init!['party']])) return;
+    final d = db, me = ctl.me, gst = bill == 'GST', c0 = firstSettings(d) ?? {};
     if (phoneLayout) setState(() => items = items.where((l) => truthy(l['pid'])).toList());
     if (okEdit && challansOf(db0).any((r) => live(r) && eqId(r['ret'], init!['id']))) return notify('This challan has a sale return. Delete the return first, then edit the challan.');
     if (items.isEmpty || !items.any((l) => truthy(l['pid']))) return notify('Add at least one product');
@@ -1118,7 +1138,7 @@ class _DocFormState extends State<DocForm> {
     var no = str(init?['no']);
     final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase(), if (kc) 'project': project.trim()}; // round 57: project
     String newChId = '';
-    final saved = await store.save((d) {
+    final saved = await store.save(slice: true, (d) {
       // round 46: Edit quotation – [init] is a saved quotation: it is changed in place (same number)
       final qOld = kind == 'quote' && truthy(init?['id']) ? quotesOf(d).where((x) => eqId(x['id'], init!['id'])).firstOrNull : null;
       if (qOld != null) {
@@ -1226,7 +1246,7 @@ class _DocFormState extends State<DocForm> {
       kind: 'Customer',
       save: (f) {
         String? id;
-        store.up((d) => id = str(saveParty(d, f)['id']));
+        store.upSlice((d) => id = str(saveParty(d, f)['id'])); // round 119: a new customer has no rows yet
         Navigator.of(ctx).pop();
         setState(() => party = id ?? '');
       },
@@ -1293,6 +1313,7 @@ class _DocFormState extends State<DocForm> {
 
   @override
   Widget build(BuildContext context) {
+    _needParty(); // round 119
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
     final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
     final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
@@ -2275,7 +2296,7 @@ class _ConvertFormState extends State<ConvertForm> {
     }
     if (date.isEmpty) return notify('Select the date');
     final it = inter;
-    store.up((d) {
+    store.upSlice((d) { // round 120: on the quotation's party (loaded before the form opened)
       final c = {
         'id': uid('H'),
         'no': nextNo(challansOf(d), billPrefix(bill, date)),
@@ -2385,7 +2406,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
     if (!await askConfirm('Delete quotation ${q['no']}?')) return;
     try {
       if (truthy(q['id'])) await Api.quotations.remove(str(q['id']));
-      store.up((d) => d['quotes'] = quotesOf(d).where((x) => !eqId(x['id'], q['id'])).toList());
+      store.upSlice((d) => d['quotes'] = quotesOf(d).where((x) => !eqId(x['id'], q['id'])).toList());
       _refetch();
       notify('Deleted quotation ${q['no']}');
     } catch (e) {
@@ -2413,7 +2434,9 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
         if (still('list', key)) setS(() => busy = false);
       }
     });
-    M inMem(M q) => quotesOf(db).where((x) => eqId(x['id'], q['id'])).firstOrNull ?? q;
+    M inMem(M q) => quotesOf(store.db!).where((x) => eqId(x['id'], q['id'])).firstOrNull ?? q;
+    // round 120: the quotation and its party's rows (not the whole book)
+    Future<bool> needQ(M q) => store.need(parties: [if (truthy(q['party'])) q['party']], ids: [if (truthy(q['id'])) q['id']]);
     final rows = maps(data['rows']);
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
     final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
@@ -2466,14 +2489,19 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                       children: [
                         detailBtn('quote', inMem(q)), // round 14
                         const SizedBox(width: 6),
-                        Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(inMem(q), 'quote')),
+                        Btn('Print', icon: 'Printer', sm: true, onTap: () async {
+                          if (await needQ(q)) openPrint(inMem(q), 'quote'); // round 120
+                        }),
                         const SizedBox(width: 6),
-                        Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPrint(inMem(q), 'quote'))),
+                        Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () async {
+                          if (await needQ(q)) shareDoc(() => openPrint(inMem(q), 'quote'));
+                        }),
                         // round 46: Edit a quotation that is still open (same number; a Manager's edit waits for the admin)
                         if (can(me, 'quote', 'e') && q['status'] == 'Open')
                           Padding(
                             padding: const EdgeInsets.only(left: 6),
                             child: Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                              if (!await needQ(q)) return; // round 120
                               final m = inMem(q);
                               if (maps(m['items']).isEmpty) return notify('Reload the page and try again');
                               await openDoc('quote', init: m);
@@ -2488,6 +2516,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
                               icon: 'ArrowRight',
                               sm: true,
                               onTap: () async {
+                                if (!await needQ(q)) return; // round 120
                                 final r = await openModal<bool>((ctx) => ConvertForm(q: inMem(q)), title: 'Make challan from ${q['no']}', maxWidth: 560);
                                 if (r == true) _refetch();
                               },

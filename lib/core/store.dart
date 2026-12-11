@@ -47,6 +47,8 @@ M mapBook(M full) {
     'users': maps(full['users']),
     'settings': maps(full['settings']),
     'logs': maps(full['logs']),
+    // round 119: the server's totals of the rows that are not sent (stock, numbers) – read once by the store
+    if (full['stock'] != null) '_tot': {'stock': full['stock'], 'nos': full['nos'], 'bals': full['bals']},
   };
 }
 
@@ -56,7 +58,8 @@ M mapBook(M full) {
 dynamic prepareBook(dynamic d) {
   if (d is! Map || d['data'] is! Map || (d['data'] as Map)['products'] == null) return d;
   final book = mapBook(asMap(d['data']));
-  return <String, dynamic>{...d.cast<String, dynamic>(), 'data': <String, dynamic>{'__pre': true, 'book': book, 'snap': deepCopy(book), 'copy': deepCopy(book)}};
+  final part = (d['data'] as Map)['part'];
+  return <String, dynamic>{...d.cast<String, dynamic>(), 'data': <String, dynamic>{'__pre': true, 'book': book, 'snap': deepCopy(book), 'copy': deepCopy(book), if (part != null) 'part': part}};
 }
 
 class DataLayer {
@@ -84,6 +87,40 @@ class DataLayer {
     }
     if (!truthy(settings[0]['name'])) settings[0]['name'] = 'Accounting';
     data['settings'] = settings;
+  }
+
+  /// round 116 (loading only what is needed): the small part of the book every screen needs – settings, categories,
+  /// parties, products, users (no challans, vouchers or purchases). The Dashboard opens with it at once; the rest of
+  /// the book comes in the background (AppStore.ensureFull). Returns (book, true) when the server sent the whole book
+  /// anyway (a server before round 116 does not know ?part=masters) – then it is used as the full book.
+  static Future<(M, bool)> loadMasters() async {
+    _copy = null;
+    try {
+      final got = await Future.wait([Api.api('/data', params: {'part': 'masters'}), Api.settingsGet().catchError((_) => null)]);
+      final raw = got[0];
+      final co = got[1] is Map ? asMap(got[1]) : <String, dynamic>{};
+      if (raw is Map && raw['__pre'] == true) {
+        final data = asMap(raw['book']), snap = asMap(raw['snap']), copy = asMap(raw['copy']);
+        for (final b in [data, snap, copy]) {
+          _mergeCo(b, co);
+        }
+        _snapshot = snap; // round 119: the masters are saved by difference too (no whole book)
+        if (raw['part'] == 'masters') return (data, false);
+        _copy = copy;
+        return (data, true);
+      }
+      if (raw is Map && raw['products'] != null) {
+        final data = mapBook(asMap(raw));
+        _mergeCo(data, co);
+        _snapshot = deepCopy(data) as M;
+        if (raw['part'] == 'masters') return (data, false);
+        return (data, true);
+      }
+    } on ApiError catch (e) {
+      if (e.auth) throw ApiError('Session expired — please log in again', auth: true);
+      rethrow;
+    }
+    return (await loadAll(), true);
   }
 
   static Future<M> loadAll() async {
@@ -118,7 +155,8 @@ class DataLayer {
       }
     } on ApiError catch (e) {
       if (e.auth) {
-        await Api.logout();
+        // round 116: the token is dropped by the call itself (only when it is still the current login); a late answer of
+        // an old login must not sign out the new one
         throw ApiError('Session expired — please log in again', auth: true);
       }
       debugPrint('Falling back from /api/data to individual endpoints: ${e.message}');
@@ -138,7 +176,8 @@ class DataLayer {
       ]);
     } on ApiError catch (e) {
       if (e.auth) {
-        await Api.logout();
+        // round 116: the token is dropped by the call itself (only when it is still the current login); a late answer of
+        // an old login must not sign out the new one
         throw ApiError('Session expired — please log in again', auth: true);
       }
       throw ApiError('Could not load data from the server: ${e.message}', status: e.status, offline: e.offline); // round 99: keep why
@@ -554,6 +593,13 @@ class DataLayer {
   }
 
   static Future<void> whenSaved() => _queue;
+
+  /// round 119: rows of a part of the book that came later (a party's challans and entries) go into the saved state
+  /// too, so the next save sends only what really changed
+  static void putSnapshot(M Function(M book) f) {
+    final s = _snapshot;
+    if (s != null) _snapshot = f(s);
+  }
   static Map<String, String> paidBase = {};
   static bool lastFailed = false;
   /// round 45: the last save (or part of it) went to the Approvals page instead of the books
@@ -618,7 +664,15 @@ class AppStore extends ChangeNotifier {
   /// server's answer. The screen shows it at once and the whole book is not loaded again. Anything else (an approval,
   /// a purchase, a change made on another phone…) still reloads the book, so balances stay exact.
   bool _applyWrite(WriteInfo w) {
-    if (db == null || !w.clean || w.before == null || w.after == null || w.before != _loadedRev) return false;
+    // round 119: only part of the book is on the phone. A save made through up() is already in it; any other write
+    // (a delete, a restore …) brings the loaded parties' rows and the totals again a moment later. Either way it is
+    // this phone's own change, not "another device changed something".
+    if (db != null && !full) {
+      if (w.after != null) _loadedRev = w.after;
+      if (_quiet == 0) _resyncSoon();
+      return true;
+    }
+    if (db == null || !full || !w.clean || w.before == null || w.after == null || w.before != _loadedRev) return false;
     if (w.method == 'PUT' && w.path.split('?').first == '/settings') return _applySettings(w);
     final m = RegExp(r'^/(vouchers|challans)(?:/([^/?]+))?$').firstMatch(w.path.split('?').first);
     if (m == null) return false;
@@ -711,7 +765,7 @@ class AppStore extends ChangeNotifier {
       final r = await f();
       _quiet--;
       final v = dataVersion;
-      await up();
+      await (full ? up() : _resync()); // round 119: the loaded parties again (not the whole book)
       if (dataVersion == v) emitDataChanged(true); // the server list changed even if /data looks the same
       return r;
     } catch (e) {
@@ -742,6 +796,51 @@ class AppStore extends ChangeNotifier {
   int _loadGen = 0;
   bool get loading => _loading != null;
 
+  /// round 116: true once the WHOLE book (challans, vouchers, purchases…) is in. After sign-in, start and a GST / GST +
+  /// STP switch only the masters come first (the Dashboard opens at once); pages that still work on the whole book wait
+  /// for it on their own (NeedsBook), and a save always waits for it (it compares the whole book).
+  bool full = false;
+  Future<void>? _fullRun;
+  String fullErr = '';
+
+  /// the whole book: now if it is in, else the load running (or a new one)
+  Future<void> ensureFull() {
+    if (full || db == null) return Future.value();
+    return _fullRun ??= _loadFull(_loadGen);
+  }
+
+  Future<void> _loadFull(int my) async {
+    try {
+      fullErr = '';
+      final rev = Api.checkRev(force: true).then<String?>((v) => v, onError: (_) => null);
+      final d = await DataLayer.loadAll().timeout(const Duration(minutes: 5));
+      final rv = await rev;
+      if (my != _loadGen) return;
+      _loadedRev = rv;
+      _raw = d;
+      db = DataLayer.copyOf(d);
+      _settled = false;
+      full = true;
+      _sliced.clear();
+      _slicedIds.clear();
+      _slicedOb = false;
+      trace('load: the whole book is in');
+      // round 117: nothing changed on the server, so the lists are not loaded again (and a phone list scrolled down
+      // is not sent back to page 1) – pages only redraw with the figures of the whole book (Refetch watches [full])
+      notifyListeners();
+    } on ApiError catch (e) {
+      if (my != _loadGen) return;
+      fullErr = e.message.isNotEmpty ? e.message : 'Could not load the entries';
+      notifyListeners();
+    } catch (e) {
+      if (my != _loadGen) return;
+      fullErr = 'Could not load the entries. Please check the internet connection.';
+      notifyListeners();
+    } finally {
+      if (my == _loadGen) _fullRun = null;
+    }
+  }
+
   Future<void> load({void Function()? onAuthFail, bool retry = false}) {
     if (!retry && _loading != null) return _loading!;
     final my = ++_loadGen;
@@ -762,17 +861,26 @@ class AppStore extends ChangeNotifier {
     try {
       // round 108 (speed): the change number and the book are asked for at the same time (one wait, not two)
       final rev = Api.checkRev(force: true).then<String?>((v) => v, onError: (_) => null);
-      // round 116: the first load can never keep "Loading your data…" up for ever – after 90 s it gives up and the
-      // Refresh / Logout screen shows (each call has its own 45 s limit; this also covers the fallback calls)
-      final d = await DataLayer.loadAll().timeout(const Duration(seconds: 90));
+      // round 116: a last safety net only – a stalled call already fails after 30 s with no data; a slow network that is
+      // still bringing the book is given time (the screen shows how much has come)
+      final (d, isFull) = await DataLayer.loadMasters().timeout(const Duration(minutes: 5));
       final rv = await rev;
       if (my != _loadGen) return; // a Retry started a newer load
       _loadedRev = rv;
-      trace('load: got db');
+      trace('load: got db (${isFull ? 'whole book' : 'masters'})');
       _raw = d;
-      db = DataLayer.copyOf(d);
+      db = isFull ? DataLayer.copyOf(d) : d;
       _settled = false;
+      full = isFull;
+      fullErr = '';
+      _fullRun = null;
       err = '';
+      _sliced.clear();
+      _slicedIds.clear();
+      _slicedOb = false;
+      // round 119: the rest of the book is NOT downloaded any more. Each action loads the rows of the parties it works
+      // on (need); the stock and the numbers of everything else come as totals.
+      if (!isFull) _rebase(asMap(d['_tot']));
     } on ApiError catch (e) {
       if (my != _loadGen) return;
       if (e.auth) {
@@ -796,6 +904,14 @@ class AppStore extends ChangeNotifier {
   void clear() {
     _loadGen++; // round 116: a load still running for the old login is dropped when it ends
     _loading = null;
+    full = false;
+    _sliced.clear();
+    _slicedIds.clear();
+    _slicedOb = false;
+    noFloor.clear();
+    _resyncT?.cancel();
+    _fullRun = null;
+    fullErr = '';
     db = null;
     _raw = null;
     err = '';
@@ -803,8 +919,25 @@ class AppStore extends ChangeNotifier {
   }
 
   /// change the book in memory, then save the difference to the server
-  Future<void> up([void Function(M d)? fn]) async {
+  Future<void> up([void Function(M d)? fn, bool slice = false]) async {
     if (db == null) return;
+    // round 119: only part of the book is on the phone. A refresh brings the masters and the loaded parties again; a
+    // change marked [slice] (its caller loaded the parties it works on with need()) is saved on that part; any other
+    // change still waits for the whole book (round 116)
+    if (!full && fn == null) return _lazyRefresh();
+    if (!full && !slice) {
+      Api.hold();
+      try {
+        await ensureFull();
+      } finally {
+        Api.release();
+      }
+      if (!full || db == null) {
+        DataLayer.lastFailed = true;
+        toast?.call(fullErr.isNotEmpty ? fullErr : 'Could not load the entries – please try again');
+        return;
+      }
+    }
     if (fn != null) {
       // "paid" on each challan as the book works it out before this change: a save then sends only the challans whose
       // paid amount this change really moves (a receipt, an approval…), not every challan whose stored figure is old.
@@ -831,7 +964,9 @@ class AppStore extends ChangeNotifier {
         _quiet--;
       }
       try {
-        if (DataLayer.lastFailed || DataLayer.lastQueued) {
+        if ((DataLayer.lastFailed || DataLayer.lastQueued) && !full) {
+          await _resync(); // round 119: the loaded parties as the server has them
+        } else if (DataLayer.lastFailed || DataLayer.lastQueued) {
           // the server refused (permission, validation…): show what the server really has, not the unsaved change.
           // round 45: the same after a change that waits for the Admin – it must not count anywhere until approved
           try {
@@ -868,9 +1003,195 @@ class AppStore extends ChangeNotifier {
   }
 
   /// up(fn) that tells whether the server took the change (false: it refused, the error was shown, the book was reloaded)
-  Future<bool> save(void Function(M d) fn) async {
-    await up(fn);
+  Future<bool> save(void Function(M d) fn, {bool slice = false}) async {
+    await up(fn, slice);
     return !DataLayer.lastFailed;
+  }
+
+  /// round 119: a change that works only on parties its caller loaded with need() – saved without the whole book
+  Future<void> upSlice(void Function(M d) fn) => up(fn, true);
+
+  // ───────────── round 119: only the rows an action needs are on the phone ─────────────
+
+  /// parties whose own rows (challans, returns, entries, quotations, purchases) are in [db], lower-case
+  final Set<String> _sliced = {};
+  /// single rows (by id) loaded on their own: an expense, a transfer, a purchase of no supplier …
+  final Set<String> _slicedIds = {};
+  /// round 120: every opening entry is on the phone (the Opening Balance page)
+  bool _slicedOb = false;
+  bool hasParty(dynamic id) => full || _sliced.contains(str(id).toLowerCase());
+
+  /// load the rows of [parties] (once each). True when they are in (or the whole book is). With them, every figure of
+  /// these parties (balance, dues, advance, what each receipt cleared…) is the same as on the whole book.
+  Future<bool> need({Iterable<dynamic> parties = const [], Iterable<dynamic> ids = const [], bool ob = false}) async {
+    if (full) return true;
+    if (db == null) return false;
+    final rowIds = <String>{for (final i in ids) if (str(i).trim().isNotEmpty) str(i).trim()}..removeAll(_slicedIds);
+    final pIds = <String>{for (final p in parties) if (str(p).trim().isNotEmpty) str(p).trim()}..removeWhere((p) => _sliced.contains(p.toLowerCase()));
+    final wantOb = ob && !_slicedOb;
+    if (pIds.isEmpty && rowIds.isEmpty && !wantOb) return true;
+    await DataLayer.whenSaved();
+    Api.hold();
+    try {
+      final my = _loadGen;
+      final r = await Api.api('/data', params: {'part': 'slice', 'parties': pIds.join(','), if (rowIds.isNotEmpty) 'ids': rowIds.join(','), if (wantOb) 'ob': '1'});
+      if (my != _loadGen || db == null) return false;
+      if (r is! Map || r['part'] != 'slice') {
+        // an older server: no slices – the whole book, as before
+        await ensureFull();
+        return full;
+      }
+      if (wantOb && r['ob'] != true) {
+        // a round 119 server: no opening entries on their own – the whole book, as before
+        await ensureFull();
+        return full;
+      }
+      _putSlice(asMap(r), pIds, rowIds);
+      return true;
+    } on ApiError catch (e) {
+      toast?.call(e.message.isNotEmpty ? e.message : 'Could not load the entries');
+      return false;
+    } catch (_) {
+      toast?.call('Could not load the entries. Please check the internet connection.');
+      return false;
+    } finally {
+      Api.release();
+    }
+  }
+
+  bool _isP(dynamic a, Set<String> ids) {
+    final s = str(a);
+    return s.length > 2 && s.substring(0, 2).toLowerCase() == 'p:' && ids.contains(s.substring(2).toLowerCase());
+  }
+
+  /// the rows of [ids] in [book] replaced by [rows] (same choice of rows as the server's slice)
+  M _swapRows(M book, Set<String> ids, M rows, [Set<String> rowIds = const {}]) {
+    bool mine(dynamic x) => x != null && ids.contains(str(x).toLowerCase());
+    bool one(M x) => rowIds.contains(str(x['id']));
+    final keep = <String, bool Function(M)>{
+      'challans': (c) => !mine(c['party']) && !one(c),
+      'vouchers': (v) => !_isP(v['dr'], ids) && !_isP(v['cr'], ids) && !one(v) && !(rows['ob'] == true && truthy(v['ob'])),
+      'quotes': (q) => !mine(q['party']) && !one(q),
+      'purchases': (p) => !mine(p['sup']) && !one(p) && !rowIds.contains(str(p['inv'])),
+    };
+    final b = {...book};
+    keep.forEach((t, k) {
+      final add = maps(rows[t]);
+      final have = {for (final x in add) str(x['id'])};
+      b[t] = [...maps(book[t]).where((x) => k(x) && !have.contains(str(x['id']))), ...(deepCopy(add) as List).cast<M>()];
+    });
+    return b;
+  }
+
+  void _putSlice(M r, Iterable<String> ids, [Set<String> rowIds = const {}]) {
+    final low = {for (final i in ids) i.toLowerCase()};
+    db = _swapRows(db!, low, r, rowIds);
+    if (_raw != null) _raw = _swapRows(_raw!, low, r, rowIds);
+    DataLayer.putSnapshot((b) => _swapRows(b, low, r, rowIds));
+    _sliced.addAll(low);
+    _slicedIds.addAll(rowIds);
+    if (r['ob'] == true) _slicedOb = true;
+    _rebase(r);
+    _settled = false;
+    notifyListeners();
+  }
+
+  /// the stock and purchase totals of the rows NOT on the phone = server totals − what the phone's rows add up to
+  void _rebase(M tot) {
+    if (db == null) return;
+    final stock = asMap(tot['stock']), nos = asMap(tot['nos']), bals = asMap(tot['bals']);
+    if (bals.isNotEmpty) {
+      // every account's balance of the entries NOT on the phone = server balance − what the phone's entries add up to
+      final rows = balRowsIndex({...db!}..remove('_balO'));
+      final o = <String, Map<String, double>>{};
+      bals.forEach((k, v) {
+        final e = <String, double>{};
+        asMap(v).forEach((b, x) => e[b] = n0(x).toDouble());
+        o[k] = e;
+      });
+      rows.forEach((k, e) {
+        final t = o.putIfAbsent(str(k), () => <String, double>{});
+        e.forEach((b, x) => t[b] = (t[b] ?? 0) - x);
+      });
+      db = {...db!, '_balO': o};
+    }
+    if (nos.isNotEmpty) {
+      noFloor
+        ..clear()
+        ..addAll({for (final e in nos.entries) e.key: n0(e.value).toInt()});
+    }
+    if (stock.isEmpty) return;
+    final rows = stockRowsIndex(db!);
+    final q = <String, double>{};
+    asMap(stock['q']).forEach((k, v) => q[k] = n0(v).toDouble());
+    rows.forEach((k, v) => q[k] = (q[k] ?? 0) - v);
+    final aq = <String, List<double>>{};
+    asMap(stock['aq']).forEach((k, v) {
+      final l = asList(v);
+      aq[k] = [n0(l.isNotEmpty ? l[0] : 0).toDouble(), n0(l.length > 1 ? l[1] : 0).toDouble()];
+    });
+    for (final p in purchasesOf(db!)) {
+      if (truthy(p['pend'])) continue;
+      final a = aq[str(p['pid'])] ??= [0, 0];
+      a[0] -= n0(p['amt']);
+      a[1] -= n0(p['qty']);
+    }
+    // round 120: bought − sold after the opening, per product (Edit product / stock adjust)
+    final tn = <String, double>{};
+    asMap(stock['tn']).forEach((k, v) => tn[k] = n0(v).toDouble());
+    txnNetIndex(db!).forEach((k, v) => tn[k] = (tn[k] ?? 0) - v);
+    final o = {'q': q, 'aq': aq, if (stock['tn'] != null) 'tn': tn};
+    db = {...db!, '_stkO': o};
+  }
+
+  /// the loaded parties' rows and the totals again, as the server has them now
+  Future<void> _resync() async {
+    if (full || db == null) return;
+    try {
+      final my = _loadGen;
+      final ids = {..._sliced}, rowIds = {..._slicedIds};
+      final r = await Api.api('/data', params: {'part': 'slice', 'parties': ids.join(','), if (rowIds.isNotEmpty) 'ids': rowIds.join(','), if (_slicedOb) 'ob': '1'});
+      if (my != _loadGen || db == null || full || r is! Map) return;
+      db = {...db!}..remove('_stkO');
+      _putSlice(asMap(r), ids, rowIds);
+      emitDataChanged(true);
+    } catch (_) {}
+  }
+
+  Timer? _resyncT;
+  void _resyncSoon() {
+    _resyncT?.cancel();
+    _resyncT = Timer(const Duration(milliseconds: 300), () async {
+      await DataLayer.whenSaved();
+      await _resync();
+    });
+  }
+
+  /// another device saved something: the masters and the loaded parties again
+  Future<void> _lazyRefresh() async {
+    if (db == null) return;
+    try {
+      await DataLayer.whenSaved();
+      final my = _loadGen;
+      final r0 = await Api.checkRev(force: true);
+      if (r0 != null && r0 == _loadedRev) return;
+      final (d, isFull) = await DataLayer.loadMasters();
+      if (my != _loadGen) return;
+      _loadedRev = r0;
+      _raw = d;
+      db = isFull ? DataLayer.copyOf(d) : d;
+      _settled = false;
+      if (isFull) {
+        full = true;
+        _sliced.clear();
+      } else {
+        _rebase(asMap(d['_tot']));
+        // round 120: single rows and the opening entries too (they were kept as loaded but no longer on the phone)
+        if (_sliced.isNotEmpty || _slicedIds.isNotEmpty || _slicedOb) await _resync();
+      }
+      notifyListeners();
+      emitDataChanged(true);
+    } catch (_) {}
   }
 
   @override

@@ -39,6 +39,7 @@ String stBal(dynamic n) {
 /// a statement row → the page that made it
 Future<void> openStmtRow(M r) async {
   final src = str(r['src']);
+  // round 120: each page it opens loads the rows it needs (not the whole book)
   final db = store.db;
   switch (src) {
     case 'challan':

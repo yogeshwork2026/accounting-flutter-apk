@@ -279,7 +279,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
             if (users.any((u) => u['username'] == un)) return notify('Username exists');
             try {
               final u = await Api.users.create({'name': f['name']!.trim(), 'username': un, 'email': f['email']!.trim(), 'role': f['role'], 'password': f['pw'], 'perms': f['role'] == 'manager' ? r45Default() : [], 'extra': [], if (f['gd']!.isNotEmpty) 'defaultGodown': f['gd']});
-              store.up((d) => (d['users'] as List).add(u));
+              store.upSlice((d) => (d['users'] as List).add(u));
               if (ctx.mounted) Navigator.of(ctx).pop();
               setState(() => reload++);
               notify('Saved user ${f['name']!.trim()}');
@@ -391,7 +391,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                   ];
                   try {
                     await Api.users.update(str(u['id']), {'perms': p, 'extra': <String>[]});
-                    store.up((d) {
+                    store.upSlice((d) {
                       final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
                       if (x != null) {
                         x['extra'] = <String>[];
@@ -439,7 +439,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
     try {
       await Api.users.update(str(u['id']), {'defaultGodown': v});
       setState(() => u['defaultGodown'] = v);
-      store.up((d) {
+      store.upSlice((d) {
         final x = maps(d['users']).where((y) => y['id'] == u['id']).firstOrNull;
         if (x != null) x['defaultGodown'] = v;
       });
@@ -499,7 +499,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
     if (!await askConfirm('Delete user ${u['name']}?')) return;
     try {
       await Api.users.remove(str(u['id']));
-      store.up((d) => d['users'] = maps(d['users']).where((x) => x['id'] != u['id']).toList());
+      store.upSlice((d) => d['users'] = maps(d['users']).where((x) => x['id'] != u['id']).toList());
       setState(() => reload++);
       notify('Deleted user ${u['name']}');
     } catch (e) {
@@ -591,13 +591,16 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
         if (still('v', key)) setS(() => busy = false);
       }
     });
-    void post() {
+    Future<void> post() async {
       if (str(f['dr']).isEmpty) return notify('Select debit account');
       if (str(f['cr']).isEmpty) return notify('Select credit account');
       if (f['dr'] == f['cr']) return notify('Debit and credit accounts cannot be the same');
       if (!(n0(f['amt']) > 0)) return notify('Enter a valid amount');
       final v = V('Journal', f['dr'], f['cr'], n0(f['amt']), str(f['nar']));
-      store.up((d) => (d['vouchers'] as List).add(v)).then((_) => setState(() => reload++));
+      // round 120: the rows of a party on either side (what it owes moves) – not the whole book
+      String pty(dynamic a) => str(a).startsWith('P:') ? str(a).substring(2) : '';
+      if (!await store.need(parties: [pty(v['dr']), pty(v['cr'])].where((x) => x.isNotEmpty))) return;
+      store.upSlice((d) => (d['vouchers'] as List).add(v)).then((_) => setState(() => reload++));
       setState(() => f = {'dr': '', 'cr': '', 'amt': '', 'nar': ''});
       notify('Saved entry');
     }

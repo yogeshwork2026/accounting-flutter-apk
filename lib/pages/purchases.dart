@@ -143,7 +143,22 @@ String billStatus(num tot, num bal) => bal <= 0.005
 
 /// round 72: [over] – a Manager's waiting edit of this purchase (the Pending tab's Edit): the form opens with the
 /// requested values over the saved purchase
-Future<void> openPurchaseForm({M? init, bool forApproval = false, M? over, String? title}) => openModal(
+Future<void> openPurchaseForm({M? init, bool forApproval = false, M? over, String? title}) async {
+  // round 119: the supplier's rows (its invoices, entries) and the invoice itself – not the whole book
+  if (!await needPurchase(init)) return;
+  await _openPurchaseForm(init: init, forApproval: forApproval, over: over, title: title);
+}
+
+/// round 119: load what a purchase invoice works on – the invoice's own lines and its supplier's rows
+Future<bool> needPurchase(M? v) async {
+  if (v == null) return true;
+  final key = str(v['key'] ?? v['id'] ?? v['inv']);
+  if (!await store.need(parties: [if (truthy(v['sup'])) v['sup']], ids: [if (key.isNotEmpty) key])) return false;
+  final sup = str(purchaseInvoices(store.db!).where((x) => x['key'] == key).firstOrNull?['sup']);
+  return sup.isEmpty || await store.need(parties: [sup]);
+}
+
+Future<void> _openPurchaseForm({M? init, bool forApproval = false, M? over, String? title}) => openModal(
   (ctx) => PurchaseForm(init: init, forApproval: forApproval, over: over),
   title: title ?? (init != null ? 'Alter purchase invoice ${init['no']}' : 'New purchase invoice'),
   page: true,
@@ -186,7 +201,7 @@ void Function([bool? inc])? devFillPurchase;
 void Function(String)? devPurchaseFreight; // round 53
 void Function(M)? devPurchaseSet; // round 55
 
-class _PurchaseFormState extends State<PurchaseForm> {
+class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
   final _ek = GlobalKey<EntryKeysState>(); // round 103 (desktop): the keyboard layer of this form
   M get db => store.db!;
   M? v0;
@@ -426,6 +441,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
   Widget build(BuildContext context) {
     final me = ctl.me, G = godowns(db);
     final sup = str(h['sup']), bill = str(h['bill']), gstBill = bill == 'GST', inc = h['inc'] == true;
+    needParty([sup]); // round 119: the supplier's invoices and entries
     final inter = gstBill && !noIgst && isInter(firstSettings(db), partyById(db, sup)); // round 103: desktop CGST + SGST only
     final okL = lines.where((l) => truthy(l['pid']) && n0(l['uq']) > 0 && (n0(l['totRate']) > 0 || n0(l['rv']) > 0)).toList();
     double typedOf(M l) {
@@ -489,6 +505,11 @@ class _PurchaseFormState extends State<PurchaseForm> {
     Future<void> saveNow() async {
       if (str(h['date']).isEmpty) return notify('Select the purchase date');
       if (sup.isEmpty) return notify('Select the supplier');
+      // round 119: the repeat bill no. check and the entries work on the supplier's rows
+      if (!store.hasParty(sup)) {
+        await store.need(parties: [sup]);
+        return;
+      }
       // round 50: the supplier bill no. is optional (Add, Approve and Edit); a bill no. typed is still checked for a repeat
       final dupe = str(h['billNo']).trim().isEmpty ? null : purchaseInvoices(db)
           .where(
@@ -590,7 +611,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
       }
       final pend = widget.forApproval || !admin;
       var no = '';
-      final saved = await store.save((d) {
+      final saved = await store.save(slice: true, (d) {
         final inv = uid('PI');
         no = nextNo(purchasesOf(d), 'PUR-${fy(str(h['date']))}-', 'invNo');
         for (final l in ok) {
@@ -622,7 +643,7 @@ class _PurchaseFormState extends State<PurchaseForm> {
         kind: 'Supplier',
         save: (f) {
           String? id;
-          store.up((d) => id = str(saveParty(d, f)['id']));
+          store.upSlice((d) => id = str(saveParty(d, f)['id'])); // round 119: a new supplier has no rows yet
           Navigator.of(ctx).pop();
           set('sup', id ?? '');
         },
@@ -1222,7 +1243,9 @@ List<List<String>> purchasePayRows(M db, M v0, double total) {
 }
 
 /// purchase invoice print-out (internal copy) – round 102: in the Challan print's layout (print.dart buildPurchasePdf)
-Future<void> openPurchaseView(M v) => openPurchasePrint(purchasePrintSpec(store.db!, v));
+Future<void> openPurchaseView(M v) async {
+  if (await needPurchase(v)) await openPurchasePrint(purchasePrintSpec(store.db!, v)); // round 119: the paper shows payments
+}
 
 PurchasePrintSpec purchasePrintSpec(M db, M v) {
   final sup = partyById(db, v['sup']);
@@ -1420,6 +1443,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   /// round 42: delete an invoice. Its stock and supplier entries come off; money already paid to the supplier stays with
   /// the supplier (as advance). It waits in the Deleted tab for 7 days, where it can be restored.
   Future<void> remove(M v) async {
+    if (!await needPurchase(v)) return; // round 119
     final db = store.db!;
     final sup = str(v['supName']).ifEmpty(truthy(v['sup']) ? pname(db, v['sup']) : 'STP purchase');
     final paid = n0(v['paid']);
@@ -1472,6 +1496,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   }
 
   Future<void> accept(M v) async {
+    if (!await needPurchase(v)) return; // round 119
     final db = store.db!;
     final key = str(v['id'] ?? v['key']);
     final inv = purchaseInvoices(db).where((x) => x['key'] == key || (truthy(v['no']) && x['no'] == v['no'])).firstOrNull ?? v;
@@ -1485,7 +1510,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     }
     final stp = hasSup && res != null ? n0(res['stp']) : null;
     final newRates = res != null && res['rates'] is List ? (res['rates'] as List).map((x) => n0(x)).toList() : <double>[];
-    final ok = await store.save((d) {
+    final ok = await store.save(slice: true, (d) {
       if (newRates.isNotEmpty) {
         final gst = str(inv['bill']) == 'GST';
         final inc = truthy(inv['inc']);
@@ -1520,8 +1545,9 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
       title: 'Reject purchase',
     ))
       return;
+    if (!await needPurchase(v)) return; // round 119
     final key = str(v['id'] ?? v['key']);
-    final ok = await store.save((d) {
+    final ok = await store.save(slice: true, (d) {
       for (final p in purchasesOf(d)) {
         if ((truthy(p['inv']) ? str(p['inv']) : 'L${p['id']}') == key) {
           p['pend'] = true;
@@ -1697,7 +1723,10 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
                             ? Tag('Rejected', fg: C.bad, bg: C.badBg, border: C.badBd)
                             : isPending
                             ? statusTag('Pending')
-                            : Text(payLabel(db, v), style: ts(w: FontWeight.w600)),
+                            : Text(
+                                store.hasParty(v['sup']) || v['payVs'] == null ? payLabel(db, v) : payLabel({...db, 'vouchers': maps(v['payVs'])}, v), // round 119: the server sends the payments with the row
+                                style: ts(w: FontWeight.w600),
+                              ),
                         Wrap(
                           spacing: 6,
                           runSpacing: 4,

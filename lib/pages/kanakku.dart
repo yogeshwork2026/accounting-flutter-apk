@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../app/ctl.dart' show store;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -74,14 +75,58 @@ class PartyKpis extends StatelessWidget {
   final String kind;
   /// round 20: the Area / category tab that is open ('' = all)
   final String group;
-  const PartyKpis({super.key, required this.db, required this.kind, this.group = ''});
+  /// round 117: the same four figures from the server (summary.kpi of the parties list) – shown until the whole book
+  /// is in; a tap on a card waits for it (the lists behind the cards are worked out from it)
+  final M? kpi;
+  const PartyKpis({super.key, required this.db, required this.kind, this.group = '', this.kpi});
   @override
   Widget build(BuildContext context) {
     final sup = kind == 'Creditor' || kind == 'Supplier';
-    final ps = partiesOf(db)
+    // round 120: each card's list, worked out when it is tapped (every party's balance is right without the whole
+    // book: the server's totals come with the masters)
+    List<(M, double)> calc() => partiesOf(db)
         .where((p) => sup ? p['type'] == 'Supplier' : p['type'] != 'Supplier')
         .where((p) => group.isEmpty || str(p['group']).ifEmpty(str(p['area'])).trim() == group)
-        .map((p) => (p, r2((sup ? -1 : 1) * partyBal(db, p['id'])))).toList(); // round 36: from each party's own entries (fast)
+        .map((p) => (p, r2((sup ? -1 : 1) * partyBal(db, p['id'])))).toList();
+    void open(int card) {
+      final ps = calc();
+      final due = ps.where((x) => x.$2 > 0.005).toList(), adv = ps.where((x) => x.$2 < -0.005).toList();
+      switch (card) {
+        case 0:
+          openPartyList(sup ? 'Creditors' : 'Debtors', [for (final x in ps) x.$1], (p) => ps.firstWhere((x) => x.$1 == p).$2, col: 'Balance', all: true);
+        case 1:
+          openPartyList(sup ? 'Total payable' : 'Total receivable', [for (final x in due) x.$1], (p) => due.firstWhere((x) => x.$1 == p).$2, col: sup ? 'Payable' : 'Receivable');
+        case 2:
+          openPartyList(sup ? 'Advance paid' : 'Advance received', [for (final x in adv) x.$1], (p) => -adv.firstWhere((x) => x.$1 == p).$2, col: 'Advance');
+        default:
+          sup
+              ? openPartyList('Settled creditors', [for (final x in ps.where((x) => x.$2.abs() <= 0.005)) x.$1], (p) => 0, col: 'Balance', all: true)
+              : openPartyList('Over credit limit', [for (final x in ps.where((x) => n0(x.$1['creditLimit']) > 0 && x.$2 > n0(x.$1['creditLimit']))) x.$1], (p) => ps.firstWhere((x) => x.$1 == p).$2, col: 'Receivable', all: true);
+      }
+    }
+
+    if (!store.full) {
+      final k = kpi ?? const {};
+      String v(String key, String Function(num n) f) => k[key] == null ? '…' : f(n0(k[key]));
+      final n = n0(k['parties']), outer = n0(k['outer']), over = n0(k['over']), dueAmt = n0(k['due']);
+      return Padding(
+        padding: EdgeInsets.only(bottom: Z.gap),
+        child: StatStrip([
+          Stat(ic: 'FileText', k: sup ? 'Creditors' : 'Debtors', v: v('parties', (x) => '${x.toInt()}'), sub: outer > 0 ? '${(n - outer).toInt()} city · ${outer.toInt()} outer' : 'Accounts', on: () => open(0)),
+          Stat(ic: 'Clock', k: sup ? 'Total payable' : 'Total receivable', v: v('due', money), tone: dueAmt > 0 ? 'bad' : null, sub: '${n0(k['dueN']).toInt()}${sup ? ' to pay' : ' with dues'}', on: () => open(1)),
+          Stat(ic: 'Wallet', k: sup ? 'Advance paid' : 'Advance received', v: v('adv', money), tone: 'ok', sub: '${n0(k['advN']).toInt()} accounts', on: () => open(2)),
+          Stat(
+            ic: 'TrendingUp',
+            k: sup ? 'Settled' : 'Over credit limit',
+            v: v(sup ? 'settled' : 'over', (x) => '${x.toInt()}'),
+            tone: !sup && over > 0 ? 'bad' : null,
+            sub: sup ? 'Nothing due either way' : (over > 0 ? 'Need follow-up' : 'All within limit'),
+            on: () => open(3),
+          ),
+        ]),
+      );
+    }
+    final ps = calc(); // round 36: from each party's own entries (fast)
     final due = ps.where((x) => x.$2 > 0.005).toList(), adv = ps.where((x) => x.$2 < -0.005).toList();
     final out = r2(sum(due, (x) => x.$2));
     final city = ps.where((x) => x.$1['loc'] == 'Outer').length;

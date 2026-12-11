@@ -22,7 +22,7 @@ const ACCT = [
 ];
 
 // ───────────────────────── Receipt ─────────────────────────
-M rcptRow(M v, Map<String, List<M>> al) => {
+M rcptRow(M v, Map<String, List<M>>? al) => {
       'id': v['id'],
       'v': v,
       'date': v['date'],
@@ -32,7 +32,8 @@ M rcptRow(M v, Map<String, List<M>> al) => {
       'mode': v['dr'],
       'note': v['nar'],
       'bill': v['bill'],
-      'al': al[str(v['id'])] ?? <M>[],
+      // round 117: before the whole book is in, the server's own allocation (sent with the row) is shown
+      'al': al?[str(v['id'])] ?? maps(v['al']),
     };
 
 List<M> rcptRows(M db) {
@@ -116,7 +117,7 @@ class ReceiptForm extends StatefulWidget {
   State<ReceiptForm> createState() => _ReceiptFormState();
 }
 
-class _ReceiptFormState extends State<ReceiptForm> {
+class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
   M get db => store.db!;
   static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'partMode': Api.gstOnly ? '' : 'Cash', 'chq': '', 'note': ''}; // round 92: GST mode has no STP account
   late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
@@ -135,6 +136,10 @@ class _ReceiptFormState extends State<ReceiptForm> {
   @override
   Widget build(BuildContext context) {
     final party = str(f['party']), bill = str(f['bill']), mode = str(f['mode']);
+    // round 119: the customer's own rows (dues, advance, what the receipt clears)
+    needParty([party], () {
+      if (_amtAuto && str(f['party']) == party) f['amt'] = receiptAutoAmount(db, party, str(f['bill']));
+    });
     final out = party.isNotEmpty ? outstanding(db, party, bill) : 0.0, ob = party.isNotEmpty ? obDue(db, party, bill) : 0.0;
     final amtE = vAmt(f['amt'], req: sh);
     final advInfo = party.isNotEmpty ? partyAdvanceBreakdown(db, party) : {'gst': 0, 'cash': 0, 'total': 0};
@@ -163,9 +168,14 @@ class _ReceiptFormState extends State<ReceiptForm> {
       widget.done?.call();
     }
 
-    void saveNow() {
+    Future<void> saveNow() async {
       setState(() => sh = true);
       if (party.isEmpty) return notify('Select the customer');
+      // round 119: the figures on the form come from the customer's rows – still loading: load, the form redraws
+      if (!store.hasParty(party)) {
+        await store.need(parties: [party]);
+        return;
+      }
       if (bill.isEmpty) return notify('Select the account');
       if (str(f['date']).isEmpty) return notify('Select the date');
       if (!(a > 0)) return notify('Enter a valid amount');
@@ -190,16 +200,16 @@ class _ReceiptFormState extends State<ReceiptForm> {
             'date': f['date'],
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
           };
-          store.up((d) => (d['vouchers'] as List).addAll([...advVs, remV]));
+          store.upSlice((d) => (d['vouchers'] as List).addAll([...advVs, remV]));
           notify('Received ${money(remBal)} in ${acc(db, remMode)} + ${money(advUsed)} from advance · ${pname(db, party)}');
         } else {
-          store.up((d) => (d['vouchers'] as List).addAll(advVs));
+          store.upSlice((d) => (d['vouchers'] as List).addAll(advVs));
           notify('Settled ${money(a)} from advance for ${pname(db, party)}');
         }
         return reset();
       }
       final v = mk();
-      store.up((d) => (d['vouchers'] as List).add(v));
+      store.upSlice((d) => (d['vouchers'] as List).add(v));
       notify('Received ${money(v['amt'])} from ${pname(db, party)} · ${v['ref']}${mode == 'Cheque' ? ' (cheque in hand)' : ''}');
       if (mode == 'Cash') {
         final w = cashLimitNote(db, party, str(f['date']), v['amt'], 'rec');
@@ -317,7 +327,7 @@ class _DepositState extends State<_Deposit> {
     void go() {
       if (date.isEmpty) return notify('Select the deposit date');
       if (date.compareTo(str(v['date'])) < 0) return notify('Deposit date cannot be before the receipt date');
-      store.up((d) {
+      store.upSlice((d) {
         final c = {...V('Contra', bank, 'Cheque', v['amt'], 'Cheque ${str(v['chq'])} deposited · ${pname(d, str(v['cr']).substring(2))}', str(v['ref'])), 'date': date};
         (d['vouchers'] as List).add(c);
         final x = vouchersOf(d).where((x) => x['id'] == v['id']).firstOrNull;
@@ -366,12 +376,13 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
   }
 
   Future<void> _del(M r) async {
+    if (!await store.need(parties: [r['party']])) return; // round 119
     final v = asMap(r['v']);
     if (!await askConfirm('Delete receipt ${r['no']} of ${money(r['amt'])}? The challans it cleared will show as due again.${truthy(v['dep']) ? ' Its bank deposit entry is removed too.' : ''}')) return;
     try {
       if (truthy(r['id'])) await Api.vouchers.trash(str(r['id']));
       if (truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
-      store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != r['id'] && x['id'] != v['dep']).toList());
+      store.upSlice((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != r['id'] && x['id'] != v['dep']).toList());
       notify('Done – receipt ${r['no']} deleted');
       _refetch();
     } catch (e) {
@@ -410,7 +421,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
         if (still('list', key)) setS(() => busy = false);
       }
     });
-    final al = allocations(db);
+    final al = store.full ? allocations(db) : null; // round 117: the page opens before the whole book is in
     final list = maps(data['rows']).map((v) {
       final raw = truthy(v['dr']) ? v : (vouchersOf(db).where((x) => x['id'] == v['id']).firstOrNull ?? v);
       return rcptRow(raw, al);
@@ -442,13 +453,17 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
         search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search receipt / customer / challan / cheque no', maxWidth: 1000),
         buttons: [pdfSq(_pdf)],
         newLabel: 'New receipt',
-        onNew: () => openModal(
+        onNew: () async {
+          {
+            await openModal(
             (ctx) => ReceiptForm(done: () {
                   _refetch();
                   Navigator.of(ctx).pop();
                 }),
             title: 'New receipt',
-            maxWidth: 760),
+            maxWidth: 760);
+          }
+        },
       ),
       if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),
       if (other != null) other else ...[
@@ -477,9 +492,12 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('receipt', r), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openRcptView(r)),
-                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openRcptView(r))),
+                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () async {
+                        if (await store.need(parties: [r['party']])) shareDoc(() => openRcptView(r));
+                      }),
                       if (asMap(r['v'])['dr'] == 'Cheque' && !truthy(asMap(r['v'])['dep']))
                         Btn('Deposit', icon: 'Landmark', sm: true, tip: 'Deposit this cheque in a bank', onTap: () async {
+                          if (!await store.need(parties: [r['party']])) return; // round 119
                           final v = vouchersOf(store.db!).where((x) => eqId(x['id'], asMap(r['v'])['id'])).firstOrNull;
                           if (v == null) return notify('Reload the page and try again');
                           if (banks(store.db!).isEmpty) return notify('Please add a bank account first in Settings');
@@ -488,6 +506,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
                         }),
                       if (canMod(ctl.me, 'receipt', 'e'))
                         Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                          if (!await store.need(parties: [r['party']])) return; // round 119
                           await openModal((ctx) => _EditRcpt(r: r), title: 'Edit receipt ${r['no']}', maxWidth: 620);
                           _refetch();
                         }),
@@ -514,7 +533,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     var rows = <M>[];
     try {
       if (tab == 'approved' || tab == 'all') {
-        final al = allocations(db);
+        final al = store.full ? allocations(db) : null; // round 119: else what the server sent with each receipt
         rows = (await fetchAll(Api.vouchers.list, {
           'type': 'Receipt',
           if (truthy(fl['from'])) 'from': fl['from'],
@@ -558,6 +577,7 @@ Future<bool> deleteReceipt(M r) async {
 
 /// round 39: deposit a cheque received (from the receipt's details page)
 Future<void> openDeposit(M v) async {
+  if (!await store.need(parties: [str(v['cr']).replaceFirst(RegExp('^P:', caseSensitive: false), '')])) return; // round 119
   if (banks(store.db!).isEmpty) return notify('Please add a bank account first in Settings');
   await openModal((ctx) => _Deposit(v: v), title: 'Deposit cheque ${str(v['chq'])}', maxWidth: 520);
 }
@@ -577,10 +597,21 @@ Future<bool> deletePayment(M v) async {
 }
 
 /// round 39: edit a payment (from its details page)
-Future<void> openEditPay(M v) => openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${str(v['vno'])}'.trim(), maxWidth: 620);
+Future<void> openEditPay(M v) async {
+  if (await store.need(parties: [_payParty(v)])) await _openEditPay(v); // round 119
+}
+
+/// round 119: the supplier of a payment voucher
+String _payParty(M v) => str(v['dr']).replaceFirst(RegExp('^P:', caseSensitive: false), '');
+
+Future<void> _openEditPay(M v) => openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${str(v['vno'])}'.trim(), maxWidth: 620);
 
 /// round 38: edit a receipt (also move it to another customer) – from the Receipt page and the receipt's details
-Future<void> openEditRcpt(M r, {String? movTo}) => openModal((ctx) => _EditRcpt(r: r, movTo: movTo), title: 'Edit receipt ${r['no']}', maxWidth: 620);
+Future<void> openEditRcpt(M r, {String? movTo}) async {
+  if (await store.need(parties: [r['party'], if (movTo != null) movTo])) await _openEditRcpt(r, movTo: movTo); // round 119
+}
+
+Future<void> _openEditRcpt(M r, {String? movTo}) => openModal((ctx) => _EditRcpt(r: r, movTo: movTo), title: 'Edit receipt ${r['no']}', maxWidth: 620);
 
 class _EditRcpt extends StatefulWidget {
   final M r;
@@ -590,7 +621,7 @@ class _EditRcpt extends StatefulWidget {
   State<_EditRcpt> createState() => _EditRcptState();
 }
 
-class _EditRcptState extends State<_EditRcpt> {
+class _EditRcptState extends State<_EditRcpt> with NeedParty {
   M get db => store.db!;
   M get r => widget.r;
   M get v => asMap(r['v']);
@@ -602,6 +633,7 @@ class _EditRcptState extends State<_EditRcpt> {
     // round 38: the receipt can be moved to another customer – it comes off the old party's account and goes to the new one
     final memo = isAdvAdj(v);
     final oldP = str(r['party']), newP = str(f['party']);
+    needParty([oldP, newP]); // round 119
     final moved = newP.isNotEmpty && !eqId(newP, oldP);
     Future<void> save() async {
       final a = r2(n0(f['amt']));
@@ -609,12 +641,13 @@ class _EditRcptState extends State<_EditRcpt> {
       if (!(a > 0)) return notify('Enter a valid amount');
       if (str(f['date']).isEmpty) return notify('Select the date');
       if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      if (!await store.need(parties: [oldP, newP])) return; // round 119
       if (moved &&
           !await askConfirm(
               'Move ${r['no']} (${money(a)}) from ${pname(db, oldP)} to ${pname(db, newP)}?\n\n${pname(db, oldP)}\'s account goes up by ${money(a)} and ${pname(db, newP)}\'s comes down by ${money(a)}. The challans it cleared are worked out again for both.',
               title: 'Move receipt',
               danger: false)) return;
-      store.up((d) => d['vouchers'] = vouchersOf(d).map((z) {
+      store.upSlice((d) => d['vouchers'] = vouchersOf(d).map((z) {
             if (z['id'] == r['id']) {
               final n = <String, dynamic>{...v, 'date': f['date'], 'amt': a, 'dr': memo ? 'P:$newP' : f['mode'], 'cr': 'P:$newP', 'nar': f['note'], 'bill': f['bill']};
               if (str(f['chq']).trim().isNotEmpty) {
@@ -660,7 +693,8 @@ class _EditRcptState extends State<_EditRcpt> {
 }
 
 /// receipt voucher (print / share as PDF)
-Future<void> openRcptView(M r) {
+Future<void> openRcptView(M r) async {
+  if (!await store.need(parties: [r['party']])) return; // round 119
   final db = store.db!;
   final p = partyById(db, r['party']) ?? {};
   final al = maps(r['al']);
@@ -744,7 +778,7 @@ class PaymentForm extends StatefulWidget {
   State<PaymentForm> createState() => _PaymentFormState();
 }
 
-class _PaymentFormState extends State<PaymentForm> {
+class _PaymentFormState extends State<PaymentForm> with NeedParty {
   M get db => store.db!;
   static M _blank() => {
         'party': '',
@@ -766,6 +800,7 @@ class _PaymentFormState extends State<PaymentForm> {
   @override
   Widget build(BuildContext context) {
     final party = str(f['party']), against = str(f['against']);
+    needParty([party]); // round 119: the supplier's invoices and entries
     final PI = purchaseInvoices(db).where((i) => !truthy(i['pend'])).toList();
     // real amounts still payable (after on-account payments, general entries and advances), not just the bill's own balance
     final sd = party.isNotEmpty ? supplierDues(db, party) : <String, dynamic>{'inv': <String, double>{}, 'ob': <String, double>{}};
@@ -854,9 +889,14 @@ class _PaymentFormState extends State<PaymentForm> {
             ? 'Total is more than the balance ${money(lim)}'
             : '';
 
-    void saveNow() {
+    Future<void> saveNow() async {
       setState(() => sh = true);
       if (party.isEmpty) return notify('Select the supplier');
+      // round 119: the open invoices and dues on the form come from the supplier's rows
+      if (!store.hasParty(party)) {
+        await store.need(parties: [party]);
+        return;
+      }
       if (against.isEmpty) return notify('Select against');
       if (str(f['date']).isEmpty) return notify('Select the date');
       for (var i = 0; i < rows.length; i++) {
@@ -912,7 +952,7 @@ class _PaymentFormState extends State<PaymentForm> {
         final err = tryOn(db, (t) => supCheck(t, v));
         if (err.isNotEmpty) return notify(err);
       }
-      store.up((d) => (d['vouchers'] as List).addAll(vs));
+      store.upSlice((d) => (d['vouchers'] as List).addAll(vs));
       notify('Saved ${vs.length > 1 ? '${vs.length} payment entries' : 'payment ${vs[0]['vno']}'} of ${money(a)} to ${pname(db, party)}');
       final c = sum(rows.where((r) => r['m'] == 'Cash'), (r) => n0(r['amtN']));
       if (c > 0) {
@@ -1090,10 +1130,11 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
   }
 
   Future<void> _del(M v) async {
+    if (!await store.need(parties: [_payParty(v)])) return; // round 119
     if (!await askConfirm('Delete payment ${v['vno']} of ${money(v['amt'])}?${v['against'] == 'INV' ? ' Invoice ${v['ref']} will show this amount as due again.' : ''}')) return;
     try {
       if (truthy(v['id'])) await Api.vouchers.trash(str(v['id']));
-      store.up((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != v['id']).toList());
+      store.upSlice((d) => d['vouchers'] = vouchersOf(d).where((x) => x['id'] != v['id']).toList());
       notify('Done – payment ${v['vno']} deleted');
       _refetch();
     } catch (e) {
@@ -1148,13 +1189,17 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
         ]),
         search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search voucher / supplier / invoice / cheque no', maxWidth: 1000),
         newLabel: 'New payment',
-        onNew: () => openModal(
+        onNew: () async {
+          {
+            await openModal(
             (ctx) => PaymentForm(done: () {
                   _refetch();
                   Navigator.of(ctx).pop();
                 }),
             title: 'New payment',
-            maxWidth: 760),
+            maxWidth: 760);
+          }
+        },
       ),
       if (et != null) et.bar(approved: n0(data['total']).toInt(), f: f),
       if (other != null) other else ...[
@@ -1171,7 +1216,11 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
               for (var i = 0; i < list.length; i++)
                 () {
                   final v = list[i];
-                  final iInv = v['against'] == 'INV' ? PI.where((z) => z['no'] == v['ref']).firstOrNull : null;
+                  final iInv = v['against'] != 'INV'
+                      ? null
+                      : store.full
+                      ? PI.where((z) => z['no'] == v['ref']).firstOrNull
+                      : {'billNo': v['invBillNo']}; // round 117: sent by the server with the row
                   return [
                     sno(i, pg, n0(data['pageSize'] ?? 10).toInt()),
                     fmtD(v['date']),
@@ -1184,9 +1233,12 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       detailBtn('payment', v), // round 14
                       Btn('Voucher', icon: 'Printer', sm: true, onTap: () => openPayView(v)),
-                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPayView(v))),
+                      Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () async {
+                        if (await store.need(parties: [_payParty(v)])) shareDoc(() => openPayView(v));
+                      }),
                       if (canMod(ctl.me, 'payment', 'e'))
                         Btn('Edit', icon: 'Pencil', sm: true, onTap: () async {
+                          if (!await store.need(parties: [_payParty(v)])) return; // round 119
                           await openModal((ctx) => _EditPay(v: v), title: 'Edit payment ${str(v['vno'])}'.trim(), maxWidth: 620);
                           _refetch();
                         }),
@@ -1271,7 +1323,7 @@ class _EditPayState extends State<_EditPay> {
         return supCheck(t, nv);
       });
       if (err.isNotEmpty) return notify(err);
-      store.up((d) => d['vouchers'] = vouchersOf(d).map((z) => z['id'] == v['id'] ? nv : z).toList());
+      store.upSlice((d) => d['vouchers'] = vouchersOf(d).map((z) => z['id'] == v['id'] ? nv : z).toList());
       notify('Saved changes to ${v['vno']}');
       Navigator.of(context).pop();
     }
@@ -1310,7 +1362,8 @@ class _EditPayState extends State<_EditPay> {
   }
 }
 
-Future<void> openPayView(M v) {
+Future<void> openPayView(M v) async {
+  if (!await store.need(parties: [_payParty(v)])) return; // round 119
   final db = store.db!;
   final p = partiesOf(db).where((z) => 'P:${z['id']}' == v['dr']).firstOrNull ?? {};
   final inv = v['against'] == 'INV' ? purchaseInvoices(db).where((i) => i['no'] == v['ref']).firstOrNull : null;

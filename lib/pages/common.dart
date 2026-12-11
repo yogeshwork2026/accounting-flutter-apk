@@ -10,12 +10,101 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import '../app/ctl.dart';
+import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'print.dart' show tablePdfBytes;
 import 'statement.dart' show savePdf;
+
+/// round 116 (loading only what is needed): true once the whole book is in. While it is still coming (right after
+/// sign-in or a GST / GST + STP switch) the app-wide loader shows until it is; false when it could not be loaded (the
+/// reason is shown). Forms and detail pages that still work on the whole book call this first.
+Future<bool> bookReady() async {
+  if (store.full) return true;
+  if (store.db == null) return false;
+  Api.hold();
+  try {
+    await store.ensureFull();
+  } finally {
+    Api.release();
+  }
+  if (!store.full) notify(store.fullErr.isNotEmpty ? store.fullErr : 'Could not load the entries – please try again');
+  return store.full;
+}
+
+/// round 119: a form whose figures depend on the party picked on it (dues, advance, credit limit, last rates): the
+/// party's own rows are loaded when it is picked, then the form redraws ([then] runs first, e.g. to fill the amount)
+mixin NeedParty<W extends StatefulWidget> on State<W> {
+  final Set<String> _askedParties = {};
+  void needParty(Iterable<dynamic> parties, [VoidCallback? then]) {
+    final ids = [for (final p in parties) if (str(p).isNotEmpty && !store.hasParty(p) && !_askedParties.contains(str(p))) str(p)];
+    if (ids.isEmpty) return;
+    _askedParties.addAll(ids);
+    store.need(parties: ids).then((ok) {
+      if (ok && mounted) setState(() => then?.call());
+    });
+  }
+}
+
+/// round 116: a page that still works on the whole book: its own small loader until the book is in (the rest of the
+/// app – menu, Dashboard, reports – works meanwhile)
+class NeedsBook extends StatelessWidget {
+  final WidgetBuilder builder;
+  const NeedsBook({super.key, required this.builder});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: store,
+        builder: (ctx, _) {
+          if (store.full) return builder(ctx);
+          if (store.fullErr.isNotEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(store.fullErr, textAlign: TextAlign.center, style: ts(color: C.mu)),
+                const SizedBox(height: 12),
+                Btn.primary('Try again', key: const ValueKey('book-retry'), icon: 'RotateCcw', onTap: () => store.ensureFull()),
+              ]),
+            );
+          }
+          store.ensureFull();
+          return const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: Loader(label: 'Loading entries…')));
+        },
+      );
+}
+
+/// round 120: a page that needs a few rows more than the masters (e.g. every opening entry): its own small loader
+/// while [load] brings them, then the page
+class NeedsRows extends StatefulWidget {
+  final Future<bool> Function() load;
+  final WidgetBuilder builder;
+  const NeedsRows({super.key, required this.load, required this.builder});
+  @override
+  State<NeedsRows> createState() => _NeedsRowsState();
+}
+
+class _NeedsRowsState extends State<NeedsRows> {
+  late Future<bool> _f = widget.load();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+        future: _f,
+        builder: (ctx, s) {
+          if (s.connectionState != ConnectionState.done) {
+            return const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: Loader(label: 'Loading entries…')));
+          }
+          if (s.data == true) return widget.builder(ctx);
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Could not load the entries', textAlign: TextAlign.center, style: ts(color: C.mu)),
+              const SizedBox(height: 12),
+              Btn.primary('Try again', key: const ValueKey('rows-retry'), icon: 'RotateCcw', onTap: () => setState(() => _f = widget.load())),
+            ]),
+          );
+        },
+      );
+}
 
 class PageArgs {
   final M? nav;
@@ -28,9 +117,11 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
   // round 11: the page redraws (and so refetches) whenever data changes anywhere: a delete, a save from the + menu,
   // an approval… The dashboard and every list showed old data until the page was opened again.
   int _dv = store.dataVersion, _pv = -1;
+  bool _full = store.full;
   void _onStore() {
-    if (mounted && store.dataVersion != _dv) {
+    if (mounted && (store.dataVersion != _dv || store.full != _full)) {
       _dv = store.dataVersion;
+      _full = store.full; // round 117: the whole book came in the background – redraw with its figures
       setState(() {});
     }
   }
@@ -321,10 +412,16 @@ Uint8List xlsxBytes(String name, List<dynamic> head, List<List<dynamic>> rows) {
 }
 
 /// round 21: a customer's name – in red, with a note, when a payment is due for more than 30 days (not Personal)
-Widget partyWho(M db, dynamic id, String name, {String? s}) {
+Widget partyWho(M db, dynamic id, String name, {String? s, M? row}) {
+  // round 117: a server row brings the party's due age with it (dueDays / dueSince), so the list needs no whole book
+  if (row != null && row.containsKey('dueDays') && !store.full) {
+    final n = n0(row['dueDays']).toInt();
+    final red = n > DUE_RED_DAYS;
+    return Who(name, s: s, red: red, tip: red ? 'Payment due for $n days (oldest unpaid challan ${dmy(row['dueSince'])})' : null);
+  }
   final red = id != null && dueRed(db, id);
   return Who(name, s: s, red: red, tip: red ? dueNote(db, id) : null);
 }
 
 /// round 21: the colour of a customer's name as plain text (red when overdue), or [def]
-Color? dueColor(M db, dynamic id, [Color? def]) => id != null && dueRed(db, id) ? C.bad : def;
+Color? dueColor(M db, dynamic id, [Color? def]) => id != null && store.full && dueRed(db, id) ? C.bad : def; // round 117: red once the whole book is in

@@ -321,14 +321,15 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   }
 
   List<dynamic> _row(M db, M c, int i, bool admin, bool ok, bool showPaid) {
-    final retOf = truthy(c['ret']) ? challansOf(db).where((h) => h['id'] == c['ret']).firstOrNull : null;
+    final retOf = truthy(c['ret']) ? challansOf(db).where((h) => h['id'] == c['ret']).firstOrNull ?? (truthy(c['retNo']) ? {'no': c['retNo']} : null) : null;
     final profit = c['profit'] != null ? n0(c['profit']) : profitOf(db, c);
     // round 31: a Tax challan with a cash (STP) part is one challan: total = GST bill + cash part, received and due
     // count both parts
     final cp = stpOf(c) > 0 && !Api.gstOnly ? calc(c).stp : 0.0; // round 92: GST mode – the GST bill only
     final gT = n0(c['total'] ?? total(c));
     final tAll = r2(gT + cp);
-    final paidAll = r2(n0(c['paid']) + (cp > 0 ? (_stpPaid(db)[str(c['id'])] ?? 0) : 0));
+    // round 117: the server sends stpPaid with the row (the list opens before the whole book is in)
+    final paidAll = r2(n0(c['paid']) + (cp > 0 ? (c.containsKey('stpPaid') && !store.full ? n0(c['stpPaid']) : (_stpPaid(db)[str(c['id'])] ?? 0)) : 0));
     final dueAll = cp > 0 ? (c['status'] == 'Approved' ? r2(tAll - paidAll) : 0.0) : n0(c['due'] ?? due(c));
     return [
       sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? widget.pageSize).toInt()),
@@ -387,7 +388,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           ],
         ),
       ),
-      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))), // round 21: red when due 30+ days
+      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party'])), row: c), // round 21: red when due 30+ days
       cp > 0
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -431,8 +432,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             'Print',
             icon: 'Printer',
             sm: true,
-            onTap: () =>
-                openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'),
+            onTap: () async {
+              if (await store.need(parties: [c['party']])) openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan');
+            },
           ),
           // round 47: Share – the same paper as Print, sent as a PDF
           Btn(
@@ -440,7 +442,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             icon: 'Share2',
             sm: true,
             tip: 'Share as PDF',
-            onTap: () => shareDoc(() => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan')),
+            onTap: () async {
+              if (await store.need(parties: [c['party']])) shareDoc(() => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'));
+            },
           ),
           // round 45: only the Admin approves. A Manager edits / deletes with the Edit / Delete ticks of Challan (or Sales
           // for a sale without challan); an edit of an approved one waits on the Approvals page.
@@ -462,6 +466,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               sm: true,
               tip: 'Change the money received on this challan',
               onTap: () async {
+                if (!await store.need(parties: [c['party']])) return; // round 119: this party's rows only
                 final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull;
                 if (h == null) return;
                 final r = await openModal<bool>(
@@ -479,6 +484,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               icon: 'RotateCcw',
               sm: true,
               onTap: () async {
+                if (!await store.need(parties: [c['party']])) return; // round 119
                 final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
                 final r = await openModal<bool>(
                   (ctx) => ReturnForm(c: h),
@@ -547,6 +553,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   Future<void> _edit(M c, bool approved) async {
     // round 78: a save still on its way finishes first, so the form opens with the latest data of the challan
     await DataLayer.whenSaved();
+    if (!await store.need(parties: [c['party']])) return; // round 119: the form needs this party's rows
     final db = store.db!;
     final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
     if (h == null) return notify('Reload the page and try again');
@@ -570,6 +577,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   }
 
   Future<void> _approve(M db, M c) async {
+    if (!await store.need(parties: [c['party']])) return; // round 119
+    db = store.db!;
     // round 24: approving is not stopped by the stock – it may go below zero
     final ci = creditIssue(db, c['party'], total(c));
     if (ci.isNotEmpty &&
@@ -613,6 +622,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   /// removed for good, as before.
   Future<void> _del(M db, M c) async {
     if (!canMod(ctl.me, _mod(c), 'd')) return notify(NO_ACCESS);
+    if (!await store.need(parties: [c['party']])) return; // round 119: its sale returns are in its party's rows
+    db = store.db!;
     final ret = truthy(c['ret']), what = ret ? 'sale return' : truthy(c['direct']) ? 'sale' : 'challan';
     if (!ret && challansOf(db).any((r) => live(r) && eqId(r['ret'], c['id'])))
       return notify('This challan has a sale return. Delete the return first.');
@@ -669,7 +680,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       sno(i, n0(data['page']).toInt().clamp(1, 1 << 30), n0(data['pageSize'] ?? widget.pageSize).toInt()),
       Text(str(c['no']), style: ts(w: FontWeight.w600)),
       Text(fmtD(str(c['date']))),
-      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party']))),
+      partyWho(db, c['party'], str(c['partyName']).ifEmpty(pname(db, c['party'])), row: c),
       billTag(billOf(c)),
       Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Text(str(c['deletedBy']).ifEmpty('Admin'), style: ts(w: FontWeight.w600)),
@@ -691,13 +702,15 @@ class _ChallanListState extends State<ChallanList> with Refetch {
   }
 
   Future<void> _cancel(M db, M c) async {
+    if (!await store.need(parties: [c['party']])) return; // round 119
+    db = store.db!;
     if (challansOf(db).any((r) => live(r) && r['ret'] == c['id']))
       return notify('This challan has a sale return. Delete the return first.');
     if (!await askConfirm(
       'Cancel ${c['no']}? A reversing entry will be posted and its stock comes back.${n0(c['paid']) > 0 ? ' Money received against it stays with the party as advance.' : ''}',
     ))
       return;
-    store.up((d) {
+    store.upSlice((d) {
       final t = maps(d['challans']).where((h) => eqId(h['id'], c['id'])).firstOrNull;
       if (t != null) {
         t['status'] = 'Cancelled';
@@ -889,7 +902,7 @@ class _ApproveFormState extends State<ApproveForm> {
       }
       var rno = '', ano = '';
       final cid = str(c['id']);
-      store.up((d) {
+      store.upSlice((d) {
         if (noRate.isNotEmpty) {
           final h = challansOf(d).firstWhere((x) => eqId(x['id'], c['id']));
           h['items'] = deepCopy(fc['items']);
@@ -1250,7 +1263,7 @@ class _ReturnFormState extends State<ReturnForm> {
       if (over != null) return notify('More than sold for ${prod(db, its[over[0].toInt()]['pid'])['name']}');
       var no = '';
       final ls = lines;
-      store.up((d) {
+      store.upSlice((d) {
         final t = challansOf(d).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c;
         no = str(makeReturn(d, t, ls, date, str(ctl.me?['name']))['no']);
       });
@@ -1433,7 +1446,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
     ].where((s) => s.isNotEmpty).firstOrNull;
     void save() {
       if (bad != null) return notify(bad);
-      store.up(apply);
+      store.upSlice(apply);
       notify('Payments of ${c['no']} saved · received ${money(n0(after['paid']))}, due ${money(due(after))}', 'ok');
       Navigator.of(context).pop(true);
     }

@@ -162,6 +162,13 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
     // the module's own form where there is one (General Entry, Receipt, Payment, Transfer, Expense, Income, Purchase,
     // Quotation; Challan / Sale edits); every other request (Product, Customer, Supplier, Category, Opening …): its fields
     final main = mainPart(d) ?? <String, dynamic>{};
+    // round 120: a challan / sale edit – that challan and its party's rows (every other form loads its own rows)
+    if ((module == 'challan' || module == 'sales') && truthy(main['targetId'])) {
+      if (!await store.need(ids: [main['targetId']])) return;
+      final h0 = challansOf(store.db!).where((c) => eqId(c['id'], main['targetId'])).firstOrNull;
+      if (h0 != null && !await store.need(parties: [h0['party']])) return;
+      if (!mounted) return;
+    }
     final challanEdit = (module == 'challan' || module == 'sales') && str(main['action']) == 'edit' &&
         str(main['kind']) != 'ai' && challansOf(store.db!).any((c) => eqId(c['id'], main['targetId']));
     if (editable.contains(module) || challanEdit) {

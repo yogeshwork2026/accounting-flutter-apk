@@ -157,7 +157,7 @@ Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
                   ss(() => busy = true);
                   final note = await pick.apply(str(c['id']));
                   if (note == 'Bilty photo saved' || note == 'Bilty photo removed') {
-                    store.up((d) {
+                    store.upSlice((d) {
                       for (final x in maps(d['challans'])) {
                         if (x['id'] == c['id']) x['bilty'] = note == 'Bilty photo saved' ? (truthy(x['bilty']) ? x['bilty'] : true) : null;
                       }

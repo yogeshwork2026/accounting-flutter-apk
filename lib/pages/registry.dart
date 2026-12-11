@@ -1,6 +1,7 @@
 // Which Flutter screen draws each page of the menu, and which form each Create menu entry opens.
 import 'package:flutter/widgets.dart';
 import 'common.dart';
+import '../app/ctl.dart' show store;
 import '../ui/theme.dart' show isPhone;
 import 'dashboard.dart';
 import 'categories.dart';
@@ -57,7 +58,8 @@ final Map<String, PageBuilder> _views = {
   'Purchases': (a) => PurchasesPage(a),
   'Customer Payments': (a) => EntryTabs(module: 'receipt', nav: a.nav, approved: CustomerPaymentsPage(a)),
   'Supplier Payments': (a) => EntryTabs(module: 'payment', nav: a.nav, approved: SupplierPaymentsPage(a)),
-  'Opening Balance': (a) => OpeningBalancePage(a),
+  // round 120: every opening entry (not the whole book)
+  'Opening Balance': (a) => NeedsRows(load: () => store.need(ob: true), builder: (_) => OpeningBalancePage(a)),
   // round 39: one design for Expense, Income, Transfer and General Entry (Transactions / Categories)
   'Expenses': (a) => EntryTabs(module: 'expense', nav: a.nav, approved: BookPage(a, kind: 'Expense')),
   'Incomes': (a) => EntryTabs(module: 'income', nav: a.nav, approved: BookPage(a, kind: 'Income')),
@@ -76,10 +78,33 @@ final Map<String, PageBuilder> _views = {
   'Settings': (a) => SettingsPage(a),
 };
 
-PageBuilder? pageView(String page) => _views[page];
+/// round 116: pages that work without the whole book (their figures come from their own server APIs; names and
+/// dropdowns from the masters). Every other page shows its own small loader until the whole book is in.
+const bookFree = {
+  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', 'Activity Log', 'Pending Orders', 'SPH Orders',
+  'Capital', 'GST Summary', 'Challan Report', 'Users',
+  // round 117: the server sends each row with the figures the phone used to work out from the whole book
+  'Challans', 'Sales', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Expenses', 'Incomes', 'Transfer',
+  'General Entry', 'Customers', 'Suppliers', 'Products & Stocks', 'Products', 'Stock', 'Quotations', 'Vouchers',
+  'Ledger', 'Receivables', 'Reports', 'Categories', 'Pending Actions', 'Approvals',
+  // round 120: balances of Cash and banks come with the masters; Opening Balance loads its opening entries itself
+  'Opening Balance', 'Bank Details', 'Settings', 'AI Assistant',
+};
+
+PageBuilder? pageView(String page) {
+  final v = _views[page];
+  if (v == null || bookFree.contains(page)) return v;
+  return (a) => NeedsBook(builder: (_) => v(a));
+}
 
 /// Create menu → opens the form (full page; inside the shell on desktop so the header and sidebar stay)
-void Function()? createForm(String k) => switch (k) {
+void Function()? createForm(String k) {
+  // round 119 / 120: every form loads the rows it works on itself (the party, supplier or entry picked on it) – none
+  // needs the whole book
+  return _createForm(k);
+}
+
+void Function()? _createForm(String k) => switch (k) {
       'sale' || 'quote' || 'challan' => () => openDoc(k),
       'purchase' => () => openPurchaseForm(),
       'receipt' => () => openModal((ctx) => AppCard(title: 'New receipt', ic: 'ArrowDownLeft', child: ReceiptForm(done: () => Navigator.of(ctx).pop())), title: 'New receipt', page: true, wide: true),

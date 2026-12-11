@@ -39,6 +39,10 @@ Future<pw.ThemeData> _pdfTheme() async {
 /// open the print preview of a challan / quotation. Round 21: a Tax challan with an STP (cash) part can print the GST
 /// bill or the cash part ([part] 'cash'), each with its own amounts – the two are never mixed on one paper.
 Future<void> openPrint(M doc, String kind, {String part = ''}) async {
+  // round 119: a challan / sale / quotation paper needs its party's rows only (payments received); the others still the
+  // whole book
+  final byParty = kind == 'challan' || kind == 'sale' || kind == 'quote';
+  if (byParty && !await store.need(parties: [if (truthy(doc['party'])) doc['party']])) return; // round 120: no whole book
   // round 48: Share goes straight to the share sheet, without the print preview
   if (PrintFrame.shareNext) {
     PrintFrame.shareNext = false;

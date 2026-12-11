@@ -345,13 +345,13 @@ class _GeneralCreateState extends State<GeneralCreate> {
       if (!(n0(f['amt']) > 0)) return notify('Enter a valid amount');
       if (kind == 'Transfer') {
         if (str(f['to']).isEmpty || f['to'] == f['mode']) return notify('Pick two different accounts');
-        store.up((d) => (d['vouchers'] as List).add({...V('Contra', f['to'], f['mode'], n0(f['amt']), str(f['nar']).trim().ifEmpty('Transfer')), 'date': f['date']}));
+        store.upSlice((d) => (d['vouchers'] as List).add({...V('Contra', f['to'], f['mode'], n0(f['amt']), str(f['nar']).trim().ifEmpty('Transfer')), 'date': f['date']}));
         notify('Saved transfer of ${money(n0(f['amt']))} from ${acc(db, f['mode'])} to ${acc(db, f['to'])}');
         Navigator.of(context).pop();
         return;
       }
       if (str(f['cat']).isEmpty) return notify('Select the head / category');
-      store.up((d) => (d['vouchers'] as List).add(headEntry({...f, 'amt': n0(f['amt'])}, kind)));
+      store.upSlice((d) => (d['vouchers'] as List).add(headEntry({...f, 'amt': n0(f['amt'])}, kind)));
       notify('Saved ${kind.toLowerCase()} of ${money(n0(f['amt']))} · ${f['cat']} (${isDirect(db, kind, str(f['cat'])) ? 'direct' : 'indirect'})');
       Navigator.of(context).pop();
     }

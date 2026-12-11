@@ -12,7 +12,7 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'details.dart' show openDetail;
+import 'details.dart' show openDetail, needEntry;
 import 'parties.dart' show openPartyLedger;
 import 'payments.dart' show rcptRow;
 import 'purchases.dart' show openPurchaseView;
@@ -220,8 +220,7 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
 
 /// opens the entry on its own page
 Future<void> openHit(SearchHit h) async {
-  final db = store.db;
-  if (db == null) return;
+  if (store.db == null) return; // round 120: each page loads the rows it needs
   final current = ctl.tab;
   // round 106: a party → its ledger (over the page that is open)
   if (h.module == 'Party') {
@@ -243,7 +242,8 @@ Future<void> openHit(SearchHit h) async {
     case 'Sale':
       return openDetail('sale', h.row);
     case 'Receipt':
-      return openDetail('receipt', rcptRow(h.row, allocations(db)));
+      if (!await needEntry(h.row)) return; // round 120: the receipt and its customer
+      return openDetail('receipt', rcptRow(h.row, allocations(store.db!)));
     case 'Payment':
       return openDetail('payment', h.row);
     case 'Purchase':

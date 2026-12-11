@@ -55,6 +55,8 @@ class _TransferFormState extends State<TransferForm> {
     setState(() => tried = true);
     final first = errs.values.map(str).firstWhere((e) => e.isNotEmpty, orElse: () => '');
     if (first.isNotEmpty) return notify(first);
+    // round 120: the entry being edited must be on the phone to be left out of the balance it is checked against
+    if (truthy(init?['id'])) await store.need(ids: [init!['id']]);
     final dbx = init != null ? {...db, 'vouchers': maps(db['vouchers']).where((v) => v['id'] != init!['id']).toList()} : db;
     final balErr = checkPayBalance(dbx, str(f['from']), n0(f['amt']));
     if (balErr.isNotEmpty) return notify(balErr);

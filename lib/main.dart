@@ -283,7 +283,7 @@ class _LoadingDataState extends State<_LoadingData> {
   }
 
   void _again() {
-    Api.resetClient();
+    Api.resetClient(abort: true); // the old download stops – it no longer shares the slow network with the new one
     setState(() => slow = false);
     _t?.cancel();
     _t = Timer(const Duration(seconds: 15), () {
@@ -296,6 +296,7 @@ class _LoadingDataState extends State<_LoadingData> {
 
   @override
   Widget build(BuildContext context) {
+    // round 122: only the loader – no "MB received" line under it
     if (!slow) return const Loader(label: 'Loading your data…');
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 380),
@@ -304,7 +305,7 @@ class _LoadingDataState extends State<_LoadingData> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Loader(label: 'Loading your data…'),
           const SizedBox(height: 10),
-          Text('This is taking longer than usual. The network may be slow.', key: const ValueKey('load-slow'), style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+          Text('This is taking longer than usual. The network is slow – the data is still coming, please wait.', key: const ValueKey('load-slow'), style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
           const SizedBox(height: 16),
           Row(children: [
             Expanded(child: Btn('Logout', key: const ValueKey('load-logout'), icon: 'LogOut', full: true, onTap: ctl.logout)),

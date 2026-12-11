@@ -20,7 +20,8 @@ import 'stock.dart' show openProductEdit;
 /// round 54: open the Edit page of one Pending Actions row – Edit product for Negative stock, Edit party for an
 /// Incomplete dealer. A user without the edit right gets the details page as before.
 /// round 98: Incomplete products open the Edit product page too (the same page as Negative stock).
-void openPendingEdit(String tab, M r, {VoidCallback? done}) {
+void openPendingEdit(String tab, M r, {VoidCallback? done}) async {
+  // round 120: Edit product / Edit party load what they need themselves (not the whole book)
   final db = store.db!, me = ctl.me;
   if (tab == 'products') {
     final p = productsOf(db).where((x) => eqId(x['id'], r['id'])).firstOrNull;
