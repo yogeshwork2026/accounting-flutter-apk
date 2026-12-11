@@ -714,7 +714,7 @@ void runDevAction(String a) {
     case 'dcpdf': // the Debtors & Creditors PDF of all categories / one category
     case 'dcpdf1':
       final g = a == 'dcpdf1' ? 'Local Bikaner Dealer' : '';
-      Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000}).then((r) {
+      Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 500, '_fix': 1}).then((r) {
         final rows = maps(r is Map ? r['rows'] : r)
             .where((x) => g.isEmpty || str(asMap(x['p'])['group']) == g)
             .toList();

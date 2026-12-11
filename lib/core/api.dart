@@ -7,6 +7,7 @@ import 'dart:isolate';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'js.dart';
@@ -32,6 +33,43 @@ class Api {
   static final offlineState = ValueNotifier<int>(0); // bumps on offline / outbox changes
 
   static void Function()? onAuthFail; // 401 on any call → back to the login screen
+
+  /// round 116 (loading on phones): ONE connection pool for every call. Before, each call made its own client and
+  /// closed it (package:http's Request.send does that), so every call paid a new DNS lookup + TCP + TLS handshake –
+  /// 0.3 to 2 s each on a mobile network – although the server answered in a few ms. The app starts with about ten
+  /// calls, so phones on a slow network sat on "Loading your data…" for a long time. Now the connections are kept
+  /// open and re-used (keep-alive), at most 6 at a time to the server, and a connection that cannot be opened in
+  /// 15 s fails instead of waiting for the phone's own (very long) TCP time-out.
+  static http.Client? _http;
+  static HttpClient? _io;
+  static http.Client get client {
+    // http.Client() follows http.runWithClient (the tests' fake server); the app gets the shared pool
+    final z = http.Client();
+    if (z is! IOClient) return z;
+    z.close();
+    return _http ??= _newClient();
+  }
+  static http.Client _newClient() {
+    if (kIsWeb) return http.Client();
+    final h = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..idleTimeout = const Duration(seconds: 4) // under Node's 5 s keep-alive: never re-use a socket the server is closing
+      ..maxConnectionsPerHost = 6;
+    _io = h;
+    return IOClient(h);
+  }
+
+  /// a fresh pool (the server address changed, or a connection stalled after the network changed). The old pool is
+  /// closed gently: calls still running on it finish, its idle connections are dropped.
+  static void resetClient() {
+    final old = _io;
+    _http = null;
+    _io = null;
+    try {
+      old?.close();
+    } catch (_) {}
+  }
+
   static Future<void> init() async {
     prefs = await SharedPreferences.getInstance();
     _token = prefs.getString('token');
@@ -44,6 +82,7 @@ class Api {
   }
 
   static Future<void> setServerUrl(String? u) async {
+    resetClient(); // round 116: no connection to the old address is re-used
     if (u != null && u.isNotEmpty) {
       await prefs.setString('serverUrl', u.replaceAll(RegExp(r'/+$'), ''));
     } else {
@@ -234,6 +273,22 @@ class Api {
   /// requests in flight (reads too): drives the thin progress bar under the top bar
   static final active = ValueNotifier<int>(0);
 
+  /// round 116: the background decode lives in its own small function, so the closure sent to the background thread
+  /// holds only the bytes and the shaping function – never anything of the call around it (a socket, the request…),
+  /// which Dart cannot send to another thread. If the background thread fails (e.g. too little memory on a low-end
+  /// phone) the answer is decoded here instead of being lost.
+  static Future<dynamic> _decodeBig(Uint8List bytes, dynamic Function(dynamic)? post) async {
+    try {
+      return await Isolate.run(() {
+        final x = jsonDecode(utf8.decode(bytes));
+        return post == null ? x : post(x);
+      });
+    } catch (e) {
+      trace('background decode failed ($e) – decoding on the main thread');
+      return jsonDecode(utf8.decode(bytes));
+    }
+  }
+
   static Future<dynamic> _send(Uri uri, String path, String method, dynamic body, [Duration? timeout, _Tag? tag]) async {
     if (method != 'GET') trace('API $method $path');
     if (kDebugMode && Platform.environment['PLY_LOGAPI'] != null) stderr.writeln('[api] ${DateTime.now().toIso8601String().substring(11, 23)} $method $uri');
@@ -245,8 +300,21 @@ class Api {
       // round 39: ask "changed since this copy?" – the server answers 304 (nothing sent) when it did not
       if (tag?.sent != null) req.headers['If-None-Match'] = tag!.sent!;
       if (body != null) req.body = jsonOf(body);
-      final streamed = await req.send().timeout(timeout ?? const Duration(seconds: 45)); // round 25: the AI may take longer
-      r = await http.Response.fromStream(streamed);
+      // round 116: the time-out covers the WHOLE call – connecting, the headers AND reading the answer. Before, only
+      // the headers were timed: when a phone's network stalled in the middle of a big answer (the 3 MB book), the read
+      // waited for ever and the app stayed on "Loading your data…" / the loader with no error and no retry.
+      final lim = timeout ?? const Duration(seconds: 45); // round 25: the AI may take longer
+      Future<http.Response> once(http.BaseRequest q) async => http.Response.fromStream(await client.send(q));
+      try {
+        r = await once(req).timeout(lim);
+      } on TimeoutException {
+        rethrow;
+      } catch (e) {
+        // a kept-alive connection the server had just closed: a read is asked once more on a new connection
+        if (method != 'GET' || !(e is SocketException || e is http.ClientException || e is HttpException)) rethrow;
+        final again = http.Request(method, uri)..headers.addAll(req.headers);
+        r = await once(again).timeout(lim);
+      }
       // round 91: the server answered in GST only although GST + STP was asked (the STP View tick was taken away):
       // the top bar shows GST only from now on, so it always says what is on the screen
       if (r.headers['x-book-view'] == 'gst' && bookView.value == 'all' && req.headers['X-Book-View'] == 'all') {
@@ -260,8 +328,12 @@ class Api {
     } on http.ClientException {
       throw _NetError();
     } on TimeoutException {
+      resetClient(); // round 116: a stalled connection is not re-used
       throw _NetError(true);
     } on HandshakeException {
+      throw _NetError();
+    } on HttpException {
+      resetClient();
       throw _NetError();
     }
     if (tag != null) {
@@ -287,12 +359,7 @@ class Api {
       final bytes = r.bodyBytes;
       // round 115: the whole book is also put into the app's shape there, with its copies (store.dart prepareBook)
       final post = path == '/data' ? dataPost : null;
-      d = bytes.length > bigJson
-          ? await Isolate.run(() {
-              final x = jsonDecode(utf8.decode(bytes));
-              return post == null ? x : post(x);
-            })
-          : jsonDecode(utf8.decode(bytes));
+      d = bytes.length > bigJson ? await _decodeBig(bytes, post) : jsonDecode(utf8.decode(bytes));
       if (r.bodyBytes.length > 50000) trace('decode $path ${r.bodyBytes.length}B ${sw.elapsedMilliseconds}ms');
     } catch (_) {
       d = <String, dynamic>{};
@@ -433,7 +500,7 @@ class Api {
     return _revRun ??= () async {
       try {
         final uri = Uri.parse('$base/rev');
-        final r = await http.get(uri, headers: _headers()).timeout(const Duration(seconds: 10));
+        final r = await client.get(uri, headers: _headers()).timeout(const Duration(seconds: 10));
         if (r.statusCode == 404) {
           _revOk = false;
           return null;
@@ -500,7 +567,7 @@ class Api {
   static Future<M> login(String username, String password) async {
     http.Response r;
     try {
-      r = await http.post(Uri.parse('$base/auth/login'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'username': username, 'password': password})).timeout(const Duration(seconds: 30));
+      r = await client.post(Uri.parse('$base/auth/login'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'username': username, 'password': password})).timeout(const Duration(seconds: 30));
     } catch (_) {
       throw ApiError('Could not reach the server at ${serverUrl()}');
     }

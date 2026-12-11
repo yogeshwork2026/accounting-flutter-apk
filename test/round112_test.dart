@@ -41,7 +41,17 @@ MockClient server() => MockClient((req) async {
         'data': [
           {...p, 'p': p, 'side': 'recv', 'g': amt, 'c': 0, 't': amt, 'total': amt},
         ],
-        'summary': {'recvTotal': amt, 'recvCount': 1, 'payTotal': 0, 'payCount': 0},
+        // round 116: the paged answer, as the server sends it (one page + the summary of the whole list)
+        'total': 1, 'page': 1, 'pageSize': 30, 'pages': 1,
+        'summary': {
+          'recvTotal': amt, 'recvCount': 1, 'payTotal': 0, 'payCount': 0,
+          'groups': [
+            {'group': 'Local', 'recv': 1, 'recvTotal': amt, 'pay': 0, 'payTotal': 0, 'parties': 1},
+          ],
+          'sides': {'recv': 1, 'pay': 0, 'all': 1, 'parties': 1},
+          'sidesAll': {'recv': 1, 'pay': 0, 'all': 1, 'parties': 1},
+          'shown': {'recv': amt, 'pay': 0, 'g': amt, 'c': 0, 't': amt},
+        },
       }),
       200,
       headers: {'content-type': 'application/json'},

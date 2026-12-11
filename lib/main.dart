@@ -88,10 +88,9 @@ Future<void> main() async {
   // round 100: opened again within 10 minutes of leaving it in GST + STP → GST + STP again (before the books load)
   if (ctl.me != null && ctl.me!['role'] != 'superadmin') StpGuard.restore(ctl.me);
   if (ctl.me != null && ctl.me!['role'] != 'superadmin') {
-    store.load(onAuthFail: ctl.logout);
-    ctl.fetchAlerts();
-    ctl.refreshMe(); // permissions may have changed since the last sign-in
-    ctl.startLive(); // round 81: live chat / alerts, push token
+    // round 116: the book first – on a slow phone network the alerts, the user's rights, the chats and the live
+    // connection used to start at the same moment and share the connection with the 3 MB book
+    store.load(onAuthFail: ctl.logout).whenComplete(ctl.afterLoad);
   }
   stpHidden = () => Api.gstOnly; // round 92: GST mode hides the STP account everywhere
   StpGuard.install(); // round 92 / 100: back to GST after 10 minutes with no activity or away from the app
@@ -231,7 +230,7 @@ class _Root extends StatelessWidget {
     } else if (store.err.isNotEmpty) {
       body = const _Splash(child: ConnError());
     } else if (store.db == null) {
-      body = const _Splash(child: Loader(label: 'Loading your data…'));
+      body = const _Splash(child: _LoadingData());
     } else {
       body = const Shell();
       final o = devOpen;
@@ -252,6 +251,72 @@ class _Splash extends StatelessWidget {
 }
 
 
+/// round 116: "Loading your data…" never stays without a way out. After 15 s a note says it is taking longer than
+/// usual with Try again (drops the stuck connection and loads again) and Logout; if nothing is loading at all (the load
+/// ended without a book, which should not happen) it starts one.
+class _LoadingData extends StatefulWidget {
+  const _LoadingData();
+  @override
+  State<_LoadingData> createState() => _LoadingDataState();
+}
+
+class _LoadingDataState extends State<_LoadingData> {
+  Timer? _t;
+  bool slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer(const Duration(seconds: 15), () {
+      if (mounted) setState(() => slow = true);
+    });
+    // nothing is loading (e.g. the load ended while the screen was being changed): load now
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ctl.me != null && store.db == null && store.err.isEmpty && !store.loading) store.load(onAuthFail: ctl.logout).whenComplete(ctl.afterLoad);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  void _again() {
+    Api.resetClient();
+    setState(() => slow = false);
+    _t?.cancel();
+    _t = Timer(const Duration(seconds: 15), () {
+      if (mounted) setState(() => slow = true);
+    });
+    store.load(onAuthFail: ctl.logout, retry: true).whenComplete(() {
+      if (store.db != null) ctl.afterLoad();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!slow) return const Loader(label: 'Loading your data…');
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 380),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Loader(label: 'Loading your data…'),
+          const SizedBox(height: 10),
+          Text('This is taking longer than usual. The network may be slow.', key: const ValueKey('load-slow'), style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          Row(children: [
+            Expanded(child: Btn('Logout', key: const ValueKey('load-logout'), icon: 'LogOut', full: true, onTap: ctl.logout)),
+            const SizedBox(width: 12),
+            Expanded(child: Btn.primary('Try again', key: const ValueKey('load-retry'), icon: 'RotateCcw', full: true, onTap: _again)),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
 /// round 99: the data could not be loaded (no internet, or the server is down / answered with an error – e.g. right
 /// after sending photos). A plain message and only two buttons: Refresh and Logout. "Change server" is not shown here
 /// any more (the server address is still changed from the sign-in page, as before).
@@ -270,6 +335,7 @@ class _ConnErrorState extends State<ConnError> {
     setState(() => busy = true);
     try {
       await store.load(onAuthFail: ctl.logout);
+      if (store.db != null) ctl.afterLoad();
     } finally {
       if (mounted) setState(() => busy = false);
     }

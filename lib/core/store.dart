@@ -736,7 +736,24 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> load({void Function()? onAuthFail}) async {
+  /// round 116: the load running now (a second call while it runs waits for it instead of loading the book twice);
+  /// [retry] starts a new one and the older answer is dropped
+  Future<void>? _loading;
+  int _loadGen = 0;
+  bool get loading => _loading != null;
+
+  Future<void> load({void Function()? onAuthFail, bool retry = false}) {
+    if (!retry && _loading != null) return _loading!;
+    final my = ++_loadGen;
+    final f = _load(my, onAuthFail);
+    _loading = f;
+    f.whenComplete(() {
+      if (identical(_loading, f)) _loading = null;
+    });
+    return f;
+  }
+
+  Future<void> _load(int my, void Function()? onAuthFail) async {
     DataLayer.onNote = (m) => toast?.call(m);
     Api.onQueued = () => toast?.call(Api.viaApproval ? APPROVAL_SENT_ADMIN : APPROVAL_SENT);
     DataLayer.onError = (e) {
@@ -745,21 +762,30 @@ class AppStore extends ChangeNotifier {
     try {
       // round 108 (speed): the change number and the book are asked for at the same time (one wait, not two)
       final rev = Api.checkRev(force: true).then<String?>((v) => v, onError: (_) => null);
-      final d = await DataLayer.loadAll();
-      _loadedRev = await rev;
+      // round 116: the first load can never keep "Loading your data…" up for ever – after 90 s it gives up and the
+      // Refresh / Logout screen shows (each call has its own 45 s limit; this also covers the fallback calls)
+      final d = await DataLayer.loadAll().timeout(const Duration(seconds: 90));
+      final rv = await rev;
+      if (my != _loadGen) return; // a Retry started a newer load
+      _loadedRev = rv;
       trace('load: got db');
       _raw = d;
       db = DataLayer.copyOf(d);
       _settled = false;
       err = '';
     } on ApiError catch (e) {
+      if (my != _loadGen) return;
       if (e.auth) {
+        // round 116: the session ended (token expired / password changed). The sign-in page must come at once: db
+        // stays null, so without this the splash "Loading your data…" stayed while the logout was still running
+        err = '';
         onAuthFail?.call();
       } else {
         err = e.message.isNotEmpty ? e.message : 'Could not reach the server';
         errKind = e.offline && !await Api.hasInternet() ? 'net' : 'server';
       }
     } catch (e, st) {
+      if (my != _loadGen) return;
       trace('loadAll failed: $e\n$st');
       err = 'Could not reach the server';
       errKind = await Api.hasInternet() ? 'server' : 'net';
@@ -768,7 +794,10 @@ class AppStore extends ChangeNotifier {
   }
 
   void clear() {
+    _loadGen++; // round 116: a load still running for the old login is dropped when it ends
+    _loading = null;
     db = null;
+    _raw = null;
     err = '';
     notifyListeners();
   }

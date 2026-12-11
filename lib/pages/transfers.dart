@@ -352,8 +352,11 @@ List<(int, int, double)> gePairs(List<M> froms, List<M> lines) {
 M _geBlank() => {'date': today(), 'from': '', 'to': '', 'amt': '', 'mode': 'Cash', 'ref': '', 'nar': ''};
 
 /// receivable / payable of every party (same figures as Debtors & Creditors): { id: { recv: {t,g,c}, pay: {t,g,c} } }
-Future<M> loadPartyBalances() async {
-  final d = await Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000});
+/// round 116: only the parties asked for ([ids]) – it used to ask for every party (pageSize=100000)
+Future<M> loadPartyBalances(Iterable<String> ids) async {
+  final want = ids.where((x) => x.isNotEmpty).toSet();
+  if (want.isEmpty) return {};
+  final d = await Api.report('debtors-creditors', {'tab': 'all', 'ids': want.join(','), 'plain': 1, 'page': 1, 'pageSize': want.length * 2 + 2, '_fix': 1});
   final m = <String, dynamic>{};
   for (final r in maps(asMap(d)['rows'])) {
     final e = (m[str(r['id'])] ??= <String, dynamic>{}) as Map;
@@ -701,10 +704,12 @@ class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   Widget build(BuildContext context) {
     // round 69: a new entry and a Debit / Credit entry use the new Dr / Cr form
     if (widget.journal) return JournalEntryForm(init: init, onSaved: widget.onSaved, onCancel: widget.onCancel, cat: widget.cat);
-    want('bal', 'b', () async {
+    // round 116: the balances of the From parties only (asked again when they change)
+    final fromIds = {for (final x in froms) str(x['from'])}.where((x) => x.isNotEmpty).toList()..sort();
+    want('bal', fromIds.join(','), () async {
       try {
-        final m = await loadPartyBalances();
-        setS(() => b = m);
+        final m = await loadPartyBalances(fromIds);
+        setS(() => b = {...b, ...m});
       } catch (_) {}
     });
     want('heads', 'h', () async {

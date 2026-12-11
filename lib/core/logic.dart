@@ -344,11 +344,29 @@ List<M> catsOf(M db) => maps(db['cats']);
 List<M> quotesOf(M db) => maps(db['quotes']);
 
 M? partyById(M db, dynamic id) {
-  for (final p in partiesOf(db)) {
-    if (eqId(p['id'], id) || (id is String && str(p['id']).toLowerCase() == id.toLowerCase())) return p;
+  // round 116 (speed): parties by id, kept until the party list changes (like prod()). Before, every call went
+  // through the whole list (and copied it) – a list of 6,000 bills × 800 parties froze the phone (Total sale card)
+  if (id == null) return null;
+  final l = db['parties'];
+  final n = asList(l).length;
+  if (!identical(_ptL, l) || _ptN != n) {
+    _ptL = l;
+    _ptN = n;
+    _pt = {};
+    _ptLo = {};
+    for (final p in partiesOf(db)) {
+      final k = str(p['id']);
+      _pt.putIfAbsent(k, () => p);
+      _ptLo.putIfAbsent(k.toLowerCase(), () => p);
+    }
   }
-  return null;
+  final k = str(id);
+  return _pt[k] ?? (id is String ? _ptLo[k.toLowerCase()] : null);
 }
+
+Object? _ptL;
+int _ptN = -1;
+Map<String, M> _pt = {}, _ptLo = {};
 
 String pname(M db, dynamic id) => partyById(db, id)?['name']?.toString() ?? str(id);
 M prod(M db, dynamic id) {

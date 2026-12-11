@@ -773,45 +773,89 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
   M? get nav => widget.a.nav;
   late String bf = str(nav?['bf']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
   String q = '', _srKey = '';
+  /// round 116: '' every bill, 'gst' bills with GST, 'due' bills with something due (the cards above the list)
+  String only = '';
+  int page = 1;
   bool busy = true /* skeleton until the first load */;
   List<M> data = [];
+  M pg = {'page': 1, 'pages': 1, 'total': 0, 'pageSize': 30};
+  /// round 116: the totals of ALL the matching bills, from the server (not worked out from the rows on screen)
+  M sm = {};
 
   @override
   Widget build(BuildContext context) {
     final admin = ctl.me?['role'] == 'admin';
-    final key = jsonOf([bf, from, to, q]);
+    // round 116 (Total sale card froze the app): the server sends ONE page of bills (30 on the phone, the "Show N" on
+    // the desktop) and the totals of all of them. Before, every bill of all time came at once and the phone built a
+    // card for each – with a search through every party for each bill – so the app froze when the card was tapped.
+    final key = jsonOf([bf, from, to, q, only]);
     if (key != _srKey) {
       _srKey = key;
+      page = 1;
       data = []; // round 7: a new filter shows the skeleton, not the old list
+      pg = {...pg, 'page': 1, 'pages': 1};
     }
-    want('sr', key, () async {
+    page = keepPage(page);
+    final ps = listSize(30);
+    final rk = jsonOf([key, page, ps]);
+    want('sr', rk, () async {
       setS(() => busy = true);
       try {
-        final x = await Api.report('sales-register', {'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to, 'search': q});
-        if (still('sr', key)) setS(() => data = maps(x is Map ? x['rows'] : x));
+        final x = await Api.report('sales-register', {'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to, 'search': q, 'only': only, 'page': page, 'pageSize': ps, '_fix': 1});
+        if (!still('sr', rk)) return;
+        if (x is List) {
+          // an older server (before round 116) sends every bill: shown a page at a time here, totals worked out once
+          final all = maps(x).where((c) => only == '' || (only == 'gst' ? n0(c['cgst']) + n0(c['sgst']) + n0(c['igst']) > 0.005 : n0(c['due']) > 0.005)).toList();
+          double tt(String k) => r2(sum(all, (c) => n0(c[k])));
+          final pages = all.isEmpty ? 1 : (all.length / ps).ceil();
+          final p = page.clamp(1, pages);
+          setS(() {
+            data = (scrollPaging || phoneLayout) ? all.take(p * ps).toList() : all.skip((p - 1) * ps).take(ps).toList();
+            pg = {'page': p, 'pages': pages, 'total': all.length, 'pageSize': ps};
+            sm = {'bills': all.length, for (final k in const ['taxable', 'cgst', 'sgst', 'igst', 'total', 'paid', 'due', 'profit']) k: tt(k)};
+          });
+          return;
+        }
+        final m = listOf(x);
+        setS(() {
+          final p = n0(m['page']).toInt();
+          data = p > 1 && (scrollPaging || phoneLayout) ? maps(more({'rows': data, 'pageSize': ps}, m)['rows']) : maps(m['rows']);
+          pg = {'page': p < 1 ? 1 : p, 'pages': n0(m['pages']).toInt(), 'total': n0(m['total']).toInt(), 'pageSize': n0(m['pageSize']).toInt()};
+          sm = asMap(m['summary']);
+        });
       } finally {
-        if (still('sr', key)) setS(() => busy = false);
+        if (still('sr', rk)) setS(() => busy = false);
       }
     });
+    final db = store.db!;
     final rows = data.map((c) => [c['date'], c['no'], c['party'], c['gstin'], c['bill'], c['taxable'], c['cgst'], c['sgst'], c['igst'], c['total'], c['paid'], c['due'], c['profit']]).toList();
-    // round 38: a card opens the bills behind it, each one tappable to its Challan Details
-    void srList(String t, List<M> l) => openListPage(
-      t,
-      sub: '${l.length} bill${l.length == 1 ? '' : 's'} · tap one to open it',
-      h: const ['Date', 'No', 'Party', 'Bill', 'Total', 'Paid', 'Due'],
-      rows: [
-        for (final c in l) [fmtD(c['date']), str(c['no']), str(c['party']), billTag(str(c['bill'])), money(c['total']), money(c['paid']), money(c['due'])],
-      ],
-      taps: [for (final c in l) () => openChallanNo(c['no'], id: c['id'])],
-      foot: ['', '', '', 'Total', money(sum(l, (c) => n0(c['total']))), money(sum(l, (c) => n0(c['paid']))), money(sum(l, (c) => n0(c['due'])))],
-      empty: 'No bills',
-    );
-    double t(int i) => sum(rows, (r) => n0(r[i]));
+    // round 116: a card shows its bills in the list below (one page at a time) instead of opening every bill at once
+    void srList(String o) => setState(() => only = only == o ? '' : o);
+    const sk = {5: 'taxable', 6: 'cgst', 7: 'sgst', 8: 'igst', 9: 'total', 10: 'paid', 11: 'due', 12: 'profit'};
+    double t(int i) => n0(sm[sk[i]]);
     // round 103 (desktop): no IGST column (CGST + SGST only) unless an older bill really has IGST
     final hideI = noIgst && t(8).abs() < 0.005;
     final cols = [5, 6, 7, if (!hideI) 8, 9, 10, 11, if (admin) 12];
     final phone = isPhone(context);
-    void export() => csv('sales-register', [
+    // round 116: the export has every matching bill – asked for 500 at a time when the button is pressed
+    Future<void> export() async {
+      final all = <M>[];
+      try {
+        for (var p = 1; p <= 200; p++) {
+          final x = await Api.report('sales-register', {'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to, 'search': q, 'only': only, 'page': p, 'pageSize': 500, '_fix': 1});
+          if (x is List) {
+            all..clear()..addAll(maps(x));
+            break;
+          }
+          final m = listOf(x);
+          all.addAll(maps(m['rows']));
+          if (p >= n0(m['pages']).toInt()) break;
+        }
+      } catch (e) {
+        return notify(e is ApiError ? e.message : 'Could not load the bills');
+      }
+      final rows = all.map((c) => [c['date'], c['no'], c['party'], c['gstin'], c['bill'], c['taxable'], c['cgst'], c['sgst'], c['igst'], c['total'], c['paid'], c['due'], c['profit']]).toList();
+      csv('sales-register', [
       'Date',
       'No',
       'Party',
@@ -826,6 +870,7 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
       'Due',
       if (admin) 'Profit',
     ], rows.map((r) => admin ? r : r.sublist(0, 12)).toList());
+    }
     // round 40: no "Sales register" heading; the cards in one row that scrolls sideways
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -906,22 +951,21 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
             ],
           ),
         StatStrip([
-          Stat(loading: busy && data.isEmpty, k: 'Bills', v: '${rows.length}', on: () => srList('Bills', data)),
-          Stat(loading: busy && data.isEmpty, k: 'Taxable / bill value', v: money(t(5)), on: () => srList('Bills', data)),
+          Stat(loading: busy && data.isEmpty, k: only == 'gst' ? 'Tax challans' : only == 'due' ? 'Bills with dues' : 'Bills', v: '${n0(sm['bills'] ?? pg['total']).toInt()}', tone: only.isEmpty ? null : 'bad', on: () => setState(() => only = '')),
+          Stat(loading: busy && data.isEmpty, k: 'Taxable / bill value', v: money(t(5)), on: () => setState(() => only = '')),
           Stat(
             loading: busy && data.isEmpty,
             k: 'GST',
             v: money(t(6) + t(7) + t(8)),
-            on: () => srList('Tax challans', data.where((c) => n0(c['cgst']) + n0(c['sgst']) + n0(c['igst']) > 0.005).toList()),
+            on: () => srList('gst'),
           ),
-          Stat(loading: busy && data.isEmpty, k: 'Total billed', v: money(t(9)), on: () => srList('Bills', data)),
-          if (admin) Stat(loading: busy && data.isEmpty, k: 'Profit (at avg cost)', v: money(t(12)), tone: t(12) < 0 ? 'bad' : 'ok', on: () => srList('Bills', data)),
-          Stat(loading: busy && data.isEmpty, k: 'Outstanding', v: money(t(11)), tone: t(11) > 0 ? 'bad' : null, on: () => srList('Bills with dues', data.where((c) => n0(c['due']) > 0.005).toList())),
+          Stat(loading: busy && data.isEmpty, k: 'Total billed', v: money(t(9)), on: () => setState(() => only = '')),
+          if (admin) Stat(loading: busy && data.isEmpty, k: 'Profit (at avg cost)', v: money(t(12)), tone: t(12) < 0 ? 'bad' : 'ok', on: () => setState(() => only = '')),
+          Stat(loading: busy && data.isEmpty, k: 'Outstanding', v: money(t(11)), tone: t(11) > 0 ? 'bad' : null, on: () => srList('due')),
         ]),
         const SizedBox(height: 12),
         AppCard(
           child: Tbl(
-            pageRows: true, // round 66: page numbers on the desktop app
             loading: busy,
             empty: 'No bills',
             // round 21: tap a bill to open its Challan Details page
@@ -930,13 +974,13 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
             rows: [
               for (var i = 0; i < rows.length; i++)
                 [
-                  sno(i),
+                  (scrollPaging || phoneLayout) ? '${i + 1}' : sno(i, n0(pg['page']).toInt(), n0(pg['pageSize']).toInt()),
                   str(rows[i][0]),
                   Text(
                     str(rows[i][1]),
                     style: ts(w: FontWeight.w600, color: C.acTx),
                   ),
-                  partyWho(store.db!, data[i]['partyId'] ?? _pid(str(rows[i][2])), str(rows[i][2])),
+                  partyWho(db, data[i]['partyId'] ?? _pid(str(rows[i][2])), str(rows[i][2])),
                   str(rows[i][3]).ifEmpty('–'),
                   billTag(str(rows[i][4])),
                   for (final k in cols) n0(rows[i][k]) != 0 ? money(rows[i][k]) : '–',
@@ -945,6 +989,7 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
             foot: ['', '', '', 'Total', '', '', for (final k in cols) money(t(k))],
           ),
         ),
+        Pager(page: n0(pg['page']).toInt().clamp(1, 1 << 30), pages: n0(pg['pages']).toInt(), total: n0(pg['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
       ],
     );
   }

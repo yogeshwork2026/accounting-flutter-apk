@@ -58,7 +58,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final db = store.db!;
     final from = str(fl['from']), to = str(fl['to']), party = str(fl['party']);
     want('today', '', () async {
-      await DataLayer.whenSaved();
+      try {
+        await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {}); // round 116: never waits for ever
+      } catch (_) {}
       ctl.loadOrderInfo(); // round 83: today's order counts (they change when a challan is approved)
       final x = await Api.report('day-book', {'tab': 'all', 'from': today(), 'to': today(), 'pageSize': 1});
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());

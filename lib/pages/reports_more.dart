@@ -606,35 +606,35 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   late String vw = gf.isNotEmpty ? 'list' : 'cat';
   M data = {'summary': {}, 'rows': [], 'total': 0, 'page': 1, 'pages': 1};
 
-  /// every debtor and creditor (both sides) – for the category rows, the tab counts and the PDFs
-  List<M> everyone = [];
+  /// round 116: the summary of the last answer (totals, the categories, the tab counts) – the server works them out;
+  /// the app no longer asks for every debtor and creditor at once (pageSize=100000)
   M _allSm = {};
 
-  /// round 31: the page of the list worked out from [everyone] (same rules as the server's debtors-creditors report)
-  M _localPage() {
-    final rows = _rowsOf(gf).where((r) => tab == 'all' || _side(r) == tab).toList();
-    final ps = listSize(30); // round 36: 30 more each time the list nears its end (was 10); round 66: desktop "Show N"
-    final pages = rows.isEmpty ? 1 : (rows.length / ps).ceil();
-    final pg = page.clamp(1, pages);
-    final shown = (scrollPaging || phoneLayout) ? rows.take(pg * ps).toList() : rows.skip((pg - 1) * ps).take(ps).toList();
-    return {
-      'rows': shown,
-      'total': rows.length,
-      'page': pg,
-      'pageSize': ps,
-      'pages': pages,
-      'summary': {
-        ..._allSm,
-        'totalDue': r2(sum(rows, (r) => n0(r['t'] ?? r['total']))),
-        'totalGst': r2(sum(rows, (r) => n0(r['g']))),
-        'totalCash': r2(sum(rows, (r) => n0(r['c']))),
-        'count': rows.length,
-      },
-    };
+  /// round 116: the server's group value for a category ('' = all categories, '__none__' = no category)
+  static String _gq(String g) => g.isEmpty ? '' : g;
+  M _params(String g, {String? side}) => {
+    'tab': side ?? tab,
+    if (g.isNotEmpty) 'group': _gq(g),
+    if (tf.isNotEmpty) 'type': tf,
+    if (lf.isNotEmpty) 'loc': lf,
+    if (q.trim().isNotEmpty) 'search': q.trim(),
+    'plain': 1,
+    if (from.isNotEmpty) 'from': from,
+    if (to.isNotEmpty) 'to': to,
+  };
+
+  /// every row of one category ('' = all) with the page's filters, 500 at a time – only for a PDF or an export
+  Future<List<M>> _allRows(String g, {String side = 'all'}) async {
+    final out = <M>[];
+    for (var p = 1; p <= 200; p++) {
+      final r = listOf(await Api.report('debtors-creditors', {..._params(g, side: side), 'page': p, 'pageSize': 500, '_fix': 1}));
+      out.addAll(maps(r['rows']));
+      if (p >= n0(r['pages']).toInt()) break;
+    }
+    return out;
   }
 
   static M _p(M r) => r['p'] is Map ? asMap(r['p']) : r;
-  static String _grp(M r) => str(_p(r)['group'] ?? _p(r)['area']).trim();
 
   void _export(List<M> list, double Function(M) tv) => csv(
     _DC[tab]![0].toLowerCase(),
@@ -659,22 +659,22 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     ],
   );
 
-  /// 'recv' (debtor) or 'pay' (creditor)
-  static String _side(M r) => str(r['side']) == 'pay' ? 'pay' : 'recv';
-
-  /// the rows of one category ('' = all), with the page's Type / City-Outer / search filters.
-  /// round 62: the ONE filter behind the list, the Debtors / Creditors / Both tab counts and the category tab counts, so
-  /// a count is always the number of parties the tab shows (before, the list matched every search word in any order
-  /// while the counts matched the whole text, and the Debtors / Creditors counts ignored the search and filters).
-  List<M> _rowsOf(String g) => dcFilter(everyone, group: g, type: tf, loc: lf, search: q);
 
   String get _filterNote => [_period, if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
 
   /// round 21: the Debtors & Creditors PDF of one category, or of all categories together ('')
   /// round 112: how = 'print' (printer dialog), 'download' (saved PDF) or 'share' (the phone's share sheet)
   Future<void> _out(String g, String how) async {
-    if (busyAll) return notify('Loading debtors and creditors… try again in a moment');
-    final rows = _rowsOf(g);
+    if (pdfBusy) return;
+    List<M> rows;
+    setState(() => pdfBusy = true);
+    try {
+      rows = await _allRows(g);
+    } catch (e) {
+      return notify(e is ApiError ? e.message : 'Could not load the debtors and creditors');
+    } finally {
+      if (mounted) setState(() => pdfBusy = false);
+    }
     if (rows.isEmpty) return notify('No debtors or creditors${g.isEmpty ? '' : ' in $g'} for this period');
     final name = 'Debtors-Creditors-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
     Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp);
@@ -743,47 +743,48 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       page = 1;
     }
     page = keepPage(page);
-    // round 31: every debtor and creditor is loaded ONCE (and again only after a save); the tabs, categories, filters and
-    // search work on that list here – no API call (and no loader) for each tab switch
-    want('dcAll', 'all|$from|$to', () async {
+    // round 116: ONE page of debtors / creditors from the server (30 on the phone, "Show N" on the desktop) with the
+    // filters, the search, the category and the tab, plus the summary for the cards, the tab counts and the category
+    // rows. It used to ask for every party at once (pageSize=100000) and work it all out on the phone.
+    final catView0 = vw == 'cat' && gf.isEmpty;
+    final ps = listSize(30);
+    final key = jsonOf([from, to, tab, gf, tf, lf, q.trim(), catView0, page, ps]);
+    want('dc', key, () async {
       setS(() => busyAll = true);
       try {
-        // round 112: the balances of the chosen period (from / to)
-        final r = await Api.report('debtors-creditors', {'tab': 'all', 'page': 1, 'pageSize': 100000, if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to});
+        final r = await Api.report('debtors-creditors', {..._params(gf), 'groups': 1, 'page': catView0 ? 1 : page, 'pageSize': catView0 ? 1 : ps, '_fix': 1});
+        if (!still('dc', key)) return;
+        final m = listOf(r);
         setS(() {
-          everyone = maps(r is Map ? r['rows'] : r);
-          _allSm = r is Map ? asMap(r['summary']) : {};
+          _allSm = asMap(m['summary']);
+          final p = n0(m['page']).toInt();
+          data = catView0 ? {...m, 'rows': <M>[]} : (p > 1 ? more(data, m, ps) : m);
         });
       } finally {
-        setS(() => busyAll = false);
+        if (still('dc', key)) setS(() => busyAll = false);
       }
     });
     busy = busyAll;
-    if (!busyAll) data = _localPage();
     final phone = isPhone(context);
     final list = maps(data['rows']);
-    final sm = asMap(data['summary']);
+    final sm = _allSm;
     final all = tab == 'all';
-    double tot(String k, [String? side]) => sum(list.where((r) => side == null || str(r['side']).ifEmpty(tab) == side), (r) => n0(r[k]));
+    // round 116: the footer totals are the whole filtered list's (from the server), not only the rows loaded
+    final shownSm = asMap(sm['shown']);
+    double tot(String k, [String? side]) => side != null ? n0(shownSm[side]) : n0(shownSm[k == 'total' ? 't' : k]);
     double tv(M r) => n0(r['t'] ?? r['total']);
     final rc = n0(sm['recvCount']).toInt(), pc = n0(sm['payCount']).toInt();
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
 
     // the categories: every category of the book (as on the Debtors / Creditors pages), with how many debtors and
     // creditors each has now
-    final groups = {for (final p in partiesOf(db)) partyGroup(p), for (final r in everyone) _grp(r)}.where((g) => g.isNotEmpty).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (everyone.any((r) => _grp(r).isEmpty)) groups.add('');
+    final sGroups = {for (final x in maps(sm['groups'])) str(x['group']): x};
+    final groups = {for (final p in partiesOf(db)) partyGroup(p), ...sGroups.keys}.where((g) => g.isNotEmpty).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (sGroups.containsKey('')) groups.add('');
     // round 62: counted on the parties the tabs show (search / Type / City-Outer filters applied); each party is in the
     // list once (debtor OR creditor by its net Total balance), so a count is a number of parties
-    final shownAll = _rowsOf('');
-    // round 66: a party with GST to receive and Cash to pay (or the other way round) is a debtor AND a creditor (two
-    // rows); a category counts it once
-    final gIds = <String, Set<String>>{};
-    for (final r in shownAll) {
-      (gIds[_grp(r)] ??= {}).add(str(_p(r)['id'] ?? r['id']));
-    }
-    final gCount = {for (final e in gIds.entries) e.key: e.value.length};
-    final nParties = {for (final r in shownAll) str(_p(r)['id'] ?? r['id'])}.length;
+    final gCount = {for (final e in sGroups.entries) e.key: n0(e.value['parties']).toInt()};
+    final nParties = n0(asMap(sm['sidesAll'])['parties']).toInt();
     final catTabs = TabsBar(
       v: vw == 'cat' && gf.isEmpty ? '#cat' : gf,
       c: (v) => setState(() {
@@ -807,16 +808,17 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
     // ── one row per category ──
     Widget catTable() {
+      // round 116: one row per category from the server's summary (filters applied): (name, debtors, to receive,
+      // creditors, to pay)
       final rowsC = [
         for (final g in groups)
           () {
-            final rs = _rowsOf(g).where((r) => g.isNotEmpty || _grp(r).isEmpty).toList();
-            final a = rs.where((r) => r['side'] != 'pay').toList(), b = rs.where((r) => r['side'] == 'pay').toList();
-            return (g, a, b);
+            final x = asMap(sGroups[g]);
+            return (g, n0(x['recv']).toInt(), n0(x['recvTotal']), n0(x['pay']).toInt(), n0(x['payTotal']));
           }(),
-      ].where((x) => x.$2.isNotEmpty || x.$3.isNotEmpty || (tf.isEmpty && lf.isEmpty && q.isEmpty)).toList();
-      final allA = _rowsOf('').where((r) => r['side'] != 'pay').toList(), allB = _rowsOf('').where((r) => r['side'] == 'pay').toList();
-      double t(List<M> l) => r2(sum(l, (r) => n0(r['t'])));
+      ].where((x) => x.$2 > 0 || x.$4 > 0 || (tf.isEmpty && lf.isEmpty && q.isEmpty)).toList();
+      final allA = rowsC.fold<int>(0, (a, x) => a + x.$2), allB = rowsC.fold<int>(0, (a, x) => a + x.$4);
+      final allAT = r2(rowsC.fold<double>(0, (a, x) => a + x.$3)), allBT = r2(rowsC.fold<double>(0, (a, x) => a + x.$5));
       String net(double n) =>
           '${money(n.abs())} ${n > 0.005
                   ? 'Dr'
@@ -839,8 +841,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           if (!busyAll)
           for (var i = 0; i < rowsC.length; i++)
             () {
-              final (g, a, b) = rowsC[i];
-              final n = r2(t(a) - t(b));
+              final (g, a, at, b, bt) = rowsC[i];
+              final n = r2(at - bt);
               return [
                 sno(i),
                 Row(
@@ -857,14 +859,14 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     Text(g.ifEmpty('No category'), style: ts(w: FontWeight.w700)),
                   ],
                 ),
-                '${a.length}',
+                '$a',
                 Text(
-                  money(t(a)),
+                  money(at),
                   style: ts(w: FontWeight.w600, color: C.ok),
                 ),
-                '${b.length}',
+                '$b',
                 Text(
-                  money(t(b)),
+                  money(bt),
                   style: ts(w: FontWeight.w600, color: C.warn),
                 ),
                 Text(
@@ -897,12 +899,12 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               ];
             }(),
         ],
-        foot: busyAll || rowsC.isEmpty ? null : ['', 'All categories', '${allA.length}', money(t(allA)), '${allB.length}', money(t(allB)), net(r2(t(allA) - t(allB))), ''],
+        foot: busyAll || rowsC.isEmpty ? null : ['', 'All categories', '$allA', money(allAT), '$allB', money(allBT), net(r2(allAT - allBT)), ''],
       );
     }
 
     // ── the parties of the open category (or all parties) ──
-    final shownTab = gf.isEmpty ? shownAll : _rowsOf(gf);
+    final sides = asMap(sm['sides']);
     Widget partyTable() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -913,9 +915,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             c: (v) => setState(() => tab = v),
             o: [
               // round 62: the number of parties each tab shows (category, search and filters applied)
-              ['recv', busyAll ? 'Debtors' : 'Debtors (${shownTab.where((r) => _side(r) == 'recv').length})', 'ArrowDownLeft'],
-              ['pay', busyAll ? 'Creditors' : 'Creditors (${shownTab.where((r) => _side(r) == 'pay').length})', 'ArrowUpRight'],
-              ['all', busyAll ? 'Both' : 'Both (${shownTab.length})', 'Scale'],
+              ['recv', sides.isEmpty ? 'Debtors' : 'Debtors (${n0(sides['recv']).toInt()})', 'ArrowDownLeft'],
+              ['pay', sides.isEmpty ? 'Creditors' : 'Creditors (${n0(sides['pay']).toInt()})', 'ArrowUpRight'],
+              ['all', sides.isEmpty ? 'Both' : 'Both (${n0(sides['all']).toInt()})', 'Scale'],
             ],
           ),
         ),
@@ -1072,22 +1074,22 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         _periodBar(phone), // round 112: From / To date
         const SizedBox(height: 4),
         StatStrip([
-          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll, on: () => setState(() {
+          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
                 tab = 'recv';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll, on: () => setState(() {
+          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
                 tab = 'pay';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll, on: () => setState(() {
+          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll && sm.isEmpty, on: () => setState(() {
                 tab = 'all';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${everyone.length} parties', loading: busyAll, on: () => setState(() {
+          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${n0(sm['recvCount']).toInt() + n0(sm['payCount']).toInt()} parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
                 gf = '';
                 vw = 'cat';
               })),
@@ -1112,7 +1114,13 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                         }),
                       ),
                     ..._outBtns(gf, suffix: gf.isEmpty ? ' – all' : ''),
-                    if (!catView) Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () => _export(list, tv)),
+                    if (!catView) Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () async {
+                      try {
+                        _export(await _allRows(gf, side: tab), tv); // round 116: every row of the list, not only the loaded ones
+                      } catch (e) {
+                        notify(e is ApiError ? e.message : 'Could not load the list');
+                      }
+                    }),
                   ],
                 ),
           child: Column(

@@ -249,20 +249,47 @@ class AppCtl extends ChangeNotifier {
     tab = '';
     nav = null;
     notifyListeners();
-    store.load(onAuthFail: logout);
-    fetchAlerts();
-    refreshMe();
-    startLive();
+    store.load(onAuthFail: logout).whenComplete(afterLoad); // round 116: the book first, then the rest
   }
 
-  Future<void> logout() async {
-    await Push.stop(); // round 81: no more pushes for this login on this phone
-    Live.stop();
-    OrderChatCache.clear(); // round 84
-    orderInfo = {};
-    await Api.logout();
+  /// round 116: what starts once the book is in (alerts, fresh rights, live connection / push, order chats)
+  void afterLoad() {
+    final u = me;
+    if (u == null || u['role'] == 'superadmin' || store.db == null) return;
+    fetchAlerts();
+    refreshMe(); // permissions may have changed since the last sign-in
+    startLive(); // round 81: live chat / alerts, push token
+  }
+
+  /// round 116: the sign-in page shows FIRST, then the clean-up runs. Before, the screen changed only after the clean-up
+  /// (the push token call to the server, the live connection…) had finished – a slow or failing call there, or a
+  /// second logout running at the same time (several calls answer 401 together when a session ends), left the app on
+  /// "Loading your data…" with no way out.
+  Future<void>? _loggingOut;
+  Future<void> logout() => _loggingOut ??= _logout().whenComplete(() => _loggingOut = null);
+  Future<void> _logout() async {
+    final hadToken = Api.getToken() != null;
+    final pushOff = hadToken ? Push.stop().timeout(const Duration(seconds: 5)).catchError((_) {}) : Future<void>.value(); // round 81: no more pushes for this login
     me = null;
+    tab = '';
+    nav = null;
     store.clear();
+    notifyListeners();
+    try {
+      Live.stop();
+    } catch (_) {}
+    try {
+      OrderChatCache.clear(); // round 84
+    } catch (_) {}
+    orderInfo = {};
+    alerts = [];
+    alertSummary = {'totalAlerts': 0};
+    try {
+      await pushOff; // sent with the old token before it is dropped
+    } catch (_) {}
+    try {
+      await Api.logout();
+    } catch (_) {}
     notifyListeners();
   }
 
