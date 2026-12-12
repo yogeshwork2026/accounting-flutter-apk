@@ -10,8 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:plywood_accounts/app/ctl.dart';
 import 'package:plywood_accounts/core/api.dart' show Api, ApiError;
 import 'package:plywood_accounts/core/js.dart';
-import 'package:plywood_accounts/pages/activity.dart' show ActivityPage;
-import 'package:plywood_accounts/pages/common.dart' show PageArgs;
+import 'package:plywood_accounts/pages/activity.dart' show AppApiLogView; // round 125: no longer a tab of the Activity page
 import 'package:plywood_accounts/ui/theme.dart';
 
 final asked = <Map<String, String>>[];
@@ -97,9 +96,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await http.runWithClient(() async {
-      await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: ActivityPage(PageArgs())))));
-      await settle(t);
-      await t.tap(find.text('App API log'));
+      await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: AppApiLogView()))));
       await settle(t);
       expect(find.text('API calls – last 12 hours'), findsOneWidget);
       expect(find.text('3 calls'), findsOneWidget);
@@ -131,9 +128,7 @@ void main() {
     Api.callLog.add({'at': iso(10), 'endAt': iso(9), 'method': 'GET', 'endpoint': '/reports/pending-actions', 'ms': 900, 'status': 'Success', 'http': 200});
     Api.callLog.add({'at': iso(5), 'endAt': iso(1), 'method': 'GET', 'endpoint': '/data', 'ms': 45000, 'status': 'Timeout', 'error': 'No answer from the server in time'});
     await http.runWithClient(() async {
-      await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: ActivityPage(PageArgs())))));
-      await settle(t);
-      await t.tap(find.text('App API log'));
+      await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: AppApiLogView()))));
       await settle(t);
       await t.tap(find.text('This device'));
       await settle(t);

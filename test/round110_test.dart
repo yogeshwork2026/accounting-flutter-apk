@@ -228,11 +228,11 @@ void main() {
       expect(find.text('B. WhatsApp Message Settings'), findsOneWidget);
       expect(find.text('C. GST Data API Settings'), findsOneWidget);
       expect(find.text('Challan approved'), findsOneWidget);
-      // untick WhatsApp on "Challan approved"
-      await t.ensureVisible(find.byKey(const ValueKey('waEvent-challanApproved')));
-      await t.tap(find.descendant(of: find.byKey(const ValueKey('waEvent-challanApproved')), matching: find.byType(Checkbox)));
+      // untick WhatsApp on "Challan approved" (round 125: the challan template's own tick)
+      await t.ensureVisible(find.byKey(const ValueKey('waOn-challan')));
+      await t.tap(find.descendant(of: find.byKey(const ValueKey('waOn-challan')), matching: find.byType(Checkbox)));
       await t.pump(const Duration(milliseconds: 100));
-      expect((calls['/api/settings']!.lastWhere((b) => b != null) as Map)['waAuto'], false);
+      expect(((calls['/api/settings']!.lastWhere((b) => b != null) as Map)['waTemplates'] as Map)['challan']['on'], false);
       // untick the GST data API
       await t.ensureVisible(find.byKey(const ValueKey('gstApiTick')));
       await t.tap(find.descendant(of: find.byKey(const ValueKey('gstApiTick')), matching: find.byType(Checkbox)));

@@ -2380,6 +2380,20 @@ Future<void> switchBookView(String v) async {
   }
 }
 
+/// round 124: closes the Filters sheet / dialog [ctx] is in – only that pop-up (a page under it stays). Does nothing
+/// when [ctx] is not inside a pop-up.
+void closeFiltersOf(BuildContext ctx) {
+  final r = ModalRoute.of(ctx);
+  if (r == null || r is! PopupRoute || !r.isActive) return;
+  final nav = r.navigator;
+  if (nav == null) return;
+  if (r.isCurrent) {
+    nav.pop();
+  } else {
+    nav.removeRoute(r);
+  }
+}
+
 /// round 92: the password step before GST + STP (the user's own login password; the server checks it)
 Future<String?> _askStpPassword() {
   var pw = '';
@@ -2614,8 +2628,11 @@ class BookModeMenu extends StatelessWidget {
             onTap: () {
               if (off) return notify('You do not have the STP View permission. Ask the admin to tick STP View for you on Users › Permissions.');
               close();
-              // round 121: inside the Dashboard's Filters sheet (phone) a switch to the other view closes the sheet too
-              if (beside && v != key) Navigator.of(context).maybePop();
+              // round 121: inside the Dashboard's Filters sheet (phone) / dialog (desktop) a switch to the other view
+              // closes it too. Round 124: closed AT ONCE (pop, not maybePop). maybePop waits a moment before it pops,
+              // and by then the switch had already opened something on top (the GST + STP password, a refresh), so
+              // it popped nothing and the Filters sheet stayed open after the mode had changed.
+              if (beside && v != key) closeFiltersOf(context);
               switchBookView(key);
             },
           ),

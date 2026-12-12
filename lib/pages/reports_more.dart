@@ -716,20 +716,30 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         ['custom', 'Custom'],
       ],
     );
-    final w = phone ? 150.0 : 170.0;
-    return Wrap(
-      spacing: 10,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.end,
-      children: [
-        Padding(padding: const EdgeInsets.only(bottom: 12), child: seg),
-        SizedBox(width: w, child: Fld(key: const ValueKey('dcFrom'), l: 'From date', t: 'date', v: from, ph: 'Beginning', c: (v) => setP(_ymdOk(v), to))),
-        SizedBox(width: w, child: Fld(key: const ValueKey('dcTo'), l: 'To date', t: 'date', v: to.isEmpty ? today() : to, c: (v) => setP(from, _ymdOk(v) == today() ? '' : _ymdOk(v)))),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Text(_period, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
-        ),
-      ],
+    // round 125: Till today · Till yesterday · Custom · From – To in ONE row (never wrapped to a second line); on a
+    // narrow phone the row slides sideways
+    final w = phone ? 140.0 : 160.0;
+    return SingleChildScrollView(
+      key: const ValueKey('dcPeriodRow'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: seg),
+          const SizedBox(width: 12),
+          SizedBox(width: w, child: Fld(key: const ValueKey('dcFrom'), l: 'From date', t: 'date', v: from, ph: 'Beginning', c: (v) => setP(_ymdOk(v), to))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 14),
+            child: Text('–', style: ts(color: C.mu, w: FontWeight.w600)),
+          ),
+          SizedBox(width: w, child: Fld(key: const ValueKey('dcTo'), l: 'To date', t: 'date', v: to.isEmpty ? today() : to, c: (v) => setP(from, _ymdOk(v) == today() ? '' : _ymdOk(v)))),
+          const SizedBox(width: 12),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(_period, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
+          ),
+        ],
+      ),
     );
   }
 

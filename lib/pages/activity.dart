@@ -1,7 +1,6 @@
 // Port of ActivityPage / ActivityLog (dash.jsx): who did what, newest first, paged from /api/logs.
 import 'package:flutter/material.dart';
 import 'dart:convert';
-import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -21,29 +20,12 @@ class _ActivityPageState extends State<ActivityPage> {
   late M fl = widget.a.nav?['back'] != null
       ? {'from': str(widget.a.nav?['from']), 'to': str(widget.a.nav?['to'])}
       : {'from': range('month')[0], 'to': range('month')[1]};
-  String tab = ''; // round 109: '' = Activity log · gst / whatsapp = the third-party API logs (Admin)
+  // round 125: only the Activity log – the App / GST / WhatsApp API log tabs were taken away (the server still keeps
+  // its API log files for support)
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (isAdmin(ctl.me))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Seg(v: tab, c: (v) => setState(() => tab = v), o: const [
-                ['', 'Activity log', 'Activity'],
-                ['app', 'App API log', 'Zap'], // round 114: every API call of the apps
-                ['gst', 'GST API log', 'FileText'],
-                ['whatsapp', 'WhatsApp API log', 'Send'],
-              ]),
-            ),
-          ),
-        if (tab.isEmpty) ...[
-          FilterBar(v: fl, c: (v) => setState(() => fl = v)),
-          ActivityLog(from: str(fl['from']), to: str(fl['to'])),
-        ] else if (tab == 'app')
-          const AppApiLogView()
-        else
-          ApiLogView(key: ValueKey(tab), api: tab),
+        FilterBar(v: fl, c: (v) => setState(() => fl = v)),
+        ActivityLog(from: str(fl['from']), to: str(fl['to'])),
       ]);
 }
 

@@ -13,9 +13,11 @@ void main() {
       home: Scaffold(
         body: Builder(
           builder: (ctx) => TextButton(
-            onPressed: () => Navigator.of(ctx).push(MaterialPageRoute<void>(
-              builder: (_) => const Scaffold(body: Align(alignment: Alignment.topLeft, child: BookModeMenu(beside: true, child: Text('Filters')))),
-            )),
+            // round 124: the Filters title lives in a pop-up (sheet on a phone, dialog on desktop) – only that is closed
+            onPressed: () => showModalBottomSheet<void>(
+              context: ctx,
+              builder: (_) => const SizedBox(height: 300, child: Align(alignment: Alignment.topLeft, child: BookModeMenu(beside: true, child: Text('Filters')))),
+            ),
             child: const Text('open'),
           ),
         ),
