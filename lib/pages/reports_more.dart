@@ -695,50 +695,44 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     if (mobileShare) Btn(labels ? 'Share$suffix' : null, key: ValueKey('dcShare-$g'), icon: 'Share2', sm: sm, tip: 'Share the PDF (WhatsApp, Gmail…)', onTap: () => _out(g, 'share')),
   ];
 
-  /// round 112: the period – up to today, up to yesterday, or any From / To dates
-  Widget _periodBar(bool phone) {
-    void setP(String f, String t) => setState(() {
-      from = f;
-      to = t;
-      page = 1;
-    });
-    final seg = Seg(
-      key: const ValueKey('dcPeriod'),
-      v: _preset,
-      c: (v) {
-        if (v == 'today') setP('', '');
-        if (v == 'yesterday') setP('', addDays(today(), -1));
-        if (v == 'custom' && _preset != 'custom') setP(from.isEmpty ? '${today().substring(0, 8)}01' : from, to.isEmpty ? today() : to);
-      },
-      o: const [
-        ['today', 'Till today'],
-        ['yesterday', 'Till yesterday'],
-        ['custom', 'Custom'],
-      ],
-    );
-    // round 125: Till today · Till yesterday · Custom · From – To in ONE row (never wrapped to a second line); on a
-    // narrow phone the row slides sideways
-    final w = phone ? 140.0 : 160.0;
-    return SingleChildScrollView(
-      key: const ValueKey('dcPeriodRow'),
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: seg),
-          const SizedBox(width: 12),
-          SizedBox(width: w, child: Fld(key: const ValueKey('dcFrom'), l: 'From date', t: 'date', v: from, ph: 'Beginning', c: (v) => setP(_ymdOk(v), to))),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 0, 6, 14),
-            child: Text('–', style: ts(color: C.mu, w: FontWeight.w600)),
+  /// round 127: how many filters are set (the period when it is not "Till today", Type, City / Outer) – a dot on the icon
+  int get _filtersOn => (_preset == 'today' ? 0 : 1) + (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1);
+
+  /// round 127: the ⋮ menu of the list – Print, Download and Share (Share only on the phone app)
+  Widget _outMenu(String g) {
+    final all = g.isEmpty ? ' – all categories' : ' – $g';
+    final items = [
+      ('print', 'Printer', 'Print$all'),
+      ('download', 'Download', 'Download PDF$all'),
+      if (mobileShare) ('share', 'Share2', 'Share PDF$all'),
+    ];
+    return Tooltip(
+      message: 'Print, download or share',
+      child: Material(
+        color: C.card,
+        borderRadius: BorderRadius.circular(10),
+        child: PopupMenuButton<String>(
+          key: const ValueKey('dcMore'),
+          tooltip: '',
+          position: PopupMenuPosition.under,
+          constraints: const BoxConstraints(minWidth: 240),
+          onSelected: (how) => _out(g, how),
+          itemBuilder: (_) => [
+            for (final (how, ic, label) in items)
+              PopupMenuItem<String>(
+                key: ValueKey('dc${how[0].toUpperCase()}${how.substring(1)}-$g'),
+                value: how,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [Ic(ic, size: 16, color: C.tx2), const SizedBox(width: 10), Flexible(child: Text(label, style: ts(), overflow: TextOverflow.ellipsis))]),
+              ),
+          ],
+          child: Container(
+            width: Z.hIn,
+            height: Z.hIn,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(10)),
+            child: pdfBusy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Ic('MoreVertical', size: 18, color: C.tx2),
           ),
-          SizedBox(width: w, child: Fld(key: const ValueKey('dcTo'), l: 'To date', t: 'date', v: to.isEmpty ? today() : to, c: (v) => setP(from, _ymdOk(v) == today() ? '' : _ymdOk(v)))),
-          const SizedBox(width: 12),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(_period, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1033,56 +1027,27 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // round 32: search and filters on top, then four small cards in one row, then the list
-        if (phoneLayout)
-          phoneSearchRow(
-            search: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area'),
-            buttons: [
-              sqBtn('Filter', 'Filters', _filters, badge: (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1)),
-              // round 112: Print, Download and Share (the phone's share sheet)
-              sqBtn('Printer', gf.isEmpty ? 'Print – all categories' : 'Print – $gf', () => _out(gf, 'print')),
-              sqBtn('Download', gf.isEmpty ? 'Download PDF – all categories' : 'Download PDF – $gf', () => _out(gf, 'download')),
-              if (mobileShare) sqBtn('Share2', gf.isEmpty ? 'Share PDF – all categories' : 'Share PDF – $gf', () => _out(gf, 'share')),
-            ],
-          )
-        else
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.end,
+        // round 127: Search · Filter · ⋮ in ONE row (phone and desktop). The period (Till today / Till yesterday / Custom
+        // dates), Type and City / Outer are in the Filter sheet – a dot on the Filter icon while any of them is set; Print,
+        // Download and Share are in the ⋮ menu. The search gets the rest of the row.
+        Padding(
+          key: const ValueKey('dcToolbar'),
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
             children: [
-              SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area', maxWidth: 260),
-              SizedBox(
-                width: 190,
-                child: Fld(
-                  l: 'Type',
-                  ns: true,
-                  v: tf,
-                  c: (v) => setState(() => tf = v),
-                  o: const [
-                    ['', 'Customers & suppliers'],
-                    ['Customer', 'Customer'],
-                    ['Supplier', 'Supplier'],
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Seg(
-                  v: lf,
-                  c: (v) => setState(() => lf = v),
-                  o: const [
-                    ['', 'City + Outer'],
-                    ['City', 'City'],
-                    ['Outer', 'Outer'],
-                  ],
-                ),
-              ),
+              Expanded(child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area')),
+              const SizedBox(width: 8),
+              SqAct(key: const ValueKey('dcFilter'), icon: 'Filter', tip: 'Filters – period, type, City / Outer', onTap: _filters, badge: _filtersOn),
+              const SizedBox(width: 8),
+              _outMenu(gf),
             ],
           ),
-        const SizedBox(height: 4),
-        _periodBar(phone), // round 112: From / To date
-        const SizedBox(height: 4),
+        ),
+        if (_filtersOn > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(_filterNote, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
+          ),
         StatStrip([
           Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
                 tab = 'recv';
@@ -1123,7 +1088,6 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                           vw = 'cat';
                         }),
                       ),
-                    ..._outBtns(gf, suffix: gf.isEmpty ? ' – all' : ''),
                     if (!catView) Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () async {
                       try {
                         _export(await _allRows(gf, side: tab), tv); // round 116: every row of the list, not only the loaded ones
@@ -1296,7 +1260,13 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   /// round 6 (phone): Type and City / Outer in a bottom sheet
   void _filters() {
-    var t = tf, l = lf;
+    var t = tf, l = lf, f0 = from, t0 = to;
+    // round 127: the period lives here now (was a row of its own on the page)
+    String pre() => f0.isEmpty && (t0.isEmpty || t0 == today())
+        ? 'today'
+        : f0.isEmpty && t0 == addDays(today(), -1)
+        ? 'yesterday'
+        : 'custom';
     Widget lbl(String x) => Padding(
       padding: const EdgeInsets.only(bottom: 6, top: 6),
       child: Text(
@@ -1310,6 +1280,32 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            lbl('Period'),
+            Seg(
+              key: const ValueKey('dcPeriod'),
+              v: pre(),
+              c: (v) => ss(() {
+                if (v == 'today') (f0, t0) = ('', '');
+                if (v == 'yesterday') (f0, t0) = ('', addDays(today(), -1));
+                if (v == 'custom' && pre() != 'custom') (f0, t0) = (f0.isEmpty ? '${today().substring(0, 8)}01' : f0, t0.isEmpty ? today() : t0);
+              }),
+              o: const [
+                ['today', 'Till today'],
+                ['yesterday', 'Till yesterday'],
+                ['custom', 'Custom'],
+              ],
+            ),
+            if (pre() == 'custom') ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: Fld(key: const ValueKey('dcFrom'), l: 'From date', t: 'date', v: f0, ph: 'Beginning', c: (v) => ss(() => f0 = _ymdOk(v)))),
+                  const SizedBox(width: 10),
+                  Expanded(child: Fld(key: const ValueKey('dcTo'), l: 'To date', t: 'date', v: t0.isEmpty ? today() : t0, c: (v) => ss(() => t0 = _ymdOk(v) == today() ? '' : _ymdOk(v)))),
+                ],
+              ),
+            ],
+            const SizedBox(height: 8),
             lbl('Type'),
             Seg(
               v: t,
@@ -1342,6 +1338,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       setState(() {
                         tf = '';
                         lf = '';
+                        from = '';
+                        to = '';
+                        page = 1;
                       });
                       Navigator.of(ctx).pop();
                     },
@@ -1356,6 +1355,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       setState(() {
                         tf = t;
                         lf = l;
+                        from = f0;
+                        to = t0;
+                        page = 1;
                       });
                       Navigator.of(ctx).pop();
                     },

@@ -1172,237 +1172,57 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     ]),
   );
 
-  // ───────── round 125: WhatsApp templates managed by the Admin ─────────
-  // Each template (challan approved, birthday wishes, marriage anniversary wishes) has its own tick, its MSG91 template
-  // name, namespace and language. A tick is saved at once; names are saved with "Save templates". Nothing about the
-  // templates is in the server's .env any more (only the MSG91 key, the public address and the webhook secret).
-  static const _waKinds = ['challan', 'birthday', 'anniversary'];
-  static const _waDefault = {
-    'challan': {'label': 'Challan approved', 'name': 'pdf_attachment_gst_stp_update', 'namespace': 'f9f5334b_1ff3_4698_b402_c4c52fe1bba2', 'lang': 'en', 'pdf': true, 'on': true, 'vars': 'body_1 party name · body_2 GST amount · body_3 STP amount · header_1 the challan PDF'},
-    'birthday': {'label': 'Birthday wishes', 'name': 'birthday_wishes', 'namespace': '', 'lang': 'en', 'on': false, 'vars': 'body_1 party name · body_2 your company name'},
-    'anniversary': {'label': 'Marriage anniversary wishes', 'name': 'marriage_anniversary_wishes_template', 'namespace': 'f9f5334b_1ff3_4698_b402_c4c52fe1bba2', 'lang': 'en', 'on': false, 'vars': 'body_1 party name · body_2 your company name'},
-  };
-  static const _waInfo = {
-    'challan': 'When a challan or a direct sale is approved, this template goes to the party with the PDF of that challan: a GST challan sends the GST (tax) challan PDF, a Cash / STP challan the Cash challan PDF. Unticked: no WhatsApp and no PDF.',
-    'birthday': 'Every day at 8:00 AM (India time) the parties whose date of birth is today get this template – once per party per day.',
-    'anniversary': 'Every day at 8:00 AM (India time) the parties whose marriage anniversary is today get this template – once per party per day.',
-  };
-  M? _wt; // the templates being edited
-  bool _wtDirty = false, _wtSaving = false;
-  List<M> _wishes = [];
-  bool _wishesLoaded = false, _wishRun = false;
+  // ───────── round 126: WhatsApp Message Settings – only the number and one tick per template ─────────
+  // Each tick turns its message on / off and is saved at once (the server sends by it: challan approved → the template
+  // with the challan PDF; birthday / anniversary → the daily 8:00 AM IST job). Template names cannot be edited here.
+  static const _waKinds = [
+    ('challan', 'Challan Approved', 'pdf_attachment_gst_stp_update'),
+    ('birthday', 'Birthday Wishes', 'birthday_wishes'),
+    ('anniversary', 'Marriage Anniversary Wishes', 'marriage_anniversary_wishes_template'),
+  ];
 
-  M get wt {
-    if (_wt != null) return _wt!;
-    final saved = asMap(f['waTemplates']);
-    return {
-      for (final k in _waKinds)
-        k: {
-          ...Map<String, dynamic>.from(_waDefault[k]!),
-          ...asMap(saved[k]),
-          if (k == 'challan' && saved[k] == null) 'on': f['waAuto'] != false,
-        },
+  bool _waOn(String k) {
+    final t = asMap(asMap(f['waTemplates'])[k]);
+    if (k == 'challan') return t.isEmpty ? f['waAuto'] != false : t['on'] != false;
+    return t['on'] == true;
+  }
+
+  /// the tick alone changes; everything else of the templates is kept as the server has it
+  Future<void> _waTick(String k, String label, bool v) async {
+    final body = {
+      for (final (kk, _, _) in _waKinds) kk: {'on': kk == k ? v : _waOn(kk)},
     };
+    await _patch({'waTemplates': body}, v ? '$label: WhatsApp turned on' : '$label: WhatsApp turned off');
   }
 
-  M _wtBody(M t) => {
-    for (final k in _waKinds)
-      k: {
-        'on': asMap(t[k])['on'] == true,
-        'name': str(asMap(t[k])['name']).trim(),
-        'namespace': str(asMap(t[k])['namespace']).trim(),
-        'lang': str(asMap(t[k])['lang']).trim().ifEmpty('en'),
-        if (k == 'challan') 'pdf': asMap(t[k])['pdf'] != false,
-      },
-  };
-
-  void _wtSet(String k, String field, dynamic v) => setState(() {
-    final t = {for (final e in wt.entries) e.key: Map<String, dynamic>.from(asMap(e.value))};
-    t[k]![field] = v;
-    _wt = t;
-    _wtDirty = true;
-  });
-
-  /// a tick (on / PDF) is saved at once, with the names as they are saved now
-  Future<void> _wtTick(String k, String field, bool v) async {
-    final saved = {for (final e in wt.entries) e.key: Map<String, dynamic>.from(asMap(e.value))};
-    final base = asMap(f['waTemplates']).isEmpty ? saved : {for (final kk in _waKinds) kk: {...Map<String, dynamic>.from(_waDefault[kk]!), ...asMap(asMap(f['waTemplates'])[kk])}};
-    base[k] = {...asMap(base[k]), field: v};
-    if (_wt != null) _wt = {..._wt!, k: {...asMap(_wt![k]), field: v}};
-    final label = str(_waDefault[k]!['label']);
-    final msg = field == 'pdf' ? (v ? 'The challan PDF will go with the WhatsApp' : 'The challan WhatsApp will go without the PDF') : (v ? '$label: WhatsApp turned on' : '$label: WhatsApp turned off');
-    await _patch({'waTemplates': _wtBody(base)}, msg);
-  }
-
-  Future<void> _wtSave() async {
-    final t = _wtBody(wt);
-    for (final k in _waKinds) {
-      if (str(asMap(t[k])['name']).isEmpty) return notify('Enter the MSG91 template name of ${_waDefault[k]!['label']}');
-    }
-    setState(() => _wtSaving = true);
-    try {
-      final saved = await Api.settingsUpdate({'waTemplates': t});
-      if (mounted) {
-        setState(() {
-          if (saved is Map) f = {...f, ...Map<String, dynamic>.from(saved)};
-          _wt = null;
-          _wtDirty = false;
-        });
-      }
-      await store.up();
-      notify('Saved the WhatsApp templates', 'ok');
-    } catch (e) {
-      notify(_err(e, 'Could not save the WhatsApp templates'));
-    } finally {
-      if (mounted) setState(() => _wtSaving = false);
-    }
-  }
-
-  Future<void> _loadWishes() async {
-    try {
-      final r = asMap(await Api.api('/whatsapp/wishes', params: {'days': 7}));
-      if (mounted) setState(() => _wishes = maps(r['rows']));
-    } catch (_) {
-      // an older server has no wishes yet
-    } finally {
-      if (mounted) setState(() => _wishesLoaded = true);
-    }
-  }
-
-  Future<void> _runWishes() async {
-    setState(() => _wishRun = true);
-    try {
-      final r = asMap(await Api.api('/whatsapp/wishes/run', method: 'POST', body: {}));
-      final sent = n0(r['sent']).toInt(), failed = n0(r['failed']).toInt(), already = n0(r['already']).toInt();
-      final off = (r['off'] is List) ? (r['off'] as List).map(str).toList() : <String>[];
-      notify(
-        sent + failed + already == 0
-            ? (off.length >= 2 ? 'Birthday and anniversary wishes are both unticked – nothing to send' : 'No birthday or anniversary today')
-            : 'Today\'s wishes: $sent sent${failed > 0 ? ', $failed failed' : ''}${already > 0 ? ', $already already sent today' : ''}',
-        failed > 0 ? 'bad' : 'ok',
-      );
-      await _loadWishes();
-    } catch (e) {
-      notify(_err(e, 'Could not run the wishes'));
-    } finally {
-      if (mounted) setState(() => _wishRun = false);
-    }
-  }
-
-  Widget _waTemplate(String k) {
-    final t = asMap(wt[k]);
-    final on = t['on'] == true;
-    return Container(
-      key: ValueKey('waTpl-$k'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-      decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _tick(
-          key: ValueKey('waOn-$k'),
-          value: on,
-          title: str(_waDefault[k]!['label']),
-          sub: _waInfo[k],
-          onChanged: (v) => _wtTick(k, 'on', v),
-        ),
-        Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.end, children: [
-          Fld(key: ValueKey('waName-$k'), l: 'MSG91 template name', v: str(t['name']), dis: !admin, noCaps: true, width: 300, c: (v) => _wtSet(k, 'name', v.trim())),
-          Fld(key: ValueKey('waNs-$k'), l: 'Namespace (empty = none)', v: str(t['namespace']), dis: !admin, noCaps: true, width: 300, c: (v) => _wtSet(k, 'namespace', v.trim())),
-          Fld(key: ValueKey('waLang-$k'), l: 'Language', v: str(t['lang']).ifEmpty('en'), dis: !admin, noCaps: true, width: 90, c: (v) => _wtSet(k, 'lang', v.trim())),
-        ]),
-        if (k == 'challan')
-          _tick(
-            key: const ValueKey('waPdf'),
-            value: t['pdf'] != false,
-            title: 'Attach the challan PDF (Document header)',
-            sub: 'Keep ticked: the template has a Document header (header_1). Untick only for a template without one.',
-            onChanged: (v) => _wtTick(k, 'pdf', v),
-          ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text('Values: ${str(_waDefault[k]!['vars'])}', style: ts(size: Z.fsXs, color: C.mu)),
-        ),
-      ]),
-    );
-  }
-
-  Widget _wishList() {
-    String st(String s) => switch (s) {
-      'accepted' => 'Sent to MSG91',
-      'sent' => 'Sent',
-      'delivered' => 'Delivered',
-      'read' => 'Read',
-      'failed' => 'Failed',
-      _ => 'Sending',
-    };
-    String tone(String s) => s == 'failed' ? 'bad' : (s == 'delivered' || s == 'read') ? 'ok' : 'warn';
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text('Birthday & anniversary wishes – last 7 days', style: ts(w: FontWeight.w700))),
-        if (admin) Btn(_wishRun ? 'Running…' : 'Run today\'s check now', key: const ValueKey('waRunWishes'), icon: 'Send', sm: true, tip: 'Sends today\'s wishes now. A party already wished today is not sent again.', onTap: _wishRun ? null : _runWishes),
-      ]),
-      const SizedBox(height: 6),
-      if (!_wishesLoaded)
-        Text('Loading…', style: ts(size: Z.fsXs, color: C.mu))
-      else if (_wishes.isEmpty)
-        Text('No wishes sent in the last 7 days.', style: ts(size: Z.fsXs, color: C.mu))
-      else
-        for (final w in _wishes.take(50))
-          Padding(
-            key: ValueKey('wish-${w['id']}'),
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 92, child: Text(fmtD(w['day']), style: ts(size: Z.fsXs, color: C.mu))),
-              SizedBox(width: 22, child: Text(str(w['kind']) == 'birthday' ? '🎂' : '💍')),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${str(w['party'])}${str(w['mobile']).isEmpty ? '' : '  ${w['mobile']}'}', style: ts(size: Z.fsSm)),
-                  if (str(w['error']).isNotEmpty) Text(str(w['error']), style: ts(size: Z.fsXs, color: C.bad)),
-                ]),
-              ),
-              toneTag(st(str(w['status'])), tone(str(w['status']))),
-            ]),
-          ),
-    ]);
-  }
-
-  // round 111: only the useful lines – the event ticks, the MSG91 number and a warning when it cannot send
-  // round 125: a tick, name, namespace and language for each template; the wishes of the last days
   Widget _whatsapp() {
     final d = asMap(f['waDefaults']);
     final blocked = f['waAllowed'] == false; // round 111: the Super Admin turned WhatsApp off for this shop / user
-    if (!_wishesLoaded && admin && !_wishLoading) {
-      _wishLoading = true;
-      Future.microtask(_loadWishes);
-    }
+    final saved = asMap(f['waTemplates']);
     return AppCard(
       title: 'B. WhatsApp Message Settings',
       ic: 'Send',
-      action: _wtDirty ? toneTag('Unsaved changes', 'warn') : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [
-          Fld(l: 'MSG91 WhatsApp number', t: 'number', v: str(f['waNumber']), dis: !admin, c: (v) => setState(() => f['waNumber'] = v), ph: str(d['number']).ifEmpty('919358500150'), width: 200),
+          Fld(l: 'MSG91 WhatsApp Number', t: 'number', v: str(f['waNumber']), dis: !admin, c: (v) => setState(() => f['waNumber'] = v), ph: str(d['number']).ifEmpty('919358500150'), width: 200),
           if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
-        const SizedBox(height: 10),
-        for (final k in _waKinds) _waTemplate(k),
-        if (admin)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Btn.primary(_wtSaving ? 'Saving…' : 'Save templates', key: const ValueKey('waSaveTemplates'), icon: 'Save', onTap: _wtSaving || !_wtDirty ? null : _wtSave),
+        const SizedBox(height: 8),
+        for (final (k, label, name) in _waKinds)
+          _tick(
+            key: ValueKey('waOn-$k'),
+            value: _waOn(k),
+            title: label,
+            sub: str(asMap(saved[k])['name']).ifEmpty(name),
+            onChanged: (v) => _waTick(k, label, v),
           ),
         if (blocked)
           Text('WhatsApp is turned off for you by the Super Admin.', style: ts(size: Z.fsXs, color: C.warn))
         else if (f['waReady'] == false)
-          Text('Not set up on the server (MSG91_AUTH_KEY / PUBLIC_API_URL in the backend .env).', style: ts(size: Z.fsXs, color: C.warn)),
-        if (admin) ...[
-          const SizedBox(height: 14),
-          _wishList(),
-        ],
+          Text('Not set up on the server (.env).', style: ts(size: Z.fsXs, color: C.warn)),
       ]),
     );
   }
-  bool _wishLoading = false;
 
   Widget _gst() => AppCard(
     title: 'C. GST Data API Settings',

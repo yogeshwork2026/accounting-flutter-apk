@@ -227,7 +227,7 @@ void main() {
       expect(find.text('A. Printing Setup'), findsOneWidget);
       expect(find.text('B. WhatsApp Message Settings'), findsOneWidget);
       expect(find.text('C. GST Data API Settings'), findsOneWidget);
-      expect(find.text('Challan approved'), findsOneWidget);
+      expect(find.text('Challan Approved'), findsOneWidget);
       // untick WhatsApp on "Challan approved" (round 125: the challan template's own tick)
       await t.ensureVisible(find.byKey(const ValueKey('waOn-challan')));
       await t.tap(find.descendant(of: find.byKey(const ValueKey('waOn-challan')), matching: find.byType(Checkbox)));

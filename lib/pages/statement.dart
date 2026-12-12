@@ -45,7 +45,7 @@ Future<void> openStmtRow(M r) async {
     case 'challan':
       return openChallanNo(r['no'], id: r['ch'] ?? r['id'], party: r['partyId']);
     case 'purchase':
-      return openTxn({'type': 'Purchase', 'ref': r['no'], 'id': r['id']});
+      return openTxn({'type': 'Purchase', 'ref': r['no'], 'id': r['id'], if (truthy(r['partyId'])) 'partyId': r['partyId']}); // round 127: its supplier's bill
     case 'party':
       if (truthy(r['partyId'])) return openPartyLedger(r['partyId']);
       return;
@@ -60,7 +60,7 @@ Future<void> openStmtRow(M r) async {
       return openDetail('entry', {...geVoucher(db, row), 'geId': row['id'], 'ge': row});
     default:
       final t = str(r['type']);
-      return openTxn({'id': r['id'], 'type': t == 'General entry' ? 'Journal' : t, 'ref': r['ref'], if (truthy(r['ch'])) 'ch': r['ch']});
+      return openTxn({'id': r['id'], 'type': t == 'General entry' ? 'Journal' : t, 'ref': r['ref'], if (truthy(r['ch'])) 'ch': r['ch'], if (truthy(r['partyId'])) 'partyId': r['partyId']});
   }
 }
 

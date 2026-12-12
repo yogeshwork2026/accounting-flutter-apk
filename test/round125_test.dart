@@ -81,16 +81,22 @@ void main() {
 
   M lastPut() => Map<String, dynamic>.from(calls['/api/settings']!.lastWhere((b) => b != null) as Map);
 
-  testWidgets('three templates, each with its own tick, name, namespace and language', (t) async {
+  testWidgets('round 126: the number and three independent ticks (setting name + template name), nothing else', (t) async {
     await http.runWithClient(() async {
       await open(t);
-      expect(find.text('Challan approved'), findsOneWidget);
-      expect(find.text('Birthday wishes'), findsOneWidget);
-      expect(find.text('Marriage anniversary wishes'), findsOneWidget);
+      // round 126: only the number and three ticks – the setting name and its template name
+      expect(find.text('Challan Approved'), findsOneWidget);
+      expect(find.text('Birthday Wishes'), findsOneWidget);
+      expect(find.text('Marriage Anniversary Wishes'), findsOneWidget);
+      expect(find.text('pdf_attachment_gst_stp_update'), findsOneWidget);
+      expect(find.text('MSG91 WhatsApp Number'), findsOneWidget);
+      expect(find.byKey(const ValueKey('waName-birthday')), findsNothing, reason: 'no template editing');
+      expect(find.byKey(const ValueKey('waLang-birthday')), findsNothing, reason: 'no language option');
+      expect(find.byKey(const ValueKey('waRunWishes')), findsNothing, reason: 'no last-7-days list');
+      expect(find.textContaining('last 7 days'), findsNothing);
       expect(box(t, 'waOn-challan').value, isTrue);
       expect(box(t, 'waOn-birthday').value, isFalse);
       expect(box(t, 'waOn-anniversary').value, isFalse);
-      expect(box(t, 'waPdf').value, isTrue);
       expect(find.text('birthday_wishes'), findsOneWidget);
       expect(find.text('marriage_anniversary_wishes_template'), findsOneWidget);
       // tick Birthday: saved at once, only that template changes
@@ -109,44 +115,6 @@ void main() {
       b = lastPut()['waTemplates'] as Map;
       expect(b['challan']['on'], isFalse);
       expect(b['birthday']['on'], isTrue);
-      await t.pump(const Duration(seconds: 5));
-    }, server);
-  });
-
-  testWidgets('a new template name is saved with "Save templates" (no .env change)', (t) async {
-    await http.runWithClient(() async {
-      await open(t);
-      final name = find.descendant(of: find.byKey(const ValueKey('waName-birthday')), matching: find.byType(TextField));
-      await t.ensureVisible(name);
-      await t.enterText(name, 'birthday_wishes_v2');
-      await t.pump();
-      expect(find.text('Unsaved changes'), findsOneWidget);
-      await t.ensureVisible(find.byKey(const ValueKey('waSaveTemplates')));
-      await t.tap(find.byKey(const ValueKey('waSaveTemplates')));
-      await t.pump(const Duration(milliseconds: 200));
-      final b = lastPut()['waTemplates'] as Map;
-      expect(b['birthday']['name'], 'birthday_wishes_v2');
-      expect(b['challan']['name'], 'pdf_attachment_gst_stp_update');
-      expect(b['challan']['namespace'], 'f9f5334b_1ff3_4698_b402_c4c52fe1bba2');
-      await t.pump(const Duration(seconds: 1));
-      expect(find.text('Unsaved changes'), findsNothing, reason: 'saved – nothing left to save');
-      await t.pump(const Duration(seconds: 5));
-    }, server);
-  });
-
-  testWidgets('the wishes of the last 7 days with their status, and Run today\'s check now', (t) async {
-    await http.runWithClient(() async {
-      await open(t);
-      await t.pump(const Duration(milliseconds: 200));
-      expect(find.textContaining('Ramesh Hardware'), findsOneWidget);
-      expect(find.text('Delivered'), findsOneWidget);
-      expect(find.text('Failed'), findsOneWidget);
-      expect(find.text('No valid mobile number on the party'), findsOneWidget);
-      await t.ensureVisible(find.byKey(const ValueKey('waRunWishes')));
-      await t.tap(find.byKey(const ValueKey('waRunWishes')));
-      await t.pump(const Duration(milliseconds: 200));
-      expect(runs, 1);
-      expect(toasts().any((x) => x.contains('2 sent, 1 failed, 3 already sent today')), isTrue);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

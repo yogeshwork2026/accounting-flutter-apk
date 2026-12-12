@@ -1409,8 +1409,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 credit: n0(row['credit']),
                 balance: n0(row['balance']),
                 billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
-                onTap: () => openTxn(row), // round 21
-                onEdit: _canEdit(row) ? () => editLedgerTxn(row) : null, // round 87: Admin – the edit waits on Approvals
+                onTap: () => openTxn({...row, 'partyId': widget.id}), // round 21 (127: with this ledger's party)
+                onEdit: _canEdit(row) ? () => editLedgerTxn({...row, 'partyId': widget.id}) : null, // round 87: Admin – the edit waits on Approvals
               ),
           ],
           loading: loading && data == null,
@@ -1516,7 +1516,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           empty: 'No ledger entries',
           h: [...const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], if (_admin) ''],
           numCols: const {4, 5, 6},
-          onRow: (i) => openTxn(rows[rows.length - 1 - i]), // round 21: tap an entry to open its challan / receipt / voucher
+          onRow: (i) => openTxn({...rows[rows.length - 1 - i], 'partyId': widget.id}), // round 21: tap an entry to open its challan / receipt / voucher
           rows: [
             for (final row in rows.reversed)
               () {
@@ -1563,7 +1563,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                   ),
                   // round 87: the Admin's Edit – the change is sent to Approvals and counts once it is approved there
                   if (_admin)
-                    _canEdit(row) ? Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this entry – the change goes to Approvals', onTap: () => editLedgerTxn(row)) : '',
+                    _canEdit(row) ? Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this entry – the change goes to Approvals', onTap: () => editLedgerTxn({...row, 'partyId': widget.id})) : '',
                 ];
               }(),
           ],

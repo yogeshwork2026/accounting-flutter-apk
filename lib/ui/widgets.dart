@@ -5264,6 +5264,7 @@ Widget Function(Widget child, {bool beside}) bookModeMenu = (w, {beside = false}
 /// round 34: the blue dot shown on a filter icon while a filter is applied
 const filterDotColor = Color(0xFF2563EB);
 Widget filterDot() => Container(
+  key: const ValueKey('filterDot'),
   width: 9,
   height: 9,
   decoration: BoxDecoration(color: filterDotColor, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)),

@@ -85,6 +85,26 @@ Future<void> openDetail(String kind, M row) async {
   );
 }
 
+/// round 127: the challan behind a ledger entry – by its id, else by its number – and only one of [party] (the ledger's
+/// party) when that is given. Another party's challan with the same number is never the answer.
+M? partyChallan(Iterable<M> l, {dynamic id, dynamic no, dynamic party}) {
+  final pty = str(party).replaceFirst(RegExp(r'^P:', caseSensitive: false), ''), n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
+  bool mine(M x) => pty.isEmpty || eqId(x['party'], pty);
+  if (str(id).isNotEmpty) {
+    final c = l.where((x) => eqId(x['id'], id)).firstOrNull;
+    if (c != null && mine(c)) return c;
+  }
+  return n.isEmpty ? null : l.where((x) => str(x['no']) == n && mine(x)).firstOrNull;
+}
+
+/// round 127: the purchase bill behind a ledger entry – supplier bill numbers repeat across suppliers, so the ledger's
+/// supplier [sup] picks it (a bill with no supplier – bought for cash – is the only other one it can be)
+M? supplierBill(Iterable<M> l, dynamic ref, dynamic sup) {
+  final s0 = str(sup).replaceFirst(RegExp(r'^P:', caseSensitive: false), ''), same = l.where((i) => str(i['no']) == str(ref).trim()).toList();
+  if (s0.isEmpty) return same.firstOrNull;
+  return same.where((i) => eqId(i['sup'], s0)).firstOrNull ?? same.where((i) => !truthy(i['sup'])).firstOrNull;
+}
+
 /// round 21: open the Challan Details page of a challan / sale from its number (or id). Looks in the book first, then
 /// asks the server, so it works from the Sales Register, ledgers and reports.
 /// Round 36: the id wins; then the number is matched together with the party ([party]: the ledger's party) – two
@@ -95,18 +115,14 @@ Future<void> openChallanNo(dynamic no, {dynamic id, dynamic party}) async {
   // round 119: the party's rows (a challan found on the server opens with its own party's rows, see openDetail)
   if (pty.isNotEmpty && !await store.need(parties: [pty])) return;
   final db = store.db!, n = str(no).replaceAll(RegExp(r'\s*\(STP\)$'), '').trim();
-  M? c = id != null && str(id).isNotEmpty ? challansOf(db).where((x) => eqId(x['id'], id)).firstOrNull : null;
-  M? byNo(List<M> l) {
-    final same = l.where((x) => str(x['no']) == n).toList();
-    if (pty.isNotEmpty) return same.where((x) => eqId(x['party'], pty)).firstOrNull;
-    return same.firstOrNull;
-  }
-
-  c ??= n.isEmpty ? null : byNo(challansOf(db));
+  // round 127: from a party's ledger only that party's challan opens – never another party's challan with that number
+  bool mine(M? x) => x == null || pty.isEmpty || eqId(x['party'], pty);
+  M? byNo(List<M> l) => partyChallan(l, no: n, party: pty);
+  M? c = partyChallan(challansOf(db), id: id, no: n, party: pty);
   if (c == null && id != null && str(id).isNotEmpty) {
     try {
       final r = await Api.challans.get(str(id));
-      if (r is Map && r['id'] != null && r['deleted'] != true) c = asMap(r);
+      if (r is Map && r['id'] != null && r['deleted'] != true && mine(asMap(r))) c = asMap(r);
     } catch (_) {}
   }
   if (c == null && n.isNotEmpty) {
@@ -115,7 +131,7 @@ Future<void> openChallanNo(dynamic no, {dynamic id, dynamic party}) async {
       c = byNo(maps(r is Map ? (r['rows'] ?? r['data']) : r));
     } catch (_) {}
   }
-  if (c == null) return notify(n.isEmpty ? 'This entry has no challan to open' : 'Challan $n was not found');
+  if (c == null) return notify(n.isEmpty ? 'This entry has no challan to open' : pty.isNotEmpty ? 'Challan $n of this party was not found' : 'Challan $n was not found');
   await openDetail(truthy(c['direct']) ? 'sale' : 'challan', c);
 }
 
@@ -129,6 +145,9 @@ String _partyOfEntry(M? v) {
   return str(v['party']);
 }
 
+/// round 127: the party whose ledger the entry was tapped in (PartyLedger passes it as partyId), else the entry's own party
+String _ledgerParty(M row, M? v) => str(row['partyId']).replaceFirst(RegExp(r'^P:', caseSensitive: false), '').ifEmpty(_partyOfEntry(v ?? row));
+
 /// round 21: tapping a ledger / day book entry opens what made it – the challan (a sale opens the Sales Challan),
 /// the receipt, the payment voucher or the purchase invoice
 Future<void> openTxn(M row) async {
@@ -138,7 +157,7 @@ Future<void> openTxn(M row) async {
   final v = vouchersOf(db).where((x) => eqId(x['id'], row['id'])).firstOrNull;
   switch (type) {
     case 'Sale' || 'Sale Return':
-      return openChallanNo(ref, id: row['ch'] ?? v?['ch'], party: _partyOfEntry(v ?? row));
+      return openChallanNo(ref, id: row['ch'] ?? v?['ch'], party: _ledgerParty(row, v));
     case 'Receipt':
       if (v == null) break;
       return openDetail('receipt', rcptRow(v, allocations(db)));
@@ -146,11 +165,13 @@ Future<void> openTxn(M row) async {
       if (v == null) break;
       return openDetail('payment', v);
     case 'Purchase':
-      final pi = purchaseInvoices(db).where((i) => str(i['no']) == ref).firstOrNull;
+      // round 127: supplier bill numbers repeat across suppliers – the ledger's supplier picks the right one
+      final sup = _ledgerParty(row, v);
+      final pi = supplierBill(purchaseInvoices(db), ref, sup);
       if (pi != null) return openPurchaseView(pi);
     default:
       // a challan number in the reference opens that challan (e.g. an STP or general entry against a challan)
-      if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref, party: _partyOfEntry(v ?? row));
+      if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref, party: _ledgerParty(row, v));
       // round 38: an expense, income, transfer (contra), general entry or journal opens its own details
       if (type != 'Opening') {
         var e = v ?? (truthy(row['dr']) || truthy(row['cr']) ? row : null);
@@ -207,21 +228,24 @@ Future<void> _editLedgerTxn(M row) async {
     if (type == 'Sale' || type == 'Sale Return' || RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) {
       final v = await _ledgerVoucher(row);
       final chId = str(row['ch']).ifEmpty(str(v?['ch']));
-      M? h = chId.isEmpty ? null : challansOf(db).where((z) => eqId(z['id'], chId)).firstOrNull;
-      h ??= challansOf(db).where((z) => ref.isNotEmpty && str(z['no']) == ref).firstOrNull;
+      // round 127: only the ledger party's own challan – a number match of another party's challan opened that
+      // party's details for editing
+      final pty = _ledgerParty(row, v);
+      bool mine(M? z) => z != null && (pty.isEmpty || eqId(z['party'], pty));
+      M? h = partyChallan(challansOf(db), id: chId, no: ref, party: pty);
       if (h == null && chId.isNotEmpty) {
         try {
           final r = await Api.challans.get(chId);
-          if (r is Map && r['id'] != null && r['deleted'] != true) h = asMap(r);
+          if (r is Map && r['id'] != null && r['deleted'] != true && mine(asMap(r))) h = asMap(r);
         } catch (_) {}
       }
       if (h == null && ref.isNotEmpty) {
         try {
-          final r = await Api.challans.list({'search': ref, 'page': 1, 'pageSize': 10});
-          h = maps(r is Map ? (r['rows'] ?? r['data']) : r).where((z) => str(z['no']) == ref).firstOrNull;
+          final r = await Api.challans.list({'search': ref, 'page': 1, 'pageSize': 10, if (pty.isNotEmpty) 'party': pty});
+          h = partyChallan(maps(r is Map ? (r['rows'] ?? r['data']) : r), no: ref, party: pty);
         } catch (_) {}
       }
-      if (h == null) return notify('The challan / sale behind this entry was not found');
+      if (h == null) return notify(pty.isNotEmpty ? 'The challan / sale behind this entry is not this party\'s – it was not opened' : 'The challan / sale behind this entry was not found');
       if (!await store.need(parties: [h['party']])) return; // round 120: its party's rows (returns, payments)
       if (challansOf(store.db!).any((r) => truthy(r['ret']) && eqId(r['ret'], h!['id']) && !truthy(r['deleted']))) {
         return notify('This challan has a sale return. Delete the return first, then edit the challan.');
@@ -231,11 +255,15 @@ Future<void> _editLedgerTxn(M row) async {
     // Purchase → the Purchase edit page (the same form as Purchases › Edit)
     if (type == 'Purchase' || ref.toUpperCase().startsWith('PUR-')) {
       M? pi;
+      // round 127: the same supplier bill number can be used by two suppliers – the ledger's supplier picks it
+      final v = await _ledgerVoucher(row);
+      final sup = _ledgerParty(row, v);
+      M? pick(List<M> l) => supplierBill(l, ref, sup);
       try {
         final r = await Api.purchases.list({'search': ref, 'page': 1, 'pageSize': 10});
-        pi = maps(r is Map ? (r['rows'] ?? r['data']) : r).where((i) => str(i['no']) == ref).firstOrNull;
+        pi = pick(maps(r is Map ? (r['rows'] ?? r['data']) : r));
       } catch (_) {}
-      pi ??= purchaseInvoices(db).where((i) => str(i['no']) == ref).firstOrNull;
+      pi ??= pick(purchaseInvoices(db));
       if (pi == null) return notify('Purchase $ref was not found');
       final ls = maps(pi['items'] ?? pi['lines']);
       return await openPurchaseForm(init: {...pi, 'key': pi['id'] ?? pi['key'], 'lines': ls});
