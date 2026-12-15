@@ -52,6 +52,7 @@ const TABS = {
     'Bank Details',
     'Users',
     'Activity Log',
+    'WhatsApp Activity', // round 131: every WhatsApp message sent (challan approved, birthday, anniversary)
     'Settings',
   ],
   // round 23: Categories (view) for the manager too – the Dashboard "Stock in godown" card opens it for every role
@@ -815,12 +816,15 @@ void transferStock(M d, dynamic pid, String from, String to, double qty, String 
 }
 
 // ───────────────────────── credit limit ─────────────────────────
-String creditIssue(M db, dynamic party, [double add = 0]) {
+/// round 131: creditDaysIssue leaves the credit limit out (creditBlock stops it on save); only the credit days are told
+String creditIssue(M db, dynamic party, [double add = 0]) => _creditIssue(db, party, add, true);
+String creditDaysIssue(M db, dynamic party) => _creditIssue(db, party, 0, false);
+String _creditIssue(M db, dynamic party, double add, bool limit) {
   final p = partyById(db, party);
   if (p == null) return '';
   final out = r2(sum(BILL_KEYS, (b) => outstanding(db, party, b)));
   final m = <String>[];
-  if (n0(p['creditLimit']) > 0 && out + add > n0(p['creditLimit']) + 0.005) {
+  if (limit && n0(p['creditLimit']) > 0 && out + add > n0(p['creditLimit']) + 0.005) {
     m.add(
       'Credit limit ${money(p['creditLimit'])} crossed (outstanding ${money(out)}${add != 0 ? ' + this challan ${money(add)}' : ''})',
     );
@@ -834,6 +838,28 @@ String creditIssue(M db, dynamic party, [double add = 0]) {
     if (age > n0(p['creditDays'])) m.add('Payment pending for $age days (allowed ${numStr(p['creditDays'])} days)');
   }
   return m.join(' · ');
+}
+
+/// round 131: the challans of a party still waiting for approval (they become dues once approved)
+double pendingTotal(M db, dynamic party, [dynamic exceptId]) => r2(sum(
+    challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['ret']) && !truthy(c['deleted']) && eqId(c['party'], party) && (exceptId == null || !eqId(c['id'], exceptId))),
+    (c) => total(c)));
+
+/// round 131: the party credit limit (Cash + GST together) – the same rule as the server's engine.creditBlock. What the
+/// customer owes on both accounts + its challans waiting for approval + [add] must stay within its limit; a party with
+/// no limit is never stopped. Nobody can go past it (the admin raises the limit on the party). '' = allowed.
+String creditBlock(M db, dynamic party, [double add = 0, dynamic exceptId]) {
+  final p = partyById(db, party);
+  if (p == null || p['type'] == 'Supplier' || !(n0(p['creditLimit']) > 0)) return '';
+  final lim = r2(n0(p['creditLimit']));
+  final out = r2(sum(BILL_KEYS, (b) => outstanding(db, party, b)));
+  final pend = pendingTotal(db, party, exceptId);
+  final used = r2(out + pend), after = r2(used + add);
+  if (after <= lim + 0.005) return '';
+  final left = r2(math.max(0, lim - used));
+  return 'Credit limit reached for ${str(p['name'])}: limit ${money(lim)} (Cash + GST). Outstanding ${money(out)}'
+      '${pend > 0.005 ? ' + challans waiting for approval ${money(pend)}' : ''}${add != 0 ? ' + this challan ${money(add)} = ${money(after)}' : ''}. '
+      '${left > 0.005 ? 'Only ${money(left)} is left.' : 'Nothing is left.'} A new challan cannot be made until a payment is received or the credit limit is raised.';
 }
 
 // ───────────────────────── accounting ─────────────────────────
@@ -2487,29 +2513,36 @@ String fmtDate(dynamic d0) {
 }
 
 // ───────────────────────── round 21: payment due alerts ─────────────────────────
-/// a customer with money due for more than 30 days shows in red; at 45 days only the admin can make a new challan.
-/// Customers in the "Personal" category are left out of both rules.
-const DUE_RED_DAYS = 30, DUE_STOP_DAYS = 45;
+/// round 131: four steps, Debtors and Creditors alike (the server's engine.js has the same rules). The age is counted
+/// from the oldest entry still unpaid: for a customer the oldest approved challan with money due (receipts clear the
+/// oldest first), for a supplier the oldest bill / opening credit not yet covered by the payments (first in, first out).
+/// Parties in the "Personal" category are left out of every step.
+///   30 days or more   → orange
+///   more than 40 days → red
+///   more than 50 days → red, blinking
+///   60 days or more   → account locked: no new challan (customer) / purchase (supplier) unless the admin makes it
+const DUE_ORANGE_DAYS = 30, DUE_RED_DAYS = 40, DUE_BLINK_DAYS = 50, DUE_STOP_DAYS = 60;
 
 String partyGroup(M? p) => str(p?['group']).ifEmpty(str(p?['area'])).trim();
 bool isPersonal(M? p) => partyGroup(p).toLowerCase() == 'personal';
 
 class _DueIdx {
-  final Object? ch;
-  final int n;
+  final Object? ch, vs;
+  final int n, nv;
   final String day;
   final Map<String, String> m;
-  _DueIdx(this.ch, this.n, this.day, this.m);
+  _DueIdx(this.ch, this.n, this.vs, this.nv, this.day, this.m);
 }
 
 _DueIdx? _dueIdx;
 
-/// party id → date of its oldest approved challan / sale that still has money due (payments clear the oldest first,
-/// so this is the first unpaid challan). Worked out once per book version.
+/// party id → date of its oldest unpaid entry. Customers: the oldest approved challan / sale with money due (payments
+/// clear the oldest first). Suppliers (round 131): the oldest purchase / opening credit not covered by what was paid
+/// to them, first in first out. Worked out once per book version.
 Map<String, String> oldestDueIndex(M db) {
-  final ch = db['challans'], n = asList(ch).length, day = today();
+  final ch = db['challans'], n = asList(ch).length, vs = db['vouchers'], nv = asList(vs).length, day = today();
   final x = _dueIdx;
-  if (x != null && identical(x.ch, ch) && x.n == n && x.day == day) return x.m;
+  if (x != null && identical(x.ch, ch) && x.n == n && identical(x.vs, vs) && x.nv == nv && x.day == day) return x.m;
   final m = <String, String>{};
   for (final c in challansOf(db)) {
     if (!live(c) || truthy(c['ret']) || !(due(c) > 0.005)) continue;
@@ -2518,14 +2551,36 @@ Map<String, String> oldestDueIndex(M db) {
     final o = m[k];
     if (o == null || d.compareTo(o) < 0) m[k] = d;
   }
-  _dueIdx = _DueIdx(ch, n, day, m);
+  // suppliers: their credits (bills, opening balance) against everything paid to them, oldest first
+  final sups = <String>{for (final p in partiesOf(db)) if (p['type'] == 'Supplier') 'P:${p['id']}'};
+  if (sups.isNotEmpty) {
+    final cr = <String, List<(String, double)>>{}, dr = <String, double>{};
+    for (final v in vouchersOf(db)) {
+      final c = str(v['cr']), d = str(v['dr']);
+      if (sups.contains(c)) (cr[c] ??= []).add((str(v['date']).length >= 10 ? str(v['date']).substring(0, 10) : str(v['date']), n0(v['amt'])));
+      if (sups.contains(d)) dr[d] = (dr[d] ?? 0) + n0(v['amt']);
+    }
+    for (final e in cr.entries) {
+      var paid = r2(dr[e.key] ?? 0);
+      final list = e.value..sort((a, b) => a.$1.compareTo(b.$1));
+      for (final (d, amt) in list) {
+        if (paid + 0.005 >= amt) {
+          paid = r2(paid - amt);
+          continue;
+        }
+        if (d.length >= 10) m[e.key.substring(2).toLowerCase()] = d;
+        break;
+      }
+    }
+  }
+  _dueIdx = _DueIdx(ch, n, vs, nv, day, m);
   return m;
 }
 
-/// the date of the oldest unpaid challan of a customer ('' when nothing is due)
+/// the date of the oldest unpaid entry of a party ('' when nothing is due)
 String oldestDueDate(M db, dynamic party) => oldestDueIndex(db)[str(party).toLowerCase()] ?? '';
 
-/// days since the oldest unpaid challan of a customer (0 when nothing is due)
+/// days since the oldest unpaid entry of a party (0 when nothing is due)
 int dueAge(M db, dynamic party) {
   final d = oldestDueDate(db, party);
   if (d.isEmpty) return 0;
@@ -2534,28 +2589,50 @@ int dueAge(M db, dynamic party) {
   return t.difference(a).inDays;
 }
 
-/// true when the customer's name should be shown in red (due for more than 30 days, not Personal)
-bool dueRed(M db, dynamic party) {
+/// round 131: '' | 'orange' | 'red' | 'blink' | 'lock' for a number of days due
+String dueTier(int n) => n >= DUE_STOP_DAYS
+    ? 'lock'
+    : n > DUE_BLINK_DAYS
+        ? 'blink'
+        : n > DUE_RED_DAYS
+            ? 'red'
+            : n >= DUE_ORANGE_DAYS
+                ? 'orange'
+                : '';
+
+/// round 131: the step of a party (Debtor or Creditor; '' for Personal or nothing due 30 days)
+String dueLevel(M db, dynamic party) {
   final p = partyById(db, party);
-  if (p == null || p['type'] == 'Supplier' || isPersonal(p)) return false;
-  return dueAge(db, party) > DUE_RED_DAYS;
+  if (p == null || isPersonal(p)) return '';
+  return dueTier(dueAge(db, party));
 }
 
-/// a short note for the red name, e.g. "Payment due for 34 days (since 10-10-2026)"
+/// true when the party's name is shown in red (more than 40 days; blinking after 50; locked at 60)
+bool dueRed(M db, dynamic party) => const {'red', 'blink', 'lock'}.contains(dueLevel(db, party));
+
+/// a short note for the coloured name, e.g. "Payment due for 34 days (since 10-10-2026)"
 String dueNote(M db, dynamic party) {
   final n = dueAge(db, party);
-  return n > 0 ? 'Payment due for $n days (oldest unpaid challan ${dmy(oldestDueDate(db, party))})' : '';
+  if (n <= 0) return '';
+  final sup = partyById(db, party)?['type'] == 'Supplier';
+  return dueNoteOf(n, oldestDueDate(db, party), sup: sup);
 }
 
-/// round 21: why a new challan cannot be made for this customer ('' = allowed). Payment due for 45 days or more on the
-/// oldest unpaid challan; not for Personal customers. The admin may still make it (the form only warns the admin).
+String dueNoteOf(int n, dynamic since, {bool sup = false}) {
+  final lock = n >= DUE_STOP_DAYS ? ' · account locked' : '';
+  return sup ? 'Bill unpaid for $n days (oldest unpaid bill ${dmy(since)})$lock' : 'Payment due for $n days (oldest unpaid challan ${dmy(since)})$lock';
+}
+
+/// why a new challan (customer) or purchase (supplier) cannot be made ('' = allowed): the oldest unpaid entry is 60
+/// days old or more; never for Personal parties. The admin may still make it (the form only warns the admin).
 String dueStop(M db, dynamic party) {
   final p = partyById(db, party);
-  if (p == null || p['type'] == 'Supplier' || isPersonal(p)) return '';
+  if (p == null || isPersonal(p)) return '';
   final n = dueAge(db, party);
   if (n < DUE_STOP_DAYS) return '';
-  return '${str(p['name'])} has a payment pending for $n days (oldest unpaid challan dated ${dmy(oldestDueDate(db, party))}). '
-      'New challans are stopped after $DUE_STOP_DAYS days. Please collect the payment first, or ask the admin to make this challan.';
+  final sup = p['type'] == 'Supplier';
+  return "${str(p['name'])}'s account is locked: ${sup ? 'a bill' : 'a payment'} has been pending for $n days (oldest unpaid ${sup ? 'bill / balance' : 'challan'} dated ${dmy(oldestDueDate(db, party))}). "
+      'New ${sup ? 'purchases' : 'challans'} are stopped at $DUE_STOP_DAYS days. Please ${sup ? 'clear the payment' : 'collect the payment'} first, or ask the admin.';
 }
 
 /// round 21: dates on PDFs as DD-MM-YYYY

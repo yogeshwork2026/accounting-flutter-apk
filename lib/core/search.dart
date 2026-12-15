@@ -80,3 +80,39 @@ List<T> smartFilter<T>(Iterable<T> items, String q, String Function(T) textOf) {
   scored.sort((a, b) => b.$2 != a.$2 ? b.$2.compareTo(a.$2) : a.$3.compareTo(b.$3));
   return scored.map((e) => e.$1).toList();
 }
+
+
+/// round 131: a sound-alike key for Indian names typed in English – "Shree" = "Shri" = "Sree", "Agrawal" = "Aggarwal",
+/// "Bhagwati" = "Bhagvati", "Traders" = "Tredars" is still caught by [similarScore]. Letters that sound the same are
+/// made one, doubled letters one, and vowels inside a word dropped (they are spelt in many ways).
+String phonKey(String s) {
+  var t = s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]+'), ' ');
+  const pairs = [
+    ['ph', 'f'], ['bh', 'b'], ['dh', 'd'], ['th', 't'], ['kh', 'k'], ['gh', 'g'], ['jh', 'j'], ['ch', 'c'], ['sh', 's'],
+    ['ck', 'k'], ['q', 'k'], ['w', 'v'], ['z', 'j'], ['x', 'ks'], ['ee', 'i'], ['oo', 'u'], ['y', 'i'],
+  ];
+  for (final p in pairs) {
+    t = t.replaceAll(p[0], p[1]);
+  }
+  t = t.replaceAllMapped(RegExp(r'([a-z])\1+'), (m) => m[1]!);
+  return t
+      .split(' ')
+      .where((w) => w.isNotEmpty)
+      .map((w) => w.length <= 2 ? w : w[0] + w.substring(1).replaceAll(RegExp(r'[aeiou]'), ''))
+      .join(' ');
+}
+
+/// round 131: how close a typed name is to a name (0 = not related): the normal [searchScore], else the sound-alike
+/// keys (each typed word near a word of the name, small spelling differences allowed)
+double similarScore(String q, String text) {
+  final s = searchScore(q, text);
+  if (s > 0) return s;
+  final qw = phonKey(q).split(' ').where((w) => w.isNotEmpty).toList();
+  if (qw.isEmpty) return 0;
+  final tw = phonKey(text).split(' ').where((w) => w.isNotEmpty).toList();
+  var hit = 0;
+  for (final w in qw) {
+    if (tw.any((x) => x == w || (w.length >= 3 && (x.startsWith(w) || w.startsWith(x) && x.length >= 3)) || (w.length >= 4 && _lev(w, x) <= 1))) hit++;
+  }
+  return hit * 2 >= qw.length && hit > 0 ? hit / qw.length : 0;
+}

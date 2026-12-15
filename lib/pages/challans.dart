@@ -21,6 +21,7 @@ import 'doc.dart' show openDoc;
 import 'entry_tabs.dart' show PendingRequests;
 import 'print.dart';
 import 'list_tools.dart';
+import 'challan_activity.dart' show openChallanActivity;
 
 String timeOf(M c) {
   if (!truthy(c['at'])) return '';
@@ -446,6 +447,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               if (await store.need(parties: [c['party']])) shareDoc(() => openPrint(challansOf(store.db!).where((h) => eqId(h['id'], c['id'])).firstOrNull ?? c, 'challan'));
             },
           ),
+          // round 131: the challan's whole history (created, edited, approved, WhatsApp, deleted)
+          Btn('Activity', icon: 'History', sm: true, tip: 'Activity – who made, edited, approved and sent it', onTap: () => openChallanActivity(c)),
           // round 45: only the Admin approves. A Manager edits / deletes with the Edit / Delete ticks of Challan (or Sales
           // for a sale without challan); an edit of an approved one waits on the Approvals page.
           if (admin && c['status'] == 'Pending') ...[
@@ -696,6 +699,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         // round 47: Print and Share on the Deleted tab too
         Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(c, 'challan')),
         Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPrint(c, 'challan'))),
+        Btn('Activity', icon: 'History', sm: true, tip: 'Activity – the history is kept after a delete', onTap: () => openChallanActivity(c)), // round 131
         Btn.primary('Restore', icon: 'RotateCcw', sm: true, onTap: () => _restore(c)),
       ]),
     ];
@@ -1657,7 +1661,7 @@ Future<void> sendApprovalWhatsapp(String id) async {
   try {
     final ch = challansOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;
     if (ch == null || ch['status'] != 'Approved') return;
-    final bytes = await buildDocPdf(store.db!, ch, 'challan', await coNow());
+    final bytes = await buildDocPdf(store.db!, ch, 'challan', await coNow(), share: true); // round 132: a Mixed challan goes in the Cash challan style
     await Api.challanWhatsapp(id, base64Encode(bytes)); // the server answers at once (202)
   } catch (e) {
     trace('approval WhatsApp: $e'); // log only – no toast

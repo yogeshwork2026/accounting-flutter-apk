@@ -119,6 +119,30 @@ void main() {
     }, server);
   });
 
+  testWidgets('round 128: the Admin edits body_2 of the birthday and anniversary templates (empty = company name)', (t) async {
+    await http.runWithClient(() async {
+      await open(t);
+      expect(find.byKey(const ValueKey('waBody2-challan')), findsNothing, reason: 'the challan template has no free text');
+      expect(find.byKey(const ValueKey('waBody2-birthday')), findsOneWidget);
+      expect(find.byKey(const ValueKey('waBody2-anniversary')), findsOneWidget);
+      expect(find.text('Warm Regards'), findsNWidgets(2), reason: 'the box is named Warm Regards');
+      expect(find.textContaining('body_2'), findsNothing);
+      final field = find.descendant(of: find.byKey(const ValueKey('waBody2-birthday')), matching: find.byType(TextField));
+      await t.ensureVisible(field);
+      await t.enterText(field, 'Team Shree Timbers, Jaipur');
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('waBody2Save-birthday')));
+      await t.pump(const Duration(milliseconds: 100));
+      final b = lastPut()['waTemplates'] as Map;
+      expect(b['birthday']['body2'], 'Team Shree Timbers, Jaipur');
+      expect(b['anniversary']['body2'], isNull, reason: 'only the birthday text changes');
+      expect(b['birthday']['on'], isFalse, reason: 'the ticks stay as they are');
+      expect(b['challan']['on'], isTrue);
+      expect(b['birthday']['name'], 'birthday_wishes', reason: 'the template name is kept');
+      await t.pump(const Duration(seconds: 5));
+    }, server);
+  });
+
   testWidgets('Activity Log: no App / GST / WhatsApp API log tabs', (t) async {
     await http.runWithClient(() async {
       t.view.physicalSize = const Size(1300, 2000);

@@ -19,7 +19,7 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'party_picker.dart';
 import 'entry_tabs.dart' show PendingRequests;
-import 'doc.dart' show blankLine, relLine, gdName, docSingles;
+import 'doc.dart' show blankLine, relLine, gdName, docSingles, DueStopNote;
 import 'product_picker.dart' show pickProductsPage, pickReplacePage;
 import '../ui/icons.dart';
 import 'parties.dart' show PartyForm, saveParty;
@@ -523,6 +523,15 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
         return notify(
           'Supplier bill no. ${str(h['billNo']).trim()} is already entered as ${dupe['no']}. Check the bill number.',
         );
+      // round 131: a supplier with a bill unpaid for 60 days is locked – no new purchase (the admin is only warned)
+      final lock = v0 == null ? dueStop(db, sup) : '';
+      if (lock.isNotEmpty) {
+        if (!isAdmin(ctl.me)) {
+          await openModal((ctx) => DueStopNote(msg: lock, party: sup, hint: 'What you can do: pay the supplier first (Payments › Payment), or ask the admin – the admin can make this purchase.'), title: 'Purchase not allowed', maxWidth: 520);
+          return;
+        }
+        if (!await askConfirm('$lock\n\nYou are the admin. Make this purchase anyway?', title: 'Account locked · ${dueAge(db, sup)} days', okText: 'Make purchase', danger: false)) return;
+      }
       if (bill.isEmpty) return notify('Select the bill type');
       if (lines.isEmpty || !lines.any((l) => truthy(l['pid']))) return notify('Add at least one product');
       for (var i = 0; i < lines.length; i++) {

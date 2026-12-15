@@ -1130,7 +1130,16 @@ class _DocFormState extends State<DocForm> {
       }
       if (!await askConfirm('$stop\n\nYou are the admin. Make this challan anyway?', title: 'Payment pending ${dueAge(d, party)} days', okText: 'Make challan', danger: false)) return;
     }
-    final ci = kc ? creditIssue(d, party, k.total) : '';
+    // round 131: the party credit limit (Cash + GST, challans waiting for approval included) stops everyone – there is
+    // no way past it here; the admin raises the limit on the party. An edit counts only what it adds.
+    final oldC = kc && truthy(init?['id']) ? challansOf(d).where((x) => eqId(x['id'], init!['id'])).firstOrNull : null;
+    final addC = r2(k.total - (oldC != null && eqId(oldC['party'], party) && live(oldC) ? total(oldC) : 0));
+    final cb = kc && !truthy(init?['ret']) && addC > 0.005 ? creditBlock(d, party, addC) : '';
+    if (cb.isNotEmpty) {
+      await openModal((ctx) => DueStopNote(msg: cb, party: party, hint: CREDIT_HINT), title: 'Credit limit reached', maxWidth: 520);
+      return;
+    }
+    final ci = kc ? creditDaysIssue(d, party) : '';
     if (ci.isNotEmpty) {
       if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
       if (!await askConfirm('${pname(d, party)}: $ci\n\nSave anyway?', title: 'Credit Limit Warning', danger: false)) return;
@@ -1316,10 +1325,10 @@ class _DocFormState extends State<DocForm> {
     _needParty(); // round 119
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
     final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
-    final credit = kc && party.isNotEmpty ? creditIssue(d, party) : '';
+    final credit = kc && party.isNotEmpty ? creditBlock(d, party).ifEmpty(creditDaysIssue(d, party)) : '';
     // round 21: 30 days due → the name is red; 45 days → no new challan (the admin is only warned)
     final stop = kc && init == null && party.isNotEmpty ? dueStop(d, party) : '';
-    final red = kc && party.isNotEmpty && stop.isEmpty && dueRed(d, party) ? dueNote(d, party) : '';
+    final red = kc && party.isNotEmpty && stop.isEmpty && dueLevel(d, party).isNotEmpty ? dueNote(d, party) : ''; // round 131: from 30 days
     final profit = profitOf(d, {'bill': bill, if (incOn) 'inc': true, 'items': ok, ...discFields()});
     _draftSoon();
     return EntryKeys(key: _ek, onSave: save, onAdd: addProduct, child: CallbackShortcuts(
@@ -2289,7 +2298,13 @@ class _ConvertFormState extends State<ConvertForm> {
       }
       if (!await askConfirm('$stop\n\nYou are the admin. Make this challan anyway?', title: 'Payment pending ${dueAge(db, q['party'])} days', okText: 'Make challan', danger: false)) return;
     }
-    final ci = creditIssue(db, q['party'], k.total);
+    // round 131: the credit limit stops everyone (quotation → challan too)
+    final cb = creditBlock(db, q['party'], k.total);
+    if (cb.isNotEmpty) {
+      await openModal((ctx) => DueStopNote(msg: cb, party: str(q['party']), hint: CREDIT_HINT), title: 'Credit limit reached', maxWidth: 520);
+      return;
+    }
+    final ci = creditDaysIssue(db, q['party']);
     if (ci.isNotEmpty) {
       if (me?['role'] != 'admin') return notify('Cannot save: $ci. Ask the admin.');
       if (!await askConfirm('${pname(db, q['party'])}: $ci\n\nSave anyway?', title: 'Credit Limit Warning', danger: false)) return;
@@ -2586,10 +2601,13 @@ class DueStopBanner extends StatelessWidget {
 }
 
 /// round 21: the pop-up a non-admin sees on Save when the 45-day rule stops the challan
+const CREDIT_HINT = 'What you can do: take a payment (Payments › Receipt), or ask the admin to raise the credit limit on the party. Then make the challan.';
+
 class DueStopNote extends StatelessWidget {
   final String msg;
   final String party;
-  const DueStopNote({super.key, required this.msg, required this.party});
+  final String? hint; // round 131: the credit-limit note uses the same box
+  const DueStopNote({super.key, required this.msg, required this.party, this.hint});
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2597,7 +2615,7 @@ class DueStopNote extends StatelessWidget {
     children: [
       DueStopBanner(msg: msg, admin: false),
       Text(
-        'What you can do: take the payment (Payments › Receipt), then make the challan. Or ask the admin – the admin can make it.',
+        hint ?? 'What you can do: take the payment (Payments › Receipt), then make the challan. Or ask the admin – the admin can make it.',
         style: ts(size: Z.fsSm, color: C.tx2),
       ),
       const SizedBox(height: 14),

@@ -182,13 +182,17 @@ Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
 
 /// round 56: Crop the bilty photo (camera or gallery) before it is used. Answers the cropped photo, the photo as it is
 /// ("Use full photo"), or null when cancelled.
-Future<Uint8List?> cropBilty(Uint8List bytes) {
+Future<Uint8List?> cropBilty(Uint8List bytes) => cropPhoto(bytes, title: 'Crop bilty photo', hint: 'Drag the corners to keep only the bilty, then tap Crop.');
+
+/// round 132: the same crop for a camera photo of the AI Assistant, Pending Challan and SPH Orders – the photo as
+/// cropped, the full photo ("Use full photo"), or null when cancelled (nothing is sent)
+Future<Uint8List?> cropPhoto(Uint8List bytes, {String title = 'Crop photo', String hint = 'Drag the corners to keep only the part to read, then tap Crop.'}) {
   final c = CropController();
   return openModal<Uint8List>(
     (ctx) {
       var busy = false;
       return StatefulBuilder(builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            Text('Drag the corners to keep only the bilty, then tap Crop.', style: ts(size: 12.5, color: C.mu)),
+            Text(hint, style: ts(size: 12.5, color: C.mu)),
             const SizedBox(height: 8),
             SizedBox(
               height: math.min(520, MediaQuery.of(ctx).size.height * 0.6),
@@ -221,7 +225,7 @@ Future<Uint8List?> cropBilty(Uint8List bytes) {
             ]),
           ]));
     },
-    title: 'Crop bilty photo',
+    title: title,
     maxWidth: 640,
   );
 }

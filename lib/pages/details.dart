@@ -1,6 +1,7 @@
 // Round 14: a Details page for Challans, Sales, Quotations, Debtors, Creditors, Products, Receipts and Payments.
 // Opens as a full page (phone and desktop) from the "Details" button of each list: everything about the record on one
 // screen, with its lines, totals, money received / paid and recent history, and buttons to print or open the ledger.
+import 'challan_activity.dart' show openChallanActivity;
 import 'package:flutter/material.dart';
 
 import '../app/ctl.dart';
@@ -301,6 +302,116 @@ Future<void> _editLedgerTxn(M row) async {
     await DataLayer.whenSaved();
     Api.viaApproval = false;
   }
+}
+
+/// round 131: the module a ledger line belongs to (for the Delete tick of Users › Permissions)
+String ledgerModOf(M row) {
+  final type = str(row['type']), ref = str(row['ref']).trim().toUpperCase();
+  if (type == 'Sale' || type == 'Sale Return' || RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return ref.startsWith('SALE-') ? 'sales' : 'challan';
+  if (type == 'Purchase' || ref.startsWith('PUR-')) return 'purchase';
+  if (ref.startsWith('GE-')) return 'general';
+  return switch (type) { 'Receipt' => 'receipt', 'Payment' => 'payment', 'Expense' => 'expense', 'Income' => 'income', 'Contra' => 'transfer', _ => 'general' };
+}
+
+/// round 131: Delete next to Edit on the Party Ledger – the Admin, or a user with the Delete tick of that module.
+/// Never the opening balance line (it is changed on the party).
+bool canDeleteLedger(M row) => str(row['type']) != 'Opening' && truthy(row['id'] ?? row['ref']) && (isAdmin(ctl.me) || canMod(ctl.me, ledgerModOf(row), 'd'));
+
+bool _ledgerDeleting = false;
+
+/// round 131: delete the entry behind a Party Ledger line (challan / sale, purchase, receipt, payment, expense, income,
+/// transfer, general entry) after a confirmation; the ledger and every balance load again after it
+Future<void> deleteLedgerTxn(M row) async {
+  if (_ledgerDeleting) return;
+  _ledgerDeleting = true;
+  try {
+    await DataLayer.whenSaved();
+    if (!canDeleteLedger(row)) return notify(NO_ACCESS);
+    if (!await needEntry(row)) return;
+    await _deleteLedgerTxn(row);
+  } finally {
+    _ledgerDeleting = false;
+  }
+}
+
+Future<void> _deleteLedgerTxn(M row) async {
+  final db = store.db!, type = str(row['type']), ref = str(row['ref']).trim();
+  if (type == 'Opening') return notify('Opening balance – change it on the party (Edit party) or Payments › Opening Balance');
+  Future<bool> ask(String what, String note) => askConfirm('Delete $what?\n\n$note', title: 'Delete entry', okText: 'Delete');
+  Future<void> run(Future<dynamic> Function() f, String done) async {
+    try {
+      await store.action(f);
+      notify(done, 'ok');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not delete');
+    }
+  }
+
+  // challan / sale / sale return
+  if (type == 'Sale' || type == 'Sale Return' || RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) {
+    final v = await _ledgerVoucher(row);
+    final chId = str(row['ch']).ifEmpty(str(v?['ch']));
+    final pty = _ledgerParty(row, v);
+    M? h = partyChallan(challansOf(db), id: chId, no: ref, party: pty);
+    if (h == null && chId.isNotEmpty) {
+      try {
+        final r = await Api.challans.get(chId);
+        if (r is Map && r['id'] != null && r['deleted'] != true && (pty.isEmpty || eqId(r['party'], pty))) h = asMap(r);
+      } catch (_) {}
+    }
+    if (h == null) return notify('The challan / sale behind this entry was not found');
+    final c = h;
+    if (!await store.need(parties: [c['party']])) return;
+    final ret = truthy(c['ret']), what = ret ? 'sale return' : truthy(c['direct']) ? 'sale' : 'challan';
+    if (!ret && challansOf(store.db!).any((r) => live(r) && eqId(r['ret'], c['id']))) return notify('This challan has a sale return. Delete the return first.');
+    if (!await ask('$what ${c['no']} of ${money(total(c))}',
+        '${c['status'] == 'Approved' ? 'Its products go back into stock and its amount comes off the party\'s balance. ' : ''}It stays in the Deleted tab for 7 days, where the admin can restore it.')) return;
+    return run(() => Api.challans.remove(str(c['id'])), 'Done – ${c['no']} deleted');
+  }
+  // purchase
+  if (type == 'Purchase' || ref.toUpperCase().startsWith('PUR-')) {
+    final v = await _ledgerVoucher(row);
+    final sup = _ledgerParty(row, v);
+    M? pi;
+    try {
+      final r = await Api.purchases.list({'search': ref, 'page': 1, 'pageSize': 10});
+      pi = supplierBill(maps(r is Map ? (r['rows'] ?? r['data']) : r), ref, sup);
+    } catch (_) {}
+    pi ??= supplierBill(purchaseInvoices(db), ref, sup);
+    if (pi == null) return notify('Purchase $ref was not found');
+    final p = pi;
+    if (!await ask('purchase ${str(p['no']).ifEmpty(ref)} of ${money(p['total'])}', 'Its products come out of stock and its amount comes off the supplier\'s balance. It stays in the Deleted tab for 7 days.')) return;
+    return run(() => Api.purchases.remove(str(p['id'] ?? p['key'])), 'Done – purchase ${str(p['no']).ifEmpty(ref)} deleted');
+  }
+  // general entry
+  if (ref.toUpperCase().startsWith('GE-')) {
+    final v = await _ledgerVoucher(row);
+    M? g = v?['ge'] is Map ? asMap(v!['ge']) : null;
+    if (g == null) {
+      try {
+        final r = await Api.transfers.list({'search': ref, 'page': 1, 'pageSize': 20});
+        g = maps(r is Map ? r['rows'] : r).where((x) => str(x['no']) == ref).firstOrNull;
+      } catch (_) {}
+    }
+    if (g == null) return notify('General entry $ref was not found');
+    final ge = g;
+    if (!await ask('general entry $ref', 'All its lines are deleted together. It stays in the Deleted tab for 7 days.')) return;
+    return run(() => Api.transfers.remove(str(ge['id'])), 'Done – $ref deleted');
+  }
+  final v = await _ledgerVoucher(row);
+  if (v == null) return notify('This ${type.isEmpty ? 'entry' : type.toLowerCase()} was not found – pull down to reload and try again');
+  switch (str(v['type']).ifEmpty(type)) {
+    case 'Receipt':
+      await deleteReceipt(rcptRow(v, allocations(db)));
+      return;
+    case 'Payment':
+      await deletePayment(v);
+      return;
+  }
+  final t = str(v['type']).ifEmpty(type);
+  final lbl = t == 'Contra' ? 'transfer' : t.toLowerCase();
+  if (!await ask('this $lbl${str(v['ref']).isNotEmpty ? ' ${v['ref']}' : ''} of ${money(v['amt'])}', 'It is taken out of the books now and stays in the Deleted tab for 7 days.')) return;
+  return run(() => Api.vouchers.trash(str(v['id'])), 'Done – $lbl deleted');
 }
 
 /// round 38: a card (or a total) opens this page: the entries behind it, each one tappable to its own details
@@ -802,6 +913,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+            if (!q) Btn('Activity', icon: 'History', onTap: () => openChallanActivity(c)), // round 131
             // round 45/56: the bilty photo – View Bilty (with Share) and Edit Bilty, or Add Bilty when there is none yet
             if (!q && truthy(c['bilty'])) Btn('View Bilty', icon: 'Eye', onTap: () => viewBilty(c, changed: () => setState(() {}))),
             if (!q && !truthy(c['deleted']) && canBilty(c))
@@ -936,15 +1048,19 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             toneTag(cust ? 'Debtor (customer)' : 'Creditor (supplier)', cust ? 'ok' : 'warn'),
             // round 106: GST registered (its GSTIN) or URP – Unregistered Person
             partyUrp(p) ? toneTag('URP · Unregistered', 'warn') : toneTag('GST registered', 'ok', icon: 'CheckCircle'),
-            // round 21: 30 / 45 days payment due
-            if (cust && dueStop(db, id).isNotEmpty)
-              toneTag('Due ${dueAge(db, id)} days · challans stopped', 'bad', icon: 'AlertTriangle')
-            else if (cust && dueRed(db, id))
-              toneTag('Payment due ${dueAge(db, id)} days', 'bad', icon: 'Clock'),
+            // round 131: 30 days orange, more than 40 red, more than 50 blinking, 60 locked (Debtors and Creditors)
+            if (dueStop(db, id).isNotEmpty)
+              Blink(child: toneTag('Due ${dueAge(db, id)} days · account locked', 'bad', icon: 'Lock'))
+            else if (dueLevel(db, id) == 'blink')
+              Blink(child: toneTag('${cust ? 'Payment due' : 'Bill unpaid'} ${dueAge(db, id)} days', 'bad', icon: 'AlertTriangle'))
+            else if (dueLevel(db, id) == 'red')
+              toneTag('${cust ? 'Payment due' : 'Bill unpaid'} ${dueAge(db, id)} days', 'bad', icon: 'Clock')
+            else if (dueLevel(db, id) == 'orange')
+              toneTag('${cust ? 'Payment due' : 'Bill unpaid'} ${dueAge(db, id)} days', 'warn', icon: 'Clock'),
           ],
           [Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id))],
           ic: cust ? 'Users' : 'Truck',
-          tc: cust && dueRed(db, id) ? C.bad : null,
+          tc: dueTone(dueLevel(db, id)),
         ),
         if (ci.isNotEmpty)
           Container(

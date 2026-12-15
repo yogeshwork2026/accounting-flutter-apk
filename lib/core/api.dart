@@ -605,7 +605,8 @@ class Api {
   static final _inflight = <String, Future<dynamic>>{};
   // round 86: order chats and push are always asked live (their writes do not move the book's change number, so a copy
   // kept here was shown with old counts / old messages)
-  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|api-logs|data|settings|notifications|users/me|rev|order-chat|push)\b').hasMatch(path);
+  // round 131: a challan's activity and the WhatsApp log change without a book write (WhatsApp states) – never kept
+  static bool _cacheable(String path) => !RegExp(r'^/(ai|auth|logs|api-logs|data|settings|notifications|users/me|rev|order-chat|push|whatsapp)\b').hasMatch(path) && !path.endsWith('/activity');
   static void clearCache() {
     cacheGen++;
     _cache.clear();
@@ -748,6 +749,10 @@ class Api {
   static Future<dynamic> challanWhatsapp(String id, String pdfBase64) => api('/challans/${Uri.encodeComponent(id)}/whatsapp', method: 'POST', body: {'pdf': pdfBase64}, timeout: const Duration(seconds: 60));
   /// round 109: the WhatsApp state of a challan (accepted / sent / delivered / read / failed + MSG91's reason)
   static Future<dynamic> challanWhatsappState(String id) => api('/challans/${Uri.encodeComponent(id)}/whatsapp');
+  /// round 131: the full history of one challan (created / edited / approved / WhatsApp / deleted), kept after a delete
+  static Future<dynamic> challanActivity(String id) => api('/challans/${Uri.encodeComponent(id)}/activity');
+  /// round 131: Administration › WhatsApp Activity – every WhatsApp message sent (Admin)
+  static Future<dynamic> waActivity(M params) => api('/whatsapp/activity', params: params);
   /// round 109: the GST / WhatsApp API logs (Admin)
   static Future<dynamic> apiLogs(String which, {int limit = 200}) => api('/api-logs', params: {'api': which, 'limit': limit});
   /// round 114: the apps' API calls logged by the server (last 12 hours) and the summary per address

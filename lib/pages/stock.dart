@@ -48,9 +48,9 @@ M prodErr(M f, M db, bool sh) {
     // round 7: kept in sq.ft – 1 sq.ft per unit, nothing to enter
   } else if (isPcsUnit(f['unit'])) {
     // round 108: PCS – no sq.ft box, nothing to enter
-  } else if (t('sqft').isEmpty) {
-    if (sh) e['sqft'] = 'Sq.ft per unit is required';
-  } else if (bad('sqft')) {
+  } else if (t('sqft').isNotEmpty && bad('sqft')) {
+    // round 131: the "SQFT Per Unit" box is shown only for the Sq.Ft unit; other units keep the silent value
+    // auto-filled from the size in the name (8x4 → 32) and never need one typed
     e['sqft'] = 'Sq.ft must be 0 or more';
   }
   if (isSqUnit(f['unit']) && t('af').isNotEmpty && bad('af')) e['af'] = 'Sq.ft per piece must be 0 or more';
@@ -311,12 +311,11 @@ class _ProductFormState extends State<ProductForm> {
                     hint: '"${catsOf(db).where((c) => eqId(c['id'], f['cat'])).firstOrNull?['name'] ?? ''}" has sub-categories'),
               Fld(l: 'Product name', req: true, e: er('name'), v: f['name'], c: (v) => s('name', v), ph: 'e.g. 18mm 8x4 BWP', autoFocus: init == null),
             ]),
-            Grid(cols: isPcsUnit(f['unit']) ? 1 : 2, children: [
+            // round 131: "SQFT Per Unit" only when the primary unit is SQFT (Add and Edit); hidden for PCS and every other unit
+            Grid(cols: isSqUnit(f['unit']) ? 2 : 1, children: [
               Fld(l: 'Primary unit (stock kept in this)', req: true, ns: true, e: er('unit'), v: f['unit'], c: (v) => s('unit', v), o: UNITS),
               if (isSqUnit(f['unit']))
-                Fld(l: 'Sq.ft per piece', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in sq.ft (with the pieces it makes)')
-              else if (!isPcsUnit(f['unit'])) // round 108: PCS needs no sq.ft box
-                Fld(l: 'Sq.ft per unit', req: true, t: 'number', e: er('sqft'), v: f['sqft'], c: (v) => s('sqft', v), ph: 'e.g. 32 for 8x4', hint: 'Auto-filled from size (e.g. 8x4)'),
+                Fld(l: 'SQFT Per Unit (one piece)', t: 'number', e: er('af'), v: f['af'], c: (v) => s('af', v), ph: 'e.g. 32 for 8x4', hint: 'Stock is shown in sq.ft (with the pieces it makes)'),
             ]),
           ]),
         ),

@@ -94,29 +94,30 @@ void main() {
     expect(catDefaultErr({'hsn': '4412', 'sell': '10'}), isEmpty);
   });
 
-  test('PCS needs no sq.ft per unit; other units still do', () {
+  // round 131: only the Sq.Ft unit has a "SQFT Per Unit" box – no other unit asks for sq.ft any more
+  test('PCS needs no sq.ft per unit; round 131: no other unit does either', () {
     final db = book();
     expect(isPcsUnit('Pcs'), isTrue);
     expect(isPcsUnit('PCS'), isTrue);
     expect(isPcsUnit('Sheet'), isFalse);
     final base = {'name': 'New Ply', 'cat': 'LAM', 'hsn': '4412', 'gst': '18', 'obQty': '0', 'obRate': '0', 'sqft': ''};
     expect(prodErr({...base, 'unit': 'Pcs'}, db, true)['sqft'], isNull);
-    expect(prodErr({...base, 'unit': 'Sheet'}, db, true)['sqft'], isNotNull);
+    expect(prodErr({...base, 'unit': 'Sheet'}, db, true)['sqft'], isNull);
   });
 
-  testWidgets('Product form: PCS hides the sq.ft box; Sheet shows it', (t) async {
+  testWidgets('Product form: PCS and Sheet hide the sq.ft box; round 131: only Sq.Ft shows SQFT Per Unit', (t) async {
     await open(t, ProductForm(done: () {}));
     final st = t.state(find.byType(ProductForm)) as dynamic;
     st.s('unit', 'Sheet');
     await t.pump();
-    expect(find.textContaining('Sq.ft per unit', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Sq.ft per unit', findRichText: true), findsNothing);
     st.s('unit', 'Pcs');
     await t.pump();
     expect(find.textContaining('Sq.ft per unit', findRichText: true), findsNothing);
     expect(find.textContaining('Sq.ft per piece', findRichText: true), findsNothing);
     st.s('unit', 'Sq.Ft');
     await t.pump();
-    expect(find.textContaining('Sq.ft per piece', findRichText: true), findsOneWidget);
+    expect(find.textContaining('SQFT Per Unit', findRichText: true), findsOneWidget);
   });
 
   testWidgets('Product form: picking a category fills its HSN code, unit and selling price; a typed value is kept', (t) async {

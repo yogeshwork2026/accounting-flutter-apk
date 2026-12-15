@@ -22,6 +22,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/js.dart';
+import '../core/search.dart' show similarScore;
 import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
@@ -29,6 +30,7 @@ import '../ui/dictation.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'bilty.dart' show cropPhoto;
 import 'common.dart';
 import 'transfers.dart' show JournalEntryForm;
 
@@ -499,6 +501,11 @@ class AiChat extends ChangeNotifier {
         name = 'Photo ${istNow().hour.toString().padLeft(2, '0')}:${istNow().minute.toString().padLeft(2, '0')}';
         bytes = await x.readAsBytes();
         mime = 'image/jpeg';
+        // round 132: crop the photo before it is sent (Crop, Use full photo, or Cancel = nothing sent)
+        final cut = await cropForAi(Uint8List.fromList(bytes));
+        if (cut == null) return;
+        bytes = cut.$1;
+        mime = cut.$2;
       } else {
         // round 58: several photos / PDFs of one bill can be picked together (they make ONE challan / purchase)
         final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'], dialogTitle: 'Pick PDFs or images');
@@ -2429,6 +2436,11 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         opts.insert(0, [rawVal, rawVal]);
       }
     }
+    // round 131: a list that also takes a new value (the party's Area / Category): the existing ones, then
+    // "+ Create new …" which asks for the name – nothing is made up from a typo
+    final allowNew = type == 'select' && f['allowNew'] == true;
+    const newKey = '__new__';
+    if (allowNew) opts.add([newKey, '➕ Create new ${str(f['label']).toLowerCase()}…']);
     final showErr = str(f['error']).isNotEmpty && val.trim().isNotEmpty && val.trim() == (init[k] ?? '').trim();
     final label = str(f['label']);
     final t = switch (type) {
@@ -2454,8 +2466,17 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         o: type == 'select' ? opts : null,
         ph: val.trim().isNotEmpty ? '' : (type == 'select' ? 'Select ${label.toLowerCase()}' : str(f['hint'])), // no placeholder when value exists
         e: showErr ? str(f['error']) : null,
-        hint: !showErr && type == 'select' && str(f['hint']).isNotEmpty ? str(f['hint']) : null,
-        c: (x) => setState(() => v[k] = x),
+        hint: !showErr && type == 'select' && str(f['hint']).isNotEmpty ? str(f['hint']) : (allowNew ? 'Pick an existing one, or Create new' : null),
+        c: (x) async {
+          if (allowNew && x == newKey) {
+            final n = (await askPrompt('Type the name of the new ${label.toLowerCase()}. It is made only when this form is confirmed.', title: 'New ${label.toLowerCase()}', placeholder: label, okText: 'Use'))?.trim() ?? '';
+            if (n.isEmpty || !mounted) return setState(() {});
+            // the same name in another case / spacing is the existing one
+            final same = opts.where((o) => o[0] != newKey && o[0].toLowerCase().replaceAll(RegExp(r'\s+'), ' ') == n.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')).firstOrNull;
+            return setState(() => v[k] = same?[0] ?? n);
+          }
+          setState(() => v[k] = x);
+        },
       ),
     );
   }
@@ -3336,7 +3357,16 @@ class _PickListState extends State<PickList> {
       final sa = a.toLowerCase().startsWith(words.first) ? 0 : 1, sb = b.toLowerCase().startsWith(words.first) ? 0 : 1;
       return sa != sb ? sa - sb : a.length - b.length;
     });
-    return hit;
+    // round 131: then the similar names (spelling differences, sound-alike spellings: "Shree"/"Shri", "Agrawal"/
+    // "Aggarwal"), best first – so a Debtor or Creditor typed a little differently is still offered
+    final got = hit.toSet();
+    final near = <(String, double)>[
+      for (final n in all)
+        // every word typed must be close to the name (a different party that shares one word is not offered)
+        if (!got.contains(n) && words.every((w) => similarScore(w, n) > 0)) (n, similarScore(q.text, n)),
+    ].where((e) => e.$2 > 0).toList()
+      ..sort((a, b) => b.$2 != a.$2 ? b.$2.compareTo(a.$2) : a.$1.length - b.$1.length);
+    return [...hit, ...near.take(30).map((e) => e.$1)];
   }
 
   String hi2(String what) => widget.hi ? '${what.isEmpty ? 'Search' : '$what search'} karein (${all.length})…' : 'Search $what (${all.length})…';
@@ -3472,4 +3502,16 @@ String aiNearWhole(double n) {
 String aiPieceUnitOf(Map<String, String> l) {
   final u = str(l['pu']).isNotEmpty ? str(l['pu']) : str(l['unit']);
   return u.isEmpty || RegExp(r'^sq', caseSensitive: false).hasMatch(u) ? 'Pcs' : u;
+}
+
+/// round 132: the crop step of a camera photo (AI Assistant, Pending Challan, SPH Orders). The cropped picture is made
+/// a JPEG again (smaller to send). Answers (bytes, mime), or null when the user cancelled.
+Future<(Uint8List, String)?> cropForAi(Uint8List photo, {int max = 1600, int quality = 80}) async {
+  final c = await cropPhoto(photo, title: 'Crop photo', hint: 'Drag the corners to keep only the bill / order, then tap Crop. Use full photo sends it as taken.');
+  if (c == null) return null;
+  if (identical(c, photo)) return (photo, 'image/jpeg');
+  final j = await AiChat.shrinkPhoto(c, max: max, quality: quality);
+  if (j != null) return (j, 'image/jpeg');
+  final png = c.length > 8 && c[0] == 0x89 && c[1] == 0x50;
+  return (c, png ? 'image/png' : 'image/jpeg');
 }

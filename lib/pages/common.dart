@@ -411,17 +411,18 @@ Uint8List xlsxBytes(String name, List<dynamic> head, List<List<dynamic>> rows) {
   return Uint8List.fromList(ZipEncoder().encode(arc));
 }
 
-/// round 21: a customer's name – in red, with a note, when a payment is due for more than 30 days (not Personal)
+/// round 21 / 131: a party's name in the colour of its due step – orange at 30 days, red after 40, blinking after 50,
+/// locked (a lock after the name) at 60. Debtors and Creditors alike; never for Personal.
 Widget partyWho(M db, dynamic id, String name, {String? s, M? row}) {
-  // round 117: a server row brings the party's due age with it (dueDays / dueSince), so the list needs no whole book
+  // round 117: a server row brings the party's due age with it (dueDays / dueSince / dueLevel), so the list needs no whole book
   if (row != null && row.containsKey('dueDays') && !store.full) {
     final n = n0(row['dueDays']).toInt();
-    final red = n > DUE_RED_DAYS;
-    return Who(name, s: s, red: red, tip: red ? 'Payment due for $n days (oldest unpaid challan ${dmy(row['dueSince'])})' : null);
+    final lv = row.containsKey('dueLevel') ? str(row['dueLevel']) : dueTier(n);
+    return Who(name, s: s, level: lv, tip: lv.isNotEmpty ? dueNoteOf(n, row['dueSince'], sup: str(row['partyType']).ifEmpty(str(row['type'])) == 'Supplier') : null);
   }
-  final red = id != null && dueRed(db, id);
-  return Who(name, s: s, red: red, tip: red ? dueNote(db, id) : null);
+  final lv = id == null ? '' : dueLevel(db, id);
+  return Who(name, s: s, level: lv, tip: lv.isNotEmpty ? dueNote(db, id) : null);
 }
 
-/// round 21: the colour of a customer's name as plain text (red when overdue), or [def]
-Color? dueColor(M db, dynamic id, [Color? def]) => id != null && store.full && dueRed(db, id) ? C.bad : def; // round 117: red once the whole book is in
+/// the colour of a party's name as plain text (orange / red by its due step), or [def]
+Color? dueColor(M db, dynamic id, [Color? def]) => id != null && store.full ? (dueTone(dueLevel(db, id)) ?? def) : def; // round 117: once the whole book is in

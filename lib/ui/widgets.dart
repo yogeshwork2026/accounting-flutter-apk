@@ -246,12 +246,25 @@ class Who extends StatelessWidget {
   final String n;
   final String? s;
 
-  /// round 21: the name in red (payment due for more than 30 days), with [tip] on hover / long press
+  /// round 21: the name in red (payment due), with [tip] on hover / long press
   final bool red;
   final String? tip;
-  const Who(this.n, {super.key, this.s, this.red = false, this.tip});
+
+  /// round 131: the due step – 'orange' (30 days), 'red' (more than 40), 'blink' (more than 50, the name blinks),
+  /// 'lock' (60 days: account locked, a lock after the name). Wins over [red] when given.
+  final String level;
+  const Who(this.n, {super.key, this.s, this.red = false, this.tip, this.level = ''});
   @override
   Widget build(BuildContext context) {
+    final lv = level.isNotEmpty ? level : (red ? 'red' : '');
+    final col = dueTone(lv);
+    Widget name = Text(
+      n,
+      style: ts(w: FontWeight.w600, color: col),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    if (lv == 'blink' || lv == 'lock') name = Blink(child: name);
     final w = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -262,16 +275,14 @@ class Who extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                n,
-                style: ts(w: FontWeight.w600, color: red ? C.bad : null),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: name),
+                if (lv == 'lock') ...[const SizedBox(width: 4), Ic('Lock', size: 12, color: C.bad)],
+              ]),
               if (s != null && s!.isNotEmpty)
                 Text(
                   s!,
-                  style: ts(size: Z.fsXs, color: red ? C.bad.withValues(alpha: .8) : C.mu, height: 1.1),
+                  style: ts(size: Z.fsXs, color: col != null ? col.withValues(alpha: .8) : C.mu, height: 1.1),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -282,6 +293,34 @@ class Who extends StatelessWidget {
     );
     return tip == null || tip!.isEmpty ? w : Tooltip(message: tip!, child: w);
   }
+}
+
+/// round 131: the colour of a due step ('' → none)
+Color? dueTone(String level) => switch (level) {
+      'orange' => C.warn,
+      'red' || 'blink' || 'lock' => C.bad,
+      _ => null,
+    };
+
+/// round 131: a party more than 50 days due – its name blinks (fades in and out)
+class Blink extends StatefulWidget {
+  final Widget child;
+  const Blink({super.key, required this.child});
+  @override
+  State<Blink> createState() => _BlinkState();
+}
+
+class _BlinkState extends State<Blink> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..repeat(reverse: true);
+  late final Animation<double> _a = Tween(begin: 1.0, end: .2).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(opacity: _a, child: widget.child);
 }
 
 // ───────── buttons ─────────
@@ -6518,6 +6557,7 @@ Widget ledgerLine({
   Widget? billTag,
   VoidCallback? onTap,
   VoidCallback? onEdit, // round 87: the Admin's Edit (Party Ledger) – a pencil at the end of the line
+  VoidCallback? onDelete, // round 131: Delete next to Edit (Party Ledger)
 }) {
   final (day, mon) = _dayMon(date);
   final isDr = debit != 0;
@@ -6529,7 +6569,7 @@ Widget ledgerLine({
           color: Colors.transparent,
           child: InkWell(mouseCursor: kClick, onTap: onTap, child: line),
         );
-  if (onEdit == null) return main;
+  if (onEdit == null && onDelete == null) return main;
   return IntrinsicHeight(
     child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(child: main),
@@ -6537,7 +6577,10 @@ Widget ledgerLine({
         padding: const EdgeInsets.only(top: 6, right: 4),
         alignment: Alignment.topCenter,
         decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bdCard))),
-        child: IconBtn('Pencil', tip: 'Edit (goes to Approvals)', onTap: onEdit),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (onEdit != null) IconBtn('Pencil', tip: 'Edit (goes to Approvals)', onTap: onEdit),
+          if (onDelete != null) IconBtn('Trash', tip: 'Delete this entry', onTap: onDelete),
+        ]),
       ),
     ]),
   );

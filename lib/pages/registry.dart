@@ -8,6 +8,7 @@ import 'categories.dart';
 import 'stock.dart';
 import 'parties.dart';
 import 'activity.dart';
+import 'challan_activity.dart';
 import 'doc.dart';
 import 'challans.dart';
 import 'daybook.dart';
@@ -49,6 +50,7 @@ final Map<String, PageBuilder> _views = {
   'Customers': (a) => PartiesPage(a, kind: 'Debtor'),
   'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
   'Activity Log': (a) => ActivityPage(a),
+  'WhatsApp Activity': (a) => WaActivityPage(a), // round 131
   // round 46: Pending approval / Approved / Deleted tabs (entry_tabs.dart) around the page's own list
   'Quotations': (a) => EntryTabs(module: 'quote', nav: a.nav, approved: QuotationsPage(a)),
   'Challans': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav) : AppCard(title: 'Challans', ic: 'Receipt', child: ChallanList(nav: a.nav))),
@@ -81,7 +83,7 @@ final Map<String, PageBuilder> _views = {
 /// round 116: pages that work without the whole book (their figures come from their own server APIs; names and
 /// dropdowns from the masters). Every other page shows its own small loader until the whole book is in.
 const bookFree = {
-  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', 'Activity Log', 'Pending Orders', 'SPH Orders',
+  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', 'Activity Log', 'WhatsApp Activity', 'Pending Orders', 'SPH Orders',
   'Capital', 'GST Summary', 'Challan Report', 'Users',
   // round 117: the server sends each row with the figures the phone used to work out from the whole book
   'Challans', 'Sales', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Expenses', 'Incomes', 'Transfer',

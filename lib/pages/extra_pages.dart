@@ -1195,6 +1195,22 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     await _patch({'waTemplates': body}, v ? '$label: WhatsApp turned on' : '$label: WhatsApp turned off');
   }
 
+  /// round 128: the body_2 text of the birthday / anniversary template as the Admin is typing it (not saved yet)
+  final Map<String, String> _b2 = {};
+  String _b2Saved(String k) => str(asMap(asMap(f['waTemplates'])[k])['body2']);
+
+  Future<void> _saveB2(String k, String label) async {
+    final v = (_b2[k] ?? _b2Saved(k)).replaceAll(RegExp(r'\s+'), ' ').trim();
+    // the templates as the server has them, with only this body_2 changed (the ticks stay as they are on screen)
+    final all = asMap(f['waTemplates']);
+    await _patch({
+      'waTemplates': {
+        for (final (kk, _, _) in _waKinds) kk: {...asMap(all[kk]), 'on': _waOn(kk), if (kk == k) 'body2': v},
+      },
+    }, v.isEmpty ? '$label: Warm Regards cleared – the company name will be sent' : '$label: Warm Regards saved');
+    if (mounted) setState(() => _b2.remove(k));
+  }
+
   Widget _whatsapp() {
     final d = asMap(f['waDefaults']);
     final blocked = f['waAllowed'] == false; // round 111: the Super Admin turned WhatsApp off for this shop / user
@@ -1208,7 +1224,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
         const SizedBox(height: 8),
-        for (final (k, label, name) in _waKinds)
+        for (final (k, label, name) in _waKinds) ...[
           _tick(
             key: ValueKey('waOn-$k'),
             value: _waOn(k),
@@ -1216,6 +1232,25 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
             sub: str(asMap(saved[k])['name']).ifEmpty(name),
             onChanged: (v) => _waTick(k, label, v),
           ),
+          // round 128: the text that goes in body_2 of the wishes template (body_1 is always the party's name)
+          if (k != 'challan')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
+              child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [
+                Fld(
+                  key: ValueKey('waBody2-$k'),
+                  l: 'Warm Regards',
+                  v: _b2[k] ?? _b2Saved(k),
+                  dis: !admin,
+                  ph: str(f['name']).ifEmpty('Company name'),
+                  c: (v) => setState(() => _b2[k] = v),
+                  width: 320,
+                ),
+                if (admin)
+                  btnFldW(Btn('Save', key: ValueKey('waBody2Save-$k'), icon: 'Save', onTap: _b2[k] == null || _b2[k]!.trim() == _b2Saved(k) ? null : () => _saveB2(k, label))),
+              ]),
+            ),
+        ],
         if (blocked)
           Text('WhatsApp is turned off for you by the Super Admin.', style: ts(size: Z.fsXs, color: C.warn))
         else if (f['waReady'] == false)

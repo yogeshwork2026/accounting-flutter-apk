@@ -454,16 +454,20 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       }
     });
     final rows = maps(data['rows']);
+    // round 132: no "Activity log" heading inside the page – the page header already has the title
     return AppCard(
-      title: 'Activity log',
-      ic: 'Activity',
-      action: Seg(v: u, c: (v) => setState(() => u = v), o: const [
-        ['', 'Everyone'],
-        ['admin', 'Administrator'],
-        ['manager', 'Manager']
-      ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(padding: const EdgeInsets.only(bottom: 10), child: Align(alignment: Alignment.centerLeft, child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search activity', maxWidth: 280))),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search activity', maxWidth: 280),
+            Seg(v: u, c: (v) => setState(() => u = v), o: const [
+              ['', 'Everyone'],
+              ['admin', 'Administrator'],
+              ['manager', 'Manager']
+            ]),
+          ]),
+        ),
         // round 6 (phone): one tidy card per entry – user with the role on the right, date and time, then the activity in normal size
         if (phoneLayout)
           busy && rows.isEmpty

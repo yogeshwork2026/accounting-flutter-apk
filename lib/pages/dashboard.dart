@@ -1,5 +1,6 @@
 // Port of dash.jsx Dashboard (the Top debtors / creditors, Cash & bank and recent payments panels were removed on request).
 // Every tile opens the page behind the number with the same dates and party; that page shows "Back to Dashboard".
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
 import '../core/api.dart';
@@ -11,6 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
+import 'parties.dart' show openPartyLedger;
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
 /// manager, a godown user with the Stock right); Products & Stocks only for a login without it
@@ -141,7 +143,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       ));
     } else if (dd == null) {
       children.add(Column(children: [
-        for (final n in [4, 5, 5]) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
+        // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
+        for (final n in (desktopApp && !kIsWeb && !isPhone(context) ? [6, 6, 5] : [4, 5, 5])) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -189,7 +192,65 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             page: 'Capital',
             extra: {'to': to});
       }
+      // round 131: the desktop app's cards, made once and placed in its own order below
+      final deskOrder = desktopApp && !kIsWeb && !isPhone(context);
+      Widget dueTile(String k, String key, String sub) {
+        final b = asMap(asMap(dd['dueDebtors'])[key]);
+        final n = n0(b['count']).toInt();
+        return tile(k, '$n ${n == 1 ? 'debtor' : 'debtors'}',
+            ic: key == 'locked' ? 'Lock' : 'Clock',
+            tone: n > 0 ? (key == 'locked' ? 'bad' : 'warn') : 'ok',
+            sub: n > 0 ? '${money(b['amount'])} due · $sub' : sub,
+            on: () => openDueDebtors(k, maps(b['parties'])));
+      }
+      final saleT = tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register');
+      final purchaseT = tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'});
+      final dayBookT = tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()});
+      final challanT = tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'});
+      final dueT = dueTile('Due Debtors (30 & 40 Days)', 'due', 'payment due 30 to 50 days');
+      final lockedT = dueTile('Locked Debtors (50 to 60 Days)', 'locked', 'more than 50 days · locked at 60');
+      final receiptT = tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'});
+      final paymentT = tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'});
+      final recvT = tile('Outstanding receivable', money(totalRecv),
+          ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? (Api.gstOnly ? 'GST ${money(r['gst'])}' : 'GST ${money(r['gst'])} · STP ${money(r['cash'])}') : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'});
+      final payT = tile('Outstanding payable', money(totalPay),
+          ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? (Api.gstOnly ? 'GST ${money(py['gst'])}' : 'GST ${money(py['gst'])} · STP ${money(py['cash'])}') : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'});
+      final stpT = tile('STP', money(dd['cash']),
+          ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current STP balance', page: 'Ledger', extra: {'acct': 'Cash'});
+      final bankT = tile('Bank balance', fmtBank(bBal),
+          ic: 'Landmark',
+          tone: bBal < -0.005 ? 'bad' : null,
+          sub: bks.length > 1 ? '${bks.length} bank accounts' : (bks.isNotEmpty && truthy(bks[0]['name']) ? acc(db, bks[0]['id']) : (bks.length == 1 ? '1 bank account' : 'No bank accounts')),
+          page: 'Bank Details');
+      final gstT = tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
+          ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary');
+      final stockT = tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
+        final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
+        final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
+        return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
+      }(), page: stockTilePage());
+      final profitT = tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
+          ic: 'TrendingUp',
+          tone: profitVal < -0.005 ? 'bad' : 'ok',
+          sub: hasNet
+              ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
+              : sale != 0
+                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
+                  : 'Gross profit on sales',
+          page: 'Reports',
+          extra: {'tab': 'pl'});
       children.addAll([
+        // round 131 (desktop app only – the phone app keeps its own layout): the cards in the exact order asked for
+        //   Row 1: Challan, Day Book, Due Debtors (30 & 40 Days), Locked Debtors (50 to 60 Days), Total Sale, Total Purchase
+        //   Row 2: Stock in Godown, Receipt, Payment, Outstanding Receivable, Outstanding Payable, Total Purchase
+        //   Row 3: STP, Bank Balance, GST, Profit, Capital
+        if (deskOrder) ...[
+          CardGrid(cols: 6, minW: 150, equal: true, children: [challanT, dayBookT, dueT, lockedT, saleT, purchaseT]),
+          const SizedBox(height: 14),
+          CardGrid(cols: 6, minW: 150, equal: true, children: [stockT, receiptT, paymentT, recvT, payT, purchaseT]),
+          const SizedBox(height: 14),
+          CardGrid(cols: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile].length, minW: 150, equal: true, children: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile]),
+        ] else ...[
         CardGrid(cols: 4, equal: true, children: [
           tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),
           tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'}),
@@ -278,6 +339,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           if (capTile != null) capTile,
         ]),
         ],
+        ],
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
         if (pa.isNotEmpty) ...[
           const SizedBox(height: 18),
@@ -362,3 +424,30 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
   }
 }
 
+
+/// round 131 (desktop Dashboard): the debtors of the Due / Locked card – name, days, oldest unpaid challan and the
+/// amount due; tap a name for its ledger
+void openDueDebtors(String title, List<M> rows) => openModal<void>(
+      (ctx) => rows.isEmpty
+          ? const Empty(t: 'No debtors here', s: 'No debtor is in this step right now.')
+          : Tbl(
+              h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount due'],
+              numCols: const {2, 4},
+              onRow: (i) {
+                Navigator.of(ctx).pop();
+                openPartyLedger(rows[i]['id']);
+              },
+              rows: [
+                for (final r in rows)
+                  [
+                    Who(str(r['name']), level: str(r['level']), tip: dueNoteOf(n0(r['days']).toInt(), r['since'])),
+                    str(r['area']).ifEmpty('—'),
+                    Text('${n0(r['days']).toInt()}', style: ts(w: FontWeight.w700, color: dueTone(str(r['level'])))),
+                    dmy(r['since']),
+                    money(r['amount']),
+                  ]
+              ],
+            ),
+      title: title,
+      wide: true,
+    );

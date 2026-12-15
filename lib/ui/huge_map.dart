@@ -4,6 +4,14 @@ import 'package:hugeicons/hugeicons.dart';
 const Map<String, List<List<dynamic>>> kHuge = {
   'LayoutDashboard': HugeIcons.strokeRoundedDashboardSquare01,
   'MessageCircle': HugeIcons.strokeRoundedBubbleChat, // round 81: Pending Orders / SPH Orders
+  // round 131: challan Activity / WhatsApp Activity
+  'History': HugeIcons.strokeRoundedWorkHistory,
+  'Gift': HugeIcons.strokeRoundedGift,
+  'Cake': HugeIcons.strokeRoundedBirthdayCake,
+  'Heart': HugeIcons.strokeRoundedFavourite,
+  'XCircle': HugeIcons.strokeRoundedCancelCircle,
+  'Bot': HugeIcons.strokeRoundedRobot01,
+  'Hourglass': HugeIcons.strokeRoundedHourglass,
   'Paperclip': HugeIcons.strokeRoundedAttachment01,
   'Users': HugeIcons.strokeRoundedUserMultiple,
   'Package': HugeIcons.strokeRoundedPackageOpen,

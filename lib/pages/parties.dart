@@ -1185,12 +1185,12 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
 /// round 48: a party's complete ledger as a PDF – the party's details on top (name, code, type, mobile, GST no.,
 /// address, category, balances), then every entry (GST and Cash) in date order. [share] sends it straight to the
 /// share sheet; otherwise the print preview opens. The Share of Debtors, Creditors and Debtors & Creditors uses it.
-Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
+Future<void> partyLedgerPdf(dynamic id, {bool share = false, String from = '', String to = ''}) async {
   final db = store.db!; // round 120: the rows come from the server's ledger; the party from the masters
   List<M> all;
   M r;
   try {
-    final x = await Api.report('ledger', {'account': 'P:$id', 'bill': '', 'pageSize': 'all', 'order': 'asc'});
+    final x = await Api.report('ledger', {'account': 'P:$id', 'bill': '', 'pageSize': 'all', 'order': 'asc', if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to}); // round 131: the period
     if (x is! Map || x['rows'] is! List) throw ApiError('Could not load the full ledger. Please try again.');
     r = asMap(x);
     all = maps(x['rows']);
@@ -1215,6 +1215,8 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false}) async {
     co,
     'Party ledger: ${str(p['name'])}',
     Api.gstOnly ? 'GST account · $nG entries · made ${fmtD(today())}' : 'GST and STP accounts · $nG GST + $nC STP entries · made ${fmtD(today())}', // round 92
+    if (from.isNotEmpty || to.isNotEmpty) // round 131: the period of the ledger
+      'Period: ${from.isEmpty ? 'from the start' : fmtD(from)} to ${to.isEmpty ? 'today' : fmtD(to)}${from.isNotEmpty ? ' · Opening b/f ${crdr(r['opening'])}' : ''} · Closing ${crdr(r['closing'])}',
   ];
   final info = <(String, String)>[
     if (str(p['code']).isNotEmpty) ('Code', str(p['code']).toUpperCase()),
@@ -1270,7 +1272,47 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String _pk = '';
   int lp = 1; // round 66: the desktop page shown
   M? get data => t.loaded ? t.meta : null;
-  M get _params => {'account': 'P:${widget.id}', 'bill': f == 'ALL' ? '' : f, 'order': 'asc'};
+  // round 131: the period – All, Till Today, Till Yesterday or a Custom From / To range
+  String per = 'all', cFrom = '', cTo = '';
+  (String, String) get _range => switch (per) {
+        'today' => ('', today()),
+        'yday' => ('', ymd(DateTime.parse(today()).subtract(const Duration(days: 1)))),
+        'custom' => (cFrom, cTo),
+        _ => ('', ''),
+      };
+  M get _params => {'account': 'P:${widget.id}', 'bill': f == 'ALL' ? '' : f, 'order': 'asc', if (_range.$1.isNotEmpty) 'from': _range.$1, if (_range.$2.isNotEmpty) 'to': _range.$2};
+
+  /// round 131: the period bar – All · Till Today · Till Yesterday · Custom (From / To), with the balance brought
+  /// forward and the closing balance of the period
+  Widget _periodBar(String Function(double) crdr) {
+    final (a, b) = _range;
+    final phone = isPhone(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Seg(key: const ValueKey('plPer'), v: per, c: (v) => setState(() => per = v), o: const [
+          ['all', 'All'],
+          ['today', 'Till Today'],
+          ['yday', 'Till Yesterday'],
+          ['custom', 'Custom'],
+        ]),
+        if (per == 'custom')
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            DateBox(width: phone ? 130 : 145, v: cFrom, clearable: true, max: cTo.isEmpty ? null : cTo, c: (v) => setState(() => cFrom = v)),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(color: C.mu))),
+            DateBox(width: phone ? 130 : 145, v: cTo, clearable: true, min: cFrom.isEmpty ? null : cFrom, c: (v) => setState(() => cTo = v)),
+          ]),
+        if (data != null && (a.isNotEmpty || b.isNotEmpty))
+          Text(
+            [
+              if (a.isNotEmpty) 'Opening b/f ${crdr(n0(data?['opening']))}',
+              'Closing${b.isNotEmpty ? ' on ${fmtD(b)}' : ''} ${crdr(n0(data?['closing']))}',
+            ].join(' · '),
+            style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2),
+          ),
+      ]),
+    );
+  }
   Future<void> _older() async {
     await t.older(_params, forKey: t.key);
     setS(() {});
@@ -1373,6 +1415,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       mainAxisSize: MainAxisSize.min,
       children: [
         _balCards(gstB, cashB, totB, crdr),
+        _periodBar(crdr),
         Padding(
           padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
           child: Row(
@@ -1411,6 +1454,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
                 onTap: () => openTxn({...row, 'partyId': widget.id}), // round 21 (127: with this ledger's party)
                 onEdit: _canEdit(row) ? () => editLedgerTxn({...row, 'partyId': widget.id}) : null, // round 87: Admin – the edit waits on Approvals
+                onDelete: canDeleteLedger(row) ? () => deleteLedgerTxn({...row, 'partyId': widget.id}) : null, // round 131
               ),
           ],
           loading: loading && data == null,
@@ -1429,16 +1473,18 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     double totB,
     String Function(double) crdr, {
     bool share = false,
-  }) => partyLedgerPdf(widget.id, share: share);
+  }) => partyLedgerPdf(widget.id, share: share, from: _range.$1, to: _range.$2);
 
   // round 87: Edit on every entry of the ledger for the Admin (not on the opening balance line)
   bool get _admin => isAdmin(ctl.me);
   bool _canEdit(M row) => _admin && str(row['type']) != 'Opening' && truthy(row['id'] ?? row['ref']);
+  // round 131: the Action column is there when any line can be edited or deleted
+  bool get _acts => _admin || t.rows.any(canDeleteLedger);
 
   Widget _build() {
     final db = store.db!;
     final a = 'P:${widget.id}';
-    final key = jsonOf([a, f]);
+    final key = jsonOf([a, f, _range.$1, _range.$2]);
     if (t.key != key) {
       t
         ..key = key
@@ -1487,6 +1533,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
       children: [
         // round 15: no party profile / KPI cards / recent list – only the three balances, then every transaction
         _balCards(gstB, cashB, totB, crdr),
+        _periodBar(crdr),
         Padding(
           padding: const EdgeInsets.only(top: 12, bottom: 10),
           child: Row(
@@ -1514,7 +1561,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         Tbl(
           loading: loading && data == null,
           empty: 'No ledger entries',
-          h: [...const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], if (_admin) ''],
+          h: [...const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], if (_acts) ''],
           numCols: const {4, 5, 6},
           onRow: (i) => openTxn({...rows[rows.length - 1 - i], 'partyId': widget.id}), // round 21: tap an entry to open its challan / receipt / voucher
           rows: [
@@ -1562,8 +1609,12 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                     ),
                   ),
                   // round 87: the Admin's Edit – the change is sent to Approvals and counts once it is approved there
-                  if (_admin)
-                    _canEdit(row) ? Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this entry – the change goes to Approvals', onTap: () => editLedgerTxn({...row, 'partyId': widget.id})) : '',
+                  // round 131: Delete next to Edit (the Admin, or a user with that module's Delete tick)
+                  if (_acts)
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      if (_canEdit(row)) Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this entry – the change goes to Approvals', onTap: () => editLedgerTxn({...row, 'partyId': widget.id})),
+                      if (canDeleteLedger(row)) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete this entry', onTap: () => deleteLedgerTxn({...row, 'partyId': widget.id})),
+                    ]),
                 ];
               }(),
           ],

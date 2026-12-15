@@ -32,7 +32,7 @@ import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'assistant.dart' show AiChat, showImagePreview;
+import 'assistant.dart' show AiChat, showImagePreview, cropForAi;
 import 'common.dart';
 import 'challan_review.dart'; // round 100
 
@@ -320,7 +320,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
         final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400, imageQuality: 88); // round 99: more detail for the AI
         if (x == null) return;
         final n = istNow();
-        got.add({'name': 'Photo ${n.hour.toString().padLeft(2, '0')}-${n.minute.toString().padLeft(2, '0')}-${n.second.toString().padLeft(2, '0')}.jpg', 'mime': 'image/jpeg', 'bytes': await x.readAsBytes()});
+        // round 132: crop the photo before it is sent (Crop, Use full photo, or Cancel = nothing sent)
+        final cut = await cropForAi(await x.readAsBytes(), max: 2400, quality: 88);
+        if (cut == null) return;
+        got.add({'name': 'Photo ${n.hour.toString().padLeft(2, '0')}-${n.minute.toString().padLeft(2, '0')}-${n.second.toString().padLeft(2, '0')}.${cut.$2 == 'image/png' ? 'png' : 'jpg'}', 'mime': cut.$2, 'bytes': cut.$1});
       } else {
         // pickFiles lets the user pick several files at once
         final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'csv'], dialogTitle: 'Photos or a document');
