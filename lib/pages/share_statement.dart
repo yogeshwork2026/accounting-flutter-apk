@@ -172,7 +172,7 @@ class _ShareStatementState extends State<_ShareStatement> {
       Text('1. Parties', style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
       const SizedBox(height: 6),
       Seg(key: const ValueKey('stWho'), v: who, c: (v) => setState(() => who = v), o: [
-        ['all', parties == null ? 'All Parties (Debtors & Creditors)' : 'All Parties (Debtors & Creditors) · ${all.length}'],
+        ['all', parties == null ? 'All Parties' : 'All Parties · ${all.length}'],
         ['custom', 'Custom Parties${picked.isEmpty ? '' : ' (${picked.length})'}'],
       ]),
       const SizedBox(height: 8),

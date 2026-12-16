@@ -700,11 +700,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   int get _filtersOn => (_preset == 'today' ? 0 : 1) + (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1);
 
   /// round 133: the parties of the list shown (category, tab Debtors / Creditors / Both, filters) for Share Statement
-  /// round 133 (update): from the "All categories" view – every debtor AND creditor of every category
-  void _shareStatement() => openShareStatement(
-        title: 'All Categories',
+  /// round 133 (update): from the ⋮ of a category on the "All categories" view – the debtors AND creditors of that category
+  void _shareStatement(String g) => openShareStatement(
+        title: g.ifEmpty('No category'),
         load: () async => [
-          for (final r in await _allRows('', side: 'all'))
+          for (final r in await _allRows(g, side: 'all'))
             () {
               final p = _p(r);
               return <String, dynamic>{'id': p['id'] ?? r['id'], 'name': p['name'], 'mobile': p['mobile'], 'group': p['group'] ?? p['area'], 'code': p['code']};
@@ -913,6 +913,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       }),
                     ),
                     pdfBtns(g),
+                    // round 133 (update): this category's statement on WhatsApp – All Parties / Custom Parties of it
+                    Btn(null, key: ValueKey('dcCatStatement-$g'), icon: 'Send', sm: true, tip: 'Share Statement', onTap: () => _shareStatement(g)),
                   ],
                 ),
               ];
@@ -1118,17 +1120,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               // the categories as tabs, the same as on the Debtors and Creditors pages
               catTabs,
               if (catView) ...[
-                Text(
-                  'Every category in its own row. Tap a category to see its debtors and creditors. The buttons on a row print / download${mobileShare ? ' / share' : ''} that category; the buttons on top do all categories together.',
-                  style: ts(size: Z.fsXs, color: C.mu),
-                ),
-                const SizedBox(height: 8),
-                // round 133 (update): Share Statement (WhatsApp) – All Parties (Debtors & Creditors) or Custom Parties
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Btn.primary('Share Statement', key: const ValueKey('dcShareStatement'), icon: 'Send', tip: 'Send the GST / STP statement PDF on WhatsApp to all or picked parties', onTap: _shareStatement),
-                ),
-                const SizedBox(height: 8),
+                // round 133 (update): no help text and no Share Statement button on top – Share Statement is in each category's ⋮
                 catTable(),
               ] else ...[
                 // round 22: no extra Categories / PDF / Share row on the phone – the "All categories" tab goes back, and PDF /
