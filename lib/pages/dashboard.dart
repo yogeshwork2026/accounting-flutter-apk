@@ -147,8 +147,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     } else if (dd == null) {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
-        // round 133: desktop 6 / 5 / 5 on a six-column grid, so every card has the same width
-        for (final n in (deskCards ? [6, 5, 5] : [4, 5, 5])) ...[CardGrid(cols: deskCards ? 6 : n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
+        // round 133 (update): desktop 5 / 5 / 5 (GST only) or 5 / 5 / 6 (GST + STP)
+        for (final n in (deskCards ? [5, 5, Api.gstOnly ? 5 : 6] : [4, 5, 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -245,16 +245,21 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           extra: {'tab': 'pl'});
       children.addAll([
         // round 131 (desktop app only – the phone app keeps its own layout): the cards in the exact order asked for
-        //   Row 1: Challan, Day Book, Due Debtors (30 & 40 Days), Locked Debtors (50 to 60 Days), Total Sale, Total Purchase
-        //   Row 2: Stock in Godown, Receipt, Payment, Outstanding Receivable, Outstanding Payable (round 133: duplicate Total Purchase removed)
-        //   Row 3: STP, Bank Balance, GST, Profit, Capital
+        //   round 133 (update): in this order, 5 to a row – Challan, Day Book, Due Debtors, Locked Debtors, Total Sale |
+        //   Total Purchase, Stock in Godown, Receipt, Payment, Outstanding Receivable | Outstanding Payable, STP (GST + STP
+        //   view only), Bank Balance, GST, Profit, Capital
         if (deskOrder) ...[
-          CardGrid(cols: 6, minW: 128, equal: true, children: [challanT, dayBookT, dueT, lockedT, saleT, purchaseT]),
-          const SizedBox(height: 14),
-          // round 133: the second Total Purchase card is gone; every row is on the same six-column grid (same card width)
-          CardGrid(cols: 6, minW: 128, equal: true, children: [stockT, receiptT, paymentT, recvT, payT]),
-          const SizedBox(height: 14),
-          CardGrid(cols: 6, minW: 128, equal: true, children: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile]),
+          // round 133 (update): 5 cards a row. GST only: 5 / 5 / 5. GST + STP (STP card too): 5 / 5 / 6.
+          ...() {
+            final all = [challanT, dayBookT, dueT, lockedT, saleT, purchaseT, stockT, receiptT, paymentT, recvT, payT, if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile];
+            final rows = [all.sublist(0, 5), all.sublist(5, 10), all.sublist(10)];
+            return [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const SizedBox(height: 14),
+                CardGrid(cols: rows[i].length < 5 ? 5 : rows[i].length, minW: 128, equal: true, children: rows[i]),
+              ],
+            ];
+          }(),
         ] else ...[
         CardGrid(cols: 4, equal: true, children: [
           tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),

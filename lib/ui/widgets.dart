@@ -831,7 +831,7 @@ class Stat extends StatelessWidget with TwoUp {
             ? 'green'
             : _tint[icon] ?? auto[1]);
     final phone = isPhone(context);
-    if (desk && !phone) return _deskCard(icon, col, MediaQuery.sizeOf(context).width < 1180 ? 3 : 2);
+    if (desk && !phone) return _deskCard(icon, col, MediaQuery.sizeOf(context).width < 1600 ? 3 : 2);
     final size = phone
         ? (v.length > 13
               ? 14.0
@@ -5974,6 +5974,8 @@ class CheckTile extends StatelessWidget {
   final bool dense;
   final EdgeInsetsGeometry? contentPadding;
   final ListTileControlAffinity controlAffinity;
+  /// round 133: only the box itself ticks / unticks – a click on the text does nothing (Settings)
+  final bool boxOnly;
   const CheckTile({
     super.key,
     this.value,
@@ -5983,9 +5985,27 @@ class CheckTile extends StatelessWidget {
     this.dense = false,
     this.contentPadding,
     this.controlAffinity = ListTileControlAffinity.leading,
+    this.boxOnly = false,
   });
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => boxOnly
+      ? Padding(
+          padding: contentPadding ?? const EdgeInsets.symmetric(horizontal: 16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Checkbox(value: value, onChanged: onChanged, activeColor: C.ac, mouseCursor: onChanged == null ? null : kClick),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [?title, if (subtitle != null) ...[const SizedBox(height: 2), subtitle!]]),
+                ),
+              ),
+            ]),
+          ),
+        )
+      : Material(
     type: MaterialType.transparency,
     child: CheckboxListTile(
       value: value,

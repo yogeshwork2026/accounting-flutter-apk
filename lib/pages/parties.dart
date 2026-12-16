@@ -824,18 +824,6 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     }
   }
 
-  /// round 133: every party of this list (category, City / Outer, search) for Share Statement
-  Future<List<M>> _allParties() async {
-    final out = <M>[];
-    for (var p = 1; p <= 100; p++) {
-      final r = listOf(await Api.report('parties', {'type': kind, 'search': q, 'group': gf, 'loc': lf, 'page': p, 'pageSize': 500}));
-      out.addAll(maps(r['rows']));
-      if (p >= n0(r['pages']).toInt()) break;
-    }
-    return out;
-  }
-
-  Widget get _more => StatementMenu(title: '${isCred ? 'Creditors' : 'Debtors'}${gf.isEmpty ? '' : ' · $gf'}', load: _allParties);
 
   @override
   Widget build(BuildContext context) {
@@ -1037,6 +1025,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                     Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
                     Btn('Print / PDF', icon: 'Printer', sm: true, tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(p['id'])),
                     Btn('Share', icon: 'Share2', sm: true, tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(p['id'], share: true)),
+                    partyStatementBtn(p, sm: true), // round 133 (update): this party's statement on WhatsApp
                     if (pe) Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit party', onTap: () => _edit(partiesOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull ?? p)),
                     if (pd) Btn.bad('Delete', icon: 'Trash', sm: true, tip: 'Delete party', onTap: () => _del(p)),
                   ];
@@ -1074,7 +1063,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             buttons: [
               if (pa)
                 sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
-              _more, // round 133: ⋮ → Share Statement
+              // round 133 (update): no page ⋮ Share Statement here – it is per party (the row actions) and on Debtors & Creditors › All categories
             ],
           ),
           // round 34: search on top → the 4 cards → tabs / filters → the list
@@ -1172,8 +1161,6 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                     tip: 'Alt + N',
                     onTap: () => _edit(null),
                   ),
-                const SizedBox(width: 8),
-                _more, // round 133: ⋮ → Share Statement
               ]),
             ],
           ),

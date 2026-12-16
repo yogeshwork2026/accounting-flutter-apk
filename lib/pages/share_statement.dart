@@ -67,17 +67,30 @@ Future<void> openShareStatement({required String title, required StatementPartie
       maxWidth: 620,
     );
 
+/// round 133 (update): Share Statement of ONE party (the ⋮ menu of a party on Debtors & Creditors, Debtors, Creditors) –
+/// straight to GST / STP / GST + STP and the period. [party]: {id, name, mobile}
+Future<void> openPartyStatement(M party) => openModal<void>(
+      (ctx) => _ShareStatement(title: str(party['name']), load: () async => [party], single: true, close: () => Navigator.of(ctx).pop()),
+      title: 'Share Statement – ${str(party['name'])}',
+      maxWidth: 560,
+    );
+
+/// the party ⋮ item / button: Share Statement on WhatsApp
+Widget partyStatementBtn(M party, {bool sm = false}) => Btn('Share Statement', key: ValueKey('stOne-${party['id']}'), icon: 'Send', sm: sm, tip: 'Send the GST / STP statement PDF on WhatsApp', onTap: () => openPartyStatement(party));
+
 class _ShareStatement extends StatefulWidget {
   final String title;
   final StatementParties load;
   final VoidCallback close;
-  const _ShareStatement({required this.title, required this.load, required this.close});
+  /// one party: no party step, Back is not shown
+  final bool single;
+  const _ShareStatement({required this.title, required this.load, required this.close, this.single = false});
   @override
   State<_ShareStatement> createState() => _ShareStatementState();
 }
 
 class _ShareStatementState extends State<_ShareStatement> {
-  int step = 1;
+  late int step = widget.single ? 2 : 1;
   String who = 'all'; // all | custom
   String ledger = 'GST';
   late String to = today(), from = addDays(today(), -90);
@@ -159,7 +172,7 @@ class _ShareStatementState extends State<_ShareStatement> {
       Text('1. Parties', style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
       const SizedBox(height: 6),
       Seg(key: const ValueKey('stWho'), v: who, c: (v) => setState(() => who = v), o: [
-        ['all', parties == null ? 'All Parties' : 'All Parties (${all.length})'],
+        ['all', parties == null ? 'All Parties (Debtors & Creditors)' : 'All Parties (Debtors & Creditors) · ${all.length}'],
         ['custom', 'Custom Parties${picked.isEmpty ? '' : ' (${picked.length})'}'],
       ]),
       const SizedBox(height: 8),
@@ -199,8 +212,17 @@ class _ShareStatementState extends State<_ShareStatement> {
 
   Widget _step2() {
     final n = chosen.length;
+    final one = widget.single && n == 1 ? chosen.first : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Text('$n part${n == 1 ? 'y' : 'ies'} picked', style: ts(size: 12.5, color: C.mu)),
+      if (widget.single && parties == null)
+        const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator(minHeight: 2))
+      else if (one != null)
+        Text(
+          _hasMobile(one) ? 'WhatsApp: ${str(one['mobile'])}' : 'This party has no mobile number – add it in the party details first.',
+          style: ts(size: 12.5, color: _hasMobile(one) ? C.mu : C.warn, w: FontWeight.w600),
+        )
+      else
+        Text('$n part${n == 1 ? 'y' : 'ies'} picked', style: ts(size: 12.5, color: C.mu)),
       const SizedBox(height: 10),
       Text('2. Ledger', style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
       const SizedBox(height: 6),
@@ -233,9 +255,9 @@ class _ShareStatementState extends State<_ShareStatement> {
       ),
       const SizedBox(height: 14),
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Btn('Back', icon: 'ChevronLeft', onTap: sending ? null : () => setState(() => step = 1)),
+        widget.single ? Btn('Cancel', onTap: sending ? null : widget.close) : Btn('Back', icon: 'ChevronLeft', onTap: sending ? null : () => setState(() => step = 1)),
         const SizedBox(width: 8),
-        Btn.primary(sending ? 'Sending…' : 'Send on WhatsApp', key: const ValueKey('stSend'), icon: 'Send', onTap: sending ? null : _send),
+        Btn.primary(sending ? 'Sending…' : 'Send on WhatsApp', key: const ValueKey('stSend'), icon: 'Send', onTap: sending || chosen.isEmpty || (one != null && !_hasMobile(one)) ? null : _send),
       ]),
     ]);
   }

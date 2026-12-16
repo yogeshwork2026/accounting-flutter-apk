@@ -9,7 +9,7 @@ import 'package:plywood_accounts/core/logic.dart';
 import 'package:plywood_accounts/core/paper.dart';
 import 'package:plywood_accounts/pages/challan_review.dart';
 import 'package:plywood_accounts/pages/print.dart' show buildDocPdf;
-import 'package:plywood_accounts/ui/widgets.dart' show navKey;
+import 'package:plywood_accounts/ui/widgets.dart' show navKey, CheckTile;
 import 'round132_test.dart' as r132;
 import 'round100_test.dart' as r100;
 
@@ -49,5 +49,15 @@ void main() {
     await t.tap(find.byKey(const ValueKey('reviewSave')));
     await t.pump();
     expect(out?['print'], isNull);
+  });
+
+  testWidgets('Settings ticks: only the box ticks, a click on the text does nothing', (t) async {
+    final got = <bool?>[];
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: CheckTile(boxOnly: true, value: false, onChanged: got.add, title: const Text('Birthday Wishes'), subtitle: const Text('birthday_wishes')))));
+    await t.tap(find.text('Birthday Wishes'));
+    await t.tap(find.text('birthday_wishes'));
+    expect(got, isEmpty);
+    await t.tap(find.byType(Checkbox));
+    expect(got, [true]);
   });
 }

@@ -700,10 +700,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   int get _filtersOn => (_preset == 'today' ? 0 : 1) + (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1);
 
   /// round 133: the parties of the list shown (category, tab Debtors / Creditors / Both, filters) for Share Statement
-  void _shareStatement(String g) => openShareStatement(
-        title: '${g.isEmpty ? 'All Categories' : g}${tab == 'recv' ? ' · Debtors' : tab == 'pay' ? ' · Creditors' : ''}',
+  /// round 133 (update): from the "All categories" view – every debtor AND creditor of every category
+  void _shareStatement() => openShareStatement(
+        title: 'All Categories',
         load: () async => [
-          for (final r in await _allRows(g, side: tab))
+          for (final r in await _allRows('', side: 'all'))
             () {
               final p = _p(r);
               return <String, dynamic>{'id': p['id'] ?? r['id'], 'name': p['name'], 'mobile': p['mobile'], 'group': p['group'] ?? p['area'], 'code': p['code']};
@@ -729,10 +730,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           tooltip: '',
           position: PopupMenuPosition.under,
           constraints: const BoxConstraints(minWidth: 240),
-          onSelected: (how) => how == 'statement' ? _shareStatement(g) : _out(g, how),
+          onSelected: (how) => _out(g, how),
           itemBuilder: (_) => [
-            // round 133: Share Statement on WhatsApp – All Parties or Custom Parties of this list, then GST / STP / GST + STP
-            shareStatementItem(),
+            // round 133 (update): Share Statement is not in this menu any more – it is on the "All categories" view
             for (final (how, ic, label) in items)
               PopupMenuItem<String>(
                 key: ValueKey('dc${how[0].toUpperCase()}${how.substring(1)}-$g'),
@@ -1123,6 +1123,12 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                   style: ts(size: Z.fsXs, color: C.mu),
                 ),
                 const SizedBox(height: 8),
+                // round 133 (update): Share Statement (WhatsApp) – All Parties (Debtors & Creditors) or Custom Parties
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Btn.primary('Share Statement', key: const ValueKey('dcShareStatement'), icon: 'Send', tip: 'Send the GST / STP statement PDF on WhatsApp to all or picked parties', onTap: _shareStatement),
+                ),
+                const SizedBox(height: 8),
                 catTable(),
               ] else ...[
                 // round 22: no extra Categories / PDF / Share row on the phone – the "All categories" tab goes back, and PDF /
@@ -1146,6 +1152,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
     Btn('Print / PDF', icon: 'Printer', tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(id)),
     Btn('Share', icon: 'Share2', tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(id, share: true)),
+    // round 133 (update): this party's statement on WhatsApp (GST / STP / GST + STP, period)
+    partyStatementBtn({'id': id, 'name': full['name'], 'mobile': full['mobile'], 'group': full['group'] ?? full['area']}),
   ];
   Widget _dcCard(M r, bool all) {
     final p = _p(r), id = p['id'] ?? r['id'];
