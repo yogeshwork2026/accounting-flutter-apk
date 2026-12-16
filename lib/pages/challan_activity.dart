@@ -472,7 +472,7 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
   String _fk = '';
 
   Color _stCol(String s) => s == 'Failed' ? C.bad : s == 'Pending' ? C.warn : C.ok;
-  String _typeIc(String k) => k == 'birthday' ? 'Cake' : k == 'anniversary' ? 'Heart' : 'Receipt';
+  String _typeIc(String k) => k == 'birthday' ? 'Cake' : k == 'anniversary' ? 'Heart' : k == 'statement' || k == 'weekly' ? 'FileText' : 'Receipt'; // round 133: statements
 
   @override
   Widget build(BuildContext context) {
@@ -537,12 +537,14 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
           ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Seg(key: const ValueKey('waType'), v: type, c: (v) => setState(() => type = v), o: const [
+            HScroll(thin: true, child: Seg(key: const ValueKey('waType'), v: type, c: (v) => setState(() => type = v), o: const [
               ['', 'All types'],
               ['challan', 'Challan Approved'],
               ['birthday', 'Birthday'],
               ['anniversary', 'Anniversary'],
-            ]),
+              ['statement', 'Statement'], // round 133: Share Statement
+              ['weekly', 'Weekly Statement'], // round 133: every Monday 8:30 AM
+            ])),
             if (status.isNotEmpty) Btn('Show all ($status ×)', sm: true, onTap: () => setState(() => status = '')),
             Row(mainAxisSize: MainAxisSize.min, children: [
               DateBox(width: 140, v: from, clearable: true, c: (v) => setState(() => from = v)),
@@ -598,7 +600,7 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
     } else {
       openModal<void>(
         (ctx) => ActivityEntryView(
-          e: {'action': 'whatsapp', 'at': r['at'], 'user': r['user'], 'summary': '${r['type']} to ${str(r['party']).ifEmpty('the party')}', 'data': {'status': r['status'], 'mobile': r['mobile'], 'template': r['template'], 'error': r['error']}},
+          e: {'action': 'whatsapp', 'at': r['at'], 'user': r['user'], 'summary': '${r['type']} to ${str(r['party']).ifEmpty('the party')}${str(r['activity']).isNotEmpty && str(r['ledger']).isNotEmpty ? ' · ${r['activity']}' : ''}', 'data': {'status': r['status'], 'mobile': r['mobile'], 'template': r['template'], 'error': r['error'], if (str(r['due']).isNotEmpty) 'outstanding': r['due']}},
           ch: {'no': str(r['type']), 'partyName': r['party']},
         ),
         title: str(r['type']),
@@ -625,6 +627,7 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
           const SizedBox(height: 6),
           Text(str(r['party']).ifEmpty('—'), style: ts(w: FontWeight.w600)),
           Text([str(r['mobile']), if (str(r['challanNo']).isNotEmpty) 'Challan ${r['challanNo']}'].where((s) => s.isNotEmpty).join(' · '), style: ts(size: 12.5, color: C.tx2)),
+          if (str(r['ledger']).isNotEmpty) Text(str(r['activity']), style: ts(size: 12.5, color: C.tx2)), // round 133: statement, period, outstanding
           Text('${_when(r['at'])}${str(r['user']).isNotEmpty ? ' · ${r['user']}' : ''}', style: ts(size: 12, color: C.mu)),
           if (str(r['error']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(str(r['error']), style: ts(size: 12, color: C.bad))),
         ]),

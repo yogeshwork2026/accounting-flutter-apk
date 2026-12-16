@@ -102,7 +102,7 @@ void main() {
     expect(find.textContaining('64 sq.ft'), findsWidgets, reason: '2 Pcs × 32 sq.ft');
     expect(find.text('₹1,600.00'), findsOneWidget, reason: '64 sq.ft × ₹25');
     expect(find.text('₹1,900.00'), findsWidgets, reason: 'sub total and total 1,600 + 300');
-    expect(find.text('Save as shown'), findsOneWidget);
+    expect(find.text('Create'), findsOneWidget);
     expect(find.text('Make Any Changes'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.textContaining('If everything is right'), findsNothing, reason: 'no long instructions in the window');
@@ -111,7 +111,7 @@ void main() {
   testWidgets('lines the AI was not sure about are listed and the button says Checked – Save', (t) async {
     await pumpReview(t, form(), checks: ['2814 MBK: qty 2 or 3?']);
     expect(find.text('• 2814 MBK: qty 2 or 3?'), findsOneWidget);
-    expect(find.text('Checked – Save'), findsOneWidget);
+    expect(find.text('Checked – Create'), findsOneWidget);
   });
 
   testWidgets('Make Any Changes: the details become a form; Save sends the changed lines', (t) async {

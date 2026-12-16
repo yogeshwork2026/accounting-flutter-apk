@@ -2,7 +2,8 @@
 //
 // Shown INSIDE the AI's last message of the thread (no pop-up, no new screen): party, date, bill type and every product line with
 // its qty, rate and amount, and the totals – only the details, no long instructions. Two buttons:
-//   • Save as shown (or "Checked – Save" when the AI was not sure about some lines – those are listed in the window)
+//   • Create (or "Checked – Create" when the AI was not sure about some lines – those are listed in the window)
+//   • round 133: Create + Print – the challan is created, then its print opens by itself with 2 copies
 //   • Make Any Changes – the same card becomes a form: party, date, bill type and the product lines (product, qty,
 //     rate, add / remove) can be changed, then Save. The changes go to the server with the save, through the same
 //     checks as the AI Assistant's final form.
@@ -89,14 +90,16 @@ class _ChallanReviewState extends State<ChallanReview> {
           if (str(lines[i]['product']).trim().isNotEmpty && !(n0(lines[i]['qty']) > 0)) 'Line ${i + 1}: enter the qty',
       ];
 
-  void _save() {
-    if (widget.enabled) widget.onDone({'action': 'save'});
+  // round 133: Create, or Create + Print (the challan is made first, then its print opens with 2 copies)
+  void _save({bool print = false}) {
+    if (widget.enabled) widget.onDone({'action': 'save', if (print) 'print': true});
   }
 
-  void _saveEdits() {
+  void _saveEdits({bool print = false}) {
     if (problems.isNotEmpty || !widget.enabled) return;
     widget.onDone({
       'action': 'edits',
+      if (print) 'print': true,
       'edits': {
         'fields': {for (final f in fields) if (str(f['type']) != 'items' && str(f['key']) != 'items') str(f['key']): (v[str(f['key'])] ?? '').trim()},
         'lines': [for (final l in filled) {'product': str(l['product']).trim(), 'qty': str(l['qty']).trim(), 'rate': str(l['rate']).trim(), 'gst': str(l['gst']).trim()}],
@@ -239,7 +242,8 @@ class _ChallanReviewState extends State<ChallanReview> {
       if (need) ...[const SizedBox(height: 12), _checks()],
       const SizedBox(height: 16),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        Btn.primary(need ? 'Checked – Save' : 'Save as shown', key: const ValueKey('reviewSave'), icon: need ? 'CheckCircle' : 'Save', onTap: widget.enabled ? _save : null),
+        Btn.primary(need ? 'Checked – Create' : 'Create', key: const ValueKey('reviewSave'), icon: need ? 'CheckCircle' : 'Save', onTap: widget.enabled ? _save : null),
+        Btn.primary(need ? 'Checked – Create + Print' : 'Create + Print', key: const ValueKey('reviewSavePrint'), icon: 'Printer', tip: 'Create the challan, then print it (2 copies)', onTap: widget.enabled ? () => _save(print: true) : null),
         Btn('Make Any Changes', key: const ValueKey('reviewChange'), icon: 'Pencil', onTap: widget.enabled ? () => setState(() => edit = true) : null),
       ]),
     ]);
@@ -349,7 +353,8 @@ class _ChallanReviewState extends State<ChallanReview> {
       if (probs.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(probs.join(' · '), style: ts(size: 12.5, color: C.bad))),
       const SizedBox(height: 16),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        Btn.primary('Save', key: const ValueKey('reviewSaveEdits'), icon: 'Save', onTap: probs.isEmpty && widget.enabled ? _saveEdits : null),
+        Btn.primary('Create', key: const ValueKey('reviewSaveEdits'), icon: 'Save', onTap: probs.isEmpty && widget.enabled ? _saveEdits : null),
+        Btn.primary('Create + Print', key: const ValueKey('reviewSaveEditsPrint'), icon: 'Printer', tip: 'Create the challan, then print it (2 copies)', onTap: probs.isEmpty && widget.enabled ? () => _saveEdits(print: true) : null),
         Btn('Cancel changes', icon: 'X', onTap: () => setState(() {
           edit = false;
           v = {...v0};

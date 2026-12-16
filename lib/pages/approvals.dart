@@ -213,8 +213,13 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
     final data = asMap(ai ? p['args'] : p['data']);
     final keys = [
       for (final e in data.entries)
-        if (!_SKIP.contains(e.key) && !e.key.startsWith('_') && (e.value == null || e.value is String || e.value is num || e.value is bool) && !str(e.value).startsWith('data:')) e.key,
+        if (!_SKIP.contains(e.key) && !e.key.startsWith('_') && (e.value == null || e.value is String || e.value is num || e.value is bool) && !str(e.value).startsWith('data:') &&
+            !(e.key == 'cid' && data.containsKey('categoryId'))) // round 133: one Category box (categoryId and cid are the same)
+          e.key,
     ];
+    // round 133: the category of a product is picked by its NAME (the box showed the category id)
+    final catKeys = {'categoryId', 'cid', if (str(b['module']) == 'product') ...['cat', 'category', 'subCategory']};
+    final catOpts = [for (final c in catsOf(store.db ?? {})) [str(c['id']), catName(store.db ?? {}, c['id'])]]..sort((a, b) => a[1].toLowerCase().compareTo(b[1].toLowerCase()));
     if (keys.isEmpty) {
       notify('This request has no fields that can be edited here');
       return false;
@@ -234,7 +239,9 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
                       Seg(v: f[k]!, c: (v) => set(() => f[k] = v), o: const [['Yes', 'Yes'], ['No', 'No']]),
                     ]),
                   )
-                : Fld(l: _LABELS[k] ?? _pretty(k), v: f[k], t: data[k] is num ? 'number' : (k == 'date' || k.endsWith('Date')) ? 'date' : null, c: (v) => set(() => f[k] = v)),
+                : catKeys.contains(k)
+                    ? Fld(key: ValueKey('apCat-$k'), l: k == 'subCategory' ? 'Sub-category' : 'Category', v: f[k], o: catOpts, c: (v) => set(() => f[k] = v))
+                    : Fld(l: _LABELS[k] ?? _pretty(k), v: f[k], t: data[k] is num ? 'number' : (k == 'date' || k.endsWith('Date')) ? 'date' : null, c: (v) => set(() => f[k] = v)),
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
@@ -258,6 +265,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
         out[k] = data[k] == null && v.isEmpty ? null : v;
       }
     }
+    if (keys.contains('categoryId') && data.containsKey('cid')) out['cid'] = out['categoryId']; // round 133: kept the same
     try {
       await Api.api('/approvals/${str(b['batch'])}/parts/${n0(p['seq']).toInt()}', method: 'PUT', body: {'data': out});
       return true;
@@ -637,7 +645,7 @@ const _LABELS = {
   'date': 'Date', 'no': 'Number', 'party': 'Party', 'supplier': 'Supplier', 'customer': 'Customer', 'bill': 'Account', 'inv': 'Invoice no',
   'invNo': 'Invoice no', 'invoice': 'Invoice no', 'ref': 'Reference', 'vno': 'Voucher no', 'amt': 'Amount', 'amount': 'Amount', 'total': 'Total',
   'paid': 'Paid', 'due': 'Due', 'taxable': 'Taxable', 'tax': 'GST', 'freight': 'Freight', 'disc': 'Discount (₹)', 'discPct': 'Discount %',
-  'nar': 'Narration', 'note': 'Note', 'status': 'Status', 'mode': 'Mode', 'dr': 'Debit (to)', 'cr': 'Credit (from)', 'cat': 'Category',
+  'nar': 'Narration', 'note': 'Note', 'status': 'Status', 'mode': 'Mode', 'dr': 'Debit (to)', 'cr': 'Credit (from)', 'cat': 'Category', 'categoryId': 'Category', 'cid': 'Category', 'subCategory': 'Sub-category',
   'name': 'Name', 'code': 'Code', 'unit': 'Unit', 'rate': 'Rate', 'srate': 'Sale rate', 'prate': 'Purchase rate', 'gst': 'GST', 'hsn': 'HSN',
   'mobile': 'Mobile', 'phone': 'Phone', 'email': 'Email', 'city': 'City', 'address': 'Address', 'state': 'State', 'group': 'Area / group',
   'type': 'Type', 'gd': 'Godown', 'vehicle': 'Vehicle', 'transport': 'Transport', 'chq': 'Cheque no', 'against': 'Against', 'from': 'From',
@@ -663,6 +671,8 @@ List<List<String>> approvalLines(String module, M v) {
     if (k == 'dr' || k == 'cr') return acc(db, x);
     if (k == 'bill') return str(BILLS[x] ?? x);
     if (k == 'cat') return module == 'product' ? catName(db, x) : str(x);
+    // round 133: a product's category by its name in View (the category id was shown)
+    if (k == 'categoryId' || k == 'cid' || ((k == 'subCategory' || k == 'category') && module == 'product')) return catName(db, x).ifEmpty(str(x));
     if (k == 'pid') return pname0(x);
     if (k == 'gd') return str(godowns(db).where((y) => str(y['id']) == str(x)).firstOrNull?['name']).ifEmpty(str(x));
     if (_MONEY.contains(k)) return money(x);

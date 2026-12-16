@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'share_statement.dart'; // round 133
 
 import '../app/ctl.dart';
 import '../core/api.dart';
@@ -823,6 +824,19 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     }
   }
 
+  /// round 133: every party of this list (category, City / Outer, search) for Share Statement
+  Future<List<M>> _allParties() async {
+    final out = <M>[];
+    for (var p = 1; p <= 100; p++) {
+      final r = listOf(await Api.report('parties', {'type': kind, 'search': q, 'group': gf, 'loc': lf, 'page': p, 'pageSize': 500}));
+      out.addAll(maps(r['rows']));
+      if (p >= n0(r['pages']).toInt()) break;
+    }
+    return out;
+  }
+
+  Widget get _more => StatementMenu(title: '${isCred ? 'Creditors' : 'Debtors'}${gf.isEmpty ? '' : ' · $gf'}', load: _allParties);
+
   @override
   Widget build(BuildContext context) {
     final db = store.db!;
@@ -1060,6 +1074,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
             buttons: [
               if (pa)
                 sqBtn('UserPlus', 'New ${isCred ? 'supplier' : 'customer'}', () => _edit(null), primary: true),
+              _more, // round 133: ⋮ → Share Statement
             ],
           ),
           // round 34: search on top → the 4 cards → tabs / filters → the list
@@ -1149,13 +1164,17 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                   ),
                 ],
               ),
-              if (pa)
-                Btn.primary(
-                  'New ${isCred ? 'supplier' : 'customer'}',
-                  icon: 'UserPlus',
-                  tip: 'Alt + N',
-                  onTap: () => _edit(null),
-                ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                if (pa)
+                  Btn.primary(
+                    'New ${isCred ? 'supplier' : 'customer'}',
+                    icon: 'UserPlus',
+                    tip: 'Alt + N',
+                    onTap: () => _edit(null),
+                  ),
+                const SizedBox(width: 8),
+                _more, // round 133: ⋮ → Share Statement
+              ]),
             ],
           ),
         ),

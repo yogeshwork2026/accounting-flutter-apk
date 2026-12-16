@@ -1179,7 +1179,32 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     ('challan', 'Challan Approved', 'pdf_attachment_gst_stp_update'),
     ('birthday', 'Birthday Wishes', 'birthday_wishes'),
     ('anniversary', 'Marriage Anniversary Wishes', 'marriage_anniversary_wishes_template'),
+    // round 133: party statements – Share Statement (Debtors & Creditors / Debtors / Creditors ⋮) and the automatic
+    // statement of the previous week, every Monday at 8:30 AM
+    ('statement', 'Share Statement (Debtors & Creditors)', 'party_statement_template'),
+    ('weekly', 'Weekly Statement – every Monday 8:30 AM', 'party_statement_template'),
   ];
+  static const _stKinds = {'statement', 'weekly'};
+
+  /// round 133: the approved MSG91 template name / language of a statement kind, as typed (not saved yet)
+  final Map<String, String> _tn = {}, _tl = {};
+  String _tnSaved(String k) => str(asMap(asMap(f['waTemplates'])[k])['name']);
+  String _tlSaved(String k) => str(asMap(asMap(f['waTemplates'])[k])['lang']).ifEmpty('en');
+
+  Future<void> _saveTpl(String k, String label) async {
+    final n = (_tn[k] ?? _tnSaved(k)).trim(), l = (_tl[k] ?? _tlSaved(k)).trim();
+    if (n.isEmpty) return notify('Type the template name as it is approved in MSG91');
+    final all = asMap(f['waTemplates']);
+    await _patch({
+      'waTemplates': {
+        for (final (kk, _, _) in _waKinds) kk: {...asMap(all[kk]), 'on': _waOn(kk), if (kk == k) 'name': n, if (kk == k) 'lang': l.ifEmpty('en')},
+      },
+    }, '$label: template saved');
+    if (mounted) setState(() {
+      _tn.remove(k);
+      _tl.remove(k);
+    });
+  }
 
   bool _waOn(String k) {
     final t = asMap(asMap(f['waTemplates'])[k]);
@@ -1232,8 +1257,19 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
             sub: str(asMap(saved[k])['name']).ifEmpty(name),
             onChanged: (v) => _waTick(k, label, v),
           ),
+          // round 133: the statement templates – the name / language approved in MSG91 (Document header + body_1…body_4)
+          if (_stKinds.contains(k))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
+              child: Wrap(spacing: 12, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.end, children: [
+                Fld(key: ValueKey('waTplName-$k'), l: 'MSG91 template name', v: _tn[k] ?? _tnSaved(k), dis: !admin, ph: name, c: (v) => setState(() => _tn[k] = v), width: 260),
+                Fld(key: ValueKey('waTplLang-$k'), l: 'Language code', v: _tl[k] ?? _tlSaved(k), dis: !admin, ph: 'en', c: (v) => setState(() => _tl[k] = v), width: 110),
+                if (admin)
+                  btnFldW(Btn('Save', key: ValueKey('waTplSave-$k'), icon: 'Save', onTap: (_tn[k] == null || _tn[k]!.trim() == _tnSaved(k)) && (_tl[k] == null || _tl[k]!.trim() == _tlSaved(k)) ? null : () => _saveTpl(k, label))),
+              ]),
+            ),
           // round 128: the text that goes in body_2 of the wishes template (body_1 is always the party's name)
-          if (k != 'challan')
+          if (k == 'birthday' || k == 'anniversary')
             Padding(
               padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
               child: Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [

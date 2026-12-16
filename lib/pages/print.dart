@@ -38,7 +38,9 @@ Future<pw.ThemeData> _pdfTheme() async {
 
 /// open the print preview of a challan / quotation. Round 21: a Tax challan with an STP (cash) part can print the GST
 /// bill or the cash part ([part] 'cash'), each with its own amounts – the two are never mixed on one paper.
-Future<void> openPrint(M doc, String kind, {String part = ''}) async {
+/// round 133: [copies] puts the paper that many times in the PDF (a Copies box on the preview); [autoPrint] opens the
+/// print dialog by itself (AI challan "Create + Print")
+Future<void> openPrint(M doc, String kind, {String part = '', int copies = 0, bool autoPrint = false}) async {
   // round 119: a challan / sale / quotation paper needs its party's rows only (payments received); the others still the
   // whole book
   final byParty = kind == 'challan' || kind == 'sale' || kind == 'quote';
@@ -48,11 +50,28 @@ Future<void> openPrint(M doc, String kind, {String part = ''}) async {
     PrintFrame.shareNext = false;
     return sendPdf('${doc['no']}${part == 'cash' ? '-cash-part' : ''}', () async => buildDocPdf(store.db!, doc, kind, await coNow(), part: part, paper: Paper.saved, share: true)); // round 132: share format
   }
-  return _openPrint(doc, kind, part: part);
+  return _openPrint(doc, kind, part: part, copies: copies, autoPrint: autoPrint);
 }
 
-Future<void> _openPrint(M doc, String kind, {String part = ''}) => openModal(
-  (ctx) => _PrintView(doc: doc, kind: kind, part: part),
+/// round 133: the challan just made by the AI (Pending Challan / SPH Orders → Create + Print): its print, 2 copies,
+/// with the print dialog opened by itself
+Future<void> printNewChallan(String id, String no, {int copies = 2}) async {
+  if (id.isEmpty) return notify('Challan $no was created – open it from Challans to print it');
+  M? c;
+  for (var i = 0; i < 4 && c == null; i++) {
+    if (i > 0) {
+      await store.up(); // the book again from the server (the new challan in it)
+      await Future<void>.delayed(Duration(milliseconds: 400 * i));
+    }
+    if (!await store.need(ids: [id])) continue;
+    c = challansOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;
+  }
+  if (c == null) return notify('Challan $no was created – open it from Challans to print it');
+  await openPrint(c, truthy(c['direct']) ? 'sale' : 'challan', copies: copies, autoPrint: true);
+}
+
+Future<void> _openPrint(M doc, String kind, {String part = '', int copies = 0, bool autoPrint = false}) => openModal(
+  (ctx) => _PrintView(doc: doc, kind: kind, part: part, copies: copies, autoPrint: autoPrint),
   title: 'Print ${doc['no']}${part == 'cash' ? ' · STP part' : ''}',
   page: true,
   wide: true,
@@ -62,7 +81,9 @@ class _PrintView extends StatefulWidget {
   final M doc;
   final String kind;
   final String part;
-  const _PrintView({required this.doc, required this.kind, this.part = ''});
+  final int copies;
+  final bool autoPrint;
+  const _PrintView({required this.doc, required this.kind, this.part = '', this.copies = 0, this.autoPrint = false});
   @override
   State<_PrintView> createState() => _PrintViewState();
 }
@@ -92,7 +113,9 @@ class _PrintViewState extends State<_PrintView> {
     return PrintFrame(
       key: ValueKey(part),
       name: '${widget.doc['no']}${part == 'cash' ? '-cash-part' : ''}',
-      build: (pp) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part, paper: pp),
+      build: (pp, [int n = 1]) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part, paper: pp, copies: n),
+      copies: widget.copies, // round 133
+      autoPrint: widget.autoPrint,
       shareBuild: (pp) => buildDocPdf(store.db!, widget.doc, widget.kind, co, part: part, paper: pp, share: true), // round 132
     );
   }
@@ -159,7 +182,7 @@ M coForBill(M co, String bill) {
   return out;
 }
 
-Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '', Paper? paper, bool share = false}) async {
+Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '', Paper? paper, bool share = false, int copies = 1}) async {
   final pp = paper ?? Paper.saved;
   // round 21: the cash (STP) part of a Tax challan prints as its own Cash challan
   final cashPart = part == 'cash' && kind != 'quote' && stpOf(doc0) > 0 && !Api.gstOnly;
@@ -549,7 +572,8 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   ];
 
   final pdf = pw.Document(theme: theme, title: str(doc['no']));
-  pdf.addPage(
+  // round 133: the same paper [copies] times (Create + Print: 2 copies)
+  for (var cp = 0; cp < copies.clamp(1, 5); cp++) pdf.addPage(
     pw.MultiPage(
       pageFormat: pp.fmt,
       margin: pw.EdgeInsets.all(pp.margin),
@@ -1265,7 +1289,7 @@ class _PdfViewState extends State<_PdfView> {
   @override
   Widget build(BuildContext context) {
     if (!ready) return const Loader();
-    return PrintFrame(name: widget.name, report: widget.report, build: (pp) => widget.build(co, pp));
+    return PrintFrame(name: widget.name, report: widget.report, build: (pp, [int _ = 1]) => widget.build(co, pp));
   }
 }
 
@@ -1846,10 +1870,14 @@ pw.Widget _rollRule() => pw.Padding(
 class PrintFrame extends StatefulWidget {
   final String name;
   final bool report;
-  final Future<Uint8List> Function(Paper paper) build;
+  final Future<Uint8List> Function(Paper paper, [int copies]) build;
+  /// round 133: > 0 – a Copies box (1 to 5) starting at this number; the PDF holds the paper that many times
+  final int copies;
+  /// round 133: open the print dialog by itself once the preview is up
+  final bool autoPrint;
   /// round 132: what Share sends when it differs from the print (a Mixed challan is shared in the Cash challan style)
   final Future<Uint8List> Function(Paper paper)? shareBuild;
-  const PrintFrame({super.key, required this.name, required this.build, this.report = false, this.shareBuild});
+  const PrintFrame({super.key, required this.name, required this.build, this.report = false, this.shareBuild, this.copies = 0, this.autoPrint = false});
   @override
   State<PrintFrame> createState() => _PrintFrameState();
 
@@ -1872,10 +1900,12 @@ class _PrintFrameState extends State<PrintFrame> {
   late Paper pp = widget.report ? Paper.saved.forReport : Paper.saved;
   bool busy = false;
   bool share = false;
+  late int copies = widget.copies > 0 ? widget.copies.clamp(1, 5) : 1;
 
   @override
   void initState() {
     super.initState();
+    if (widget.autoPrint) WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 600), () { if (mounted) _print(); }));
     share = PrintFrame.shareNext;
     PrintFrame.shareNext = false;
     if (share && (Platform.isAndroid || Platform.isIOS)) WidgetsBinding.instance.addPostFrameCallback((_) => _share());
@@ -1914,7 +1944,7 @@ class _PrintFrameState extends State<PrintFrame> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final bytes = await widget.build(pp);
+      final bytes = await widget.build(pp, copies);
       // a roll has no fixed length: the printer gets the roll width and the PDF's own page length
       final f = pp.fmt.height == double.infinity ? PdfPageFormat(pp.fmt.width, 297 * PdfPageFormat.mm) : pp.fmt;
       await Printing.layoutPdf(onLayout: (_) async => bytes, name: file, format: f, dynamicLayout: false);
@@ -1944,6 +1974,9 @@ class _PrintFrameState extends State<PrintFrame> {
           ),
         Select(v: pp.id, c: _pick, o: opts, ns: true, width: phone ? 190 : 230),
         if (pp.id == 'custom') Btn('Change size', icon: 'Pencil', sm: true, onTap: () => _pick('custom')),
+        // round 133: copies (Create + Print starts at 2)
+        if (widget.copies > 0)
+          Select(key: const ValueKey('printCopies'), v: '$copies', c: (v) => setState(() => copies = int.tryParse(v) ?? 1), o: [for (var i = 1; i <= 5; i++) ['$i', '$i ${i == 1 ? 'copy' : 'copies'}']], ns: true, width: 130),
         Btn.primary(
           busy ? 'Opening…' : 'Print',
           icon: 'Printer',
@@ -1973,10 +2006,10 @@ class _PrintFrameState extends State<PrintFrame> {
                   maxWidth: pp.roll ? (pp.fmt.width < 62 * PdfPageFormat.mm ? 300 : 400) : (pp.fmt.width < 450 ? 720 : double.infinity),
                 ),
                 child: PdfPreview.builder(
-                  key: ValueKey(pp),
                   pagesBuilder: zoomPages,
                   dpi: 220, // sharp enough to read when zoomed in
-                  build: (_) => widget.build(pp),
+                  key: ValueKey((pp, copies)),
+                  build: (_) => widget.build(pp, copies),
                   pdfFileName: '$file.pdf',
                   useActions: false, // Print and Share are the toolbar above
                   canChangePageFormat: false,

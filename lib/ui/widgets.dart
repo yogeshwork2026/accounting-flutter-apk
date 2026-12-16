@@ -653,6 +653,9 @@ class Stat extends StatelessWidget with TwoUp {
   final bool loading;
   /// round 46: a "Pending N · Completed N" line under the card's text (Sales, Purchase, Challan, Receipt, Payment)
   final (int, int)? pc;
+  /// round 133: the desktop app's Dashboard card – icon pinned top-right, the full title (two lines), the amount
+  /// shrinks to fit (never under the icon), the same height on every card
+  final bool desk;
   const Stat({
     super.key,
     required this.k,
@@ -664,10 +667,66 @@ class Stat extends StatelessWidget with TwoUp {
     this.on,
     this.loading = false,
     this.pc,
+    this.desk = false,
   });
 
+  // [lines]: a small window (narrow cards) gives the title three lines, so the full name still shows
+  Widget _deskCard(String icon, String col, int lines) => Hover(
+        onTap: on,
+        builder: (h) => AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          transform: Matrix4.translationValues(0, h && on != null ? -2 : (h ? -1 : 0), 0),
+          constraints: const BoxConstraints(minHeight: 160),
+          padding: const EdgeInsets.fromLTRB(14, 13, 12, 12),
+          decoration: BoxDecoration(
+            color: C.card,
+            border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : C.bdCard)),
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: h ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)] : C.sh,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // title on the left (up to two / three lines), icon fixed at the top-right
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: SizedBox(
+                    height: lines * 16.5,
+                    child: loading
+                        ? const Align(alignment: Alignment.topLeft, child: Skel(90))
+                        : Text(k, maxLines: lines, overflow: TextOverflow.ellipsis, style: ts(size: 12.5, w: FontWeight.w600, color: C.mu, height: 1.3)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (!loading) AnimatedScale(scale: h ? 1.06 : 1, duration: const Duration(milliseconds: 200), child: Tile(icon, c: col, box: 34, icon: 16, radius: 10)),
+              ]),
+              const SizedBox(height: 6),
+              // the amount uses the full width of the card and gets smaller when it is long
+              SizedBox(
+                height: 26,
+                child: loading
+                    ? const Align(alignment: Alignment.centerLeft, child: Skel(70, h: 18))
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(v, maxLines: 1, softWrap: false, style: ts(size: 19, w: FontWeight.w700, color: C.tx, ls: -.4, height: 1.25)),
+                      ),
+              ),
+              if (sub != null && sub!.isNotEmpty && !loading)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(sub!, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 11, color: C.mu, height: 1.3)),
+                ),
+              // one line always (shrinks on a narrow card), so every card keeps the same height
+              if (pc != null && !loading) FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _pcLine(10.5, row: true)),
+            ],
+          ),
+        ),
+      );
+
   /// round 46: the Pending / Completed line, the same on every card that has one
-  Widget _pcLine(double size) {
+  Widget _pcLine(double size, {bool row = false}) {
     Widget one(String l, int n, Color fg, Color bg) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
           decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(99)),
@@ -678,10 +737,16 @@ class Stat extends StatelessWidget with TwoUp {
         );
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: Wrap(spacing: 6, runSpacing: 4, children: [
-        one('Pending', pc!.$1, pc!.$1 > 0 ? C.bad : C.mu, pc!.$1 > 0 ? C.badBg : C.mutedBg),
-        one('Completed', pc!.$2, C.ok, C.okBg),
-      ]),
+      child: row
+          ? Row(mainAxisSize: MainAxisSize.min, children: [
+              one('Pending', pc!.$1, pc!.$1 > 0 ? C.bad : C.mu, pc!.$1 > 0 ? C.badBg : C.mutedBg),
+              const SizedBox(width: 6),
+              one('Completed', pc!.$2, C.ok, C.okBg),
+            ])
+          : Wrap(spacing: 6, runSpacing: 4, children: [
+              one('Pending', pc!.$1, pc!.$1 > 0 ? C.bad : C.mu, pc!.$1 > 0 ? C.badBg : C.mutedBg),
+              one('Completed', pc!.$2, C.ok, C.okBg),
+            ]),
     );
   }
   static const _tint = {
@@ -766,6 +831,7 @@ class Stat extends StatelessWidget with TwoUp {
             ? 'green'
             : _tint[icon] ?? auto[1]);
     final phone = isPhone(context);
+    if (desk && !phone) return _deskCard(icon, col, MediaQuery.sizeOf(context).width < 1180 ? 3 : 2);
     final size = phone
         ? (v.length > 13
               ? 14.0

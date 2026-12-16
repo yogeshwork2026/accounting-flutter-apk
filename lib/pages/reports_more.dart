@@ -15,6 +15,7 @@ import 'common.dart';
 import 'parties.dart' show openPartyLedger, partyLedgerPdf;
 import 'details.dart';
 import 'print.dart';
+import 'share_statement.dart'; // round 133
 
 String _coName(M db) => str(firstSettings(db)?['name']).ifEmpty('Accounting');
 
@@ -698,6 +699,18 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   /// round 127: how many filters are set (the period when it is not "Till today", Type, City / Outer) – a dot on the icon
   int get _filtersOn => (_preset == 'today' ? 0 : 1) + (tf.isEmpty ? 0 : 1) + (lf.isEmpty ? 0 : 1);
 
+  /// round 133: the parties of the list shown (category, tab Debtors / Creditors / Both, filters) for Share Statement
+  void _shareStatement(String g) => openShareStatement(
+        title: '${g.isEmpty ? 'All Categories' : g}${tab == 'recv' ? ' · Debtors' : tab == 'pay' ? ' · Creditors' : ''}',
+        load: () async => [
+          for (final r in await _allRows(g, side: tab))
+            () {
+              final p = _p(r);
+              return <String, dynamic>{'id': p['id'] ?? r['id'], 'name': p['name'], 'mobile': p['mobile'], 'group': p['group'] ?? p['area'], 'code': p['code']};
+            }(),
+        ],
+      );
+
   /// round 127: the ⋮ menu of the list – Print, Download and Share (Share only on the phone app)
   Widget _outMenu(String g) {
     final all = g.isEmpty ? ' – all categories' : ' – $g';
@@ -716,8 +729,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           tooltip: '',
           position: PopupMenuPosition.under,
           constraints: const BoxConstraints(minWidth: 240),
-          onSelected: (how) => _out(g, how),
+          onSelected: (how) => how == 'statement' ? _shareStatement(g) : _out(g, how),
           itemBuilder: (_) => [
+            // round 133: Share Statement on WhatsApp – All Parties or Custom Parties of this list, then GST / STP / GST + STP
+            shareStatementItem(),
             for (final (how, ic, label) in items)
               PopupMenuItem<String>(
                 key: ValueKey('dc${how[0].toUpperCase()}${how.substring(1)}-$g'),

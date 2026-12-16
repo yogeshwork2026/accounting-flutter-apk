@@ -35,6 +35,7 @@ import '../ui/widgets.dart';
 import 'assistant.dart' show AiChat, showImagePreview, cropForAi;
 import 'common.dart';
 import 'challan_review.dart'; // round 100
+import 'print.dart' show printNewChallan; // round 133: Create + Print
 
 const ORDER_GROUPS = {'Pending Orders': 'pending', 'SPH Orders': 'sph'};
 
@@ -1189,8 +1190,9 @@ class _DispatchThreadState extends State<_DispatchThread> {
 
   Future<void> _reviewDone(M? r, List<String> checks) async {
     if (r == null) return;
-    if (r['action'] == 'save') await _reply({'confirm': true, if (checks.isNotEmpty) 'checked': true});
-    if (r['action'] == 'edits') await _reply({'confirm': true, 'checked': true, 'edits': r['edits'], 'label': '✏️ Changed the details – Save'});
+    final pr = r['print'] == true; // round 133: Create + Print
+    if (r['action'] == 'save') await _reply({'confirm': true, if (checks.isNotEmpty) 'checked': true, if (pr) 'label': checks.isNotEmpty ? '✅ Checked – Create + Print' : '🖨️ Create + Print'}, print: pr);
+    if (r['action'] == 'edits') await _reply({'confirm': true, 'checked': true, 'edits': r['edits'], 'label': pr ? '✏️ Changed the details – Create + Print' : '✏️ Changed the details – Create'}, print: pr);
   }
 
   /// the AI message bubble that holds the challan details and the two buttons
@@ -1223,21 +1225,21 @@ class _DispatchThreadState extends State<_DispatchThread> {
   }
 
   /// round 99: the lines the AI was not sure about are shown once more; the challan is saved only after "Yes, save"
-  Future<void> _checkedSave(List<String> checks) async {
+  Future<void> _checkedSave(List<String> checks, {bool print = false}) async {
     final ok = await askConfirm(
       'Compare these with the photo before saving:\n${checks.take(10).map((c) => '• $c').join('\n')}${checks.length > 10 ? '\n… +${checks.length - 10}' : ''}\n\nIf something is wrong, press Cancel and type the correction or press Try Again.',
       title: 'Checked with the photo?',
       okText: 'Yes, save',
       danger: false,
     );
-    if (ok) await _reply({'confirm': true, 'checked': true});
+    if (ok) await _reply({'confirm': true, 'checked': true}, print: print);
   }
 
-  Future<void> _reply(M body) async {
+  Future<void> _reply(M body, {bool print = false}) async {
     if (busy || status == 'working' || status == 'done') return;
     setState(() {
       busy = true;
-      st = {...st, 'status': 'working', 'view': [...asList(st['view']), {'role': 'user', 'text': str(body['label']).ifEmpty(str(body['text'])).ifEmpty(body['confirm'] == true ? (body['checked'] == true ? '✅ Checked – Save' : '✅ Save as shown') : '🔄 Try again'), 'by': 'You'}], 'choices': null};
+      st = {...st, 'status': 'working', 'view': [...asList(st['view']), {'role': 'user', 'text': str(body['label']).ifEmpty(str(body['text'])).ifEmpty(body['confirm'] == true ? (body['checked'] == true ? '✅ Checked – Create' : '✅ Create') : '🔄 Try again'), 'by': 'You'}], 'choices': null};
     });
     _end();
     try {
@@ -1245,7 +1247,11 @@ class _DispatchThreadState extends State<_DispatchThread> {
       if (!mounted) return;
       _DispatchThread.cache[widget.id] = d;
       setState(() => st = d);
-      if (str(d['status']) == 'done') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+      if (str(d['status']) == 'done') {
+        Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+        // round 133: Create + Print – the new challan's print opens by itself, 2 copies
+        if (print) printNewChallan(str(d['challanId']), str(d['challanNo']));
+      }
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not send: $e');
       await _get();
@@ -1372,7 +1378,10 @@ class _DispatchThreadState extends State<_DispatchThread> {
                               if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
                                 st['needCheck'] == true
                                     ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
-                                    : _SmallBtn(icon: 'Save', label: 'Save as shown', primary: true, onTap: () => _reply({'confirm': true})),
+                                    : _SmallBtn(icon: 'Save', label: 'Create', primary: true, onTap: () => _reply({'confirm': true})),
+                              // round 133: Create + Print (2 copies)
+                              if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
+                                _SmallBtn(key: const ValueKey('threadCreatePrint'), icon: 'Printer', label: 'Create + Print', onTap: () => st['needCheck'] == true ? _checkedSave(asList(st['checks']).map(str).toList(), print: true) : _reply({'confirm': true, 'label': '🖨️ Create + Print'}, print: true)),
               // round 96: not sure what to do next (a GST / STP mode message, a question that is not clear …) → the AI reads
               // the whole order again from the start, in the mode the app is in now
               if (status == 'pending') _SmallBtn(key: const ValueKey('threadTryAgain'), icon: 'RotateCcw', label: 'Try Again', onTap: () => _reply({'again': true}), tip: 'Read the order again from the start'),

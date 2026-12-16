@@ -108,7 +108,10 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       list();
     }
 
+    // round 133: the desktop app's cards all use the same fixed layout (see Stat.desk)
+    final deskCards = desktopApp && !kIsWeb && !isPhone(context);
     Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) => Stat(
+          desk: deskCards,
           k: k,
           v: v,
           ic: ic,
@@ -144,7 +147,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     } else if (dd == null) {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
-        for (final n in (desktopApp && !kIsWeb && !isPhone(context) ? [6, 6, 5] : [4, 5, 5])) ...[CardGrid(cols: n, children: [for (var i = 0; i < n; i++) const Stat(k: '', v: '', loading: true)]), const SizedBox(height: 14)],
+        // round 133: desktop 6 / 5 / 5 on a six-column grid, so every card has the same width
+        for (final n in (deskCards ? [6, 5, 5] : [4, 5, 5])) ...[CardGrid(cols: deskCards ? 6 : n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -242,14 +246,15 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       children.addAll([
         // round 131 (desktop app only – the phone app keeps its own layout): the cards in the exact order asked for
         //   Row 1: Challan, Day Book, Due Debtors (30 & 40 Days), Locked Debtors (50 to 60 Days), Total Sale, Total Purchase
-        //   Row 2: Stock in Godown, Receipt, Payment, Outstanding Receivable, Outstanding Payable, Total Purchase
+        //   Row 2: Stock in Godown, Receipt, Payment, Outstanding Receivable, Outstanding Payable (round 133: duplicate Total Purchase removed)
         //   Row 3: STP, Bank Balance, GST, Profit, Capital
         if (deskOrder) ...[
-          CardGrid(cols: 6, minW: 150, equal: true, children: [challanT, dayBookT, dueT, lockedT, saleT, purchaseT]),
+          CardGrid(cols: 6, minW: 128, equal: true, children: [challanT, dayBookT, dueT, lockedT, saleT, purchaseT]),
           const SizedBox(height: 14),
-          CardGrid(cols: 6, minW: 150, equal: true, children: [stockT, receiptT, paymentT, recvT, payT, purchaseT]),
+          // round 133: the second Total Purchase card is gone; every row is on the same six-column grid (same card width)
+          CardGrid(cols: 6, minW: 128, equal: true, children: [stockT, receiptT, paymentT, recvT, payT]),
           const SizedBox(height: 14),
-          CardGrid(cols: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile].length, minW: 150, equal: true, children: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile]),
+          CardGrid(cols: 6, minW: 128, equal: true, children: [if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile]),
         ] else ...[
         CardGrid(cols: 4, equal: true, children: [
           tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),
