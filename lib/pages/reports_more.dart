@@ -984,7 +984,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     // round 21: rows of later pages are added under the first ones (phone); round 66: desktop S No goes on across pages
                     (scrollPaging || phoneLayout) ? '${i + 1}' : sno(i, pg, n0(data['pageSize']).toInt()),
                     str(p['code']).ifEmpty('–'),
-                    partyWho(db, p['id'] ?? r['id'], str(p['name']), s: str(p['company'])),
+                    partyWho(db, p['id'] ?? r['id'], str(p['name']), s: str(p['company']), row: r), // round 136: the server's due step
                     str(p['type']).ifEmpty(tab == 'recv' ? 'Customer' : 'Supplier'),
                     if (all) toneTag(pay ? 'To pay' : 'To receive', pay ? 'warn' : 'ok'),
                     str(p['loc']).ifEmpty('City'),
@@ -1156,7 +1156,6 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     final pay = r['side'] == 'pay' || tab == 'pay';
     final amt = n0(r['t'] ?? r['total']);
     final addr = [full['address'], full['city'], full['state'], full['pincode']].where(truthy).map((x) => str(x).trim()).where((x) => x.isNotEmpty).toSet().join(', ');
-    final red = dueColor(db, id);
     Widget chip(String t, {Color? fg, Color? bg}) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(color: bg ?? C.mutedBg, borderRadius: BorderRadius.circular(6)),
@@ -1193,15 +1192,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: Tooltip(
-                          message: red != null ? dueNote(db, id) : str(p['name']),
-                          child: Text(
-                            str(p['name']),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: ts(size: 14.5, w: FontWeight.w700, color: red ?? C.tx, height: 1.25),
-                          ),
-                        ),
+                        // round 136: orange at 30 days, red after 40, blinking after 50, "Locked" at 60 (not Personal)
+                        child: dueName(db, id, str(p['name']), row: r, maxLines: 2, style: ts(size: 14.5, w: FontWeight.w700, color: C.tx, height: 1.25)),
                       ),
                       const SizedBox(width: 8),
                       Column(

@@ -424,5 +424,29 @@ Widget partyWho(M db, dynamic id, String name, {String? s, M? row}) {
   return Who(name, s: s, level: lv, tip: lv.isNotEmpty ? dueNote(db, id) : null);
 }
 
+/// round 136: the due step of a party: from the server's row (dueLevel / dueDays, worked out on the whole book) when it
+/// has one, else from the book on the phone (once the whole book is in)
+String dueLevelOf(M db, dynamic id, [M? row]) {
+  if (row != null && (row.containsKey('dueLevel') || row.containsKey('dueDays'))) {
+    return row.containsKey('dueLevel') ? str(row['dueLevel']) : dueTier(n0(row['dueDays']).toInt());
+  }
+  return id != null && store.full ? dueLevel(db, id) : '';
+}
+
+/// round 136: the note for a coloured name ("Payment due for 52 days (oldest unpaid challan …)")
+String dueTipOf(M db, dynamic id, [M? row]) {
+  if (row != null && row.containsKey('dueDays')) {
+    final n = n0(row['dueDays']).toInt();
+    return n > 0 ? dueNoteOf(n, row['dueSince'], sup: str(row['partyType']).ifEmpty(str(row['type'])) == 'Supplier') : '';
+  }
+  return id != null && store.full ? dueNote(db, id) : '';
+}
+
+/// round 136: a party's name as plain text by its due step (colour, blinking, Locked)
+Widget dueName(M db, dynamic id, String name, {M? row, TextStyle? style, int maxLines = 1}) {
+  final lv = dueLevelOf(db, id, row);
+  return DueName(name, level: lv, tip: lv.isNotEmpty ? dueTipOf(db, id, row) : null, style: style, maxLines: maxLines);
+}
+
 /// the colour of a party's name as plain text (orange / red by its due step), or [def]
 Color? dueColor(M db, dynamic id, [Color? def]) => id != null && store.full ? (dueTone(dueLevel(db, id)) ?? def) : def; // round 117: once the whole book is in

@@ -689,10 +689,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
                 ),
                 (
                   'Party',
-                  (r) => Text(
-                    str(r['name']),
-                    style: ts(w: FontWeight.w700, color: dueColor(store.db!, r['partyId'])),
-                  ),
+                  (r) => dueName(store.db!, r['partyId'], str(r['name']), row: r), // round 136: colour / blink / Locked
                 ),
                 ('Account', (r) => truthy(r['bill']) ? billTag(str(r['bill'])) : 'Opening'),
                 ('Days', (r) => '${n0(r['days']).toInt()}'),
@@ -721,10 +718,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            str(p['name']),
-                            style: ts(w: FontWeight.w700, color: dueColor(store.db!, p['id'])),
-                          ),
+                          dueName(store.db!, p['id'], str(p['name']), row: r), // round 136: colour / blink / Locked
                           if ([p['mobile'], p['group']].any(truthy)) Text([p['mobile'], p['group']].where(truthy).map(str).join(' · '), style: ts(size: 11, color: C.mu)),
                         ],
                       ),

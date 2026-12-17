@@ -2525,7 +2525,8 @@ String fmtDate(dynamic d0) {
 const DUE_ORANGE_DAYS = 30, DUE_RED_DAYS = 40, DUE_BLINK_DAYS = 50, DUE_STOP_DAYS = 60;
 
 String partyGroup(M? p) => str(p?['group']).ifEmpty(str(p?['area'])).trim();
-bool isPersonal(M? p) => partyGroup(p).toLowerCase() == 'personal';
+/// round 136: every Personal category ("Personal", "Personal A/c", "Staff Personal" …), as on the server
+bool isPersonal(M? p) => RegExp(r'\bpersonal\b', caseSensitive: false).hasMatch(partyGroup(p));
 
 class _DueIdx {
   final Object? ch, vs;

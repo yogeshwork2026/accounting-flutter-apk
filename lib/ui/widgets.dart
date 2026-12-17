@@ -277,7 +277,7 @@ class Who extends StatelessWidget {
             children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: name),
-                if (lv == 'lock') ...[const SizedBox(width: 4), Ic('Lock', size: 12, color: C.bad)],
+                if (lv == 'lock') ...[const SizedBox(width: 4), const LockedTag()],
               ]),
               if (s != null && s!.isNotEmpty)
                 Text(
@@ -291,6 +291,43 @@ class Who extends StatelessWidget {
         ),
       ],
     );
+    return tip == null || tip!.isEmpty ? w : Tooltip(message: tip!, child: w);
+  }
+}
+
+/// round 136: "🔒 Locked" after the name of a party whose oldest unpaid entry is 60 days old or more
+class LockedTag extends StatelessWidget {
+  const LockedTag({super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const ValueKey('lockedTag'),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(color: C.bad.withValues(alpha: .12), borderRadius: BorderRadius.circular(5), border: Border.all(color: C.bad.withValues(alpha: .5))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Ic('Lock', size: 10.5, color: C.bad),
+          const SizedBox(width: 3),
+          Text('Locked', style: ts(size: 10.5, w: FontWeight.w700, color: C.bad, height: 1.1)),
+        ]),
+      );
+}
+
+/// round 136: a party's name as plain text in the colour of its due step – orange at 30 days, red after 40, blinking
+/// after 50, and "Locked" after it at 60 (Debtor Aging, Debtors & Creditors)
+class DueName extends StatelessWidget {
+  final String n, level;
+  final String? tip;
+  final TextStyle? style;
+  final int maxLines;
+  const DueName(this.n, {super.key, this.level = '', this.tip, this.style, this.maxLines = 1});
+  @override
+  Widget build(BuildContext context) {
+    final col = dueTone(level);
+    final base = style ?? ts(w: FontWeight.w700);
+    Widget name = Text(n, maxLines: maxLines, overflow: TextOverflow.ellipsis, style: col == null ? base : base.copyWith(color: col));
+    if (level == 'blink' || level == 'lock') name = Blink(child: name);
+    final w = level == 'lock'
+        ? Wrap(spacing: 5, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [name, const LockedTag()])
+        : name;
     return tip == null || tip!.isEmpty ? w : Tooltip(message: tip!, child: w);
   }
 }
