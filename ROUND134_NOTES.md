@@ -4,9 +4,9 @@
 1. Backend: `account_backend_round134.zip` (copy it over the current folder; no `.env`, `.secrets/` or `storage/` in it).
    - No migration and no `.env` change. `npx prisma generate`, then `pm2 restart`.
    - The payment reminders use the existing `wa_statements` table (kind `due`).
-2. App: version **1.0.135+137** (`plywood_flutter_round134.zip`, APK `plywood_accounts_1.0.135.apk`). Same signing key as
-   1.0.129 to 1.0.134: it installs over 1.0.134. Build the Windows / Linux app from the zip as before.
-3. Checks: `node scripts/round134_check.js .` (no database, 36 checks). Every older `scripts/round*_check.js` gives the
+2. App: version **1.0.136+138** (`plywood_flutter_round134.zip`, APK `plywood_accounts_1.0.136.apk`). Same signing key as
+   1.0.129 to 1.0.135: it installs over 1.0.134 / 1.0.135. Build the Windows / Linux app from the zip as before.
+3. Checks: `node scripts/round134_check.js .` (no database, 42 checks). Every older `scripts/round*_check.js` gives the
    same result as on round 133 (two older checks changed on purpose, see the end).
 
 ## 1. AI: the exact quantity of every product line (Pending Challan, SPH Orders, AI Assistant)
@@ -36,10 +36,21 @@ last line (qty 2) and gave it to **both** lines. VED 409 also got 2, and every l
 ## 3 + 4. Dashboard (desktop, web and phone, the same order)
 - Row 1: Challan · Day Book · Stock in Godown · Due Debtors (30 & 40 Days) · Locked Debtors (50 to 60 Days)
 - Row 2: Outstanding Receivable · Outstanding Payable · Receipt · Payment
-- Row 3: Total Sale · Total Purchase · Bank Balance (in GST + STP view, STP takes its place) · GST
-- The phone shows Due Debtors and Locked Debtors too (two cards to a row there, so row 1 is 2 + 2 + 1).
-- **Net Profit** and **Capital** are no longer cards. They are in the left menu under Overview (Admin): Net Profit opens
-  Reports › Profit & Loss, and Capital opens the Capital page as the card did.
+- Row 3, GST view: Total Sale · Total Purchase · Bank Balance · GST
+- Row 3, GST + STP view: Total Sale · Total Purchase · Bank Balance · STP · GST
+- Phone: the same cards two to a row, one after another, so there is no half-empty row in the middle (Locked Debtors
+  sits next to Outstanding Receivable). Due Debtors and Locked Debtors show on the phone too.
+- **Net Profit** and **Capital** are no longer cards. They are in the left menu under **Reports** (Admin): Net Profit
+  opens Reports › Profit & Loss, and Capital opens the Capital page.
+
+## 3a. A new Area / Category made with a party waits for the Admin
+- **AI** (AI Assistant: create customer / supplier, edit party): when a Manager gives an Area / Category that no party has
+  yet, the party is NOT made. It goes to **Approvals** as "Create customer: … · NEW Area / Category: …", and it is made
+  (with the new area) only when the Admin approves it. With an existing area (also a small spelling difference, e.g.
+  "pandari" = Pandri) the party is made at once, as before.
+- **Manual** (Debtors / Creditors form): a Manager's new or edited party already waits for the Admin (round 56). The
+  approval line now says **NEW Area / Category: …** when the area is new, so the Admin sees it.
+- The Admin's own saves are made at once, because the Admin is the approver.
 
 ## 5. WhatsApp Payment Due Reminder (template `payment_due_reminder`)
 - Who: Debtors whose oldest unpaid challan is **40 days** old or more and who are not locked yet (under 60 days), with a

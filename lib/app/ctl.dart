@@ -52,8 +52,7 @@ const PAY_KIDS = [
   ['Supplier Payments', 'Payment']
 ];
 const GROUPS = [
-  // round 134: Net Profit and Capital moved here from the Dashboard cards
-  ['Overview', ['Dashboard', 'Approvals', 'Day Book', 'AI Assistant', 'Net Profit', 'Capital']],
+  ['Overview', ['Dashboard', 'Approvals', 'Day Book', 'AI Assistant']],
   ['Product Inventory', ['Categories', 'Products & Stocks']],
   ['Parties', ['Customers', 'Suppliers']],
   // round 40: the order asked for (Sales & Purchase: Challans, Sales, Purchases, Receivables, Quotations;
@@ -61,7 +60,8 @@ const GROUPS = [
   ['Sales & Purchase', ['Challans', 'Sales', 'Purchases', 'Receivables', 'Quotations']],
   ['Payments', ['Customer Payments', 'Supplier Payments', 'Transfer', 'Opening Balance', 'Bank Details']],
   ['Accounts', ['Expenses', 'Incomes', 'General Entry', 'Ledger']],
-  ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register']],
+  // round 134: Net Profit and Capital (they were Dashboard cards) are in the Reports section of the menu
+  ['Reports', ['Challan Report', 'GST Summary', 'Reports', 'Sales Register', 'Net Profit', 'Capital']],
   ['Administration', ['Users', 'Activity Log', 'WhatsApp Activity', 'Settings']],
 ];
 const HIDDEN = ['Reports', 'Debtors & Creditors', 'Vouchers', 'Pending Actions']; // round 134: Capital is in the menu // round 25: AI Assistant is in the menu now

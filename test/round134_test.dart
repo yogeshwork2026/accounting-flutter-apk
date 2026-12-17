@@ -65,9 +65,10 @@ void main() {
     store.db = {'parties': [], 'challans': [], 'products': [], 'vouchers': [], 'settings': [settings()]};
   });
 
-  test('left menu: Net Profit and Capital under Overview (Admin); Capital is no longer hidden', () {
-    final over = (GROUPS.first[1] as List).cast<String>();
-    expect(over, containsAll(['Net Profit', 'Capital']));
+  test('left menu: Net Profit and Capital in the Reports section (Admin); Capital is no longer hidden', () {
+    final rep = (GROUPS.firstWhere((g) => g[0] == 'Reports')[1] as List).cast<String>();
+    expect(rep, containsAll(['Net Profit', 'Capital']));
+    expect((GROUPS.first[1] as List).contains('Net Profit'), isFalse);
     expect(HIDDEN.contains('Capital'), isFalse);
     expect(TABS['admin'], containsAll(['Net Profit', 'Capital']));
     expect(pageView('Net Profit'), isNotNull);
@@ -125,12 +126,11 @@ void main() {
     }, server);
   });
 
-  testWidgets('Dashboard (GST + STP): STP takes the place of Bank balance', (t) async {
+  testWidgets('Dashboard (GST + STP): row 3 is Total sale, Total purchase, Bank balance, STP, GST', (t) async {
     await http.runWithClient(() async {
       Api.bookView.value = 'all';
       final o = await cardOrder(t, const Size(1600, 2400));
-      expect(o.sublist(9), ['Total sale', 'Total purchase', 'STP', 'Net GST']);
-      expect(o.contains('Bank balance'), isFalse);
+      expect(o.sublist(9), ['Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST']);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });
@@ -139,8 +139,9 @@ void main() {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       final o = await cardOrder(t, const Size(400, 3000));
-      expect(o.take(5).toList(), ['Challans', 'Day Book', 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)']);
-      expect(o.length, 13);
+      expect(o, ['Challans', 'Day Book', 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
+      // two to a row with no gap: Locked Debtors sits next to Outstanding receivable
+      expect((t.getTopLeft(find.text('Locked Debtors (50 to 60 Days)')).dy - t.getTopLeft(find.text('Outstanding receivable')).dy).abs() < 30, isTrue);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

@@ -474,7 +474,18 @@ class _StockPageState extends State<StockPage> with Refetch {
           challansOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id']))) ||
           quotesOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id'])));
       if (used) return notify('Product has transactions; cannot delete');
-      if (!await askConfirm('Delete product ${p['name']}?')) return;
+      // round 135: the server says where the product is really used (live challans / sales, purchases, quotations).
+      // A challan in the Deleted tab is not a transaction: its line of this product is taken off with the product.
+      var binNote = '';
+      try {
+        final u = asMap(await Api.api('/products/${str(p['id'])}/usage'));
+        if (truthy(u['used'])) return notify(str(u['message']).ifEmpty('Product has transactions and cannot be deleted'));
+        final bin = (u['deleted'] is List ? u['deleted'] as List : const []).map(str).where((x) => x.isNotEmpty).toList();
+        if (bin.isNotEmpty) binNote = '\n\nIt is also on deleted challan${bin.length == 1 ? '' : 's'} ${bin.take(3).join(', ')}${bin.length > 3 ? ' …' : ''} (Deleted tab); that line is removed there.';
+      } catch (_) {
+        /* older server: the delete itself checks */
+      }
+      if (!await askConfirm('Delete product ${p['name']}?$binNote')) return;
       try {
         await Api.products.remove(str(p['id']));
         store.upSlice((d) {

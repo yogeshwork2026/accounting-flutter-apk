@@ -597,6 +597,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   bool busy = true;
   String from = '', to = ''; // round 17: date filter of a party's challans / purchases
   int n2 = 0;
+  int _sp = 1, _bp = 1; // round 135: page of the product's sales / purchases
 
   M get doc {
     final id = widget.row['id'];
@@ -777,6 +778,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [
             Btn('Print', icon: 'Printer', onTap: () => openPurchaseView({...v, 'lines': ls})),
             if (truthy(v['sup'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(v['sup'])),
+            // round 135: Edit opens the purchase form with this invoice loaded (as Purchases › Edit)
+            if (_canEditPurchase(v)) Btn('Edit', icon: 'Pencil', onTap: () => _editPurchase(v, ls)),
           ],
           ic: 'ShoppingCart',
         ),
@@ -891,6 +894,39 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     );
   }
 
+  // ───────── round 135: Edit from the details page ─────────
+  /// a challan / sale: the Admin edits any one not cancelled (an approved one's edit follows the same rules as the
+  /// list); a Manager / staff with the Edit tick of Challan (or Sales) – the change of an approved one waits for approval
+  bool _canEditDoc(M c) {
+    if (kind == 'quote' || truthy(c['deleted']) || truthy(c['ret']) || c['status'] == 'Cancelled' || ctl.me == null) return false;
+    if (isAdmin(ctl.me)) return true;
+    final mod = truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-') ? 'sales' : 'challan';
+    return !isGodown(ctl.me) && canMod(ctl.me, mod, 'e');
+  }
+
+  Future<void> _editDoc(M c) async {
+    await DataLayer.whenSaved(); // a save on its way finishes first, so the form has the latest challan
+    if (!await store.need(parties: [c['party']])) return;
+    final db = store.db!;
+    final h = challansOf(db).where((z) => eqId(z['id'], c['id'])).firstOrNull;
+    if (h == null) return notify('Reload the page and try again');
+    if (h['status'] == 'Approved' && challansOf(db).any((r) => live(r) && eqId(r['ret'], h['id'])))
+      return notify('This challan has a sale return. Delete the return first, then edit the challan.');
+    await openDoc(truthy(h['direct']) || kind == 'sale' ? 'sale' : 'challan', init: h);
+    await DataLayer.whenSaved();
+    if (mounted) setState(() {});
+  }
+
+  /// a purchase invoice: not a rejected one; the Admin, or a user with the Edit tick of Purchase
+  bool _canEditPurchase(M v) => !truthy(v['rej']) && ctl.me != null && (isAdmin(ctl.me) || (!isGodown(ctl.me) && canMod(ctl.me, 'purchase', 'e')));
+
+  Future<void> _editPurchase(M v, List<M> ls) async {
+    await DataLayer.whenSaved();
+    await openPurchaseForm(init: {...v, 'key': v['key'] ?? v['id'], 'lines': ls});
+    await DataLayer.whenSaved();
+    if (mounted) setState(() {});
+  }
+
   // ───────── challan / sale / quotation ─────────
   Widget _doc(M c) {
     final q = kind == 'quote', b = billOf(c), gst = b == 'GST', inc = gst && truthy(c['inc']);
@@ -913,6 +949,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+            // round 135: Edit opens the challan / sale form with this one loaded (as on the Challans / Sales list)
+            if (_canEditDoc(c)) Btn('Edit', icon: 'Pencil', onTap: () => _editDoc(c)),
             if (!q) Btn('Activity', icon: 'History', onTap: () => openChallanActivity(c)), // round 131
             // round 45/56: the bilty photo – View Bilty (with Share) and Edit Bilty, or Add Bilty when there is none yet
             if (!q && truthy(c['bilty'])) Btn('View Bilty', icon: 'Eye', onTap: () => viewBilty(c, changed: () => setState(() {}))),
@@ -1217,28 +1255,73 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   }
 
   /// round 38: a purchase line / invoice row opens its purchase invoice
-  void _openPurchaseRow(M x) {
-    final pis = purchaseInvoices(db);
+  /// round 135: the invoice is loaded first (its supplier's rows and the invoice itself) when the phone does not have it
+  /// yet – before, a purchase not in the phone's part of the book said "could not be found" – and it opens the
+  /// Purchase details page (with Edit)
+  Future<void> _openPurchaseRow(M x) async {
     final key = truthy(x['key']) ? str(x['key']) : (truthy(x['inv']) ? str(x['inv']) : 'L${str(x['id'])}');
-    final inv = pis.where((i) => str(i['key']) == key || (truthy(x['no']) && str(i['no']) == str(x['no']))).firstOrNull;
+    M? find() => purchaseInvoices(store.db!).where((i) => str(i['key']) == key || (truthy(x['no'] ?? x['invNo']) && str(i['no']) == str(x['no'] ?? x['invNo']) && (!truthy(x['sup']) || eqId(i['sup'], x['sup'])))).firstOrNull;
+    var inv = find();
+    if (inv == null) {
+      if (!await needPurchase({'key': truthy(x['inv']) ? x['inv'] : x['id'], 'sup': x['sup']})) return;
+      inv = find();
+    }
     if (inv == null) return notify('This purchase could not be found');
-    openPurchaseView(inv);
+    openDetail('purchase', inv);
+  }
+
+  /// round 135: page numbers under the product's sales / purchases (10 a page)
+  static const _per = 10;
+  Widget _pageBar(int page, int pages, int total, void Function(int) go) {
+    if (pages <= 1) return const SizedBox();
+    final from = (page - 1) * _per + 1, to = (page * _per).clamp(0, total);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          Text('$from–$to of $total · page $page / $pages', style: ts(size: Z.fsSm, color: C.mu)),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Btn('Previous', icon: 'ArrowLeft', sm: true, onTap: page > 1 ? () => go(page - 1) : null),
+              const SizedBox(width: 6),
+              Btn('Next', icon: 'ChevronRight', sm: true, onTap: page < pages ? () => go(page + 1) : null),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   // ───────── product ─────────
   Widget _product(M p) {
     final id = p['id'], G = godowns(db), unit = str(p['unit']).ifEmpty('unit');
     final st = p['stock'] != null ? n0(p['stock']) : stockQtyFast(db, id), a = p['avgCost'] != null ? n0(p['avgCost']) : avg(db, id);
+    // round 135: the whole history, newest first, 10 rows a page (from the server when the book is not on the phone)
+    final rc = p['_recent'] is Map ? asMap(p['_recent']) : null;
     final sales = <(M, M)>[];
-    final rc = p['_recent'] is Map ? asMap(p['_recent']) : null; // round 120: from the server when the book is not on the phone
-    for (final c in rc != null ? maps(rc['challans']) : challansOf(db).reversed) {
-      if (c['status'] != 'Approved' || truthy(c['ret'])) continue;
-      for (final i in maps(c['items'])) {
-        if (eqId(i['pid'], id)) sales.add((c, i));
+    if (rc != null && rc['sales'] is List) {
+      for (final r in maps(rc['sales'])) sales.add((r, r));
+    } else {
+      for (final c in rc != null ? maps(rc['challans']) : challansOf(db)) {
+        if (c['status'] != 'Approved' || truthy(c['ret']) || truthy(c['deleted'])) continue;
+        for (final i in maps(c['items'])) {
+          if (eqId(i['pid'], id)) sales.add((c, i));
+        }
       }
-      if (sales.length >= 8) break;
+      sales.sort((a, b) => str(b.$1['date']).compareTo(str(a.$1['date'])));
     }
-    final buys = (rc != null ? maps(rc['purchases']) : purchasesOf(db)).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList().reversed.take(8).toList();
+    final buys = rc != null && rc['buys'] is List
+        ? maps(rc['buys'])
+        : ((rc != null ? maps(rc['purchases']) : purchasesOf(db)).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList()..sort((a, b) => str(b['date']).compareTo(str(a['date']))));
+    double rateOf(M x) => x['rate'] != null ? n0(x['rate']) : (n0(x['qty']) != 0 ? r2(n0(x['amt']) / n0(x['qty'])) : 0);
+    final sPages = (sales.length / _per).ceil(), bPages = (buys.length / _per).ceil();
+    final sp = _sp.clamp(1, sPages < 1 ? 1 : sPages), bp = _bp.clamp(1, bPages < 1 ? 1 : bPages);
+    final salesPg = sales.skip((sp - 1) * _per).take(_per).toList(), buysPg = buys.skip((bp - 1) * _per).take(_per).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1281,27 +1364,41 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           'Recent sales',
           sales.isEmpty
               ? Text('No approved sales of this product yet.', style: ts(color: C.mu))
-              : Tbl(
-                  h: const ['Date', 'No', 'Customer', 'Qty', 'Rate'],
-                  rows: [
-                    for (final (c, i) in sales) [fmtD(c['date']), str(c['no']), pname(db, c['party']), '${numStr(n0(i['qty']))} $unit', money(i['rate'])],
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Tbl(
+                      h: const ['Date', 'No', 'Customer', 'Qty', 'Rate'],
+                      rows: [
+                        for (final (c, i) in salesPg) [fmtD(c['date']), str(c['no']), pname(db, c['party']), '${numStr(n0(i['qty']))} $unit', money(i['rate'])],
+                      ],
+                      onRow: (k) => openDetail(truthy(salesPg[k].$1['direct']) ? 'sale' : 'challan', salesPg[k].$1),
+                    ),
+                    _pageBar(sp, sPages, sales.length, (n) => setState(() => _sp = n)),
                   ],
-                  onRow: (k) => openDetail(truthy(sales[k].$1['direct']) ? 'sale' : 'challan', sales[k].$1),
                 ),
           ic: 'TrendingUp',
+          sub: '${sales.length} sale${sales.length == 1 ? '' : 's'}',
         ),
         _sec(
           'Recent purchases',
           buys.isEmpty
               ? Text('No purchases of this product yet.', style: ts(color: C.mu))
-              : Tbl(
-                  h: const ['Date', 'Invoice', 'Supplier', 'Qty', 'Rate'],
-                  rows: [
-                    for (final x in buys) [fmtD(x['date']), str(x['invNo'] ?? x['inv']).ifEmpty('–'), pname(db, x['sup']), '${numStr(n0(x['qty']))} $unit', money(x['rate'])],
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Tbl(
+                      h: const ['Date', 'Invoice', 'Supplier', 'Qty', 'Rate'],
+                      rows: [
+                        for (final x in buysPg) [fmtD(x['date']), str(x['invNo'] ?? x['inv']).ifEmpty('–'), pname(db, x['sup']), '${numStr(n0(x['qty']))} $unit', money(rateOf(x))],
+                      ],
+                      onRow: (k) => _openPurchaseRow(buysPg[k]),
+                    ),
+                    _pageBar(bp, bPages, buys.length, (n) => setState(() => _bp = n)),
                   ],
-                  onRow: (k) => _openPurchaseRow(buys[k]),
                 ),
           ic: 'ShoppingCart',
+          sub: '${buys.length} purchase${buys.length == 1 ? '' : 's'}',
         ),
       ],
     );

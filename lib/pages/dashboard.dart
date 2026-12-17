@@ -148,7 +148,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
         // round 133 (update): desktop 5 / 5 / 5 (GST only) or 5 / 5 / 6 (GST + STP)
-        for (final n in const [5, 4, 4]) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
+        for (final n in (isPhone(context) ? const [4, 4, 4] : [5, 4, Api.gstOnly ? 4 : 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -218,17 +218,18 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
       }(), page: stockTilePage());
       children.addAll([
-        // round 134: ONE order on desktop, web and phone (Net profit and Capital moved to the left menu):
+        // round 134: ONE order on desktop, web and phone (Net profit and Capital are in the menu › Reports):
         //   Row 1: Challan, Day Book, Stock in Godown, Due Debtors, Locked Debtors
         //   Row 2: Outstanding Receivable, Outstanding Payable, Receipt, Payment
-        //   Row 3: Total Sale, Total Purchase, Bank Balance (STP instead when the STP option is on), GST
-        // The phone shows the Due / Locked Debtors cards too (two cards to a row there).
+        //   Row 3: Total Sale, Total Purchase, Bank Balance, (GST + STP view: STP,) GST
+        // Phone: the same cards two to a row, one after the other with no gap (no half-empty row in the middle).
         ...() {
           final rows = [
             [challanT, dayBookT, stockT, dueT, lockedT],
             [recvT, payT, receiptT, paymentT],
-            [saleT, purchaseT, Api.gstOnly ? bankT : stpT, gstT],
+            [saleT, purchaseT, bankT, if (!Api.gstOnly) stpT, gstT],
           ];
+          if (isPhone(context)) return [CardGrid(cols: 2, minW: 120, equal: true, children: [for (final r in rows) ...r])];
           return [
             for (var i = 0; i < rows.length; i++) ...[
               if (i > 0) const SizedBox(height: 14),
