@@ -1184,8 +1184,108 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     // statement of the previous week, every Monday at 8:30 AM
     ('statement', 'Share Statement (Debtors & Creditors)', 'party_statement_template'),
     ('weekly', 'Weekly Statement – every Monday 8:30 AM', 'party_statement_template'),
+    // round 134: payment reminders to Due Debtors (40 days until locked at 60), Mon / Wed / Fri 9:00 AM
+    ('due', 'Payment Due Reminder – Mon, Wed, Fri 9:00 AM', 'payment_due_reminder'),
   ];
-  static const _stKinds = {'statement', 'weekly'};
+  static const _stKinds = {'statement', 'weekly', 'due'};
+
+  /// round 134: Payment Due Reminder – the rule, the next run, the parties being reminded now and "Send now"
+  M? _due;
+  bool _dueBusy = false;
+  Future<void> _loadDue() async {
+    try {
+      final r = await Api.api('/whatsapp/due-reminders');
+      if (mounted && r is Map) setState(() => _due = asMap(r['parties'] != null ? r : r['data']));
+    } catch (_) {}
+  }
+
+  Future<void> _dueRun() async {
+    final r0 = await openModal<bool>(
+      (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Send the payment reminder now to every Debtor due 40 to 59 days (with a WhatsApp number)? A party already reminded today gets nothing again.', style: ts(size: 14)),
+        const SizedBox(height: 16),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
+          const SizedBox(width: 8),
+          Btn('Send now', kind: BtnKind.primary, icon: 'Send', onTap: () => Navigator.of(ctx).pop(true)),
+        ]),
+      ]),
+      title: 'Payment Due Reminder',
+      maxWidth: 440,
+    );
+    if (r0 != true) return;
+    setState(() => _dueBusy = true);
+    try {
+      final r = asMap(await Api.api('/whatsapp/due-reminders/run', method: 'POST', body: const {}));
+      final off = str(r['off']);
+      notify(off.isNotEmpty ? 'Not sent: $off' : 'Payment reminders: ${n0(r['sent']).toInt()} sent${n0(r['failed']) > 0 ? ', ${n0(r['failed']).toInt()} failed' : ''}${n0(r['already']) > 0 ? ', ${n0(r['already']).toInt()} already sent today' : ''}', off.isEmpty && n0(r['failed']) == 0 ? 'ok' : null);
+      await _loadDue();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not send the reminders');
+    } finally {
+      if (mounted) setState(() => _dueBusy = false);
+    }
+  }
+
+  void _dueList() {
+    final l = maps(asMap(_due)['parties']);
+    openModal(
+      (ctx) => ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 520),
+        child: l.isEmpty
+            ? Text('No Debtor is due 40 to 59 days now.', style: ts(size: 13, color: C.mu))
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: l.length,
+                separatorBuilder: (_, _) => Divider(height: 1, color: C.bd),
+                itemBuilder: (_, i) {
+                  final p = l[i], last = asMap(p['last']);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(str(p['name']), style: ts(size: 13.5, w: FontWeight.w600)),
+                          Text('${n0(p['days']).toInt()} days · locks on ${fmtD(p['lockOn'])}${str(p['mobile']).isEmpty ? ' · no WhatsApp number' : ''}', style: ts(size: Z.fsXs, color: str(p['mobile']).isEmpty ? C.warn : C.mu)),
+                          if (last.isNotEmpty) Text('Last reminder ${fmtD(last['day'])} · ${str(last['status'])}${str(last['error']).isNotEmpty ? ' – ${str(last['error'])}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
+                        ]),
+                      ),
+                      Text(money(p['amount']), style: ts(size: 13.5, w: FontWeight.w600)),
+                    ]),
+                  );
+                },
+              ),
+      ),
+      title: 'Due Debtors being reminded (${l.length})',
+      maxWidth: 560,
+    );
+  }
+
+  Widget _duePanel() {
+    final d = _due;
+    if (d == null) {
+      if (!_dueAsked) {
+        _dueAsked = true;
+        Future.microtask(_loadDue);
+      }
+      return const SizedBox.shrink();
+    }
+    final n = maps(d['parties']).length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(34, 0, 0, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Sent to Debtors whose payment is pending 40 days or more, every Monday, Wednesday and Friday at 9:00 AM, until the account is locked at 60 days (the lock rule is not changed). The message gives the outstanding amount, the days pending and the date the account will be locked.', style: ts(size: Z.fsXs, color: C.mu)),
+        const SizedBox(height: 6),
+        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('${n == 1 ? '1 party' : '$n parties'} due 40–59 days now${str(d['next']).isNotEmpty ? ' · next run ${fmtD(d['next'])}, 9:00 AM' : ''}', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+          Btn('View parties', icon: 'Users', sm: true, onTap: _dueList),
+          if (admin) Btn(_dueBusy ? 'Sending…' : 'Send now', icon: 'Send', sm: true, onTap: _dueBusy || !_waOn('due') ? null : _dueRun),
+        ]),
+      ]),
+    );
+  }
+
+  bool _dueAsked = false;
 
   bool _waOn(String k) {
     final t = asMap(asMap(f['waTemplates'])[k]);
@@ -1240,6 +1340,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           ),
           // round 128: the text that goes in body_2 of the wishes template (body_1 is always the party's name)
           // round 133 (update): the statements too (body_5 – "<Warm Regards> Team"); the field and Save on ONE row
+          if (k == 'due') _duePanel(),
           if (k == 'birthday' || k == 'anniversary' || _stKinds.contains(k))
             Padding(
               padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),

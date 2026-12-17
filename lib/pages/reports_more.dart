@@ -12,7 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
-import 'parties.dart' show openPartyLedger, partyLedgerPdf;
+import 'parties.dart' show openPartyLedger, partyLedgerPdf, openPartyEdit;
 import 'details.dart';
 import 'print.dart';
 import 'share_statement.dart'; // round 133
@@ -1141,6 +1141,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   /// round 48: the ⋮ menu of a debtor / creditor – the same on the phone and the computer
   List<Widget> _partyActs(dynamic id, M full, bool pay) => [
     Btn('Details', icon: 'Eye', onTap: () => openDetail(pay ? 'creditor' : 'debtor', full)),
+    // round 134: edit the party right here (the same Edit page as Debtors / Creditors) – for a user who may edit it
+    if (ctl.me != null && can(ctl.me!, str(full['type']) == 'Supplier' || (pay && str(full['type']).isEmpty) ? 'supplier' : 'customer', 'e'))
+      Btn('Edit Party', icon: 'Pencil', tip: 'Edit the party details', onTap: () => openPartyEdit(partiesOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? full, done: () { if (mounted) setState(() {}); })),
     Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
     Btn('Print / PDF', icon: 'Printer', tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(id)),
     Btn('Share', icon: 'Share2', tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(id, share: true)),

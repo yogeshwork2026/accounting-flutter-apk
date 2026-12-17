@@ -125,7 +125,7 @@ void main() {
       expect(find.byKey(const ValueKey('waBody2-challan')), findsNothing, reason: 'the challan template has no free text');
       expect(find.byKey(const ValueKey('waBody2-birthday')), findsOneWidget);
       expect(find.byKey(const ValueKey('waBody2-anniversary')), findsOneWidget);
-      expect(find.text('Warm Regards'), findsNWidgets(4), reason: 'the box is named Warm Regards (birthday, anniversary, round 133: both statements)');
+      expect(find.text('Warm Regards'), findsNWidgets(5), reason: 'the box is named Warm Regards (birthday, anniversary, round 133: both statements, round 134: payment reminder)');
       expect(find.textContaining('body_2'), findsNothing);
       final field = find.descendant(of: find.byKey(const ValueKey('waBody2-birthday')), matching: find.byType(TextField));
       await t.ensureVisible(field);

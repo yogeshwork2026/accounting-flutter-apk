@@ -148,7 +148,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
         // round 133 (update): desktop 5 / 5 / 5 (GST only) or 5 / 5 / 6 (GST + STP)
-        for (final n in (deskCards ? [5, 5, Api.gstOnly ? 5 : 6] : [4, 5, 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
+        for (final n in const [5, 4, 4]) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -159,11 +159,6 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
       final rSplit = dd['receiptSplit'] is Map ? asMap(dd['receiptSplit']) : {'Cash': kindSum('Receipt', (v) => str(v['dr']), 'Cash'), 'Bank': kindSum('Receipt', (v) => str(v['dr']), 'Bank')};
       final pSplit = dd['paymentSplit'] is Map ? asMap(dd['paymentSplit']) : {'Cash': kindSum('Payment', (v) => str(v['cr']), 'Cash'), 'Bank': kindSum('Payment', (v) => str(v['cr']), 'Bank')};
-      // round 68: the net profit of the period (profit on sales − expenses + incomes, General Entry lines included);
-      // an older server sends only the profit on sales
-      final hasNet = dd['netProfit'] != null;
-      final salesProfit = n0(dd['profit']);
-      final profitVal = hasNet ? n0(dd['netProfit']) : salesProfit;
       final gstOut = n0(dd['gstOutput'] ?? asMap(dd['gst'])['output']), gstIn = n0(dd['gstInput'] ?? asMap(dd['gst'])['input']);
       final gstNet = dd['gstNet'] != null ? n0(dd['gstNet']) : (asMap(dd['gst'])['net'] != null ? n0(asMap(dd['gst'])['net']) : r2(gstOut - gstIn));
       final pendCount = n0(dd['pendChallans'] ?? challansOf(db).where((c) => c['status'] == 'Pending' && !truthy(c['direct']) && (party.isEmpty || eqId(c['party'], party))).length).toInt();
@@ -185,19 +180,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final pendC = cn['challan'] is Map ? n0(asMap(cn['challan'])['pending']).toInt() : pendCount;
       final compC = cn['challan'] is Map ? n0(asMap(cn['challan'])['completed']).toInt() : compCount;
       final pa = asMap(dd['pendingActions']);
-      // round 72/75: Capital = Assets − Liabilities (admin), the name next to the value; tap = Capital Details
-      Widget? capTile;
-      if (isAdmin(ctl.me) && dd['capital'] is Map) {
-        final cp = asMap(dd['capital']), v = n0(cp['value']), nm = str(cp['name']);
-        capTile = tile(nm.isEmpty ? 'Capital' : 'Capital · $nm', money(v),
-            ic: 'Scale',
-            tone: v < -0.005 ? 'bad' : 'ok',
-            sub: 'Assets ${money(cp['assets'])} − Liabilities ${money(cp['liabilities'])}${nm.isEmpty ? '\nTap to see the details and add a name' : ''}',
-            page: 'Capital',
-            extra: {'to': to});
-      }
+      // round 134: Net profit and Capital are in the left menu now (not Dashboard cards)
       // round 131: the desktop app's cards, made once and placed in its own order below
-      final deskOrder = desktopApp && !kIsWeb && !isPhone(context);
       Widget dueTile(String k, String key, String sub) {
         final b = asMap(asMap(dd['dueDebtors'])[key]);
         final n = n0(b['count']).toInt();
@@ -233,123 +217,25 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
         return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
       }(), page: stockTilePage());
-      final profitT = tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
-          ic: 'TrendingUp',
-          tone: profitVal < -0.005 ? 'bad' : 'ok',
-          sub: hasNet
-              ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
-              : sale != 0
-                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
-                  : 'Gross profit on sales',
-          page: 'Reports',
-          extra: {'tab': 'pl'});
       children.addAll([
-        // round 131 (desktop app only – the phone app keeps its own layout): the cards in the exact order asked for
-        //   round 133 (update): in this order, 5 to a row – Challan, Day Book, Due Debtors, Locked Debtors, Total Sale |
-        //   Total Purchase, Stock in Godown, Receipt, Payment, Outstanding Receivable | Outstanding Payable, STP (GST + STP
-        //   view only), Bank Balance, GST, Profit, Capital
-        if (deskOrder) ...[
-          // round 133 (update): 5 cards a row. GST only: 5 / 5 / 5. GST + STP (STP card too): 5 / 5 / 6.
-          ...() {
-            final all = [challanT, dayBookT, dueT, lockedT, saleT, purchaseT, stockT, receiptT, paymentT, recvT, payT, if (!Api.gstOnly) stpT, bankT, gstT, profitT, ?capTile];
-            final rows = [all.sublist(0, 5), all.sublist(5, 10), all.sublist(10)];
-            return [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) const SizedBox(height: 14),
-                CardGrid(cols: rows[i].length < 5 ? 5 : rows[i].length, minW: 128, equal: true, children: rows[i]),
-              ],
-            ];
-          }(),
-        ] else ...[
-        CardGrid(cols: 4, equal: true, children: [
-          tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register'),
-          tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'}),
-          tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()}),
-          tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'}),
-        ]),
-        const SizedBox(height: 14),
-        // round 75: desktop – 4 / 5 / 5 cards (Receipt, Payment, Outstanding ×2, Cash in hand · Bank, Net GST, Stock, Net
-        // profit, Capital); phone – two to a row with Capital right next to Net profit
-        if (!isPhone(context)) ...[
-        CardGrid(cols: 5, minW: 170, equal: true, children: [
-          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Outstanding receivable', money(totalRecv),
-              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? (Api.gstOnly ? 'GST ${money(r['gst'])}' : 'GST ${money(r['gst'])} · STP ${money(r['cash'])}') : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
-          tile('Outstanding payable', money(totalPay),
-              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? (Api.gstOnly ? 'GST ${money(py['gst'])}' : 'GST ${money(py['gst'])} · STP ${money(py['cash'])}') : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
-          if (!Api.gstOnly) // round 91: the STP account is shown in GST + STP view only
-          tile('STP', money(dd['cash']),
-              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current STP balance', page: 'Ledger', extra: {'acct': 'Cash'}),
-        ]),
-        const SizedBox(height: 14),
-        CardGrid(cols: capTile != null ? 5 : 4, minW: 170, equal: true, children: [
-          tile('Bank balance', fmtBank(bBal),
-              ic: 'Landmark',
-              tone: bBal < -0.005 ? 'bad' : null,
-              sub: bks.length > 1 ? '${bks.length} bank accounts' : (bks.isNotEmpty && truthy(bks[0]['name']) ? acc(db, bks[0]['id']) : (bks.length == 1 ? '1 bank account' : 'No bank accounts')),
-              page: 'Bank Details'),
-          tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
-              ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
-          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
-            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
-            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
-            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
-            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
-          }(), page: stockTilePage()),
-          tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
-              ic: 'TrendingUp',
-              tone: profitVal < -0.005 ? 'bad' : 'ok',
-              sub: hasNet
-                  ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
-                  : sale != 0
-                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
-                  : 'Gross profit on sales',
-              page: 'Reports',
-              extra: {'tab': 'pl'}),
-          if (capTile != null) capTile,
-        ]),
-        ] else ...[
-        CardGrid(cols: 4, equal: true, children: [
-          tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'}),
-          tile('Outstanding receivable', money(totalRecv),
-              ic: 'Users', tone: totalRecv > 0.005 ? 'bad' : null, sub: totalRecv > 0.005 ? (Api.gstOnly ? 'GST ${money(r['gst'])}' : 'GST ${money(r['gst'])} · STP ${money(r['cash'])}') : 'No pending dues', page: 'Debtors & Creditors', extra: {'tab': 'recv'}),
-          tile('Outstanding payable', money(totalPay),
-              ic: 'Truck', tone: totalPay > 0.005 ? 'bad' : null, sub: totalPay > 0.005 ? (Api.gstOnly ? 'GST ${money(py['gst'])}' : 'GST ${money(py['gst'])} · STP ${money(py['cash'])}') : 'No pending payables', page: 'Debtors & Creditors', extra: {'tab': 'pay'}),
-        ]),
-        const SizedBox(height: 14),
-        CardGrid(cols: 5, minW: 190, equal: true, children: [
-          if (!Api.gstOnly) // round 91: the STP account is shown in GST + STP view only
-          tile('STP', money(dd['cash']),
-              ic: 'Banknote', tone: n0(dd['cash']) < -0.005 ? 'bad' : null, sub: n0(dd['cheque']) != 0 ? 'Cheques in hand ${money(dd['cheque'])}' : 'Current STP balance', page: 'Ledger', extra: {'acct': 'Cash'}),
-          tile('Bank balance', fmtBank(bBal),
-              ic: 'Landmark',
-              tone: bBal < -0.005 ? 'bad' : null,
-              sub: bks.length > 1 ? '${bks.length} bank accounts' : (bks.isNotEmpty && truthy(bks[0]['name']) ? acc(db, bks[0]['id']) : (bks.length == 1 ? '1 bank account' : 'No bank accounts')),
-              page: 'Bank Details'),
-          tile('Net GST', money(gstNet.abs()) + (gstNet < -0.005 ? ' (ITC)' : ''),
-              ic: 'Percent', tone: gstNet > 0.005 ? 'bad' : gstNet < -0.005 ? 'ok' : null, sub: 'Output ${money(gstOut)} · Input ${money(gstIn)}', page: 'GST Summary'),
-          tile('Stock in godown', money(dd['stockValue']), ic: 'Package', sub: () {
-            // round 10: piece products and sq.ft products counted apart (round 12 backend sends both; older ones are worked out here)
-            final pcs = dd['stockQtyPcs'] != null ? n0(dd['stockQtyPcs']) : sum(productsOf(db).where((p) => !isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
-            final sqf = dd['stockQtySqft'] != null ? n0(dd['stockQtySqft']) : sum(productsOf(db).where((p) => isSqUnit(p['unit'])), (p) => stockQtyFast(db, p['id']));
-            return 'Unit: ${numStr(r2(pcs))} pcs\nSq.ft: ${numStr(r2(sqf))} · ${numStr(n0(dd['products']))} products';
-          }(), page: stockTilePage()),
-          tile(hasNet ? 'Net profit' : 'Total profit', money(profitVal),
-              ic: 'TrendingUp',
-              tone: profitVal < -0.005 ? 'bad' : 'ok',
-              sub: hasNet
-                  ? 'Sales ${money(salesProfit)} − Exp ${money(dd['periodExpense'])} + Inc ${money(dd['periodIncome'])}'
-                  : sale != 0
-                  ? '${(profitVal / sale * 100).toStringAsFixed(1)}% margin on sales'
-                  : 'Gross profit on sales',
-              page: 'Reports',
-              extra: {'tab': 'pl'}),
-          if (capTile != null) capTile,
-        ]),
-        ],
-        ],
+        // round 134: ONE order on desktop, web and phone (Net profit and Capital moved to the left menu):
+        //   Row 1: Challan, Day Book, Stock in Godown, Due Debtors, Locked Debtors
+        //   Row 2: Outstanding Receivable, Outstanding Payable, Receipt, Payment
+        //   Row 3: Total Sale, Total Purchase, Bank Balance (STP instead when the STP option is on), GST
+        // The phone shows the Due / Locked Debtors cards too (two cards to a row there).
+        ...() {
+          final rows = [
+            [challanT, dayBookT, stockT, dueT, lockedT],
+            [recvT, payT, receiptT, paymentT],
+            [saleT, purchaseT, Api.gstOnly ? bankT : stpT, gstT],
+          ];
+          return [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0) const SizedBox(height: 14),
+              CardGrid(cols: rows[i].length, minW: deskCards ? 128 : 170, equal: true, children: rows[i]),
+            ],
+          ];
+        }(),
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
         if (pa.isNotEmpty) ...[
           const SizedBox(height: 18),

@@ -38,6 +38,8 @@ final Map<String, PageBuilder> _views = {
   'Approvals': (a) => ApprovalsPage(a),
   'Pending Actions': (a) => PendingActionsPage(a),
   'Capital': (a) => CapitalPage(a), // round 72: Dashboard › Capital card
+  // round 134: left menu › Net Profit – the Profit & Loss of Reports (the Dashboard card is gone)
+  'Net Profit': (a) => ReportsPage(PageArgs(nav: {'tab': 'pl', ...?a.nav})),
   // round 81: Dashboard › Pending Orders / SPH Orders group chats
   'Pending Orders': (a) => OrderChatPage(a, grp: 'pending'),
   'SPH Orders': (a) => OrderChatPage(a, grp: 'sph'),
@@ -88,7 +90,7 @@ const bookFree = {
   // round 117: the server sends each row with the figures the phone used to work out from the whole book
   'Challans', 'Sales', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Expenses', 'Incomes', 'Transfer',
   'General Entry', 'Customers', 'Suppliers', 'Products & Stocks', 'Products', 'Stock', 'Quotations', 'Vouchers',
-  'Ledger', 'Receivables', 'Reports', 'Categories', 'Pending Actions', 'Approvals',
+  'Ledger', 'Receivables', 'Reports', 'Net Profit', 'Categories', 'Pending Actions', 'Approvals',
   // round 120: balances of Cash and banks come with the masters; Opening Balance loads its opening entries itself
   'Opening Balance', 'Bank Details', 'Settings', 'AI Assistant',
 };
