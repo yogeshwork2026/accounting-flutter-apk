@@ -1372,6 +1372,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
       ? {'from': str(nav?['from']), 'to': str(nav?['to']), 'party': str(nav?['party'])}
       : {'from': '', 'to': '', 'party': ''};
   String q = '', _fk = '';
+  String bf = ''; // round 138: All / Tax / STP
   late String tab = str(nav?['tab']).ifEmpty('ok');
   int page = 1, reload = 0;
   bool busy = true /* skeleton until the first load */;
@@ -1408,10 +1409,11 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     var rows = <M>[];
     try {
       if (tab == 'deleted') {
-        rows = del.where((v) => f.match(date: str(v['date']), parties: [str(v['sup'])], text: '${v['no']} ${v['billNo']} ${str(v['supName']).ifEmpty(pname(db, v['sup']))}')).toList();
+        rows = del.where((v) => (bf.isEmpty || str(v['bill']) == bf) && f.match(date: str(v['date']), parties: [str(v['sup'])], text: '${v['no']} ${v['billNo']} ${str(v['supName']).ifEmpty(pname(db, v['sup']))}')).toList();
       } else {
         rows = await fetchAll(Api.purchases.list, {
           if (tab != 'all') 'status': tab,
+          if (bf.isNotEmpty) 'bill': bf,
           if (truthy(fl['party'])) 'supplier': fl['party'],
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
@@ -1572,7 +1574,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
   @override
   Widget build(BuildContext context) {
     final db = store.db!, me = ctl.me, admin = me?['role'] == 'admin';
-    final fk = jsonOf([tab, fl, q]);
+    final fk = jsonOf([tab, fl, q, bf]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
@@ -1596,6 +1598,7 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
           'page': page,
           'pageSize': 10,
           if (tab != 'all' && tab != 'deleted') 'status': tab,
+          if (bf.isNotEmpty) 'bill': bf,
           if (truthy(fl['party'])) 'supplier': fl['party'],
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
@@ -1632,8 +1635,20 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
             c: (v) => setState(() => fl = v),
             parties: sups,
             filterFirst: true,
+            extraActive: bf.isNotEmpty,
+            onResetExtra: () => setState(() => bf = ''),
+            lead: Seg(
+            v: bf,
+            c: (v) => setState(() => bf = v),
+            o: billOpts(const [
+              ['', 'All'],
+              ['GST', 'Tax'],
+              ['CASH', 'STP'],
+            ], bf),
+          ),
             children: [shareBtn(() => _pdf(share: true)), pdfBtn(_pdf)],
           ),
+          oneRow: true, // round 138
           search: SearchIn(
             v: q,
             c: (v) => setState(() => q = v),
@@ -1787,6 +1802,7 @@ extension _DeletedTab on _PurchasesPageState {
   List<Widget> _deletedTab(M db) {
     final ql = q.trim().toLowerCase();
     final rows = del.where((v) {
+      if (bf.isNotEmpty && str(v['bill']) != bf) return false; // round 138
       if (ql.isEmpty) return true;
       return '${v['no']} ${v['billNo']} ${str(v['supName']).ifEmpty(pname(db, v['sup']))}'.toLowerCase().contains(ql);
     }).toList();

@@ -146,7 +146,22 @@ class AppCtl extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// round 138: Pending Orders / SPH Orders open with the left menu minimized; the menu comes back as it was when
+  /// another page opens (unless the user opened / closed it there themselves)
+  bool? _colBefore;
+  static const _miniPages = {'Pending Orders', 'SPH Orders'};
+  void _autoCollapse(String t) {
+    if (_miniPages.contains(t)) {
+      _colBefore ??= collapsed;
+      collapsed = true;
+    } else if (_colBefore != null) {
+      collapsed = _colBefore!;
+      _colBefore = null;
+    }
+  }
+
   void toggleCollapse() {
+    _colBefore = null;
     collapsed = !collapsed;
     Api.prefs.setString('sbc', collapsed ? '1' : '0');
     notifyListeners();
@@ -186,6 +201,7 @@ class AppCtl extends ChangeNotifier {
       return;
     }
     denied = null;
+    _autoCollapse(t);
     tab = t;
     nav = o;
     pageKey++;

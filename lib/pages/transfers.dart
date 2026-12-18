@@ -1080,7 +1080,8 @@ String geJKey(M l) =>
     '${l['kind']}|${str(l['kind']) == 'party' ? '${str(l['to'])}|${str(l['bill'])}' : str(l['kind']) == 'bank' ? str(l['acct']).toLowerCase() : str(l['head']).toLowerCase()}';
 
 /// one account on both sides: the party itself (GST or Cash), else the line's own key
-String geJAccKey(M l) => str(l['kind']) == 'party' ? 'party|${str(l['to'])}' : geJKey(l);
+/// round 137: a party's STP and GST are two ledgers – the same party may be Cr in STP and Dr in GST (STP → GST transfer)
+String geJAccKey(M l) => str(l['kind']) == 'party' ? 'party|${str(l['to'])}|${str(l['bill']) == 'GST' ? 'GST' : 'CASH'}' : geJKey(l);
 
 /// the ledger word of a party line
 String geJBillW(dynamic b) => str(b).toUpperCase() == 'GST' ? 'GST' : 'STP';
@@ -1255,6 +1256,20 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
         err['tot'] = '';
       });
 
+  /// round 138: a party picked on one side that is already on the other side takes the other ledger
+  /// (Cr STP → Dr GST, or the reverse), so the entry is an STP ↔ GST transfer straight away
+  void pickParty(int i, String v) {
+    final side = str(lines[i]['side']);
+    final there = lines.where((x) => x['kind'] == 'party' && str(x['side']) != side && str(x['to']) == v && str(x['to']).isNotEmpty).toList();
+    sl(i, 'to', v);
+    if (there.isEmpty || Api.gstOnly) return;
+    final used = {for (final x in there) if (str(x['bill']).isNotEmpty) geJBillW(x['bill'])};
+    final mine = str(lines[i]['bill']);
+    if (used.length == 1 && (mine.isEmpty || used.contains(geJBillW(mine)))) {
+      sl(i, 'bill', used.first == 'GST' ? 'CASH' : 'GST');
+    }
+  }
+
   bool check() {
     final e = <String, dynamic>{};
     if (str(f['date']).isEmpty) e['date'] = 'Select the date';
@@ -1277,7 +1292,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
     }
     for (var i = 0; i < lines.length; i++) {
       final l = lines[i], other = str(l['side']) == 'dr' ? 'cr' : 'dr';
-      if (e['l$i'] == null && lines.any((x) => str(x['side']) == other && geJAccKey(x) == geJAccKey(l))) e['l$i'] = 'On both Debit and Credit – an account can be on one side only';
+      if (e['l$i'] == null && lines.any((x) => str(x['side']) == other && geJAccKey(x) == geJAccKey(l))) e['l$i'] = 'On both Debit and Credit in the same ledger – pick STP on one side and GST on the other';
     }
     if (_of('cr').isEmpty) e['cr'] = 'Add at least one Credit (Cr) line';
     if (_of('dr').isEmpty) e['dr'] = 'Add at least one Debit (Dr) line';
@@ -1504,10 +1519,16 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
   Widget _line(int i) {
     final l = lines[i], side = str(l['side']), kind = str(l['kind']);
     final e = str(err['l$i']).isEmpty ? null : str(err['l$i']);
-    final others = {for (var j = 0; j < lines.length; j++) if (j != i && lines[j]['kind'] == 'party' && str(lines[j]['to']).isNotEmpty) str(lines[j]['to'])};
+    // round 138: the same party may be on Credit and on Debit (its STP and GST ledgers, round 137), so the picker
+    // hides only a party already on THIS side in the same ledger – not every party of the entry
+    final myBill = str(l['bill']);
+    final others = {
+      for (var j = 0; j < lines.length; j++)
+        if (j != i && lines[j]['kind'] == 'party' && str(lines[j]['to']).isNotEmpty && str(lines[j]['side']) == side && myBill.isNotEmpty && geJBillW(lines[j]['bill']) == geJBillW(myBill)) str(lines[j]['to'])
+    };
     final hk = kind == 'income' ? 'incCats' : 'expCats';
     final Widget who0 = switch (kind) {
-      'party' => PartyBox(l: 'Party', req: true, v: str(l['to']), c: (v) => sl(i, 'to', v), title: '${side == 'dr' ? 'Debit' : 'Credit'} party', exclude: others, e: e, hint: geJNature(side, kind)),
+      'party' => PartyBox(l: 'Party', req: true, v: str(l['to']), c: (v) => pickParty(i, v), title: '${side == 'dr' ? 'Debit' : 'Credit'} party', exclude: others, e: e, hint: geJNature(side, kind)),
       'bank' => Fld(
           l: 'Bank / STP',
           req: true,

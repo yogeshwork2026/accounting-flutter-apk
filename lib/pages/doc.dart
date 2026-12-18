@@ -2382,7 +2382,9 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   // round 47: filters (period, party), search, and the tabs under the search row, as on the other lists
   M fl = {'from': '', 'to': '', 'party': ''};
   String q = '', _fk = '';
+  String bf = ''; // round 138: All / Tax / STP
   M get _params => {
+        if (bf.isNotEmpty) 'bill': bf,
         if (truthy(fl['from'])) 'from': fl['from'],
         if (truthy(fl['to'])) 'to': fl['to'],
         if (truthy(fl['party'])) 'party': fl['party'],
@@ -2391,7 +2393,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
 
   /// PDF / Share of the quotations that match the filters and the tab on screen
   Future<void> _pdf({bool share = false}) async {
-    final db = store.db!, et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final db = store.db!, et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, bill: bf);
     final tab = et?.tab ?? 'approved';
     var rows = <M>[];
     try {
@@ -2432,7 +2434,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
   @override
   Widget build(BuildContext context) {
     final db = store.db!, me = ctl.me;
-    final fk = jsonOf([fl, q]);
+    final fk = jsonOf([fl, q, bf]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
@@ -2454,7 +2456,7 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
     Future<bool> needQ(M q) => store.need(parties: [if (truthy(q['party'])) q['party']], ids: [if (truthy(q['id'])) q['id']]);
     final rows = maps(data['rows']);
     final pg = n0(data['page']).toInt().clamp(1, 1 << 30);
-    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q);
+    final et = EntryTabs.of(context), f = ListFilter.of(fl, q: q, bill: bf);
     final other = et?.body(f);
     final custs = partiesOf(db).where((p) => p['type'] != 'Supplier').toList();
     Future<void> newQuote() async {
@@ -2466,7 +2468,16 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
       // round 65: two rows on the desktop app
       ...listTop(
         context,
-        filter: FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, defaults: const {'from': '', 'to': '', 'party': ''}, filterFirst: true, children: [
+        oneRow: true, // round 138
+        filter: FilterBar(v: fl, c: (v) => setState(() => fl = v), parties: custs, defaults: const {'from': '', 'to': '', 'party': ''}, filterFirst: true, extraActive: bf.isNotEmpty, onResetExtra: () => setState(() => bf = ''), lead: Seg(
+            v: bf,
+            c: (v) => setState(() => bf = v),
+            o: billOpts(const [
+              ['', 'All'],
+              ['GST', 'Tax'],
+              ['CASH', 'STP'],
+            ], bf),
+          ), children: [
           shareBtn(() => _pdf(share: true)),
           pdfBtn(_pdf),
         ]),

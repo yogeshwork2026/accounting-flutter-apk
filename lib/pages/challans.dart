@@ -252,6 +252,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             buttons: [if (widget.newBtn) pdfSq(_pdf)],
             onNew: widget.newBtn ? newChallan : null,
             newLabel: 'New $word',
+            oneRow: true, // round 138: one row on the desktop app
           ),
         TabsBar(
           v: tab,
@@ -283,10 +284,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               style: ts(size: Z.fsXs, color: C.mu),
             ),
           ),
-        Tbl(
-          loading: busy,
-          empty: 'No ${word}s found',
-          h: [
+        () {
+          final h = <dynamic>[
             'S No',
             'No',
             'Date & time',
@@ -298,11 +297,25 @@ class _ChallanListState extends State<ChallanList> with Refetch {
             if (admin && !delTab) 'Profit',
             'Status',
             '',
-          ],
-          // round 18: tapping anywhere on a challan / sale opens its Details page
-          onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
-          rows: [for (var i = 0; i < list.length; i++) delTab ? _delRow(db, list[i], i) : _row(db, list[i], i, admin, ok, showPaid)],
-        ),
+          ];
+          var rows = [for (var i = 0; i < list.length; i++) delTab ? _delRow(db, list[i], i) : _row(db, list[i], i, admin, ok, showPaid)];
+          // round 138 (desktop app, Challans page): no Challan No, Total or Profit column (the eye button is gone too,
+          // a click on the row opens the challan). Sales keeps them.
+          var hh = h;
+          if (_slim) {
+            final drop = {for (var j = 0; j < h.length; j++) if (const {'No', 'Total', 'Profit'}.contains(h[j])) j};
+            hh = [for (var j = 0; j < h.length; j++) if (!drop.contains(j)) h[j]];
+            rows = [for (final r in rows) [for (var j = 0; j < r.length; j++) if (!drop.contains(j)) r[j]]];
+          }
+          return Tbl(
+            loading: busy,
+            empty: 'No ${word}s found',
+            h: hh,
+            // round 18: tapping anywhere on a challan / sale opens its Details page
+            onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
+            rows: rows,
+          );
+        }(),
         Pager(
           page: n0(data['page']).toInt().clamp(1, 1 << 30),
           pages: n0(data['pages']).toInt(),
@@ -320,6 +333,9 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     if (_sp == null || _sp!.$1 != v) _sp = (v, stpPaidOf(db));
     return _sp!.$2;
   }
+
+  /// round 138: the desktop Challans page leaves out the eye (View) button and the No / Total / Profit columns
+  bool get _slim => !widget.sales && deskUi(context);
 
   List<dynamic> _row(M db, M c, int i, bool admin, bool ok, bool showPaid) {
     final retOf = truthy(c['ret']) ? challansOf(db).where((h) => h['id'] == c['ret']).firstOrNull ?? (truthy(c['retNo']) ? {'no': c['retNo']} : null) : null;
@@ -428,7 +444,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         spacing: 6,
         runSpacing: 4,
         children: [
-          detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c), // round 14
+          if (!_slim) detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c), // round 14 (round 138: not on the desktop Challans page)
           Btn(
             'Print',
             icon: 'Printer',
@@ -695,7 +711,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
         Text(left <= 1 ? 'Removed within a day' : 'Removed in $left days', style: ts(size: Z.fsXs, color: C.mu)),
       ]),
       Wrap(spacing: 6, runSpacing: 4, children: [
-        detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
+        if (!_slim) detailBtn(truthy(c['direct']) ? 'sale' : 'challan', c),
         // round 47: Print and Share on the Deleted tab too
         Btn('Print', icon: 'Printer', sm: true, onTap: () => openPrint(c, 'challan')),
         Btn('Share', icon: 'Share2', sm: true, tip: 'Share as PDF', onTap: () => shareDoc(() => openPrint(c, 'challan'))),

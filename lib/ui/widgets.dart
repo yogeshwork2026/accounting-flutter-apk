@@ -1258,6 +1258,138 @@ void tabSwitched() {
 /// round 24: a load that starts right after a tab switch is for the new tab – the rows still on screen belong to the
 /// old tab, so [builder] gets stale = true and the table shows its skeleton until the new rows are in. (A load that
 /// starts later, e.g. the next page while scrolling, keeps the rows and adds skeleton rows under them as before.)
+/// round 138: the entry of a list that the keyboard is on
+class _RowCur {
+  final int i;
+  final bool on; // the list has the cursor
+  final GlobalKey key;
+  final void Function(int i) tap;
+  const _RowCur(this.i, this.on, this.key, this.tap);
+}
+
+/// round 138 (desktop app): keyboard use of a list whose rows open an entry
+///  • the first entry is picked when the list first shows its rows (unless the cursor is in a text box or another
+///    list already has it)
+///  • ↑ / ↓ move to the entry above / below, Tab / Shift + Tab too (past the end Tab goes on to the next control)
+///  • Enter opens the entry – the same as a click; Home / End the first / last entry
+class _TblKeys extends StatefulWidget {
+  final int count;
+  final void Function(int i) onRow;
+  final Widget Function(_RowCur cur) builder;
+  const _TblKeys({required this.count, required this.onRow, required this.builder});
+  @override
+  State<_TblKeys> createState() => _TblKeysState();
+}
+
+class _TblKeysState extends State<_TblKeys> {
+  final focus = FocusNode(debugLabel: 'entry list');
+  final rowKey = GlobalKey();
+  int i = 0;
+  bool on = false, claimed = false;
+
+  static bool _typing() {
+    final c = FocusManager.instance.primaryFocus?.context;
+    if (c == null || !c.mounted) return false;
+    return c.widget is EditableText || c.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  static bool _otherList() {
+    final c = FocusManager.instance.primaryFocus?.context;
+    return c != null && c.mounted && c.findAncestorStateOfType<_TblKeysState>() != null;
+  }
+
+  void _claim() {
+    if (claimed || widget.count == 0) return;
+    claimed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _typing() || _otherList()) return;
+      // only on the page / pop-up the user is looking at
+      final r = ModalRoute.of(context);
+      if (r != null && !r.isCurrent) return;
+      focus.requestFocus();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _claim();
+  }
+
+  @override
+  void didUpdateWidget(_TblKeys old) {
+    super.didUpdateWidget(old);
+    if (i >= widget.count) i = widget.count == 0 ? 0 : widget.count - 1;
+    _claim();
+  }
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
+  void _show() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = rowKey.currentContext;
+      if (c == null || !c.mounted) return;
+      Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd, duration: const Duration(milliseconds: 90));
+      Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart, duration: const Duration(milliseconds: 90));
+    });
+  }
+
+  void _to(int n) {
+    if (widget.count == 0) return;
+    setState(() => i = n.clamp(0, widget.count - 1));
+    _show();
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed || widget.count == 0) return KeyEventResult.ignored;
+    final k = e.logicalKey, shift = hw.isShiftPressed;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (e is KeyRepeatEvent) return KeyEventResult.handled;
+      if (i < widget.count) widget.onRow(i);
+      return KeyEventResult.handled;
+    }
+    if (shift && k != LogicalKeyboardKey.tab) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.arrowDown || (k == LogicalKeyboardKey.tab && !shift)) {
+      if (i >= widget.count - 1) return k == LogicalKeyboardKey.tab ? KeyEventResult.ignored : KeyEventResult.handled;
+      _to(i + 1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp || (k == LogicalKeyboardKey.tab && shift)) {
+      if (i <= 0) return k == LogicalKeyboardKey.tab ? KeyEventResult.ignored : KeyEventResult.handled;
+      _to(i - 1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.home) {
+      _to(0);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.end) {
+      _to(widget.count - 1);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+        focusNode: focus,
+        onKeyEvent: _key,
+        onFocusChange: (v) {
+          setState(() => on = v);
+          if (v) _show();
+        },
+        child: widget.builder(_RowCur(i, on, rowKey, (n) {
+          if (n != i) setState(() => i = n);
+        })),
+      );
+}
+
 class _TabFresh extends StatefulWidget {
   final bool loading;
   final Widget Function(bool stale) builder;
@@ -1689,10 +1821,14 @@ class Tbl extends StatelessWidget {
   Widget build(BuildContext context) {
     if (pageRows && deskUi(context)) return _TblPages(t: this);
     if (!_desk && deskUi(context)) return _deskArranged();
+    // round 138 (desktop app): a list whose rows open something can be used with the keyboard alone
+    if (desktopApp && onRow != null && !isPhone(context)) {
+      return _TblKeys(count: rows.length, onRow: onRow!, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
+    }
     return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
   }
 
-  Widget _body(BuildContext context, bool stale) {
+  Widget _body(BuildContext context, bool stale, [_RowCur? cur]) {
     final nc = List<bool>.generate(h.length, (j) {
       if (numCols != null) return numCols!.contains(j);
       if (rows.isEmpty) return false;
@@ -1727,21 +1863,34 @@ class Tbl extends StatelessWidget {
         for (var i = 0; i < rows.length; i++)
           TableRow(
             decoration: BoxDecoration(
+              // round 138: the entry the keyboard is on
+              color: cur != null && cur.on && cur.i == i ? C.acSoft : null,
               border: Border(
                 bottom: BorderSide(color: i == rows.length - 1 && foot == null ? Colors.transparent : C.bdCard),
               ),
             ),
             children: [
               for (var j = 0; j < h.length; j++)
-                onRow != null
-                    ? MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          onTap: () => onRow!(i),
-                          child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
-                        ),
-                      )
-                    : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                KeyedSubtree(
+                  key: j == 0 && cur != null && cur.i == i ? cur.key : null,
+                  child: onRow != null
+                      ? MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () {
+                              cur?.tap(i);
+                              onRow!(i);
+                            },
+                            child: j == 0 && cur != null && cur.on && cur.i == i
+                                ? DecoratedBox(
+                                    decoration: BoxDecoration(border: Border(left: BorderSide(color: C.ac, width: 3))),
+                                    child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                                  )
+                                : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                          ),
+                        )
+                      : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                ),
             ],
           ),
       if (foot != null && rows.isNotEmpty)
@@ -5778,6 +5927,7 @@ List<Widget> listTop(
   VoidCallback? onNew,
   String newLabel = 'New',
   bool showFilter = true,
+  bool oneRow = false,
 }) {
   if (!deskUi(context)) {
     return [
@@ -5798,6 +5948,7 @@ List<Widget> listTop(
       search: search,
       onNew: onNew,
       newLabel: newLabel,
+      oneRow: oneRow,
     ),
   ];
 }
@@ -5818,7 +5969,10 @@ class DeskBar extends StatefulWidget {
   final String newLabel;
   /// round 65: the Challan Report and others put their own choices on row 2 (before the period)
   final List<Widget> row2;
-  const DeskBar({super.key, required this.v, required this.c, this.parties, this.defaults, this.extraActive = false, this.onResetExtra, this.tabs, this.actions = const [], required this.search, this.onNew, this.newLabel = 'New', this.row2 = const []});
+  /// round 138 (Challans, Sales, Purchases, Quotations): everything on ONE row – Search · Filter · All / Tax / STP ·
+  /// period · Share · PDF · + New. A narrow window falls back to the two rows.
+  final bool oneRow;
+  const DeskBar({super.key, required this.v, required this.c, this.parties, this.defaults, this.extraActive = false, this.onResetExtra, this.tabs, this.actions = const [], required this.search, this.onNew, this.newLabel = 'New', this.row2 = const [], this.oneRow = false});
   @override
   State<DeskBar> createState() => _DeskBarState();
 }
@@ -5902,25 +6056,56 @@ class _DeskBarState extends State<DeskBar> {
         if (widget.onNew != null) ...[const SizedBox(width: 10), Btn.primary(widget.newLabel, icon: 'Plus', onTap: widget.onNew)],
       ],
     );
+    // round 138: the one-row bar – the same pieces, left to right, 8 px apart, all centred on one line
+    Widget one() => Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: widget.search),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: pn.isNotEmpty ? 'Filters · Party: $pn' : 'Filters (dates, party)',
+              child: sqBtn('Filter', 'Filters (dates, party)', _open, badge: datesOrParty ? 1 : 0),
+            ),
+            if (widget.tabs != null) ...[const SizedBox(width: 8), widget.tabs!],
+            ...widget.row2.expand((w) => [const SizedBox(width: 8), w]),
+            const SizedBox(width: 8),
+            Tooltip(message: 'Period', child: SizedBox(width: 158, child: period.child)),
+            for (final a in acts) ...[const SizedBox(width: 8), a],
+            if (active) ...[const SizedBox(width: 8), IconActs(child: Btn('Reset', icon: 'RotateCcw', tip: 'Reset filters', onTap: _reset))],
+            if (widget.onNew != null) ...[const SizedBox(width: 8), Btn.primary(widget.newLabel, icon: 'Plus', onTap: widget.onNew)],
+          ],
+        );
+    Widget partyLine() => Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(children: [Ic('Users', size: 13, color: C.mu), const SizedBox(width: 6), Text('Party: $pn', style: ts(size: Z.fsXs, color: C.mu))]),
+        );
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
-      child: Column(
+      child: !widget.oneRow
+          ? _twoRows(row1, row2, pn, partyLine)
+          : LayoutBuilder(
+              builder: (_, bc) => bc.maxWidth >= _oneRowMin(acts.length)
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [one(), if (pn.isNotEmpty) partyLine()])
+                  : _twoRows(row1, row2, pn, partyLine),
+            ),
+    );
+  }
+
+  /// the width the one-row bar needs (a narrower window gets the two rows)
+  double _oneRowMin(int acts) =>
+      220 + 44 + (widget.tabs != null ? 150 : 0) + 166 + acts * 72 + (active ? 44 : 0) + (widget.onNew != null ? 70 + widget.newLabel.length * 7.5 : 0) + widget.row2.length * 150;
+
+  Widget _twoRows(Widget row1, Widget row2, String pn, Widget Function() partyLine) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           row1,
           Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 8)),
           row2,
-          if (pn.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(children: [Ic('Users', size: 13, color: C.mu), const SizedBox(width: 6), Text('Party: $pn', style: ts(size: Z.fsXs, color: C.mu))]),
-            ),
+          if (pn.isNotEmpty) partyLine(),
         ],
-      ),
-    );
-  }
+      );
 }
 
 /// totals box (.totals)

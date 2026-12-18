@@ -28,7 +28,7 @@ import '../core/js.dart';
 import '../core/live.dart';
 import '../core/voice.dart';
 import '../ui/dictation.dart';
-import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD;
+import '../core/logic.dart' show istOf, istTime, istNow, ymd, fmtD, canOrder;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -94,6 +94,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
   Timer? _readT;
   List<M> staged = []; // {name, mime, bytes} – round 96: up to 10 photos together (one message), or one document
   bool _atBottom = true, _newBelow = false;
+  // round 138 (desktop app): the order the arrow keys are on, and the focus of the message list
+  String? sel;
+  final listFocus = FocusNode(debugLabel: 'orders');
+  bool listOn = false;
 
   String get grp => widget.grp;
   String get title => grp == 'sph' ? 'SPH Orders' : 'Pending Orders';
@@ -130,6 +134,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
     dict.dispose();
     input.dispose();
     focus.dispose();
+    listFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -239,6 +244,80 @@ class _OrderChatPageState extends State<OrderChatPage> {
         notify('${str(d['by']).ifEmpty('A member')} dispatched an order → challan ${str(d['challanNo'])} (Pending)', 'info');
       }
     }
+  }
+
+  /// round 138: move the keyboard to another order (by [d]: -1 older, +1 newer) and bring it into view
+  void _selMove(int d) {
+    final ids = [for (final r in rows) str(r['id'])];
+    if (ids.isEmpty) return;
+    var at = sel == null ? -1 : ids.indexOf(sel!);
+    if (at < 0) {
+      at = ids.length - 1; // the newest first
+    } else {
+      at = (at + d).clamp(0, ids.length - 1);
+    }
+    setState(() => sel = ids[at]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = keys[ids[at]]?.currentContext;
+      if (c == null || !c.mounted) return;
+      Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd, duration: const Duration(milliseconds: 120));
+      Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart, duration: const Duration(milliseconds: 120));
+    });
+    // the older messages load when the first one is reached
+    if (at == 0 && more && !olderBusy) _older();
+  }
+
+  /// round 138 (desktop app): keys on the order list
+  ///   ↑ / ↓ the order above / below · Enter opens it (as a click) · Ctrl + Enter presses its Dispatch
+  ///   Home / End the oldest loaded / the newest · ← / → Pending Orders ⇄ SPH Orders
+  ///   typing a letter goes to the message box
+  KeyEventResult _listKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance, k = e.logicalKey;
+    final ctrl = hw.isControlPressed || hw.isMetaPressed;
+    if (hw.isAltPressed) return KeyEventResult.ignored;
+    M? cur() => sel == null ? null : rows.where((r) => str(r['id']) == sel).firstOrNull;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (e is KeyRepeatEvent) return KeyEventResult.handled;
+      final m = cur();
+      if (m == null) {
+        _selMove(0);
+        return KeyEventResult.handled;
+      }
+      if (ctrl) {
+        final st = dState(m);
+        if (m['lock'] == null && st != 'working' && st != 'done' && m['sending'] != true) _dispatch(m);
+      } else {
+        _thread(m);
+      }
+      return KeyEventResult.handled;
+    }
+    if (ctrl || hw.isShiftPressed) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.arrowUp) {
+      _selMove(-1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowDown) {
+      _selMove(1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.home || k == LogicalKeyboardKey.end) {
+      _selMove(k == LogicalKeyboardKey.home ? -(1 << 20) : (1 << 20));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+      final to = k == LogicalKeyboardKey.arrowLeft ? 'Pending Orders' : 'SPH Orders';
+      if (to != title && canOrder(ctl.me, ORDER_GROUPS[to]!) && ctl.allowed().contains(to)) ctl.go(to, {'back': 'Dashboard'});
+      return KeyEventResult.handled;
+    }
+    final ch = e.character;
+    if (ch != null && ch.isNotEmpty && ch.codeUnitAt(0) >= 32 && k != LogicalKeyboardKey.space && k != LogicalKeyboardKey.backspace) {
+      focus.requestFocus();
+      final t = input.text + ch;
+      input.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _toEnd() {
@@ -525,6 +604,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
     final img = str(m['kind']) == 'image' && f != null;
     final id = str(m['id']);
     final light = hi == id;
+    final picked = listOn && sel == id && !light; // round 138: the order the keyboard is on
     // round 87: every member of the group can edit and delete any message (not while it is being dispatched)
     final canDelete = lock == null && dState(m) != 'done' && dState(m) != 'working' && m['sending'] != true;
     // round 87: every message box takes the whole width of the chat (like WhatsApp), all the same size; a small gap on
@@ -615,9 +695,13 @@ class _OrderChatPageState extends State<OrderChatPage> {
         decoration: BoxDecoration(
           color: light ? C.warnBg : (mine ? C.acSoft : C.card),
           borderRadius: BorderRadius.only(topLeft: const Radius.circular(14), topRight: const Radius.circular(14), bottomLeft: Radius.circular(mine ? 14 : 4), bottomRight: Radius.circular(mine ? 4 : 14)),
-          border: Border.all(color: light ? C.warn : (lock != null ? C.bdIn : C.bd), width: light ? 2 : 1),
+          border: Border.all(color: light ? C.warn : picked ? C.ac : (lock != null ? C.bdIn : C.bd), width: light || picked ? 2 : 1),
+          boxShadow: picked ? [BoxShadow(color: C.ac.withValues(alpha: .22), blurRadius: 8)] : null,
         ),
-        child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => _thread(m), child: body)), // round 85: tap → its AI thread (round 106: pointer cursor)
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () {
+          if (sel != id) setState(() => sel = id); // round 138: the arrow keys go on from the order clicked
+          _thread(m);
+        }, child: body)), // round 85: tap → its AI thread (round 106: pointer cursor)
       ),
     );
   }
@@ -865,7 +949,24 @@ class _OrderChatPageState extends State<OrderChatPage> {
             child: Column(children: [
               Expanded(
                 child: Stack(children: [
-                  Positioned.fill(child: Container(color: C.bg.withValues(alpha: .5), child: list)),
+                  // round 138 (desktop app): the order list has the keyboard when the page opens (↑ / ↓ / Enter)
+                  Positioned.fill(
+                    child: Container(
+                      color: C.bg.withValues(alpha: .5),
+                      child: phone || !desktopApp
+                          ? list
+                          : Focus(
+                              focusNode: listFocus,
+                              autofocus: true,
+                              onKeyEvent: _listKey,
+                              onFocusChange: (v) => setState(() {
+                                listOn = v;
+                                if (v && (sel == null || !rows.any((r) => str(r['id']) == sel)) && rows.isNotEmpty) sel = str(rows.last['id']);
+                              }),
+                              child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => listFocus.requestFocus(), child: list),
+                            ),
+                    ),
+                  ),
                   if (!_atBottom && rows.isNotEmpty)
                     Positioned(
                       right: 14,

@@ -13,6 +13,7 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook;
 import '../pages/registry.dart';
 import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
 import '../pages/print.dart' show openPrintSetup;
@@ -179,6 +180,7 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_key);
+    deskBackHook = _deskBack; // round 138: Backspace
     _createMenu = _createSheet;
     ctl.addListener(_r);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
@@ -187,6 +189,7 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
+    if (deskBackHook == _deskBack) deskBackHook = null;
     ctl.removeListener(_r);
     _clock?.cancel();
     super.dispose();
@@ -244,6 +247,35 @@ class _ShellState extends State<Shell> {
     }
   }
 
+
+  /// round 138 (desktop): Backspace – the page seen before (with its filters), else the page this one came from, else
+  /// the Dashboard. False on the Dashboard with nothing before it.
+  bool _deskBack() {
+    if (ctl.me == null || store.db == null) return false;
+    _goingBack = true;
+    try {
+      while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {
+        _hist.removeLast();
+      }
+      if (_hist.isNotEmpty) {
+        final h = _hist.removeLast();
+        ctl.go(h.$1, h.$2);
+        return true;
+      }
+      final nav = ctl.nav, home = ctl.home();
+      if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
+        ctl.go(str(nav['back']));
+        return true;
+      }
+      if (ctl.cur() != home && ctl.cur().isNotEmpty) {
+        ctl.go(home);
+        return true;
+      }
+      return false;
+    } finally {
+      _goingBack = false;
+    }
+  }
 
   /// round 101: a shortcut works on every page, also while an entry form / pop-up is open – what is open is closed
   /// first, so only one entry page is open at a time (Ctrl + N, then Ctrl + P → the Challan closes, Purchase opens)
@@ -527,7 +559,8 @@ class _ShellState extends State<Shell> {
             ),
           ),
           Expanded(
-            child: ListView(
+            // round 138: the menu is never scrolled by the arrow keys of the page (it stays put)
+            child: NoKeyScroll(child: ListView(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
               children: [
                 for (var gi = 0; gi < groups.length; gi++) ...[
@@ -543,7 +576,7 @@ class _ShellState extends State<Shell> {
                   for (final t in groups[gi].value) navBtn(t),
                 ],
               ],
-            ),
+            )),
           ),
           Container(
             decoration: BoxDecoration(
@@ -2046,6 +2079,10 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['← / →  or  Space', 'Switch a choice (Tax / STP, GST / STP)'],
     ['Esc', 'Close the dropdown, pop-up or the entry; Esc again → Dashboard'],
     ['↑ / ↓ · Page Up / Page Down', 'Scroll the page (when no dropdown / list uses the arrows)'],
+    ['Backspace  (on a page)', 'Back to the page before (when not typing in a box)'],
+    ['Dashboard: ← → ↑ ↓ · Tab · Enter', 'Move between the cards (Challans first) and open one'],
+    ['Lists: ↑ / ↓ · Tab · Enter', 'Move through the entries (the first one is picked) and open one'],
+    ['Pending / SPH Orders: ↑ / ↓ · Enter', 'Move through the orders; Enter = Dispatch (or open its chat)'],
   ]),
   ('Product selection', [
     ['Enter on the Product box', 'Open the product list (F2 / Space change the product)'],

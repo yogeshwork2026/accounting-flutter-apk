@@ -125,7 +125,7 @@ void main() {
   testWidgets('the same account on both sides is refused on the form', (t) async {
     await open(t, const JournalEntryForm(devLines: [
       {'side': 'cr', 'kind': 'party', 'to': 'a', 'bill': 'GST', 'amt': '100'},
-      {'side': 'dr', 'kind': 'party', 'to': 'a', 'bill': 'CASH', 'amt': '100'},
+      {'side': 'dr', 'kind': 'party', 'to': 'a', 'bill': 'GST', 'amt': '100'}, // round 137: the same ledger (STP ↔ GST is allowed)
     ]));
     await t.tap(find.text('Save entry'));
     await t.pump(const Duration(milliseconds: 200));

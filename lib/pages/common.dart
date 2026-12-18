@@ -420,9 +420,25 @@ Widget partyWho(M db, dynamic id, String name, {String? s, M? row}) {
     final lv = row.containsKey('dueLevel') ? str(row['dueLevel']) : dueTier(n);
     return Who(name, s: s, level: lv, tip: lv.isNotEmpty ? dueNoteOf(n, row['dueSince'], sup: str(row['partyType']).ifEmpty(str(row['type'])) == 'Supplier') : null);
   }
+  if (!store.full && _dashDue(id) != null) return partyWho(db, id, name, s: s, row: {..._dashDue(id)!, 'type': partyById(db, id)?['type']}); // round 137
   final lv = id == null ? '' : dueLevel(db, id);
   return Who(name, s: s, level: lv, tip: lv.isNotEmpty ? dueNote(db, id) : null);
 }
+
+/// round 137: party id → {days, since, level} of the Dashboard's Due / Locked Debtors (the same server rules), so a list
+/// whose rows carry no due step (an older server, a page without the whole book) still shows the colours
+final Map<String, M> dueDash = {};
+void noteDueDebtors(M dd, {bool all = true}) {
+  if (all) dueDash.clear();
+  for (final k in const ['due', 'locked']) {
+    for (final p in maps(asMap(dd[k])['parties'])) {
+      if (str(p['id']).isNotEmpty) dueDash[str(p['id']).toLowerCase()] = {'dueDays': p['days'], 'dueSince': p['since'], 'dueLevel': p['level']};
+    }
+  }
+}
+
+/// round 137: the due step of a party known from the Dashboard ('' when it is not 30 days due there)
+M? _dashDue(dynamic id) => id == null ? null : dueDash[str(id).toLowerCase()];
 
 /// round 136: the due step of a party: from the server's row (dueLevel / dueDays, worked out on the whole book) when it
 /// has one, else from the book on the phone (once the whole book is in)
@@ -430,7 +446,9 @@ String dueLevelOf(M db, dynamic id, [M? row]) {
   if (row != null && (row.containsKey('dueLevel') || row.containsKey('dueDays'))) {
     return row.containsKey('dueLevel') ? str(row['dueLevel']) : dueTier(n0(row['dueDays']).toInt());
   }
-  return id != null && store.full ? dueLevel(db, id) : '';
+  if (id != null && store.full) return dueLevel(db, id);
+  final dd = _dashDue(id);
+  return dd != null ? str(dd['dueLevel']) : '';
 }
 
 /// round 136: the note for a coloured name ("Payment due for 52 days (oldest unpaid challan …)")
@@ -439,7 +457,9 @@ String dueTipOf(M db, dynamic id, [M? row]) {
     final n = n0(row['dueDays']).toInt();
     return n > 0 ? dueNoteOf(n, row['dueSince'], sup: str(row['partyType']).ifEmpty(str(row['type'])) == 'Supplier') : '';
   }
-  return id != null && store.full ? dueNote(db, id) : '';
+  if (id != null && store.full) return dueNote(db, id);
+  final dd = _dashDue(id);
+  return dd != null ? dueNoteOf(n0(dd['dueDays']).toInt(), dd['dueSince']) : '';
 }
 
 /// round 136: a party's name as plain text by its due step (colour, blinking, Locked)
@@ -449,4 +469,4 @@ Widget dueName(M db, dynamic id, String name, {M? row, TextStyle? style, int max
 }
 
 /// the colour of a party's name as plain text (orange / red by its due step), or [def]
-Color? dueColor(M db, dynamic id, [Color? def]) => id != null && store.full ? (dueTone(dueLevel(db, id)) ?? def) : def; // round 117: once the whole book is in
+Color? dueColor(M db, dynamic id, [Color? def]) => id == null ? def : (dueTone(dueLevelOf(db, id)) ?? def); // round 137: the whole book, or the Dashboard's Due / Locked Debtors

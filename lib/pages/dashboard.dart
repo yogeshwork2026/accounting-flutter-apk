@@ -10,6 +10,7 @@ import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/key_nav.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
 import 'parties.dart' show openPartyLedger;
@@ -110,16 +111,21 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
     // round 133: the desktop app's cards all use the same fixed layout (see Stat.desk)
     final deskCards = desktopApp && !kIsWeb && !isPhone(context);
-    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) => Stat(
-          desk: deskCards,
-          k: k,
-          v: v,
-          ic: ic,
-          sub: sub,
-          tone: tone,
-          pc: pc,
-          on: on ?? (page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra})),
-        );
+    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) {
+      final open = on ?? (page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra}));
+      final w = Stat(
+        desk: deskCards,
+        k: k,
+        v: v,
+        ic: ic,
+        sub: sub,
+        tone: tone,
+        pc: pc,
+        on: open,
+      );
+      // round 138 (desktop app): every card can be reached and opened with the keyboard
+      return desktopApp ? KeyCell(id: k, onEnter: open, radius: 12, child: w) : w;
+    }
 
     final children = <Widget>[
       // round 5: on phone the Refresh and New Challan buttons are gone (pull down / the + menu do the same)
@@ -132,6 +138,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
     ];
     final dd = d;
+    // round 137: the Due / Locked Debtors of the Dashboard colour the same names on Debtors & Creditors and Receivables
+    if (dd != null && dd['dueDebtors'] is Map) noteDueDebtors(asMap(dd['dueDebtors']), all: party.isEmpty);
     if (dd == null && dashErr.isNotEmpty) {
       children.add(Container(
         padding: const EdgeInsets.all(16),
@@ -257,7 +265,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       ]);
     }
     // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+    // round 138 (desktop app): the Challans card has the cursor when the Dashboard opens; ← → ↑ ↓ / Tab move, Enter opens
+    return KeyNavScope(initial: 'Challans', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
   }
 
   /// round 81: Pending Orders / SPH Orders – how many orders wait in each group and how many are new for this user
@@ -280,7 +289,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
               loaded ? Text('${n0(t[k]).toInt()}', style: ts(size: phone ? 14 : 16, w: FontWeight.w800, color: fg)) : const Skel(18, h: 14),
             ]),
           );
-      return Container(
+      return KeyCell(id: title, radius: 14, onEnter: () => ctl.go(page, {'back': 'Dashboard'}), child: Container(
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), boxShadow: C.sh),
         child: Material(
           type: MaterialType.transparency,
@@ -305,7 +314,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             ),
           ),
         ),
-      );
+      ));
     }
 
     // round 84: the cards follow the permission (the server sends only the groups this user may open)
@@ -324,27 +333,44 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
 /// round 131 (desktop Dashboard): the debtors of the Due / Locked card – name, days, oldest unpaid challan and the
 /// amount due; tap a name for its ledger
-void openDueDebtors(String title, List<M> rows) => openModal<void>(
-      (ctx) => rows.isEmpty
-          ? const Empty(t: 'No debtors here', s: 'No debtor is in this step right now.')
-          : Tbl(
-              h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount due'],
-              numCols: const {2, 4},
-              onRow: (i) {
-                Navigator.of(ctx).pop();
-                openPartyLedger(rows[i]['id']);
-              },
-              rows: [
-                for (final r in rows)
-                  [
-                    Who(str(r['name']), level: str(r['level']), tip: dueNoteOf(n0(r['days']).toInt(), r['since'])),
-                    str(r['area']).ifEmpty('—'),
-                    Text('${n0(r['days']).toInt()}', style: ts(w: FontWeight.w700, color: dueTone(str(r['level'])))),
-                    dmy(r['since']),
-                    money(r['amount']),
-                  ]
-              ],
-            ),
-      title: title,
-      wide: true,
-    );
+void openDueDebtors(String title, List<M> rows) {
+  // round 137: a search box over the list – type part of the party name (or its area)
+  var q = '';
+  openModal<void>(
+    (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      final ws = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+      final shown = ws.isEmpty ? rows : rows.where((r) => ws.every((w) => '${r['name']} ${r['area']}'.toLowerCase().contains(w))).toList();
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        if (rows.isNotEmpty) ...[
+          SearchIn(key: const ValueKey('dueDebtorsSearch'), v: q, c: (v) => setS(() => q = v), ph: 'Search party name', maxWidth: 1000, ms: 150),
+          const SizedBox(height: 10),
+        ],
+        if (rows.isEmpty)
+          const Empty(t: 'No debtors here', s: 'No debtor is in this step right now.')
+        else if (shown.isEmpty)
+          Empty(t: 'No party found', s: 'No debtor here matches "${q.trim()}".')
+        else
+          Tbl(
+            h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount due'],
+            numCols: const {2, 4},
+            onRow: (i) {
+              Navigator.of(ctx).pop();
+              openPartyLedger(shown[i]['id']);
+            },
+            rows: [
+              for (final r in shown)
+                [
+                  Who(str(r['name']), level: str(r['level']), tip: dueNoteOf(n0(r['days']).toInt(), r['since'])),
+                  str(r['area']).ifEmpty('—'),
+                  Text('${n0(r['days']).toInt()}', style: ts(w: FontWeight.w700, color: dueTone(str(r['level'])))),
+                  dmy(r['since']),
+                  money(r['amount']),
+                ]
+            ],
+          ),
+      ]);
+    }),
+    title: title,
+    wide: true,
+  );
+}
