@@ -44,6 +44,8 @@ class PartyBox extends StatelessWidget {
   final void Function()? onNew;
   /// round 41: parties that may not be picked here (General Entry: the From party is never a Paid To party)
   final Set<String> exclude;
+  /// round 141 (desktop entry form): the cursor starts on this party box when the form opens, and its list opens
+  final bool first;
   const PartyBox({
     super.key,
     required this.l,
@@ -56,6 +58,7 @@ class PartyBox extends StatelessWidget {
     this.hint,
     this.onNew,
     this.exclude = const {},
+    this.first = false,
   });
 
   @override
@@ -155,7 +158,7 @@ extension on PartyBox {
             ),
           ),
           const SizedBox(height: 5),
-          Combo(v: v, c: c, o: o, ns: true, ph: 'Type to search ${l.toLowerCase()}', err: e != null, onNew: onNew),
+          Combo(v: v, c: c, o: o, ns: true, ph: 'Type to search ${l.toLowerCase()}', err: e != null, onNew: onNew, first: first),
           if (e != null)
             Padding(padding: const EdgeInsets.only(top: 3), child: Text(e!, style: ts(size: Z.fsXs, color: C.bad)))
           else if (hint != null)

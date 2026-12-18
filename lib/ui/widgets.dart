@@ -35,20 +35,109 @@ class Hover extends StatefulWidget {
   final Widget Function(bool hover) builder;
   final VoidCallback? onTap;
   final MouseCursor? cursor;
-  const Hover({super.key, required this.builder, this.onTap, this.cursor});
+  /// round 141 (desktop app): the keyboard can reach it (Tab, the arrows) and Enter / Space press it, with a purple
+  /// ring while it has the keyboard. False for things that have their own keys (a card, a choice row, a dropdown).
+  final bool focusable;
+  /// round 141: the corner radius of the keyboard ring
+  final double ring;
+  const Hover({super.key, required this.builder, this.onTap, this.cursor, this.focusable = true, this.ring = 8});
   @override
   State<Hover> createState() => _HoverState();
 }
 
 class _HoverState extends State<Hover> {
   bool h = false;
+  /// round 141: has the keyboard
+  bool f = false;
+  FocusNode? _fn;
+  _TblKeysState? _tbl;
+  FocusNode get fn => _fn ??= FocusNode(debugLabel: 'button');
+
   @override
-  Widget build(BuildContext context) => MouseRegion(
-    cursor: widget.cursor ?? (widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer),
-    onEnter: (_) => setState(() => h = true),
-    onExit: (_) => setState(() => h = false),
-    child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: widget.builder(h)),
-  );
+  void dispose() {
+    _tbl?.acts.remove(_fn);
+    _fn?.dispose();
+    super.dispose();
+  }
+
+  /// round 141: is it inside something that already takes the keyboard (a Dashboard card, an entry form, a pop-up
+  /// with its own keys, a dropdown)? Then that one keeps the keys and this is not a stop of its own. Inside an entry
+  /// list the buttons of a row are reached with → from the row (not with Tab).
+  bool _owned() {
+    final p = Focus.maybeOf(context, createDependency: false);
+    if (p == null || p is FocusScopeNode || !p.canRequestFocus) return false;
+    final t = context.findAncestorStateOfType<_TblKeysState>();
+    return t == null || !identical(t.focus, p);
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent) return e is KeyRepeatEvent && _isEnter(e.logicalKey) ? KeyEventResult.handled : KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed || hw.isShiftPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (_isEnter(k) || k == LogicalKeyboardKey.space) {
+      widget.onTap?.call();
+      return KeyEventResult.handled;
+    }
+    // a button of an entry list's row: ← / → the next button of the row, ↑ / ↓ / Esc back to the rows
+    final t = _tbl;
+    if (t != null && t.mounted) return t.actKey(fn, k);
+    return KeyEventResult.ignored;
+  }
+
+  static bool _isEnter(LogicalKeyboardKey k) => k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter;
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = desktopApp && widget.onTap != null && widget.focusable && !_owned();
+    final t = keys ? context.findAncestorStateOfType<_TblKeysState>() : null;
+    if (!identical(t, _tbl)) {
+      _tbl?.acts.remove(_fn);
+      _tbl = t;
+      if (t != null) t.acts.add(fn);
+    }
+    final ring = keys && f;
+    Widget child = widget.builder(h || ring);
+    if (ring) {
+      child = DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(widget.ring), border: Border.all(color: C.ac, width: 2)),
+        child: child,
+      );
+    }
+    final w = MouseRegion(
+      cursor: widget.cursor ?? (widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer),
+      onEnter: (_) => setState(() => h = true),
+      onExit: (_) => setState(() => h = false),
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: child),
+    );
+    if (!keys) {
+      if (f) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => f = false) : null);
+      return w;
+    }
+    return Focus(
+      focusNode: fn,
+      // the buttons of a list's rows are not Tab stops (Tab goes from row to row); → reaches them
+      skipTraversal: t != null,
+      onKeyEvent: _key,
+      onFocusChange: (v) {
+        setState(() => f = v);
+        if (v) keepInView(context);
+      },
+      child: w,
+    );
+  }
+}
+
+/// round 141: brings what has the keyboard into view (the page scrolls to it when it is off the screen)
+void keepInView(BuildContext c) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!c.mounted) return;
+    final r = c.findRenderObject();
+    if (r is! RenderBox || !r.attached) return;
+    Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd, duration: const Duration(milliseconds: 90));
+    Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart, duration: const Duration(milliseconds: 90));
+  });
 }
 
 // ───────── text helpers ─────────
@@ -396,6 +485,8 @@ class Btn extends StatelessWidget {
   final bool sm, full;
   final String? tip;
   final double? height;
+  /// round 141 (desktop app): false → the keyboard does not stop here (a button that has a key of its own)
+  final bool focusable;
   const Btn(
     this.label, {
     super.key,
@@ -406,6 +497,7 @@ class Btn extends StatelessWidget {
     this.full = false,
     this.tip,
     this.height,
+    this.focusable = true,
   });
   const Btn.primary(
     this.label, {
@@ -416,6 +508,7 @@ class Btn extends StatelessWidget {
     this.full = false,
     this.tip,
     this.height,
+    this.focusable = true,
   }) : kind = BtnKind.primary;
   const Btn.bad(
     this.label, {
@@ -426,6 +519,7 @@ class Btn extends StatelessWidget {
     this.full = false,
     this.tip,
     this.height,
+    this.focusable = true,
   }) : kind = BtnKind.bad;
 
   /// round 65: the square icon of a desktop Action column (name on hover)
@@ -435,6 +529,8 @@ class Btn extends StatelessWidget {
     final msg = [if (name.isNotEmpty) name, if (tip != null && tip!.trim().isNotEmpty && tip!.trim() != name) tip!.trim()].join(' – ');
     final w = Hover(
       onTap: onTap,
+      focusable: focusable,
+      ring: 7,
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
       builder: (h) {
         final prim = kind == BtnKind.primary, bad = kind == BtnKind.bad;
@@ -471,6 +567,7 @@ class Btn extends StatelessWidget {
     if (inModal) mk.button(context, onTap, kind == BtnKind.primary);
     final w0 = Hover(
       onTap: onTap,
+      focusable: focusable && !inModal,
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
       builder: (h) {
         final prim = kind == BtnKind.primary;
@@ -1262,9 +1359,11 @@ void tabSwitched() {
 class _RowCur {
   final int i;
   final bool on; // the list has the cursor
-  final GlobalKey key;
+  /// round 141: one key per row that stays on its row (a key that moved from row to row broke the table: "a
+  /// GlobalKey was used multiple times")
+  final GlobalKey Function(int i) keyOf;
   final void Function(int i) tap;
-  const _RowCur(this.i, this.on, this.key, this.tap);
+  const _RowCur(this.i, this.on, this.keyOf, this.tap);
 }
 
 /// round 138 (desktop app): keyboard use of a list whose rows open an entry
@@ -1284,9 +1383,63 @@ class _TblKeys extends StatefulWidget {
 
 class _TblKeysState extends State<_TblKeys> {
   final focus = FocusNode(debugLabel: 'entry list');
-  final rowKey = GlobalKey();
+  final _rowKeys = <int, GlobalKey>{};
+  GlobalKey keyOf(int n) => _rowKeys.putIfAbsent(n, () => GlobalKey());
+  GlobalKey get rowKey => keyOf(i);
   int i = 0;
   bool on = false, claimed = false;
+  /// round 141: the buttons in the rows (Approve, Edit, Delete, Print …) – → from a row goes to that row's buttons
+  final acts = <FocusNode>{};
+
+  static Rect? _rectOf(BuildContext? c) {
+    final r = c?.findRenderObject();
+    if (r is! RenderBox || !r.attached || !r.hasSize) return null;
+    return r.localToGlobal(Offset.zero) & r.size;
+  }
+
+  /// the buttons of the row the keyboard is on, left to right
+  List<FocusNode> rowActs() {
+    final row = _rectOf(rowKey.currentContext);
+    if (row == null) return const [];
+    final l = <(FocusNode, Rect)>[];
+    for (final n in acts) {
+      final r = _rectOf(n.context);
+      if (r == null || !n.canRequestFocus) continue;
+      // in the same row: its middle is within the row's height (the first cell may be lower than the row)
+      if ((r.center.dy - row.center.dy).abs() <= math.max(row.height / 2, 14) + 6) l.add((n, r));
+    }
+    l.sort((a, b) => a.$2.left.compareTo(b.$2.left));
+    return [for (final x in l) x.$1];
+  }
+
+  /// a key on one of the row's buttons: ← / → the button before / after (← on the first one back to the row),
+  /// ↑ / ↓ the row above / below, Esc / Tab back to the row
+  KeyEventResult actKey(FocusNode n, LogicalKeyboardKey k) {
+    final l = rowActs();
+    final at = l.indexOf(n);
+    if (k == LogicalKeyboardKey.arrowRight) {
+      if (at >= 0 && at < l.length - 1) l[at + 1].requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft) {
+      if (at > 0) {
+        l[at - 1].requestFocus();
+      } else {
+        focus.requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.tab) {
+      focus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp) {
+      focus.requestFocus();
+      _to(i + (k == LogicalKeyboardKey.arrowDown ? 1 : -1));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   static bool _typing() {
     final c = FocusManager.instance.primaryFocus?.context;
@@ -1382,6 +1535,14 @@ class _TblKeysState extends State<_TblKeys> {
       _to(i - 1);
       return KeyEventResult.handled;
     }
+    // round 141: → the buttons of this row (Approve, Edit, Delete …); ← / → there, Enter presses one, Esc comes back
+    if (k == LogicalKeyboardKey.arrowRight) {
+      final l = rowActs();
+      if (l.isEmpty) return KeyEventResult.handled;
+      l.first.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft) return KeyEventResult.handled;
     if (k == LogicalKeyboardKey.home) {
       _to(0);
       return KeyEventResult.handled;
@@ -1401,7 +1562,7 @@ class _TblKeysState extends State<_TblKeys> {
           setState(() => on = v);
           if (v) _show();
         },
-        child: widget.builder(_RowCur(i, on, rowKey, (n) {
+        child: widget.builder(_RowCur(i, on, keyOf, (n) {
           if (n != i) setState(() => i = n);
         })),
       );
@@ -1895,7 +2056,7 @@ class Tbl extends StatelessWidget {
             children: [
               for (var j = 0; j < h.length; j++)
                 KeyedSubtree(
-                  key: j == 0 && cur != null && cur.i == i ? cur.key : null,
+                  key: j == 0 && cur != null ? cur.keyOf(i) : null,
                   child: onRow != null
                       ? MouseRegion(
                           cursor: SystemMouseCursors.click,
@@ -3623,6 +3784,8 @@ class Combo extends StatefulWidget {
 
   /// round 30: the open list may be taller than the usual 280
   final double listH;
+  /// round 141 (desktop entry form): the cursor starts here when the form opens (the Party ledger of a Challan)
+  final bool first;
   const Combo({
     super.key,
     required this.v,
@@ -3641,6 +3804,7 @@ class Combo extends StatefulWidget {
     this.autoFocus = false,
     this.height,
     this.listH = 280,
+    this.first = false,
   });
   @override
   State<Combo> createState() => _ComboState();
@@ -3649,6 +3813,8 @@ class Combo extends StatefulWidget {
 class _ComboState extends State<Combo> with EntryNode<Combo> {
   @override
   FocusNode get entryFocus => focus;
+  @override
+  bool get entryFirst => widget.first;
   final link = LayerLink();
   final ctl = OverlayPortalController();
   final q = TextEditingController();
@@ -4889,6 +5055,8 @@ class BackPill extends StatelessWidget {
   const BackPill({super.key, required this.onTap, this.label = 'Back'});
   @override
   Widget build(BuildContext context) => Hover(
+    focusable: false, // round 141: Esc / Backspace go back; the keyboard starts on the page itself
+    
     onTap: onTap,
     builder: (h) => Container(
       height: 32,

@@ -263,6 +263,9 @@ ThemeData buildTheme() {
     highlightColor: _touch ? c.ac.withValues(alpha: .06) : Colors.transparent,
     splashColor: c.ac.withValues(alpha: .12),
     hoverColor: c.mutedBg,
+    // round 141 (desktop app): a list tile / icon button / check box that has the keyboard is tinted, so it is always
+    // clear where Enter will act
+    focusColor: c.ac.withValues(alpha: .16),
     // round 106: the pointer (hand) cursor over everything that can be clicked. Flutter shows the arrow over buttons on
     // Windows / Linux (it shows the hand on the web only), so the button themes ask for the hand – the arrow again when
     // the button is disabled. InkWells of the app set the same (see [kClick]).

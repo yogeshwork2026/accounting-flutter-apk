@@ -133,12 +133,18 @@ void main() {
     await done(t);
   });
 
-  testDesk('GST + STP (two bill types): the cursor starts on Bill type, ↓ / ↑ switch it, Enter goes on', (t) async {
+  testDesk('GST + STP (two bill types): Shift + Tab back to Bill type, ↓ / ↑ switch it, Enter goes on', (t) async {
     Api.bookView.value = 'all';
     ignoreOverflow();
     await open(t, const DocForm(kind: 'challan'));
     await t.pump(const Duration(milliseconds: 400));
     expect(find.text('Select challan type first'), findsOneWidget);
+    // round 141: the cursor starts on the Party ledger (Customer); Shift + Tab goes back up to the Bill type
+    for (var i = 0; i < 8; i++) {
+      if (FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<KeyChoice>() != null) break;
+      await key(t, LogicalKeyboardKey.tab, shift: true);
+      await t.pump(const Duration(milliseconds: 200));
+    }
     final f0 = FocusManager.instance.primaryFocus;
     expect(f0?.context?.findAncestorWidgetOfExactType<KeyChoice>(), isNotNull, reason: 'Bill type has the cursor');
     await key(t, LogicalKeyboardKey.arrowDown);

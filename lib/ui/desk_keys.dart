@@ -5,6 +5,8 @@
 //    Ctrl + Home / Ctrl + End to the top / bottom.
 // A dropdown, the date box, a choice row and the product list use the arrows themselves first; this layer only gets
 // the keys they leave. On the phone app it only returns its child.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +14,87 @@ import 'theme.dart';
 
 /// round 138: Backspace on a page – back to the page seen before (set by the shell). Returns false when there is none.
 bool Function()? deskBackHook;
+
+Rect? focusRect(FocusNode n) {
+  final c = n.context;
+  if (c == null || !c.mounted) return null;
+  final r = c.findRenderObject();
+  if (r is! RenderBox || !r.attached || !r.hasSize || r.size.isEmpty) return null;
+  return r.localToGlobal(Offset.zero) & r.size;
+}
+
+/// round 141: the controls the keyboard can go to around [from]: the page / pop-up it is on (its own focus scope),
+/// never the ones it is inside of
+List<FocusNode> focusPeers(FocusNode from) {
+  final scope = from.nearestScope;
+  if (scope == null) return const [];
+  return [
+    for (final n in scope.traversalDescendants)
+      if (n != from && n is! FocusScopeNode && n.canRequestFocus && !from.ancestors.contains(n) && !n.ancestors.contains(from) && _currentRoute(n) && focusRect(n) != null) n,
+  ];
+}
+
+bool _currentRoute(FocusNode n) {
+  final c = n.context;
+  if (c == null || !c.mounted) return false;
+  final r = ModalRoute.of(c);
+  return r == null || r.isCurrent;
+}
+
+/// round 141: the nearest control in direction [d] (null: none that way)
+FocusNode? focusNear(FocusNode from, TraversalDirection d) {
+  final a = focusRect(from);
+  if (a == null) return null;
+  FocusNode? best;
+  var bestScore = double.infinity;
+  for (final c in focusPeers(from)) {
+    final b = focusRect(c)!;
+    double main, cross, overlap;
+    switch (d) {
+      case TraversalDirection.right:
+        if (b.left < a.center.dx || b.center.dx <= a.center.dx) continue;
+        main = b.left - a.right;
+        cross = (b.center.dy - a.center.dy).abs();
+        overlap = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+      case TraversalDirection.left:
+        if (b.right > a.center.dx || b.center.dx >= a.center.dx) continue;
+        main = a.left - b.right;
+        cross = (b.center.dy - a.center.dy).abs();
+        overlap = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+      case TraversalDirection.down:
+        if (b.top < a.center.dy || b.center.dy <= a.center.dy) continue;
+        main = b.top - a.bottom;
+        cross = (b.center.dx - a.center.dx).abs();
+        overlap = math.min(a.right, b.right) - math.max(a.left, b.left);
+      case TraversalDirection.up:
+        if (b.bottom > a.center.dy || b.center.dy >= a.center.dy) continue;
+        main = a.top - b.bottom;
+        cross = (b.center.dx - a.center.dx).abs();
+        overlap = math.min(a.right, b.right) - math.max(a.left, b.left);
+    }
+    // ← / →: only what is on the same line (a button row, cards side by side)
+    if ((d == TraversalDirection.left || d == TraversalDirection.right) && overlap <= 0) continue;
+    // something in the same row / column wins over a nearer one beside it
+    final double score = (main < 0 ? 0.0 : main) + (overlap > 0 ? 0.0 : cross * 3);
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/// round 141: is [n] (at least partly) inside the window and the list / page it scrolls in?
+bool onScreen(FocusNode n) {
+  final r = focusRect(n);
+  final c = n.context;
+  if (r == null || c == null) return false;
+  Rect view = Offset.zero & (WidgetsBinding.instance.platformDispatcher.implicitView?.physicalSize ?? const Size(1e5, 1e5)) / (WidgetsBinding.instance.platformDispatcher.implicitView?.devicePixelRatio ?? 1);
+  final s = Scrollable.maybeOf(c);
+  final sr = s?.context.findRenderObject();
+  if (sr is RenderBox && sr.attached && sr.hasSize) view = view.intersect(sr.localToGlobal(Offset.zero) & sr.size);
+  return r.bottom > view.top + 4 && r.top < view.bottom - 4;
+}
 
 /// round 138: a scrolling area that the arrow keys never scroll (the left menu)
 class NoKeyScroll extends StatelessWidget {
@@ -72,6 +155,26 @@ KeyEventResult deskKey(KeyEvent e, {required GlobalKey<NavigatorState> root, req
   final fc = FocusManager.instance.primaryFocus?.context;
   final et = fc == null || !fc.mounted ? null : fc.findAncestorStateOfType<EditableTextState>();
   if (et != null && et.widget.maxLines != 1) return KeyEventResult.ignored;
+  // round 141: a button / card / option has the keyboard – the arrows go to the nearest one in that direction (like
+  // Tally). ↑ / ↓ go to one only when it is on the screen; else the page scrolls (so a long page can still be read).
+  if (et == null && !ctrl) {
+    final d = switch (k) {
+      LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+      LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+      LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+      LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+      _ => null,
+    };
+    final from = FocusManager.instance.primaryFocus;
+    if (d != null && from != null && from is! FocusScopeNode && from.context != null && from.context!.mounted) {
+      final FocusNode? to = focusNear(from, d);
+      if (to != null && (d == TraversalDirection.left || d == TraversalDirection.right || onScreen(to))) {
+        to.requestFocus();
+        return KeyEventResult.handled;
+      }
+      if (d == TraversalDirection.left || d == TraversalDirection.right) return KeyEventResult.handled;
+    }
+  }
   double? by;
   var to = 0; // -1 top, 1 bottom
   if (!ctrl && k == LogicalKeyboardKey.arrowDown) by = 60;

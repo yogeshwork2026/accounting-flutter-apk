@@ -150,7 +150,9 @@ M relLine(M db, M l, String k, String v) {
 class BillChoice extends StatelessWidget {
   final String v;
   final void Function(String) c;
-  const BillChoice({super.key, required this.v, required this.c});
+  /// round 141: false – the cursor starts on the party (Challan, Sale, Quotation), not on the bill type
+  final bool first;
+  const BillChoice({super.key, required this.v, required this.c, this.first = true});
   Widget _opt(String k, String title, String sub, String ic) {
     final on = v == k;
     final bd = on ? (k == 'GST' ? C.info : C.warn) : C.bdIn;
@@ -215,7 +217,7 @@ class BillChoice extends StatelessWidget {
         ),
         // round 102: desktop entry form – ← / → or Space switch Tax / STP, Enter goes on
         // round 103: ↑ / ↓ too; the cursor starts here when there are two bill types
-        KeyChoice(v: v, c: c, first: true, opts: Api.gstOnly ? const ['GST'] : const ['GST', 'CASH'], child: LayoutBuilder(
+        KeyChoice(v: v, c: c, first: first, opts: Api.gstOnly ? const ['GST'] : const ['GST', 'CASH'], child: LayoutBuilder(
           builder: (ctx, cons) {
             final a = _opt('GST', 'Tax Challan', 'GST added on rates · shows in GST reports', 'FileText');
             // round 91: STP challans are made in the GST + STP view only
@@ -1358,6 +1360,7 @@ class _DocFormState extends State<DocForm> {
               cols: 1,
               children: [
                 BillChoice(
+                  first: false, // round 141: the cursor starts on the Party ledger (Customer)
                   v: bill,
                   c: (v) => setState(() {
                     switchMode(v, inc); // round 29: the lines are worked out again for Tax / Cash
@@ -1383,6 +1386,7 @@ class _DocFormState extends State<DocForm> {
                   children: [
                     // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
                     PartyBox(
+                      first: true, // round 141: the Party ledger has the cursor when the form opens and its list opens (Tally)
                       l: 'Customer',
                       req: true,
                       v: party,

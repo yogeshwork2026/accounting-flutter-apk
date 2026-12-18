@@ -14,6 +14,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook;
+import '../ui/focus_guard.dart';
 import '../pages/registry.dart';
 import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
 import '../pages/print.dart' show openPrintSetup;
@@ -182,6 +183,8 @@ class _ShellState extends State<Shell> {
     super.initState();
     HardwareKeyboard.instance.addHandler(_key);
     deskBackHook = _deskBack; // round 138: Backspace
+    FocusGuard.shell = shellNavKey; // round 141: the keyboard is never lost
+    FocusGuard.install();
     _createMenu = _createSheet;
     InsertVch.open = _insertVch; // round 139: Alt + I in a ledger
     ctl.addListener(_r);
@@ -192,6 +195,7 @@ class _ShellState extends State<Shell> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
     if (deskBackHook == _deskBack) deskBackHook = null;
+    FocusGuard.uninstall();
     ctl.removeListener(_r);
     _clock?.cancel();
     super.dispose();
@@ -297,6 +301,11 @@ class _ShellState extends State<Shell> {
       ctl.toggleCollapse();
       return true;
     }
+    // round 141 (desktop app): Alt + M – the left menu, Alt + T – the top bar (not while a form or pop-up is open)
+    if (desktopApp && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed && (lb == 'M' || lb == 'T') && MediaQuery.sizeOf(context).width > 900) {
+      if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return false;
+      return DeskZone.enter(lb == 'M' ? 'menu' : 'bar');
+    }
     if (e.logicalKey == LogicalKeyboardKey.f1) {
       if (!_keyHelpOpen) _keyHelp();
       return true;
@@ -380,7 +389,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) {
     final mob = MediaQuery.sizeOf(context).width <= 900;
     final cur = ctl.cur();
-    final side = mob ? _phoneDrawer(cur) : _side(cur, mob);
+    final side = mob ? _phoneDrawer(cur) : DeskZone(name: 'menu', child: _side(cur, mob)); // round 141: Alt + M
     final body = mob
         ? Column(
             children: [
@@ -391,7 +400,7 @@ class _ShellState extends State<Shell> {
           )
         : Column(
             children: [
-              _top(mob),
+              DeskZone(name: 'bar', column: false, child: _top(mob)), // round 141: Alt + T
               Expanded(child: _withBar(_main(cur))),
             ],
           );
@@ -467,8 +476,10 @@ class _ShellState extends State<Shell> {
     final co = str(asMap(firstSettings(store.db))['name']);
     final badge = {'Challans': n0(ctl.alertSummary['pendingChallans']).toInt(), 'Sales': n0(ctl.alertSummary['pendingSales']).toInt(), 'Purchases': n0(ctl.alertSummary['pendingPurchases']).toInt()};
     void go(String t) {
+      final fromMenu = DeskZone.active() == 'menu'; // round 141: opened with the keyboard → the keyboard goes onto the page
       setState(() => menuOpen = false);
       ctl.go(t);
+      if (fromMenu) FocusGuard.focusPageSoon();
     }
 
     Widget navBtn(String t, {bool kid = false, String? text}) {
@@ -513,7 +524,8 @@ class _ShellState extends State<Shell> {
           ),
         ),
       );
-      return col ? Tooltip(message: label(t), waitDuration: const Duration(milliseconds: 300), child: w) : w;
+      final w2 = on ? DeskZoneHome(child: w) : w; // round 141: Alt + M starts on the page that is open
+      return col ? Tooltip(message: label(t), waitDuration: const Duration(milliseconds: 300), child: w2) : w2;
     }
 
     final groups = _groups();
@@ -1053,7 +1065,7 @@ class _ShellState extends State<Shell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (nav?['back'] != null && nav!['back'] != cur) ...[
-                Btn('Back to ${nav['back']}', icon: 'ArrowLeft', tip: 'Back to ${nav['back']}', onTap: () => ctl.go(str(nav['back']))),
+                Btn('Back to ${nav['back']}', icon: 'ArrowLeft', tip: 'Back to ${nav['back']}', onTap: () => ctl.go(str(nav['back'])), focusable: false),
                 const SizedBox(width: 14),
               ],
               Tile(ICONS[cur] ?? 'FileText', c: TINTS[cur] ?? 'blue', box: 44, icon: 20, radius: 12),
@@ -1071,6 +1083,7 @@ class _ShellState extends State<Shell> {
                     children: [
                       Hover(
                         onTap: () => ctl.go(ctl.home()),
+                        focusable: false, // round 141: Esc goes home
                         builder: (h) => Row(
                           children: [
                             Ic('Home', size: 12, color: h ? C.acTx : C.mu),
@@ -1739,7 +1752,7 @@ class _DropState extends State<_Drop> {
                             borderRadius: BorderRadius.circular(10),
                             boxShadow: C.shPop,
                           ),
-                          child: widget.panel(_c.hide),
+                          child: KeyMenu(onClose: _c.hide, child: widget.panel(_c.hide)), // round 141: ↑ / ↓, Enter, Esc
                         ),
                       ),
                     ),
@@ -2129,6 +2142,17 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['Dashboard: ← → ↑ ↓ · Tab · Enter', 'Move between the cards (Challans first) and open one'],
     ['Lists: ↑ / ↓ · Tab · Enter', 'Move through the entries (the first one is picked) and open one'],
     ['Pending / SPH Orders: ↑ / ↓ · Enter', 'Move through the orders; Enter = Dispatch (or open its chat)'],
+  ]),
+  ('Moving around (like Tally)', [
+    ['Alt + M', 'The left menu: ↑ / ↓ choose a page, Enter opens it, → or Esc back to the page'],
+    ['Alt + T', 'The top bar (AI Assistant, Create, date, alerts, user): ← / → choose, Enter opens, ↓ or Esc back'],
+    ['Tab  /  Shift + Tab', 'Next / previous field, button, tab or option on the page (never into the menu)'],
+    ['← / →', 'The button, card or option beside (Print · Party ledger · Edit … on a challan)'],
+    ['↑ / ↓', 'The button above / below when it is on the screen, else scroll the page'],
+    ['Enter  or  Space', 'Press / open what has the purple ring'],
+    ['→  on a list entry', 'Its buttons (Approve, Edit, Delete …): ← / → move, Enter presses, Esc back to the list'],
+    ['Esc', 'Close the pop-up / dropdown / form, then back to the Dashboard'],
+    ['Challan / Purchase', 'The cursor starts on the Party ledger and its list opens: type, ↑ / ↓, Enter'],
   ]),
   ('Product selection', [
     ['Enter on the Product box', 'Open the product list (F2 / Space change the product)'],

@@ -694,7 +694,7 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
                         Seg(
                           v: bill,
                           c: (v) => set('bill', v),
-                          first: true, // round 103 (desktop): the cursor starts on the Bill type when there are two
+                          // round 141: the cursor starts on the Supplier (Party ledger), not on the Bill type
                           o: [
                             const ['GST', 'GST bill (with tax)'],
                             if (!Api.gstOnly || bill == 'CASH') const ['CASH', 'STP bill (no tax)'], // round 91: GST + STP view
@@ -747,6 +747,7 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
                     Fld(l: 'Purchase date', t: 'date', minDate: Api.entryMinDate, req: true, v: h['date'], c: (v) => set('date', v)),
                     // round 32: a selection page with Creditors and Debtors (type shown) instead of the dropdown
                     PartyBox(
+                      first: true, // round 141: the Party ledger has the cursor when the form opens and its list opens
                       l: 'Supplier',
                       req: true,
                       v: sup,
