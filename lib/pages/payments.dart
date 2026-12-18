@@ -3,6 +3,7 @@ import 'dart:math' as math;
 // (also opened from the Create menu), edit / view / delete, and cheques in hand.
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -117,10 +118,20 @@ class ReceiptForm extends StatefulWidget {
   State<ReceiptForm> createState() => _ReceiptFormState();
 }
 
+/// round 139: Alt + I in a ledger (Insert Voucher) – a new receipt / payment on the picked entry's date, for the party of
+/// that ledger (when it is a party)
+M _insert(M blank) {
+  final d = InsertVch.take();
+  if (d == null) return blank;
+  final p = InsertVch.takeParty();
+  final db = store.db;
+  return {...blank, 'date': d, if (p.isNotEmpty && db != null && partyById(db, p) != null) 'party': p};
+}
+
 class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
   M get db => store.db!;
   static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'partMode': Api.gstOnly ? '' : 'Cash', 'chq': '', 'note': ''}; // round 92: GST mode has no STP account
-  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
+  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank());
   bool sh = false;
   // round 105: the Amount follows the party's outstanding of the account picked until the user types an amount
   late bool _amtAuto = str(f['amt']).trim().isEmpty;
@@ -791,7 +802,7 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
         'chq': '',
         'note': ''
       };
-  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _blank();
+  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank());
   bool sh = false;
   String _lastLim = '';
 

@@ -342,12 +342,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
     final all = List<M>.from(staged);
     final f = all.firstOrNull;
     if (t.isEmpty && f == null) return;
+    // round 139: the text written under each photo (several photos) – "2 Pcs" for that photo only
+    String capOf(M x) => all.length > 1 && x['capCtl'] is TextEditingController ? (x['capCtl'] as TextEditingController).text.trim() : '';
     final tmp = 'tmp-${DateTime.now().microsecondsSinceEpoch}';
     final local = <String, dynamic>{
       'id': tmp, 'grp': grp, 'userId': myId, 'userName': str(ctl.me?['name']), 'kind': f == null ? 'text' : (str(f['mime']).startsWith('image/') ? 'image' : 'doc'),
-      'text': t, if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'size': (f['bytes'] as Uint8List).length},
+      'text': t, if (f != null) 'file': {'name': f['name'], 'mime': f['mime'], 'size': (f['bytes'] as Uint8List).length, if (capOf(f).isNotEmpty) 'caption': capOf(f)},
       // round 96: the other photos of the same message
-      if (all.length > 1) 'photos': [for (var i = 1; i < all.length; i++) {'id': '$tmp-$i', 'name': all[i]['name'], 'mime': all[i]['mime'], 'size': (all[i]['bytes'] as Uint8List).length}],
+      if (all.length > 1) 'photos': [for (var i = 1; i < all.length; i++) {'id': '$tmp-$i', 'name': all[i]['name'], 'mime': all[i]['mime'], 'size': (all[i]['bytes'] as Uint8List).length, if (capOf(all[i]).isNotEmpty) 'caption': capOf(all[i])}],
       'createdAt': DateTime.now().toUtc().toIso8601String(), 'sending': true,
     };
     if (f != null) OrderFiles._cache[tmp] = f['bytes'] as Uint8List;
@@ -366,7 +368,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       final body = <String, dynamic>{
         'text': t,
         if (all.length == 1) 'file': {'name': f!['name'], 'mime': f['mime'], 'data': data(f)},
-        if (all.length > 1) 'files': [for (final x in all) {'name': x['name'], 'mime': x['mime'], 'data': data(x)}],
+        if (all.length > 1) 'files': [for (final x in all) {'name': x['name'], 'mime': x['mime'], 'data': data(x), if (capOf(x).isNotEmpty) 'caption': capOf(x)}],
       };
       final m = asMap(await Api.api('/order-chat/$grp/messages', method: 'POST', body: body, timeout: Duration(seconds: 120 + 20 * all.length)));
       if (f != null && m['id'] != null) OrderFiles._cache[str(m['id'])] = f['bytes'] as Uint8List;
@@ -647,11 +649,13 @@ class _OrderChatPageState extends State<OrderChatPage> {
         _PhotoGrid(
           ids: [id, for (final p in maps(m['photos'])) str(p['id'])],
           names: [str(f['name']), for (final p in maps(m['photos'])) str(p['name'])],
+          caps: [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])], // round 139
           onTap: (pid, name) => _openPhoto(pid, name),
         ),
       ] else if (img) ...[
         const SizedBox(height: 6),
         _OrderImage(id: id, onTap: () => _openFile(m)),
+        if (str(f['caption']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('📝 ${str(f['caption'])}', style: ts(size: 12.5, color: C.mu))),
       ] else if (f != null) ...[
         const SizedBox(height: 6),
         InkWell(mouseCursor: kClick, 
@@ -765,6 +769,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
                     ]),
                   );
     // round 96: the photos waiting to be sent (several = one message); tap × on one to take it out
+    // round 139: several photos → a small box under each photo for its own text ("2 Pcs"); the big box below is the
+    // common text for all of them (party name, Cash or STP …)
+    final capsOn = staged.length > 1 && staged.every((x) => str(x['mime']).startsWith('image/'));
     final stagedRow = staged.isEmpty
         ? null
         : Container(
@@ -773,20 +780,31 @@ class _OrderChatPageState extends State<OrderChatPage> {
             child: Row(children: [
               Expanded(
                 child: SizedBox(
-                  height: 56,
+                  height: capsOn ? 92 : 56,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
                       for (var i = 0; i < staged.length; i++)
                         Padding(
                           padding: const EdgeInsets.only(right: 8, top: 4),
-                          child: Stack(clipBehavior: Clip.none, children: [
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Stack(clipBehavior: Clip.none, children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: str(staged[i]['mime']).startsWith('image/')
-                                  ? Image.memory(staged[i]['bytes'] as Uint8List, width: 48, height: 48, fit: BoxFit.cover, cacheWidth: 140)
+                                  ? Image.memory(staged[i]['bytes'] as Uint8List, width: capsOn ? 84 : 48, height: 48, fit: BoxFit.cover, cacheWidth: 200)
                                   : Container(width: 48, height: 48, color: C.mutedBg, alignment: Alignment.center, child: Ic('FileText', size: 22, color: C.acTx)),
                             ),
+                            if (capsOn)
+                              Positioned(
+                                left: 4,
+                                bottom: 3,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                                  child: Text('${i + 1}', style: ts(size: 10.5, w: FontWeight.w700, color: Colors.white)),
+                                ),
+                              ),
                             Positioned(
                               right: -6,
                               top: -6,
@@ -796,6 +814,32 @@ class _OrderChatPageState extends State<OrderChatPage> {
                                 child: Container(width: 18, height: 18, decoration: BoxDecoration(color: C.bad, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 1.5)), alignment: Alignment.center, child: Ic('X', size: 10, color: Colors.white, stroke: 2.5)),
                               ),
                             ),
+                          ]),
+                          if (capsOn) ...[
+                            const SizedBox(height: 4),
+                            SizedBox(
+                              width: 84,
+                              height: 30,
+                              child: TextField(
+                                key: ValueKey('photoCap$i'),
+                                controller: staged[i]['capCtl'] ??= TextEditingController(),
+                                enabled: !sending,
+                                maxLines: 1,
+                                textInputAction: TextInputAction.next,
+                                style: ts(size: 12),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: 'e.g. 2 Pcs',
+                                  hintStyle: ts(size: 11.5, color: C.ph),
+                                  filled: true,
+                                  fillColor: C.bg,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: C.bdIn)),
+                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: C.bdIn)),
+                                ),
+                              ),
+                            ),
+                          ],
                           ]),
                         ),
                       if (staged.length < maxPhotos && str(staged.first['mime']).startsWith('image/'))
@@ -820,7 +864,13 @@ class _OrderChatPageState extends State<OrderChatPage> {
                 width: phone ? 110 : 220,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Text(staged.length > 1 ? '${staged.length} photos · one message' : str(staged.first['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: FontWeight.w600)),
-                  Text(phone ? 'Add the party name below' : 'Write the party name / Cash or STP below (optional) and press Send', maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, color: C.mu)),
+                  Text(
+                      capsOn
+                          ? (phone ? 'Text under each photo (qty) · party name below' : 'Write each photo\'s own text under it (e.g. 2 Pcs) and the common text – party name, Cash or STP – below')
+                          : (phone ? 'Add the party name below' : 'Write the party name / Cash or STP below (optional) and press Send'),
+                      maxLines: capsOn ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: ts(size: 11.5, color: C.mu)),
                 ]),
               ),
               IconBtn('X', tip: 'Remove all', onTap: sending ? null : () => setState(() => staged = [])),
@@ -857,7 +907,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                   keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.newline, // round 106: Enter = new line
                   style: ts(size: 14.5),
-                  decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: listening ? 'Listening… speak – pauses are fine, then press Send' : staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
+                  decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: listening ? 'Listening… speak – pauses are fine, then press Send' : staged.length > 1 ? 'Common text for all photos – party name / Cash or STP…' : staged.isNotEmpty ? 'Party name / Cash or STP (optional)…' : 'Type an order…', hintStyle: ts(size: 14, color: C.ph), contentPadding: const EdgeInsets.symmetric(vertical: 10)),
                   // round 106: no send on Enter – the Send button sends
                 ),
               ),
@@ -1028,8 +1078,9 @@ class _OrderImage extends StatelessWidget {
 /// round 96: the photos of one message, 2 or 3 in a row (more than 6 → "+N" on the last one)
 class _PhotoGrid extends StatelessWidget {
   final List<String> ids, names;
+  final List<String> caps; // round 139: the text written for each photo
   final void Function(String id, String name) onTap;
-  const _PhotoGrid({required this.ids, required this.names, required this.onTap});
+  const _PhotoGrid({required this.ids, required this.names, required this.onTap, this.caps = const []});
   @override
   Widget build(BuildContext context) {
     final n = ids.length;
@@ -1057,6 +1108,18 @@ class _PhotoGrid extends StatelessWidget {
                           child: s.hasError ? Ic('Image', size: 18, color: C.mu) : const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                         ),
                 ),
+                if (i < caps.length && caps[i].isNotEmpty && !(i == shown - 1 && n > shown))
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      key: ValueKey('photoCapShown$i'),
+                      color: Colors.black54,
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      child: Text(caps[i], maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, w: FontWeight.w600, color: Colors.white)),
+                    ),
+                  ),
                 if (i == shown - 1 && n > shown)
                   Container(color: Colors.black54, alignment: Alignment.center, child: Text('+${n - shown}', style: ts(size: 20, w: FontWeight.w700, color: Colors.white))),
               ]),

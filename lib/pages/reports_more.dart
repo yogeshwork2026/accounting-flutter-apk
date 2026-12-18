@@ -914,7 +914,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     ),
                     pdfBtns(g),
                     // round 133 (update): this category's statement on WhatsApp – All Parties / Custom Parties of it
-                    Btn(null, key: ValueKey('dcCatStatement-$g'), icon: 'Send', sm: true, tip: 'Share Statement', onTap: () => _shareStatement(g)),
+                    if (shopModOn(ctl.me, 'statement')) Btn(null, key: ValueKey('dcCatStatement-$g'), icon: 'Send', sm: true, tip: 'Share Statement', onTap: () => _shareStatement(g)), // round 140
                   ],
                 ),
               ];

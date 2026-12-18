@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/ctl.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/drafts.dart';
 import '../core/js.dart';
@@ -761,9 +762,12 @@ class _DocFormState extends State<DocForm> {
     return _dbE!;
   }
 
-  late String date = str(init?['date']).ifEmpty(today());
+  // round 139: Alt + I in a ledger (Insert Voucher) – a new challan / sale on the date of the entry picked there
+  final String? _ins = InsertVch.take();
+  late final String _insParty = _ins == null ? '' : InsertVch.takeParty();
+  late String date = _ins ?? str(init?['date']).ifEmpty(today());
   late String driver = str(init?['driver']), vehicle = str(init?['vehicle']), project = str(init?['project']), paper = str(init?['paperNo']), bill = str(init?['bill']);
-  late String party = str(init?['party']);
+  late String party = str(init?['party']).ifEmpty(_insParty);
   // round 16: optional delivery charge (challan / sale; GST is added on it on a Tax challan) and a narration (sale)
   late String dlv = n0(init?['dlv']) > 0 ? numStr(n0(init!['dlv'])) : '', nar = str(init?['nar']);
 
@@ -806,7 +810,7 @@ class _DocFormState extends State<DocForm> {
 
   // ── round 36: drafts. A new form (not an edit) left without saving keeps what was entered; opening it again brings
   // it back. Written a second after each change and when the form closes; removed on save or "Discard draft".
-  bool get _drafts => init == null;
+  bool get _drafts => init == null && _ins == null; // round 139: an inserted entry neither restores nor writes a draft
   String get _dUser => str(ctl.me?['id'] ?? ctl.me?['username']);
   String get _dKind => 'doc-$kind';
   bool _saved = false;
@@ -916,6 +920,7 @@ class _DocFormState extends State<DocForm> {
     super.initState();
     store.addListener(_onStore);
     _devForm = this;
+    if (_ins != null && _insParty.isNotEmpty && partyById(db, _insParty) == null) party = ''; // round 139: not a party of this form
     ov = init != null ? truthy(init!['inter']) : null;
     final d = db;
     final incInit = init != null && billOf(init!) == 'GST' && truthy(init!['inc']);

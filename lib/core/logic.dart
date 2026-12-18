@@ -142,9 +142,23 @@ const ORDER_CARDS = [
 ];
 /// round 91: Users › Permissions › STP View – may switch to the GST + STP view (the Admin always may)
 const STP_PERM = 'v.stp';
-bool mayViewStp(M? u) => u != null && (isAdmin(u) || truthy(u['canStp']) || asList(u['perms']).map(str).contains(STP_PERM));
+bool mayViewStp(M? u) => u != null && shopModOn(u, 'stp') && (isAdmin(u) || truthy(u['canStp']) || asList(u['perms']).map(str).contains(STP_PERM));
+
+/// round 140: the modules the Super Admin allows this shop (Super Admin › Shops › Module access). Sent with the login and
+/// /auth/me as {mode, off, pagesOff, permsOff, cardsOff, waTplOff} – the lists hold what is OFF, so nothing sent (an older
+/// server, Full access) means everything on. The server refuses the same modules (lib/modules.js), this only hides them.
+M _shopMods(M? u) => asMap(u?['modules']);
+const NO_MODULE = 'This module is not enabled for your shop. Please contact the Super Admin.';
+bool _offIn(M? u, String list, String key) => asList(_shopMods(u)[list]).map(str).contains(key);
+bool shopModOn(M? u, String key) => !_offIn(u, 'off', key);
+bool shopPageOn(M? u, String page) => !_offIn(u, 'pagesOff', page);
+bool shopCardOn(M? u, String card) => !_offIn(u, 'cardsOff', card);
+bool shopTplOn(M? u, String kind) => !_offIn(u, 'waTplOff', kind);
+bool shopPermOn(M? u, String mod) => !_offIn(u, 'permsOff', mod);
+bool shopCustom(M? u) => str(_shopMods(u)['mode']) == 'custom';
 
 bool canOrder(M? u, String grp) {
+  if (u != null && !shopModOn(u, grp == 'sph' ? 'orderSph' : 'orderPending')) return false; // round 140
   if (u == null || isAdmin(u)) return true;
   final p = asList(u['perms']).map(str).toList();
   if (!p.contains(R84)) return true;
@@ -152,7 +166,7 @@ bool canOrder(M? u, String grp) {
 }
 
 /// may [u] do [act] ('a' add, 'v' view, 'e' edit, 'd' delete) in module [mod]?
-bool can(M? u, String mod, String act) => u == null || isAdmin(u) || _permsOf(u).contains('$act.$mod');
+bool can(M? u, String mod, String act) => u == null || (shopPermOn(u, mod) && (isAdmin(u) || _permsOf(u).contains('$act.$mod'))); // round 140: + the shop's modules
 
 /// round 45: the old names kept so every page asks the same question
 bool isGodown(M? u) => false;
@@ -179,12 +193,13 @@ bool canDo(M? u, String k) {
 bool waitsForApproval(M? u, String mod) => !isAdmin(u) && APPROVAL_MODULES.contains(mod);
 
 List<String> pagesOf(M u, [M? db]) {
-  if (isAdmin(u)) return TABS['admin']!;
+  // round 140: a page of a module the Super Admin turned off for the shop is nobody's (not even the Admin's)
+  if (isAdmin(u)) return TABS['admin']!.where((p) => shopPageOn(u, p)).toList();
   final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', if (canOrder(u, 'pending')) 'Pending Orders', if (canOrder(u, 'sph')) 'SPH Orders'}; // round 81/84: the order chats (Dashboard card ticks)
   for (final m in R45_MODULES) {
     if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
   }
-  return TABS['admin']!.where(set.contains).toList();
+  return TABS['admin']!.where((p) => set.contains(p) && shopPageOn(u, p)).toList();
 }
 
 const BILLS = {'GST': 'Tax Challan', 'CASH': 'STP Challan'};

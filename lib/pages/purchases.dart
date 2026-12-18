@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/ctl.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/drafts.dart';
 import '../core/js.dart';
@@ -256,8 +257,8 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
       }).toList();
     } else {
       h = {
-        'date': today(),
-        'sup': '',
+        'date': _ins ?? today(), // round 139: Alt + I in a ledger – the picked entry's date
+        'sup': _ins != null && partyById(db, _insParty) != null ? _insParty : '',
         'billNo': '',
         'nar': '',
         'bill': 'GST',
@@ -281,7 +282,10 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
 
   // ── round 36: drafts of a New purchase invoice (see the challan form): kept when the form is left without saving,
   // brought back when it opens again; removed on save or "Discard draft"
-  bool get _drafts => widget.init == null;
+  bool get _drafts => widget.init == null && _ins == null; // round 139: an inserted entry keeps the other draft
+  // round 139: Alt + I in a ledger (Insert Voucher)
+  final String? _ins = InsertVch.take();
+  late final String _insParty = _ins == null ? '' : InsertVch.takeParty();
   String get _dUser => str(ctl.me?['id'] ?? ctl.me?['username']);
   static const _dKind = 'purchase';
   bool _saved = false;

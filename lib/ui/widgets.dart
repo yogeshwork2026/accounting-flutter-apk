@@ -1275,8 +1275,9 @@ class _RowCur {
 class _TblKeys extends StatefulWidget {
   final int count;
   final void Function(int i) onRow;
+  final void Function(int i)? onInsert; // round 139: Alt + I
   final Widget Function(_RowCur cur) builder;
-  const _TblKeys({required this.count, required this.onRow, required this.builder});
+  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert});
   @override
   State<_TblKeys> createState() => _TblKeysState();
 }
@@ -1314,6 +1315,21 @@ class _TblKeysState extends State<_TblKeys> {
   void initState() {
     super.initState();
     _claim();
+    HardwareKeyboard.instance.addHandler(_altI);
+  }
+
+  /// round 139: Alt + I – Insert Voucher on the entry the cursor is on (the first / latest entry when the list has not
+  /// been used yet). It works while the cursor is anywhere on the ledger page (also in its date boxes), not on a pop-up
+  /// or a form opened above it.
+  bool _altI(KeyEvent e) {
+    final f = widget.onInsert;
+    if (f == null || e is! KeyDownEvent || !mounted) return false;
+    final hw = HardwareKeyboard.instance;
+    if (!hw.isAltPressed || hw.isControlPressed || hw.isMetaPressed || e.logicalKey != LogicalKeyboardKey.keyI) return false;
+    final r = ModalRoute.of(context);
+    if (r != null && !r.isCurrent) return false;
+    f(widget.count == 0 ? -1 : i.clamp(0, widget.count - 1));
+    return true;
   }
 
   @override
@@ -1325,6 +1341,7 @@ class _TblKeysState extends State<_TblKeys> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_altI);
     focus.dispose();
     super.dispose();
   }
@@ -1596,6 +1613,9 @@ class Tbl extends StatelessWidget {
   final Set<int>? numCols;
   final void Function(int i)? onRow;
 
+  /// round 139 (desktop app): Alt + I – Insert Voucher on the row the keyboard is on (ledgers)
+  final void Function(int i)? onInsert;
+
   /// keep the grid on phones too (small fixed tables); otherwise phones show one card per row
   final bool phoneTable;
 
@@ -1620,6 +1640,7 @@ class Tbl extends StatelessWidget {
     this.phoneTable = false,
     this.cardKeys,
     this.pageRows = false,
+    this.onInsert,
   }) : _desk = false;
   const Tbl._desk({
     required this.h,
@@ -1633,6 +1654,7 @@ class Tbl extends StatelessWidget {
     this.onRow,
     this.phoneTable = false,
     this.cardKeys,
+    this.onInsert,
   }) : _desk = true, pageRows = false;
   final bool _desk;
 
@@ -1641,7 +1663,7 @@ class Tbl extends StatelessWidget {
   /// round 65 (desktop app only): the Action column moves from the end to the front (after S No), its buttons show as
   /// icons with the name on hover (see [IconActs]). Null when the table has no action column.
   Tbl _deskArranged() {
-    Tbl same() => Tbl._desk(h: h, rows: rows, foot: foot, empty: empty, loading: loading, minWidth: minWidth, maxHeight: maxHeight, numCols: numCols, onRow: onRow, phoneTable: phoneTable, cardKeys: cardKeys);
+    Tbl same() => Tbl._desk(h: h, rows: rows, foot: foot, empty: empty, loading: loading, minWidth: minWidth, maxHeight: maxHeight, numCols: numCols, onRow: onRow, phoneTable: phoneTable, cardKeys: cardKeys, onInsert: onInsert);
     if (h.length < 2) return same();
     final last = h.length - 1;
     final lh = _hs(h[last]).trim();
@@ -1684,6 +1706,7 @@ class Tbl extends StatelessWidget {
       onRow: onRow,
       phoneTable: phoneTable,
       cardKeys: cardKeys,
+      onInsert: onInsert,
     );
   }
 
@@ -1823,7 +1846,7 @@ class Tbl extends StatelessWidget {
     if (!_desk && deskUi(context)) return _deskArranged();
     // round 138 (desktop app): a list whose rows open something can be used with the keyboard alone
     if (desktopApp && onRow != null && !isPhone(context)) {
-      return _TblKeys(count: rows.length, onRow: onRow!, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
+      return _TblKeys(count: rows.length, onRow: onRow!, onInsert: onInsert, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
     }
     return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
   }

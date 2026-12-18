@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -35,7 +36,7 @@ class _TransferFormState extends State<TransferForm> {
   M? get init => widget.init;
   late M f = init != null
       ? {'date': init!['date'], 'from': str(init!['cr']), 'to': str(init!['dr']), 'amt': str(init!['amt']), 'nar': str(init!['nar']), 'cat': str(init!['cat']) == 'Transfer' ? '' : str(init!['cat'])}
-      : {'date': today(), 'from': '', 'to': '', 'amt': '', 'nar': '', 'cat': widget.cat};
+      : {'date': InsertVch.take() ?? today(), 'from': '', 'to': '', 'amt': '', 'nar': '', 'cat': widget.cat}; // round 139: Alt + I
   bool tried = false, busy = false;
   void set(String k, String v) => setState(() => f[k] = v);
 
@@ -351,6 +352,12 @@ List<(int, int, double)> gePairs(List<M> froms, List<M> lines) {
   final te = r2(sum(lines.where((l) => l['kind'] == 'expense'), (l) => n0(l['amt'])));
   return (fromExp: fe, toInc: ti, toExp: te, net: r2(fe + ti - te));
 }
+/// round 139: Alt + I in a ledger (Insert Voucher) – the picked entry's date for a new general entry
+M? _insDate() {
+  final d = InsertVch.take();
+  return d == null ? null : {'date': d};
+}
+
 M _geBlank() => {'date': today(), 'from': '', 'to': '', 'amt': '', 'mode': 'Cash', 'ref': '', 'nar': ''};
 
 /// receivable / payable of every party (same figures as Debtors & Creditors): { id: { recv: {t,g,c}, pay: {t,g,c} } }
@@ -435,7 +442,7 @@ List<M> geFromsOf(M? v) {
 class _GeneralEntryFormState extends State<GeneralEntryForm> with Refetch {
   M get db => store.db!;
   M? get init => widget.init;
-  late M f = init != null ? {..._geBlank(), ...init!} : {..._geBlank(), 'cat': widget.cat};
+  late M f = init != null ? {..._geBlank(), ...init!} : {..._geBlank(), 'cat': widget.cat, ...?_insDate()}; // round 139: Alt + I
   M heads = {};
   int _k = 0;
   M _key(M l) => {...l, 'k': ++_k};

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'share_statement.dart'; // round 133
 
 import '../app/ctl.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -1570,6 +1571,12 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
           h: [...const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], if (_acts) ''],
           numCols: const {4, 5, 6},
           onRow: (i) => openTxn({...rows[rows.length - 1 - i], 'partyId': widget.id}), // round 21: tap an entry to open its challan / receipt / voucher
+          // round 139: Alt + I – Insert Voucher on the picked entry's date (the latest entry when none is picked)
+          onInsert: (i) {
+            final list = rows.reversed.toList();
+            final row = i >= 0 && i < list.length ? list[i] : null;
+            InsertVch.insertAt(row, InsertVch.dateAt(list, i < 0 ? 0 : i), party: str(widget.id));
+          },
           rows: [
             for (final row in rows.reversed)
               () {

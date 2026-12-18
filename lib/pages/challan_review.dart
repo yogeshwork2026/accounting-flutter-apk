@@ -92,7 +92,44 @@ class _ChallanReviewState extends State<ChallanReview> {
 
   // round 133: Create, or Create + Print (the challan is made first, then its print opens with 2 copies)
   void _save({bool print = false}) {
-    if (widget.enabled) widget.onDone({'action': 'save', if (print) 'print': true});
+    if (!widget.enabled) return;
+    // round 140: the date was changed with "Change date" → saved with that date (as a change, like Make Any Changes)
+    if ((v['date'] ?? '') != (v0['date'] ?? '') && _field('date') != null) return _saveEdits(print: print);
+    widget.onDone({'action': 'save', if (print) 'print': true});
+  }
+
+  /// round 140: Pending Challan / SPH Orders – the challan date is the date of the chat message; another date can be
+  /// picked here before Create (no need to open Make Any Changes)
+  Future<void> _pickDate() async {
+    final min = DateTime.tryParse(Api.entryMinDate) ?? DateTime(2000);
+    final now = istNow();
+    var init = DateTime.tryParse(v['date'] ?? '') ?? DateTime(now.year, now.month, now.day);
+    final last = DateTime(now.year + 1, 12, 31);
+    if (init.isBefore(min)) init = min;
+    if (init.isAfter(last)) init = last;
+    final d = await showDatePicker(context: context, initialDate: init, firstDate: min.isAfter(last) ? last : min, lastDate: last, helpText: 'Challan date');
+    if (d == null || !mounted) return;
+    setState(() => v['date'] = ymd(d));
+  }
+
+  String get _orderDate => str(widget.form['orderDate']);
+
+  Widget _dateRow() {
+    final d = v['date'] ?? '';
+    final fromChat = _orderDate.isNotEmpty && d == _orderDate;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        SizedBox(width: 92, child: Text('Date', style: ts(size: 12.5, color: C.mu))),
+        Flexible(child: Text(d.isEmpty ? '—' : fmtD(d), style: ts(size: 13.5, w: FontWeight.w600))),
+        if (fromChat) ...[const SizedBox(width: 6), Flexible(child: Text('(date of the chat message)', overflow: TextOverflow.ellipsis, style: ts(size: 11.5, color: C.mu)))],
+        if (d.isNotEmpty && _orderDate.isNotEmpty && !fromChat) ...[const SizedBox(width: 6), Flexible(child: Text('(changed)', style: ts(size: 11.5, color: C.warn)))],
+        if (_field('date') != null && widget.enabled) ...[
+          const SizedBox(width: 10),
+          LinkBtn('Change date', key: const ValueKey('reviewChangeDate'), onTap: _pickDate),
+        ],
+      ]),
+    );
   }
 
   void _saveEdits({bool print = false}) {
@@ -220,7 +257,7 @@ class _ChallanReviewState extends State<ChallanReview> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       _box(Column(children: [
         _kv('Party', party, strong: true),
-        _kv('Date', (v['date'] ?? '').isEmpty ? '' : fmtD(v['date'])),
+        _dateRow(), // round 140: the chat message date, with Change date
         _kv('Bill type', _billTx(v['bill'] ?? '') + (gstBill ? (incOn ? ' · rates incl. GST' : ' · GST added') : '')),
         for (final e in extras) _kv(e.$1, e.$2),
       ])),

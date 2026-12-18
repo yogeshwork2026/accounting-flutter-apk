@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -267,6 +268,13 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
             // round 46: the latest entry is the first row; the opening balance is the last row (once the start is loaded)
             onRow: (i) {
               if (i >= 0 && i < shown.length) openTxn(shown[i].$1);
+            },
+            // round 139: Alt + I – Insert Voucher (TallyPrime): a new entry of the same kind, on the picked entry's date
+            onInsert: (i) {
+              final list = [for (final x in shown) x.$1];
+              final row = i >= 0 && i < list.length ? list[i] : null;
+              final date = row != null ? InsertVch.dateAt(list, i) : (from.isNotEmpty ? from : InsertVch.dateAt(list, list.length - 1));
+              InsertVch.insertAt(row, date, party: a.startsWith('P:') ? a.substring(2) : '');
             },
             h: isAll ? const ['S No', 'Date', 'Type', 'Bill', 'Particulars', 'Debit', 'Credit'] : const ['S No', 'Date', 'Type', 'Bill', 'Details', 'Debit', 'Credit', 'Balance'],
             rows: isAll
@@ -1324,7 +1332,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
         const SizedBox(height: 8),
-        for (final (k, label, name) in _waKinds) ...[
+        for (final (k, label, name) in _waKinds.where((x) => shopTplOn(ctl.me, x.$1))) ...[ // round 140: templates allowed for the shop
           _tick(
             key: ValueKey('waOn-$k'),
             value: _waOn(k),
@@ -1389,10 +1397,9 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
         child: Text('Only the Admin can change these settings.', style: ts(size: Z.fsXs, color: C.warn)),
       ),
     _printing(),
-    const SizedBox(height: 14),
-    _whatsapp(),
-    const SizedBox(height: 14),
-    _gst(),
+    // round 140: WhatsApp Message Settings / GST Data API only when the Super Admin allows them for the shop
+    if (shopModOn(ctl.me, 'waSettings')) ...[const SizedBox(height: 14), _whatsapp()],
+    if (shopModOn(ctl.me, 'gstApi')) ...[const SizedBox(height: 14), _gst()],
   ]);
 }
 

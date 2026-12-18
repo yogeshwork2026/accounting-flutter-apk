@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'app/ctl.dart';
 import 'app/login.dart';
 import 'app/shell.dart';
+import 'app/resume_state.dart';
 import 'pages/dev.dart';
 import 'pages/superadmin.dart' show SuperAdminHome; // round 97: bottom bar – Dashboard, Shops, Users, My Profile
 import 'core/api.dart';
@@ -49,6 +50,7 @@ Future<void> main() async {
     store.emitDataChanged(true);
   };
   store.toast = (m) => notify(m);
+  Api.onModuleOff = () => ctl.refreshMe(force: true); // round 140
   Api.onAuthFail = () {
     if (ctl.me != null) {
       notify('Session expired — please log in again');
@@ -140,8 +142,8 @@ class PlywoodApp extends StatelessWidget {
 /// round 89: the phone kept an empty keyboard-sized space at the bottom after the app was closed with the keyboard
 /// open and opened again (Android did not tell the app that the keyboard had gone while it was in the background, so
 /// the screen stayed pushed up). Now:
-///   • the app going to the background closes the keyboard first (the text box loses focus)
-///   • back in front, the keyboard is told to hide when no text box is being typed in
+///   • (round 139: the text box now KEEPS the cursor while the app is away, and the keyboard opens again when the app
+///     comes back to the front with it – see app/resume_state.dart)
 ///   • while no text box has focus, the keyboard space is never kept (a stale value from the system is ignored)
 /// round 103 (desktop): Esc on a page with nothing open → the Dashboard (false when already there / not signed in)
 bool _escHome() {
@@ -185,14 +187,19 @@ class _KeyboardGuardState extends State<_KeyboardGuard> with WidgetsBindingObser
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
-      FocusManager.instance.primaryFocus?.unfocus();
-      SystemChannels.textInput.invokeMethod('TextInput.hide').ignore();
+    // round 139: the text box keeps the cursor while the app is away (round 89 took it away, which lost the keyboard);
+    // the page, the box, its text, the cursor position and whether the keyboard was open are kept (ResumeState) and
+    // given back when the app is in front again
+    if (s == AppLifecycleState.inactive || s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
+      final up = mounted && MediaQuery.maybeOf(context) != null && MediaQuery.of(context).viewInsets.bottom > 0;
+      ResumeState.away(keyboardUp: up);
+      if (s != AppLifecycleState.inactive) SystemChannels.textInput.invokeMethod('TextInput.hide').ignore();
     } else if (s == AppLifecycleState.resumed) {
-      if (!_typing()) SystemChannels.textInput.invokeMethod('TextInput.hide').ignore();
+      ResumeState.back();
       if (mounted) setState(() {});
       // the system's own size update can come a moment later – look again once it has
       Future.delayed(const Duration(milliseconds: 350), () => mounted ? setState(() {}) : null);
+      Future.delayed(const Duration(milliseconds: 1000), () => mounted ? setState(() {}) : null);
     }
   }
 
@@ -201,11 +208,7 @@ class _KeyboardGuardState extends State<_KeyboardGuard> with WidgetsBindingObser
     if (mounted) setState(() {});
   }
 
-  static bool _typing() {
-    final ctx = FocusManager.instance.primaryFocus?.context;
-    if (ctx == null) return false;
-    return ctx.widget is EditableText || ctx.findAncestorWidgetOfExactType<EditableText>() != null;
-  }
+  static bool _typing() => ResumeState.editableOf(FocusManager.instance.primaryFocus) != null;
 
   @override
   Widget build(BuildContext context) {
@@ -233,6 +236,8 @@ class _Root extends StatelessWidget {
       body = const _Splash(child: _LoadingData());
     } else {
       body = const Shell();
+      // round 139: Android closed the app while it was in the background – the same page and text box come back
+      WidgetsBinding.instance.addPostFrameCallback((_) => ResumeState.restoreAfterStart());
       final o = devOpen;
       if (o != null) {
         devOpen = null;

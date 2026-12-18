@@ -3,6 +3,7 @@
 // Direct or Indirect, which decides where it shows in the profit & loss.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -334,7 +335,7 @@ class GeneralCreate extends StatefulWidget {
 class _GeneralCreateState extends State<GeneralCreate> {
   M get db => store.db!;
   String kind = 'Expense';
-  M f = {'date': today(), 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'to': '', 'nar': ''};
+  M f = {'date': InsertVch.take() ?? today(), 'cat': '', 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'to': '', 'nar': ''}; // round 139: Alt + I
   void set(String k, String v) => setState(() => f[k] = v);
   @override
   Widget build(BuildContext context) {

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../app/ctl.dart' show ctl;
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -35,7 +36,9 @@ class StatementMenu extends StatelessWidget {
   final StatementParties load;
   const StatementMenu({super.key, required this.title, required this.load});
   @override
-  Widget build(BuildContext context) => Tooltip(
+  Widget build(BuildContext context) => !shopModOn(ctl.me, 'statement') // round 140: Share Statement turned off for the shop
+      ? const SizedBox.shrink()
+      : Tooltip(
         message: 'More',
         child: Material(
           color: C.card,
@@ -76,7 +79,7 @@ Future<void> openPartyStatement(M party) => openModal<void>(
     );
 
 /// the party ⋮ item / button: Share Statement on WhatsApp
-Widget partyStatementBtn(M party, {bool sm = false}) => Btn('Share Statement', key: ValueKey('stOne-${party['id']}'), icon: 'Send', sm: sm, tip: 'Send the GST / STP statement PDF on WhatsApp', onTap: () => openPartyStatement(party));
+Widget partyStatementBtn(M party, {bool sm = false}) => !shopModOn(ctl.me, 'statement') ? const SizedBox.shrink() : Btn('Share Statement', key: ValueKey('stOne-${party['id']}'), icon: 'Send', sm: sm, tip: 'Send the GST / STP statement PDF on WhatsApp', onTap: () => openPartyStatement(party));
 
 class _ShareStatement extends StatefulWidget {
   final String title;

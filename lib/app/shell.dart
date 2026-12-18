@@ -20,6 +20,7 @@ import '../pages/print.dart' show openPrintSetup;
 import '../core/paper.dart';
 import 'ctl.dart';
 import '../core/store.dart' show DataLayer;
+import '../core/insert_vch.dart';
 
 const CREATE = [
   ['challan', 'Create Challan'], // round 40
@@ -74,10 +75,10 @@ const CTRL_PAGES = [
 String? ctrlKeyOf(String create) => CTRL_CREATE.where((c) => c[1] == create).map((c) => 'Ctrl + ${c[0]}').firstOrNull;
 
 /// round 100: may this login open that entry form (the Admin: every form; others: the Add tick of its module)
-bool canCreateKey(String k) {
-  final u = ctl.me;
+bool canCreateKey(String k) => _canCreateKeyOf(ctl.me, k);
+bool _canCreateKeyOf(M? u, String k) {
   if (u == null) return false;
-  if (u['role'] == 'admin') return true;
+  if (u['role'] == 'admin' && !shopCustom(u)) return true; // round 140: with Custom module access the Admin follows the shop's modules
   bool c(String m) => can(u, m, 'a');
   return switch (k) {
     'challan' => c('challan'),
@@ -133,7 +134,7 @@ String? shortcutKeyOf(KeyEvent e) {
 
 List<List<String>> createList(M? u) {
   if (u == null) return [];
-  if (u['role'] == 'admin') return CREATE;
+  if (u['role'] == 'admin') return CREATE.where((c) => _canCreateKeyOf(u, c[0])).toList(); // round 140: the shop's modules
   // round 45: the Add tick of each module (the server checks the same rights on every save)
   final c = (String m) => can(u, m, 'a');
   return [
@@ -182,6 +183,7 @@ class _ShellState extends State<Shell> {
     HardwareKeyboard.instance.addHandler(_key);
     deskBackHook = _deskBack; // round 138: Backspace
     _createMenu = _createSheet;
+    InsertVch.open = _insertVch; // round 139: Alt + I in a ledger
     ctl.addListener(_r);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
   }
@@ -1175,6 +1177,49 @@ class _ShellState extends State<Shell> {
     minLeadingWidth: 24,
   );
 
+  /// round 139: Alt + I (Insert Voucher) – the entry form of the same kind as the ledger row, on that row's date. A row
+  /// with no entry behind it (the opening balance) asks which entry to insert.
+  void _insertVch(String k) {
+    final date = InsertVch.pendingDate;
+    if (date.isEmpty) return;
+    void go(String kind) {
+      if (!canCreateKey(kind)) {
+        InsertVch.clear();
+        notify(NO_ACCESS);
+        return;
+      }
+      InsertVch.arm(date, party: InsertVch.pendingParty);
+      closeOpen();
+      notify('Insert voucher · ${fmtD(date)}', 'info');
+      openCreateKey(kind);
+    }
+
+    if (k.isNotEmpty) return go(k);
+    final party = InsertVch.pendingParty;
+    InsertVch.clear();
+    final opts = CTRL_CREATE.where((c) => canCreateKey(c[1])).toList();
+    if (opts.isEmpty) return notify(NO_ACCESS);
+    openModal(
+      (ctx) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text('The new entry is dated ${fmtD(date)}. Pick the kind of entry:', style: ts(size: 13, color: C.mu)),
+        const SizedBox(height: 8),
+        for (final c in opts)
+          ListTile(
+            key: ValueKey('insVch-${c[1]}'),
+            dense: true,
+            leading: Ic(_CREATE_IC[c[1]] ?? 'Plus', size: 18, color: C.acTx),
+            title: Text(c[2]),
+            onTap: () {
+              Navigator.of(ctx).pop();
+              InsertVch.arm(date, party: party);
+              go(c[1]);
+            },
+          ),
+      ]),
+      title: 'Insert voucher',
+    );
+  }
+
   void _createSheet() => _sheet(
     (close) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2073,6 +2118,7 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['Backspace', 'Previous field when the field is empty (Tally)'],
     ['Shift + Enter  or  Shift + Tab', 'Previous field'],
     ['Alt + N', 'Add products / a line (Challan, Purchase, General Entry search)'],
+    ['Alt + I', 'Ledger: Insert Voucher – a new entry of the same kind on the date of the picked entry (like TallyPrime)'],
     ['↑ / ↓', 'Move through a dropdown (it opens by itself when the cursor comes in)'],
     ['F4', 'Open the dropdown or the calendar'],
     ['Type 5, 5/3 or 05/03/2026', 'Date box: the date; ↑ / ↓ a day'],
@@ -2676,7 +2722,7 @@ class BookModeMenu extends StatelessWidget {
         );
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           opt('gst', 'GST', 'FileText'),
-          opt('all', 'GST + STP', 'Layers', off: !may),
+          if (shopModOn(ctl.me, 'stp')) opt('all', 'GST + STP', 'Layers', off: !may), // round 140: not shown when the shop has no GST + STP Mode
         ]);
       },
     ),

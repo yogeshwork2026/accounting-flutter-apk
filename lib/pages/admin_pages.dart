@@ -348,7 +348,8 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               ]),
               // round 92: STP is a row of the table, just below Bank Details, with View only (v.stp = STP_PERM)
               PermTable(
-                rows: [for (final m in R45_MODULES) [m[0] as String, m[1] as String], const ['stp', 'STP']],
+                // round 140: only the modules the Super Admin allows this shop
+                rows: [for (final m in R45_MODULES) if (shopPermOn(ctl.me, m[0] as String)) [m[0] as String, m[1] as String], if (shopPermOn(ctl.me, 'stp')) const ['stp', 'STP']],
                 on: on,
                 approval: APPROVAL_MODULES,
                 only: const {'stp': {'v'}},
@@ -357,7 +358,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               ),
               const SizedBox(height: 14),
               const Sec('Dashboard Card Permissions'),
-              for (final c in ORDER_CARDS)
+              for (final c in ORDER_CARDS.where((c) => shopPermOn(ctl.me, c[0])))
                 InkWell(mouseCursor: kClick, 
                   onTap: () => ss(() => on.contains('v.${c[0]}') ? on.remove('v.${c[0]}') : on.add('v.${c[0]}')),
                   child: Padding(

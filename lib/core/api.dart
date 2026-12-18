@@ -34,6 +34,7 @@ class Api {
   static final offlineState = ValueNotifier<int>(0); // bumps on offline / outbox changes
 
   static void Function()? onAuthFail; // 401 on any call → back to the login screen
+  static void Function()? onModuleOff; // round 140: 403 for a module turned off for the shop
 
   /// round 116 (loading on phones): ONE connection pool for every call. Before, each call made its own client and
   /// closed it (package:http's Request.send does that), so every call paid a new DNS lookup + TCP + TLS handshake –
@@ -423,6 +424,8 @@ class Api {
     if (r.statusCode < 200 || r.statusCode >= 300 || (d is Map && d['status'] == false)) {
       // round 24: the server's own message; only when it sent none, say what failed in plain words
       final m = d is Map ? (d['message'] ?? d['error']) : null;
+      // round 140: a module the Super Admin turned off for the shop → the app reads the shop's modules again (menu, cards)
+      if (r.statusCode == 403 && d is Map && d['module'] != null) onModuleOff?.call();
       throw ApiError(str(m).trim().isNotEmpty ? str(m) : _plain(r.statusCode), status: r.statusCode);
     }
     // round 45: a Manager's change that waits for the Admin is not in the books yet – it is not put into the app's copy

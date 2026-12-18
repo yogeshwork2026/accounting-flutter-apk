@@ -13,6 +13,7 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'superadmin_modules.dart'; // round 140
 
 // round 46: the Super Admin signs in on the normal Sign in page with the Super Admin login. The server then gives a
 // Super Admin token (never a shop's), and the app shows this screen instead of a shop's Dashboard.
@@ -65,6 +66,19 @@ class _ShopFormState extends State<ShopForm> {
   M errs = {};
   bool busy = false;
   bool get isNew => widget.shop == null;
+  // round 140: the module access of a new shop (Full unless Custom is picked); the list comes from the server
+  M modules = fullAccess();
+  M? catalog;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isNew) {
+      superApi('/modules').then((r) {
+        if (mounted) setState(() => catalog = asMap(r));
+      }).catchError((_) {});
+    }
+  }
 
   Future<void> _save() async {
     setState(() {
@@ -72,7 +86,7 @@ class _ShopFormState extends State<ShopForm> {
       errs = {};
     });
     try {
-      final body = {'name': f['name'], 'ownerName': f['ownerName'], 'mobile': f['mobile'], 'email': f['email'], 'address': f['address'], if (isNew) 'admin': {'username': f['au'], 'password': f['ap'], 'name': f['ownerName']}};
+      final body = {'name': f['name'], 'ownerName': f['ownerName'], 'mobile': f['mobile'], 'email': f['email'], 'address': f['address'], if (isNew) 'admin': {'username': f['au'], 'password': f['ap'], 'name': f['ownerName']}, if (isNew) 'modules': modules};
       if (isNew) {
         await superApi('/shops', method: 'POST', body: body);
       } else {
@@ -113,6 +127,13 @@ class _ShopFormState extends State<ShopForm> {
           Fld(l: 'Admin username', req: true, e: errs['au'], v: f['au'], c: (v) => set('au', v.trim().toLowerCase()), noCaps: true, hint: 'The shop\'s Admin signs in with this'),
           Fld(l: 'Admin password', req: true, e: errs['ap'], t: 'password', v: f['ap'], c: (v) => set('ap', v), hint: 'At least 8 characters with a letter and a number'),
         ]),
+        // round 140: which modules the shop can use (can be changed later: Shops › ⋮ › Module access)
+        if (catalog != null) ...[
+          const SizedBox(height: 10),
+          Text('Module access', style: ts(w: FontWeight.w700)),
+          const SizedBox(height: 4),
+          ModuleAccessEditor(catalog: catalog!, value: modules, onChanged: (v) => setState(() => modules = v)),
+        ],
       ],
       const SizedBox(height: 12),
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [

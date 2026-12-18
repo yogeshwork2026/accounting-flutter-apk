@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
+import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -193,6 +194,13 @@ class StatementViewState extends State<StatementView> with Refetch {
           h: ['S No', ...widget.cols.map((c) => c.$1)],
           numCols: {for (var i = 0; i < widget.cols.length; i++) if (const ['Amount', 'Debit', 'Credit', 'Balance', 'Bill', 'Received', 'Due'].contains(widget.cols[i].$1)) i + 1},
           onRow: (i) => openStmtRow(rows[i]),
+          // round 139: Alt + I – Insert Voucher on the picked entry's date
+          onInsert: (i) {
+            final row = i >= 0 && i < rows.length ? rows[i] : null;
+            final t = str(row?['type']).isNotEmpty ? row : (row == null ? null : {...row, 'type': switch (str(row['src'])) { 'challan' => 'Sale', 'purchase' => 'Purchase', 'general' => 'General entry', _ => '' }});
+            final p = str(widget.q['party']).isNotEmpty ? str(widget.q['party']) : (str(widget.q['account']).startsWith('P:') ? str(widget.q['account']).substring(2) : '');
+            InsertVch.insertAt(t, InsertVch.dateAt(rows, i < 0 ? 0 : i, fallback: str(widget.q['from'])), party: p);
+          },
           rows: [
             for (var i = 0; i < rows.length; i++) [sno(i, pg, pageSize), ...widget.cols.map((c) => c.$2(rows[i]))],
           ],

@@ -196,7 +196,8 @@ class AppCtl extends ChangeNotifier {
         if (changed && allowed().contains(t)) go(t, o);
       });
       denied = t;
-      notify(NO_ACCESS);
+      // round 140: a module the Super Admin turned off for the shop says so
+      notify(shopPageOn(me, t) ? NO_ACCESS : NO_MODULE);
       notifyListeners();
       return;
     }

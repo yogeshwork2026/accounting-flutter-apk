@@ -65,6 +65,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {}); // round 116: never waits for ever
       } catch (_) {}
       ctl.loadOrderInfo(); // round 83: today's order counts (they change when a challan is approved)
+      if (!shopCardOn(ctl.me, 'daybook')) return; // round 140: no Day Book card for this shop
       final x = await Api.report('day-book', {'tab': 'all', 'from': today(), 'to': today(), 'pageSize': 1});
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());
     });
@@ -232,11 +233,13 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         //   Row 3: Total Sale, Total Purchase, Bank Balance, (GST + STP view: STP,) GST
         // Phone: the same cards two to a row, one after the other with no gap (no half-empty row in the middle).
         ...() {
+          // round 140: only the cards the Super Admin allows this shop (Super Admin › Module access › Dashboard cards)
+          bool on(String k) => shopCardOn(ctl.me, k);
           final rows = [
-            [challanT, dayBookT, stockT, dueT, lockedT],
-            [recvT, payT, receiptT, paymentT],
-            [saleT, purchaseT, bankT, if (!Api.gstOnly) stpT, gstT],
-          ];
+            [if (on('challans')) challanT, if (on('daybook')) dayBookT, if (on('stock')) stockT, if (on('due')) dueT, if (on('locked')) lockedT],
+            [if (on('receivable')) recvT, if (on('payable')) payT, if (on('receipt')) receiptT, if (on('payment')) paymentT],
+            [if (on('sale')) saleT, if (on('purchase')) purchaseT, if (on('bank')) bankT, if (!Api.gstOnly && on('stp')) stpT, if (on('gst')) gstT],
+          ].where((r) => r.isNotEmpty).toList();
           if (isPhone(context)) return [CardGrid(cols: 2, minW: 120, equal: true, children: [for (final r in rows) ...r])];
           return [
             for (var i = 0; i < rows.length; i++) ...[
@@ -246,19 +249,21 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           ];
         }(),
         // round 45: Pending Actions – tap a card to open the list (Negative Stock / Incomplete Dealers tabs, each with Export)
-        if (pa.isNotEmpty) ...[
+        if (pa.isNotEmpty && ['negativeStock', 'incompleteDealers', 'incompleteProducts', 'approvals'].any((k) => shopCardOn(ctl.me, k))) ...[
           const SizedBox(height: 18),
           const Sec('Pending Actions'),
           CardGrid(cols: 4, equal: true, children: [
+            if (shopCardOn(ctl.me, 'negativeStock'))
             tile('Negative stock', '${n0(pa['negativeStock']).toInt()}',
                 ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
+            if (shopCardOn(ctl.me, 'incompleteDealers'))
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
                 ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'GST parties missing phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
             // round 98: Incomplete products (left) and Waiting for your approval (right), on the next row on a phone
-            if (pa.containsKey('incompleteProducts'))
+            if (pa.containsKey('incompleteProducts') && shopCardOn(ctl.me, 'incompleteProducts'))
               tile('Incomplete products', '${n0(pa['incompleteProducts']).toInt()}',
                   ic: 'Package', tone: n0(pa['incompleteProducts']) > 0 ? 'bad' : 'ok', sub: 'Missing HSN, name, selling price (sq.ft: Sq.Ft products only)', page: 'Pending Actions', on: () => pendingEdit('products', n0(pa['incompleteProducts']).toInt())),
-            if (n0(cn['approvals']) > 0 || pa.containsKey('incompleteProducts'))
+            if ((n0(cn['approvals']) > 0 || pa.containsKey('incompleteProducts')) && shopCardOn(ctl.me, 'approvals'))
               tile(isAdmin(ctl.me) ? 'Waiting for your approval' : 'Waiting for the admin', '${n0(cn['approvals']).toInt()}', ic: 'CheckCircle', tone: n0(cn['approvals']) > 0 ? 'bad' : 'ok', sub: n0(cn['approvals']) > 0 ? 'Managers\' changes – they count after approval' : 'Nothing waiting', page: 'Approvals'),
           ]),
         ],
@@ -318,8 +323,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     }
 
     // round 84: the cards follow the permission (the server sends only the groups this user may open)
-    final showP = canOrder(me, 'pending') && (g.isEmpty || g.containsKey('pending'));
-    final showS = canOrder(me, 'sph') && (g.isEmpty || g.containsKey('sph'));
+    // round 140: + the shop's Dashboard cards (Super Admin › Module access)
+    final showP = canOrder(me, 'pending') && shopCardOn(me, 'orderPending') && (g.isEmpty || g.containsKey('pending'));
+    final showS = canOrder(me, 'sph') && shopCardOn(me, 'orderSph') && (g.isEmpty || g.containsKey('sph'));
     if (!showP && !showS) return const SizedBox.shrink();
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (showP) Expanded(child: card('Pending Challan', 'Pending Orders', 'pending', 'purple')),
