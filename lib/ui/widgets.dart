@@ -18,10 +18,12 @@ import '../core/voice.dart';
 import 'icons.dart';
 import '../pages/party_picker.dart' show PartyFilterBox;
 import 'entry_keys.dart';
+import 'keep_place.dart';
 import 'theme.dart';
 import 'voice_dialog.dart';
 
 export 'entry_keys.dart';
+export 'keep_place.dart';
 
 final navKey = GlobalKey<NavigatorState>();
 
@@ -1376,7 +1378,8 @@ class _TblKeys extends StatefulWidget {
   final void Function(int i) onRow;
   final void Function(int i)? onInsert; // round 139: Alt + I
   final Widget Function(_RowCur cur) builder;
-  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert});
+  final List<String>? ids; // round 142: the row the keyboard is on stays the same row when the rows change
+  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert, this.ids});
   @override
   State<_TblKeys> createState() => _TblKeysState();
 }
@@ -1488,8 +1491,47 @@ class _TblKeysState extends State<_TblKeys> {
   @override
   void didUpdateWidget(_TblKeys old) {
     super.didUpdateWidget(old);
+    // round 142: new rows (a refresh, a row added at the top, one approved): the keyboard stays on the same entry
+    final o = old.ids, n = widget.ids;
+    if (o != null && n != null && i >= 0 && i < o.length) {
+      final at = n.indexOf(o[i]);
+      if (at >= 0) {
+        i = at;
+      } else if (n.isNotEmpty) {
+        // that entry is gone (approved, deleted): the one after it, as it was on the screen
+        for (var k = i + 1; k < o.length; k++) {
+          final j = n.indexOf(o[k]);
+          if (j >= 0) {
+            i = j;
+            break;
+          }
+        }
+      }
+    }
     if (i >= widget.count) i = widget.count == 0 ? 0 : widget.count - 1;
     _claim();
+  }
+
+  /// round 142: the list got the keyboard back by itself (the app came back to the front, a pop-up closed, nothing had
+  /// the keyboard) – the page is never scrolled for it. When the picked entry is not on the screen (the list was
+  /// scrolled with the mouse / finger), the first entry on the screen is picked instead.
+  void _pickOnScreen() {
+    final h = MediaQuery.maybeSizeOf(context)?.height ?? 2000;
+    bool seen(int n) {
+      final r = _rectOf(_rowKeys[n]?.currentContext);
+      return r != null && r.bottom > 0 && r.top < h;
+    }
+
+    if (seen(i)) return;
+    final keys = _rowKeys.keys.toList()..sort();
+    for (final n in keys) {
+      if (n < widget.count && seen(n)) {
+        final r = _rectOf(_rowKeys[n]?.currentContext)!;
+        if (r.top < 0 && seen(n + 1)) continue; // half above the screen: the next one
+        setState(() => i = n);
+        return;
+      }
+    }
   }
 
   @override
@@ -1560,7 +1602,8 @@ class _TblKeysState extends State<_TblKeys> {
         onKeyEvent: _key,
         onFocusChange: (v) {
           setState(() => on = v);
-          if (v) _show();
+          // round 142: getting the keyboard never moves the page (it did: the page went back to the first entry)
+          if (v) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _pickOnScreen() : null);
         },
         child: widget.builder(_RowCur(i, on, keyOf, (n) {
           if (n != i) setState(() => i = n);
@@ -1787,6 +1830,12 @@ class Tbl extends StatelessWidget {
   /// the "Show N" limit under it. The S No a page gives its rows is kept (it goes on across pages); the footer
   /// (totals) is the whole list's. The phone shows every row, as before.
   final bool pageRows;
+
+  /// round 142: the id of each row (a challan id, a ledger line …). With them the list keeps its place: when its rows
+  /// change (a refresh, an approval, a new row at the top) the row on the screen stays where it is ([KeepPlace]), and
+  /// the row the keyboard is on stays the same row. [view]: the tab / filters (a new view is a new list).
+  final List<String>? ids;
+  final String? view;
   const Tbl({
     super.key,
     required this.h,
@@ -1802,6 +1851,8 @@ class Tbl extends StatelessWidget {
     this.cardKeys,
     this.pageRows = false,
     this.onInsert,
+    this.ids,
+    this.view,
   }) : _desk = false;
   const Tbl._desk({
     required this.h,
@@ -1816,6 +1867,8 @@ class Tbl extends StatelessWidget {
     this.phoneTable = false,
     this.cardKeys,
     this.onInsert,
+    this.ids,
+    this.view,
   }) : _desk = true, pageRows = false;
   final bool _desk;
 
@@ -1824,7 +1877,7 @@ class Tbl extends StatelessWidget {
   /// round 65 (desktop app only): the Action column moves from the end to the front (after S No), its buttons show as
   /// icons with the name on hover (see [IconActs]). Null when the table has no action column.
   Tbl _deskArranged() {
-    Tbl same() => Tbl._desk(h: h, rows: rows, foot: foot, empty: empty, loading: loading, minWidth: minWidth, maxHeight: maxHeight, numCols: numCols, onRow: onRow, phoneTable: phoneTable, cardKeys: cardKeys, onInsert: onInsert);
+    Tbl same() => Tbl._desk(h: h, rows: rows, foot: foot, empty: empty, loading: loading, minWidth: minWidth, maxHeight: maxHeight, numCols: numCols, onRow: onRow, phoneTable: phoneTable, cardKeys: cardKeys, onInsert: onInsert, ids: ids, view: view);
     if (h.length < 2) return same();
     final last = h.length - 1;
     final lh = _hs(h[last]).trim();
@@ -1868,6 +1921,8 @@ class Tbl extends StatelessWidget {
       phoneTable: phoneTable,
       cardKeys: cardKeys,
       onInsert: onInsert,
+      ids: ids,
+      view: view,
     );
   }
 
@@ -1938,7 +1993,7 @@ class Tbl extends StatelessWidget {
             )
         else
           // round 36: drawn in blocks, so a long list scrolls smoothly to the end
-          LazyRows(count: rows.length, item: (_, i) => Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i))),
+          LazyRows(count: rows.length, item: (_, i) => _mark(i, Padding(padding: const EdgeInsets.only(bottom: 8), child: card(rows[i], i)))),
         // round 7: while the next page loads, skeleton cards follow the rows already shown
         if (loading && rows.isNotEmpty && !skeleton)
           for (var i = 0; i < 2; i++)
@@ -2003,11 +2058,30 @@ class Tbl extends StatelessWidget {
   // round 31: no size / fade animation – the new tab's rows (kept in memory) replace the old ones in the same frame,
   // so nothing slides or jumps up and down while switching tabs
   Widget build(BuildContext context) {
+    final w = _build(context);
+    // round 142: the list keeps its place when its rows change
+    final i = ids;
+    if (i == null || _desk || (pageRows && deskUi(context))) return w;
+    return KeepPlace(view: view ?? '', ids: loading && rows.isEmpty ? const [] : i, child: w);
+  }
+
+  /// round 142: the id of row [i] (null: the rows have no ids)
+  String? _idOf(int i) {
+    final l = ids;
+    return l != null && i >= 0 && i < l.length ? l[i] : null;
+  }
+
+  Widget _mark(int i, Widget w) {
+    final id = _idOf(i);
+    return id == null ? w : RowMark(id: id, child: w);
+  }
+
+  Widget _build(BuildContext context) {
     if (pageRows && deskUi(context)) return _TblPages(t: this);
     if (!_desk && deskUi(context)) return _deskArranged();
     // round 138 (desktop app): a list whose rows open something can be used with the keyboard alone
     if (desktopApp && onRow != null && !isPhone(context)) {
-      return _TblKeys(count: rows.length, onRow: onRow!, onInsert: onInsert, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
+      return _TblKeys(count: rows.length, ids: ids, onRow: onRow!, onInsert: onInsert, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
     }
     return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
   }
@@ -2057,23 +2131,7 @@ class Tbl extends StatelessWidget {
               for (var j = 0; j < h.length; j++)
                 KeyedSubtree(
                   key: j == 0 && cur != null ? cur.keyOf(i) : null,
-                  child: onRow != null
-                      ? MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            onTap: () {
-                              cur?.tap(i);
-                              onRow!(i);
-                            },
-                            child: j == 0 && cur != null && cur.on && cur.i == i
-                                ? DecoratedBox(
-                                    decoration: BoxDecoration(border: Border(left: BorderSide(color: C.ac, width: 3))),
-                                    child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
-                                  )
-                                : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
-                          ),
-                        )
-                      : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                  child: j == 0 ? _mark(i, _rowCell(i, j, nc, cur)) : _rowCell(i, j, nc, cur),
                 ),
             ],
           ),
@@ -2093,6 +2151,30 @@ class Tbl extends StatelessWidget {
           ],
         ),
     ];
+    return _layout(trows, skeleton);
+  }
+
+  Widget _rowCell(int i, int j, List<bool> nc, _RowCur? cur) {
+    return onRow != null
+                      ? MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () {
+                              cur?.tap(i);
+                              onRow!(i);
+                            },
+                            child: j == 0 && cur != null && cur.on && cur.i == i
+                                ? DecoratedBox(
+                                    decoration: BoxDecoration(border: Border(left: BorderSide(color: C.ac, width: 3))),
+                                    child: _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                                  )
+                                : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]),
+                          ),
+                        )
+                      : _cell(j < rows[i].length ? rows[i][j] : '', nc[j]);
+  }
+
+  Widget _layout(List<TableRow> trows, bool skeleton) {
     return LayoutBuilder(
       builder: (ctx, cons) {
         final avail = cons.maxWidth.isFinite ? cons.maxWidth : 800.0;

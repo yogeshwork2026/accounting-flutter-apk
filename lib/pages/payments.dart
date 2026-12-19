@@ -808,6 +808,9 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
 
   List<M> get fRows => maps(f['rows']);
 
+  /// round 142: the form edits an entry that is already made (Approvals › Edit, a waiting request), not a new one
+  bool get editing => widget.init != null;
+
   @override
   Widget build(BuildContext context) {
     final party = str(f['party']), against = str(f['against']);
@@ -851,9 +854,12 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
     final a = r2(sum(rows, (r) => n0(r['amtN'])));
     final remaining = lim != null ? r2((lim - a) < 0 ? 0 : lim - a) : null;
     final used = fRows.map((r) => str(r['m'])).toSet();
+    // round 142: a method already on the entry being edited stays in its list (a bank with nothing left to pay from
+    // was left out, so the box showed empty after the supplier was changed)
+    final mine = {if (editing) for (final r in fRows) if (str(r['m']).isNotEmpty) str(r['m'])};
     final opts = payFrom(db, advInfo)
-        .where((o) => !(pi != null || obB.isNotEmpty) || !str(o[0]).startsWith('Advance_') || o[0] == 'Advance_$prefBill')
-        .where((o) => payKindP(o[0]) != 'bank' || canPay(o[0]) > 0.005)
+        .where((o) => mine.contains(str(o[0])) || !(pi != null || obB.isNotEmpty) || !str(o[0]).startsWith('Advance_') || o[0] == 'Advance_$prefBill')
+        .where((o) => mine.contains(str(o[0])) || payKindP(o[0]) != 'bank' || canPay(o[0]) > 0.005)
         .map((o) => payKindP(o[0]) == 'cash' || payKindP(o[0]) == 'bank' ? [o[0], o[1], 'available ${money(canPay(o[0]))}'] : o)
         .toList();
 
@@ -1027,9 +1033,20 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
                       : (ob2['CASH'] ?? 0) > 0.005
                           ? 'OB:CASH'
                           : 'ACC';
+              // round 142: editing an entry (Approvals › Edit, a waiting request) – a new supplier changes the supplier
+              // only: the payment method / bank, the amount, the account, the date and the note stay as they are. The
+              // Against stays too while it is valid for the new supplier (on account, or an opening balance / bill of
+              // theirs); a bill of the old supplier cannot stay, so it goes to the new supplier's first one.
+              final agOk = against == 'ACC' ||
+                  (against.startsWith('OB:') && (ob2[against.substring(3)] ?? 0) > 0.005) ||
+                  (against.startsWith('I:') && open2.any((i) => 'I:${i['no']}' == against));
               setState(() {
-                f = {...f, 'party': v, 'against': defAgainst, 'rows': <M>[{'m': '', 'amt': ''}]};
-                _lastLim = ''; // round 105: fill the bill's due at once
+                if (editing) {
+                  f = {...f, 'party': v, 'against': agOk ? against : defAgainst};
+                } else {
+                  f = {...f, 'party': v, 'against': defAgainst, 'rows': <M>[{'m': '', 'amt': ''}]};
+                  _lastLim = ''; // round 105: fill the bill's due at once
+                }
               });
             },
             hint: partyHint),
@@ -1039,8 +1056,13 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
             ns: true,
             v: against,
             c: (v) => setState(() {
-                  f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]};
-                  _lastLim = ''; // round 105: the amount follows the bill picked
+                  // round 142: editing an entry – the payment rows (method, bank, amount) stay as they are
+                  if (editing) {
+                    f = {...f, 'against': v};
+                  } else {
+                    f = {...f, 'against': v, 'rows': <M>[{'m': '', 'amt': ''}]};
+                    _lastLim = ''; // round 105: the amount follows the bill picked
+                  }
                 }),
             o: againstOpts,
             hint: lim != null

@@ -115,7 +115,7 @@ class PlywoodApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([ctl, store]),
         builder: (_, __) => MaterialApp(
-          title: 'Accounting',
+          title: 'SmartVyapari',
           debugShowCheckedModeBanner: false,
           navigatorKey: navKey,
           theme: buildTheme(),

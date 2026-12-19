@@ -310,6 +310,10 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           return Tbl(
             loading: busy,
             empty: 'No ${word}s found',
+            // round 142: the list keeps its place when it loads again – after an approval (the challan leaves Pending,
+            // the next one stays where it was), a new challan at the top, a change made on another phone
+            ids: [for (final c in list) str(c['id'])],
+            view: view,
             h: hh,
             // round 18: tapping anywhere on a challan / sale opens its Details page
             onRow: (i) => openDetail(truthy(maps(list)[i]['direct']) ? 'sale' : 'challan', maps(list)[i]),
@@ -907,7 +911,7 @@ class _ApproveFormState extends State<ApproveForm> {
         : payOn.compareTo(td) > 0
         ? 'Cannot be after today'
         : '';
-    void go() {
+    Future<void> go() async {
       if (ratesMissing)
         return notify(
           'Enter the rate for ${noRate.where((i) => !(num0(rateTxt[i]) > 0)).length == 1 ? 'the product' : 'every product'} without a rate before approving this challan',
@@ -919,6 +923,14 @@ class _ApproveFormState extends State<ApproveForm> {
         if (payE.isNotEmpty) return notify(payE);
         if (amtE.isNotEmpty) return notify(amtE);
         if (f['mode'] == 'Cheque' && str(f['chq']).trim().isEmpty) return notify('Enter the cheque number');
+      }
+      // round 144: ask before the WhatsApp message and PDF go to the party (only when WhatsApp after approval is on).
+      // Closing the question (X / Back) approves nothing.
+      var sendWa = false;
+      if (approvalWhatsappOn()) {
+        final a = await askApprovalWhatsapp(pname(store.db!, c['party']));
+        if (a == null || !mounted) return;
+        sendWa = a;
       }
       var rno = '', ano = '';
       final cid = str(c['id']);
@@ -955,7 +967,8 @@ class _ApproveFormState extends State<ApproveForm> {
         }
       }).then((_) {
         // round 108: WhatsApp to the party – only after the server has saved the approval (not when it waits for the Admin)
-        if (!DataLayer.lastFailed && !DataLayer.lastQueued) sendApprovalWhatsapp(cid);
+        // round 144: only when the Admin chose Yes on the question
+        if (sendWa && !DataLayer.lastFailed && !DataLayer.lastQueued) sendApprovalWhatsapp(cid);
       });
       notify(
         '${truthy(c['direct']) ? 'Sale' : 'Challan'} ${c['no']} approved successfully${stp > 0 ? ' · GST bill ${money(tot)}, ${money(stp)} to STP account' : ''}${ano.isNotEmpty ? ' · ${money(adjAmt)} adjusted from $acct advance ($ano)' : ''}${rno.isNotEmpty ? ' · received ${money(amt)} ($rno)' : ''}',
@@ -1669,10 +1682,70 @@ String rangeLabel(String from, String to) {
 /// the server sends in the background and writes the result to the WhatsApp API log. The approval is never affected.
 final Set<String> _waBusy = {};
 
-Future<void> sendApprovalWhatsapp(String id) async {
+/// round 144: is WhatsApp after approval on? (Settings › WhatsApp Message Settings › "Challan approved" ticked, set up
+/// on the server, and allowed by the Super Admin) – only then is the Admin asked.
+bool approvalWhatsappOn() {
   final co = firstSettings(store.db) ?? {};
-  // Settings › WhatsApp Message Settings › "Challan approved" unticked, not set up, or turned off by the Super Admin
-  if (co['waAuto'] == false || co['waReady'] == false || co['waAllowed'] == false) return;
+  return !(co['waAuto'] == false || co['waReady'] == false || co['waAllowed'] == false);
+}
+
+/// round 144: between 9:00 PM and 9:00 AM (India time) the server keeps the message until 9:00 AM
+bool waNightNow([DateTime? now]) {
+  final t = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 5, minutes: 30));
+  return t.hour >= 21 || t.hour < 9;
+}
+
+/// round 144: "Do you want to send the WhatsApp message and PDF to the party?" → true Yes, false No, null closed
+Future<bool?> askApprovalWhatsapp(String party, {DateTime? now}) {
+  final night = waNightNow(now);
+  return showDialog<bool>(
+    context: rootCtx,
+    barrierColor: C.overlay,
+    builder: (ctx) => ModalBox(
+      title: 'Send WhatsApp?',
+      maxWidth: 440,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 6, 0, 6),
+            child: Text(
+              'Do you want to send the WhatsApp message and PDF to the party?',
+              key: const ValueKey('waAskText'),
+              style: ts(size: 14, w: FontWeight.w600, height: 1.5),
+            ),
+          ),
+          if (party.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(party, style: ts(size: 13, color: C.mu)),
+            ),
+          if (night)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                'It is between 9:00 PM and 9:00 AM: the message and PDF will be sent at 9:00 AM.',
+                key: const ValueKey('waAskNight'),
+                style: ts(size: 13, color: C.warn),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Btn('No', key: const ValueKey('waAskNo'), onTap: () => Navigator.of(ctx).pop(false)),
+              const SizedBox(width: 10),
+              Btn.primary('Yes', key: const ValueKey('waAskYes'), icon: 'Send', onTap: () => Navigator.of(ctx).pop(true)),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> sendApprovalWhatsapp(String id) async {
+  if (!approvalWhatsappOn()) return;
   if (!_waBusy.add(id)) return; // Approve pressed twice on this device
   try {
     final ch = challansOf(store.db!).where((x) => eqId(x['id'], id)).firstOrNull;

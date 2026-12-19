@@ -7,14 +7,18 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- round 110: the chat boxes listen inside the app (continuous dictation) – Android asks the user once -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- round 144: the name comes from res/values/strings.xml (app_name = SmartVyapari) – the same full name for the app,
+         its launcher entry, App info, Recents and notifications. The launcher decides how much of it fits under the
+         icon (its own font size and grid). -->
     <application
-        android:label="Accounting"
+        android:label="@string/app_name"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".MainActivity"
+            android:label="@string/app_name"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""

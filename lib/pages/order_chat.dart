@@ -33,6 +33,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'assistant.dart' show AiChat, showImagePreview, cropForAi;
+import '../ui/photo_viewer.dart';
 import 'common.dart';
 import 'challan_review.dart'; // round 100
 import 'print.dart' show printNewChallan; // round 133: Create + Print
@@ -478,25 +479,111 @@ class _OrderChatPageState extends State<OrderChatPage> {
   // then shows "Try Again" – pressing it sends the new text to the AI.
   Future<void> _edit(M m) async {
     final c = TextEditingController(text: str(m['text']));
+    // round 144: a message with several photos – each photo's own text is edited on its own, next to that photo, and the
+    // common text separately (the same layout as when the photos were sent). Nothing is mixed: each text is saved back
+    // to its own photo.
+    final f = asMap(m['file']);
+    final ids = <String>[], names = <String>[], caps0 = <String>[];
+    if (m['file'] != null && str(f['mime']).startsWith('image/') && (maps(m['photos']).isNotEmpty || str(f['caption']).isNotEmpty)) {
+      ids.add(str(m['id']));
+      names.add(str(f['name']));
+      caps0.add(str(f['caption']));
+      for (final p in maps(m['photos'])) {
+        ids.add(str(p['id']));
+        names.add(str(p['name']));
+        caps0.add(str(p['caption']));
+      }
+    }
+    final capCtl = [for (final x in caps0) TextEditingController(text: x)];
+    final per = ids.isNotEmpty;
+    final dec = (String hint) => InputDecoration(isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)), hintText: hint, hintStyle: ts(size: 13, color: C.ph), contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10));
     final t = await openModal<String>(
       (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(controller: c, autofocus: true, minLines: 2, maxLines: 8, style: ts(size: 14), decoration: InputDecoration(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)), hintText: 'Message')),
+        if (per) ...[
+          Text('Text for each photo', style: ts(size: 12.5, w: FontWeight.w700, color: C.mu)),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * .42),
+            child: SingleChildScrollView(
+              child: Column(children: [
+                for (var i = 0; i < ids.length; i++)
+                  Padding(
+                    key: ValueKey('editPhotoRow$i'),
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Stack(fit: StackFit.expand, children: [
+                            InkWell(
+                              mouseCursor: kClick,
+                              onTap: () => _openPhoto(ids[i], names[i]),
+                              child: FutureBuilder<Uint8List>(
+                                future: OrderFiles.bytes(ids[i]),
+                                builder: (_, s) => s.hasData ? Image.memory(s.data!, fit: BoxFit.cover, cacheWidth: 160) : Container(color: C.mutedBg, alignment: Alignment.center, child: Ic('Image', size: 16, color: C.mu)),
+                              ),
+                            ),
+                            Positioned(
+                              left: 3,
+                              bottom: 3,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(5)),
+                                child: Text('${i + 1}', style: ts(size: 10, w: FontWeight.w700, color: Colors.white)),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          key: ValueKey('editPhotoCap$i'),
+                          controller: capCtl[i],
+                          autofocus: i == 0,
+                          maxLines: 2,
+                          minLines: 1,
+                          textInputAction: TextInputAction.next,
+                          style: ts(size: 14),
+                          decoration: dec('Photo ${i + 1} – e.g. 2 Pcs'),
+                        ),
+                      ),
+                    ]),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text('Common text for all photos', style: ts(size: 12.5, w: FontWeight.w700, color: C.mu)),
+          const SizedBox(height: 6),
+        ],
+        TextField(key: const ValueKey('editCommon'), controller: c, autofocus: !per, minLines: per ? 1 : 2, maxLines: per ? 4 : 8, style: ts(size: 14), decoration: per ? dec('Party name / Cash or STP…') : InputDecoration(border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)), hintText: 'Message')),
         const SizedBox(height: 14),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
           const SizedBox(width: 8),
-          Btn.primary('Save', icon: 'Save', onTap: () => Navigator.of(ctx).pop(c.text.trim())),
+          Btn.primary('Save', key: const ValueKey('editSave'), icon: 'Save', onTap: () => Navigator.of(ctx).pop(c.text.trim())),
         ]),
       ]),
       title: 'Edit message',
       maxWidth: 520,
     );
-    if (t == null || t == str(m['text']).trim()) return;
+    final caps = [for (final x in capCtl) x.text.trim()];
+    if (t == null) return;
+    final capsChanged = [for (var i = 0; i < ids.length; i++) if (caps[i] != caps0[i].trim()) i];
+    if (t == str(m['text']).trim() && capsChanged.isEmpty) return;
     if (t.isEmpty && m['file'] == null) return notify('Type the message');
     final pend = dState(m) == 'pending';
-    _put({...m, 'text': t, 'edited': true, if (pend) 'dispatch': {...asMap(m['dispatch']), 'status': 'retry'}});
+    final local = {...m, 'text': t, 'edited': true, if (pend) 'dispatch': {...asMap(m['dispatch']), 'status': 'retry'}};
+    if (per) {
+      local['file'] = {...f, 'caption': caps[0]};
+      local['photos'] = [for (var i = 1; i < ids.length; i++) {...maps(m['photos'])[i - 1], 'caption': caps[i]}];
+    }
+    _put(local);
     try {
-      final d = asMap(await Api.api('/order-chat/messages/${m['id']}', method: 'PUT', body: {'text': t}));
+      final d = asMap(await Api.api('/order-chat/messages/${m['id']}', method: 'PUT', body: {'text': t, if (per) 'captions': {for (var i = 0; i < ids.length; i++) ids[i]: caps[i]}}));
       _put(d);
     } catch (e) {
       _put(m);
@@ -513,13 +600,36 @@ class _OrderChatPageState extends State<OrderChatPage> {
     }
   }
 
+  // round 144: every photo of the message in the full-screen viewer (swipe from one to the next), each with its own text,
+  // starting at the photo tapped. The full photo is loaded from the server (the grid shows a small preview).
+  Future<void> _openPhotos(M m, String startId) async {
+    final f = asMap(m['file']);
+    final ids = [str(m['id']), for (final p in maps(m['photos'])) str(p['id'])];
+    final names = [str(f['name']), for (final p in maps(m['photos'])) str(p['name'])];
+    final caps = [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])];
+    await showPhotoGallery(context, [
+      for (var i = 0; i < ids.length; i++)
+        ViewerPhoto(
+          load: () async {
+            try {
+              return await OrderFiles.bytes(ids[i]);
+            } catch (_) {
+              return null;
+            }
+          },
+          title: names[i].ifEmpty('Photo ${i + 1}'),
+          caption: caps[i],
+        ),
+    ], start: ids.indexOf(startId) < 0 ? 0 : ids.indexOf(startId));
+  }
+
   Future<void> _openFile(M m) async {
     final f = asMap(m['file']);
     try {
       final b = await OrderFiles.bytes(str(m['id']));
       if (!mounted) return;
       if (str(f['mime']).startsWith('image/')) {
-        await showImagePreview(context, bytes: b, title: str(f['name']));
+        await showImagePreview(context, bytes: b, title: str(f['name']), caption: str(f['caption']));
         return;
       }
       final name = str(f['name']).replaceAll(RegExp(r'[\\/:*?"<>|]+'), '-').ifEmpty('document');
@@ -650,7 +760,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
           ids: [id, for (final p in maps(m['photos'])) str(p['id'])],
           names: [str(f['name']), for (final p in maps(m['photos'])) str(p['name'])],
           caps: [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])], // round 139
-          onTap: (pid, name) => _openPhoto(pid, name),
+          onTap: (pid, name) => _openPhotos(m, pid), // round 144: all photos of the message, swipe between them
         ),
       ] else if (img) ...[
         const SizedBox(height: 6),

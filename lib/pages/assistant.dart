@@ -9,6 +9,7 @@
 //   • a form    (create / edit requests)          → fields filled with what the AI understood; fill the rest
 //   • a pending action                            → a confirm card; nothing is saved until you press Yes / type "yes"
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -18,6 +19,8 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import '../app/ctl.dart';
 import '../core/api.dart';
@@ -27,6 +30,7 @@ import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istO
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/dictation.dart';
+import '../ui/photo_viewer.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -34,7 +38,7 @@ import 'bilty.dart' show cropPhoto;
 import 'common.dart';
 import 'transfers.dart' show JournalEntryForm;
 
-const _WELCOME = "👋 **Welcome to your AI Accounting Assistant!**\nAsk me about your stock, challans, parties, payments and reports, or tell me what to create. I only help with this app.";
+const _WELCOME = "👋 **Welcome to SmartVyapari AI Assistant!**\nAsk me about your stock, challans, parties, payments and reports, or tell me what to create. I only help with this app.";
 // round 33: only the 3–4 most useful chips (the server sends the ones this user may use, in this order)
 const _SUGGESTIONS = ['+ Create Challan', "Today's business summary", 'Show pending challans', 'Check stock balance'];
 
@@ -605,7 +609,10 @@ class AiChat extends ChangeNotifier {
     final atts = <M>[];
     for (var k = 0; k < all.length; k++) {
       final x = all[k], id = 'img$stamp-$k', xp = x['pdf'] == true;
-      if (!xp) fullImages[id] = x['bytes'] as Uint8List;
+      if (!xp) {
+        fullImages[id] = x['bytes'] as Uint8List;
+        AiPhotoStore.save(id, x['bytes'] as Uint8List); // round 144: the full photo stays on this device for later
+      }
       atts.add({'id': id, 'name': x['name'], 'kind': xp ? 'pdf' : 'image', 'size': x['size'], if (x['thumb'] != null) 'thumb': x['thumb']});
     }
     final bubble = <String, dynamic>{
@@ -771,6 +778,29 @@ class AiChat extends ChangeNotifier {
     _call({'history': history, 'confirm': {'source': 'cflow', 'data': data, if (cf != null) 'cf': cf}}, v);
   }
 
+  /// round 144: where the server keeps the photos just read (Wasabi) goes on the photos of the message, so a saved chat
+  /// opened again (on any device) can show the full photo, not only its small preview
+  void _keepFileKeys(List<M> shown, List<dynamic> h) {
+    try {
+      final last = h.isEmpty ? null : h.last;
+      final files = last is Map ? maps(last['files']) : <M>[];
+      if (files.isEmpty) return;
+      final bubble = shown.lastWhere((x) => x['role'] == 'user' && (x['att'] != null || x['atts'] != null), orElse: () => <String, dynamic>{});
+      if (bubble.isEmpty) return;
+      final atts = bubble['atts'] is List ? maps(bubble['atts']) : [asMap(bubble['att'])];
+      for (var i = 0; i < atts.length && i < files.length; i++) {
+        final k = str(files[i]['key']);
+        if (k.isNotEmpty && atts[i]['kind'] != 'pdf') atts[i]['key'] = k;
+      }
+      if (bubble['atts'] is List) {
+        bubble['atts'] = atts;
+        bubble['att'] = atts.first;
+      } else {
+        bubble['att'] = atts.first;
+      }
+    } catch (_) {}
+  }
+
   /// round 57: a photo / PDF for a challan → the challan flow (party, project, products matched; questions one by one;
   /// then the form). false when it is not one of our challans, or the server cannot read it this way (older path then).
   Future<bool> _challanDoc(String kind, String text) async {
@@ -790,6 +820,7 @@ class AiChat extends ChangeNotifier {
     }
     if (res['fallback'] == true || res['history'] is! List) return false;
     history = List<dynamic>.from(res['history']);
+    _keepFileKeys(shown, history); // round 144
     doc = null;
     final msgs = maps(res['messages']).map(_msgOf).toList();
     view = [...shown, ...msgs];
@@ -1612,7 +1643,7 @@ class _Bubble extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (m['atts'] is List)
-                  Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [for (final x in maps(m['atts'])) _AttView(a: x, small: true)])
+                  Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [for (final x in maps(m['atts'])) _AttView(a: x, small: true, all: maps(m['atts']))])
                 else if (m['att'] is Map)
                   _AttView(a: asMap(m['att'])),
                 if (str(m['text']).isNotEmpty)
@@ -1655,7 +1686,25 @@ class _Bubble extends StatelessWidget {
 class _AttView extends StatelessWidget {
   final M a;
   final bool small; // round 58: one of several photos in one message
-  const _AttView({required this.a, this.small = false});
+  final List<M> all; // round 144: every photo of the message (the viewer swipes between them)
+  const _AttView({required this.a, this.small = false, this.all = const []});
+
+  /// round 144: the photos of the message in the full-screen viewer, each at full quality: the photo in memory, else
+  /// the copy kept on this device, else the original from the server (Wasabi); the small preview shows meanwhile
+  void _open(BuildContext context) {
+    final list = [for (final x in (all.isEmpty ? [a] : all)) if (x['kind'] != 'pdf') x];
+    final at = list.indexWhere((x) => str(x['id']) == str(a['id']));
+    showPhotoGallery(context, [
+      for (final x in list)
+        ViewerPhoto(
+          bytes: AiChat.fullImages[str(x['id'])],
+          load: () => AiPhotoStore.full(x),
+          preview: AiPhotoStore.thumbOf(x),
+          title: str(x['name']),
+        ),
+    ], start: at < 0 ? 0 : at);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (a['kind'] == 'pdf') {
@@ -1683,7 +1732,7 @@ class _AttView extends StatelessWidget {
       message: 'Open the photo',
       child: InkWell(mouseCursor: kClick, 
         borderRadius: BorderRadius.circular(10),
-        onTap: img == null ? null : () => showImagePreview(context, bytes: img, title: str(a['name'])),
+        onTap: img == null && str(a['key']).isEmpty ? null : () => _open(context),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: img == null
@@ -1706,48 +1755,83 @@ class _AttView extends StatelessWidget {
   }
 }
 
-/// round 37: a photo in a large view: pinch / scroll to zoom, drag to move, tap outside, ✕ or Esc to close
-Future<void> showImagePreview(BuildContext context, {required Uint8List bytes, String title = ''}) {
-  return showGeneralDialog(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close',
-    barrierColor: Colors.black.withValues(alpha: .88),
-    transitionDuration: const Duration(milliseconds: 160),
-    pageBuilder: (ctx, _, __) => SafeArea(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: () => Navigator.of(ctx).pop(),
-              child: InteractiveViewer(
-                minScale: 1,
-                maxScale: 6,
-                child: Center(child: Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true)),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 16,
-            right: 64,
-            top: 12,
-            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 14, color: Colors.white, w: FontWeight.w600)),
-          ),
-          Positioned(
-            right: 10,
-            top: 6,
-            child: Material(
-              color: Colors.white.withValues(alpha: .14),
-              shape: const CircleBorder(),
-              child: IconButton(tooltip: 'Close', onPressed: () => Navigator.of(ctx).pop(), icon: Ic('X', size: 20, color: Colors.white)),
-            ),
-          ),
-        ],
-      ),
-    ),
-    transitionBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
-  );
+/// round 144: the full photos of AI Assistant messages. Each photo sent is kept on this device (app files, ai_photos/,
+/// the newest 300 / 60 days) and, when the shop keeps AI files in Wasabi, on the server – so a saved chat opened again
+/// shows the photo at its own quality, not the 320-pixel preview kept in the chat.
+class AiPhotoStore {
+  static Directory? _d;
+  static Future<Directory> _dir() async {
+    if (_d != null) return _d!;
+    final d = Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}ai_photos');
+    if (!await d.exists()) await d.create(recursive: true);
+    return _d = d;
+  }
+
+  static String _name(String id) => id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+
+  static Future<void> save(String id, Uint8List b) async {
+    try {
+      final d = await _dir();
+      await File('${d.path}${Platform.pathSeparator}${_name(id)}').writeAsBytes(b, flush: true);
+      _prune(d);
+    } catch (_) {}
+  }
+
+  static Future<void> _prune(Directory d) async {
+    try {
+      final files = (await d.list().toList()).whereType<File>().toList();
+      if (files.length <= 300) return;
+      final dated = [for (final f in files) (f, (await f.stat()).modified)]..sort((a, b) => b.$2.compareTo(a.$2));
+      final cut = DateTime.now().subtract(const Duration(days: 60));
+      for (var i = 0; i < dated.length; i++) {
+        if (i >= 300 || dated[i].$2.isBefore(cut)) await dated[i].$1.delete().catchError((_) => dated[i].$1);
+      }
+    } catch (_) {}
+  }
+
+  static Future<Uint8List?> read(String id) async {
+    try {
+      final f = File('${(await _dir()).path}${Platform.pathSeparator}${_name(id)}');
+      if (await f.exists()) return await f.readAsBytes();
+    } catch (_) {}
+    return null;
+  }
+
+  static Uint8List? thumbOf(M a) {
+    final th = str(a['thumb']);
+    if (!th.startsWith('data:')) return null;
+    try {
+      return base64Decode(th.substring(th.indexOf(',') + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// the full photo of an attachment: memory → this device → the server; null when none is kept
+  static Future<Uint8List?> full(M a) async {
+    final id = str(a['id']);
+    final m = AiChat.fullImages[id];
+    if (m != null) return m;
+    final disk = await read(id);
+    if (disk != null) return AiChat.fullImages[id] = disk;
+    final k = str(a['key']);
+    if (k.isNotEmpty) {
+      try {
+        final r = await http.get(Uri.parse('${Api.base}/ai/file').replace(queryParameters: {'key': k}), headers: {if (Api.getToken() != null) 'Authorization': 'Bearer ${Api.getToken()}'}).timeout(const Duration(seconds: 60));
+        if (r.statusCode == 200 && r.bodyBytes.length > 64) {
+          save(id, r.bodyBytes);
+          return AiChat.fullImages[id] = r.bodyBytes;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
 }
+
+/// round 37: a photo in a large view. Round 144: the one full-screen viewer of the app (ui/photo_viewer.dart) – the whole
+/// photo at its own quality, pinch / wheel / double tap / buttons to zoom, closes only with ✕, Back or Esc.
+Future<void> showImagePreview(BuildContext context, {required Uint8List bytes, String title = '', String caption = ''}) =>
+    showPhotoViewer(context, bytes: bytes, title: title, caption: caption);
 
 // ───────────────────────── text: paragraphs, bullets, **bold**, tables written by the model, ``` templates ─────────────────────────
 final _inlineRx = RegExp(r'(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)');

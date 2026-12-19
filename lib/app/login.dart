@@ -159,21 +159,17 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
         Row(children: [
-          // round 104: double-click the logo next to "Accounting" → Server address (desktop app)
+          // round 104: double-click the logo next to "SmartVyapari" → Server address (desktop app)
           GestureDetector(
             key: const ValueKey('login-logo-hero'),
             behavior: HitTestBehavior.opaque,
             onDoubleTap: openServerBox,
             onLongPress: openServerBox,
-            child: Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(9)),
-                alignment: Alignment.center,
-                child: const Ic('Package', size: 17, color: Colors.white)),
+            // round 143: the SmartVyapari icon
+            child: const Logo(size: 30),
           ),
           const SizedBox(width: 10),
-          Text('Accounting', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
+          Text('SmartVyapari', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
         ]),
         const SizedBox(height: 18),
         Text('Stock, billing and books —\nall in one place.', style: ts(size: 22, w: FontWeight.w700, color: Colors.white, ls: -.4, height: 1.2)),
@@ -245,15 +241,10 @@ class _LoginScreenState extends State<LoginScreen> {
             Row(children: [
               GestureDetector(
                 onLongPress: openServerBox,
-                child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(11)),
-                    alignment: Alignment.center,
-                    child: const Ic('Package', size: 21, color: Colors.white)),
+                child: const Logo(size: 38), // round 143: the SmartVyapari icon
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text('Accounting', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
+              Expanded(child: Text('SmartVyapari', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
               IconButton(
                   tooltip: 'Toggle theme',
                   onPressed: () => ctl.setDark(!ctl.dark),

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- round 15: the Timber & Plywood logo while the app starts -->
+<!-- round 143: the SmartVyapari logo while the app starts -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/white" />
     <item>

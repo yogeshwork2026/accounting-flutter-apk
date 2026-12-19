@@ -1444,10 +1444,13 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         ),
         // round 5: accounting-style lines – Dr in blue, Cr in red, running balance under each amount
         // round 46: the latest entry at the top, older ones below (they load as you scroll down)
-        ledgerBox(
+        KeepPlace(
+          view: jsonOf(_params), // round 142: the list keeps its place when it loads again
+          ids: [for (final row in rows.reversed) TailRows.rowKey(row)],
+          child: ledgerBox(
           [
             for (final row in rows.reversed)
-              ledgerLine(
+              RowMark(id: TailRows.rowKey(row), child: ledgerLine(
                 date: row['date'],
                 type: str(row['type']),
                 details:
@@ -1462,11 +1465,11 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 onTap: () => openTxn({...row, 'partyId': widget.id}), // round 21 (127: with this ledger's party)
                 onEdit: _canEdit(row) ? () => editLedgerTxn({...row, 'partyId': widget.id}) : null, // round 87: Admin – the edit waits on Approvals
                 onDelete: canDeleteLedger(row) ? () => deleteLedgerTxn({...row, 'partyId': widget.id}) : null, // round 131
-              ),
+              )),
           ],
           loading: loading && data == null,
           empty: 'No ledger entries',
-        ),
+        )),
         OlderLoader(t: t, onOlder: _older),
       ],
     );
@@ -1568,6 +1571,9 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         Tbl(
           loading: loading && data == null,
           empty: 'No ledger entries',
+          // round 142: the list keeps its place (and the entry the keyboard is on) when it loads again
+          ids: [for (final row in rows.reversed) TailRows.rowKey(row)],
+          view: jsonOf(_params),
           h: [...const ['Date', 'Type', 'Account', 'Details', 'Debit', 'Credit', 'Balance'], if (_acts) ''],
           numCols: const {4, 5, 6},
           onRow: (i) => openTxn({...rows[rows.length - 1 - i], 'partyId': widget.id}), // round 21: tap an entry to open its challan / receipt / voucher

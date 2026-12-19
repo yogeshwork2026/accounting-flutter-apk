@@ -554,13 +554,13 @@ class _ShellState extends State<Shell> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            co.isEmpty ? 'Accounting' : co,
+                            co.isEmpty ? 'SmartVyapari' : co,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ts(size: 12.5, w: FontWeight.w600, ls: -.1, height: 1.2), // round 31: a little smaller
                           ),
                           Text(
-                            'Accounting Suite',
+                            'SmartVyapari', // round 143: the app's name under the company
                             style: ts(size: Z.fsXs, color: C.mu, height: 1.2),
                           ),
                         ],
@@ -1657,12 +1657,12 @@ class _Logo extends StatelessWidget {
   final double size;
   const _Logo({this.size = 30});
   @override
-  Widget build(BuildContext context) => Container(
+  // round 143: the SmartVyapari icon (book with S V) instead of the plain box
+  Widget build(BuildContext context) => Image.asset(
+    'assets/icon/app_icon.png',
     width: size,
     height: size,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(color: C.logo, borderRadius: BorderRadius.circular(size * .3)),
-    child: Ic('Package', size: size * .57, color: Colors.white),
+    filterQuality: FilterQuality.medium,
   );
 }
 

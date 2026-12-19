@@ -87,7 +87,7 @@ class Push {
     if (st == AppLifecycleState.resumed) return; // the window is in front: the in-app toast is enough
     try {
       if (Platform.isLinux) {
-        await Process.run('notify-send', ['-a', 'Accounting', '-u', 'normal', title, body]);
+        await Process.run('notify-send', ['-a', 'SmartVyapari', '-u', 'normal', title, body]);
       } else {
         String esc(String s) => const HtmlEscape().convert(s).replaceAll("'", '&apos;');
         final xml = "<toast><visual><binding template='ToastGeneric'><text>${esc(title)}</text><text>${esc(body)}</text></binding></visual></toast>";

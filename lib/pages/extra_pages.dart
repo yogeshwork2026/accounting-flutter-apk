@@ -264,6 +264,12 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
           Tbl(
             loading: busy && rows.isEmpty,
             empty: 'No entries',
+            // round 142: the list keeps its place (and the entry the keyboard is on) when it loads again
+            ids: [
+              for (final (r, _) in shown) TailRows.rowKey(r),
+              if (!isAll && (opening != 0 || from.isNotEmpty) && atStart) 'opening',
+            ],
+            view: jsonOf([fk, paged ? lp : 0]),
             // round 21: tap an entry to open its challan / receipt / voucher (the opening row is not an entry)
             // round 46: the latest entry is the first row; the opening balance is the last row (once the start is loaded)
             onRow: (i) {
@@ -480,8 +486,12 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     // round 46: the closing balance and the latest entry at the top; older entries below; the opening balance last
     final list = <Widget>[];
     if (!isAll && rows.isNotEmpty) list.add(band('Closing balance', closing, strong: true));
+    // round 142: each entry is marked, so the list keeps its place when it loads again (a change anywhere, pull down)
+    final ids = <String>[];
     for (final (r, gi) in latestFirst(rows, groups: isAll)) {
-      list.add(truthy(r['cont']) ? cont(r) : entry(r, gi));
+      final id = TailRows.rowKey(r);
+      ids.add(id);
+      list.add(RowMark(id: id, child: truthy(r['cont']) ? cont(r) : entry(r, gi)));
     }
     if (!isAll && atStart && (opening != 0 || from.isNotEmpty)) list.add(band('Opening balance${from.isNotEmpty ? ' · ${fmtD(from)}' : ''}', opening));
 
@@ -544,7 +554,11 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
           ),
         ),
         const SizedBox(height: 12),
-        ledgerBox(list, loading: busy && rows.isEmpty, empty: 'No entries for this account and period'),
+        KeepPlace(
+          view: _fk,
+          ids: busy && rows.isEmpty ? const [] : ids,
+          child: ledgerBox(list, loading: busy && rows.isEmpty, empty: 'No entries for this account and period'),
+        ),
         OlderLoader(t: tl, onOlder: _older),
       ],
     );
