@@ -24,6 +24,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../app/ctl.dart';
 import '../core/api.dart';
+import '../core/brand.dart'; // round 145: Accounting / SmartVyapari
 import '../core/js.dart';
 import '../core/search.dart' show similarScore;
 import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
@@ -38,7 +39,7 @@ import 'bilty.dart' show cropPhoto;
 import 'common.dart';
 import 'transfers.dart' show JournalEntryForm;
 
-const _WELCOME = "👋 **Welcome to SmartVyapari AI Assistant!**\nAsk me about your stock, challans, parties, payments and reports, or tell me what to create. I only help with this app.";
+const _WELCOME = "👋 **${Brand.aiWelcome}**\nAsk me about your stock, challans, parties, payments and reports, or tell me what to create. I only help with this app.";
 // round 33: only the 3–4 most useful chips (the server sends the ones this user may use, in this order)
 const _SUGGESTIONS = ['+ Create Challan', "Today's business summary", 'Show pending challans', 'Check stock balance'];
 

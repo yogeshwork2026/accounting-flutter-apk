@@ -12,6 +12,7 @@ import 'app/resume_state.dart';
 import 'pages/dev.dart';
 import 'pages/superadmin.dart' show SuperAdminHome; // round 97: bottom bar – Dashboard, Shops, Users, My Profile
 import 'core/api.dart';
+import 'core/brand.dart'; // round 145: Accounting / SmartVyapari
 import 'core/js.dart';
 import 'core/logic.dart' show partiesOf, snoOffset, stpHidden;
 import 'ui/icons.dart';
@@ -115,7 +116,7 @@ class PlywoodApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([ctl, store]),
         builder: (_, __) => MaterialApp(
-          title: 'SmartVyapari',
+          title: Brand.name,
           debugShowCheckedModeBanner: false,
           navigatorKey: navKey,
           theme: buildTheme(),

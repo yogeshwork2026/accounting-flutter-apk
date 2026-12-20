@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/api.dart';
+import '../core/brand.dart'; // round 145: Accounting / SmartVyapari
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../ui/icons.dart';
@@ -554,13 +555,13 @@ class _ShellState extends State<Shell> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            co.isEmpty ? 'SmartVyapari' : co,
+                            co.isEmpty ? Brand.name : co,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ts(size: 12.5, w: FontWeight.w600, ls: -.1, height: 1.2), // round 31: a little smaller
                           ),
                           Text(
-                            'SmartVyapari', // round 143: the app's name under the company
+                            Brand.menuSubtitle, // round 145: the brand's line under the company (lib/core/brand.dart)
                             style: ts(size: Z.fsXs, color: C.mu, height: 1.2),
                           ),
                         ],
@@ -1657,13 +1658,21 @@ class _Logo extends StatelessWidget {
   final double size;
   const _Logo({this.size = 30});
   @override
-  // round 143: the SmartVyapari icon (book with S V) instead of the plain box
-  Widget build(BuildContext context) => Image.asset(
-    'assets/icon/app_icon.png',
-    width: size,
-    height: size,
-    filterQuality: FilterQuality.medium,
-  );
+  // round 143: the SmartVyapari icon (book with S V). round 145: the Accounting brand keeps the plain box (round 142).
+  Widget build(BuildContext context) => Brand.iconLogo
+      ? Image.asset(
+          'assets/icon/app_icon.png',
+          width: size,
+          height: size,
+          filterQuality: FilterQuality.medium,
+        )
+      : Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: C.logo, borderRadius: BorderRadius.circular(size * .3)),
+          child: Ic('Package', size: size * .57, color: Colors.white),
+        );
 }
 
 class Logo extends _Logo {

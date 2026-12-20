@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../core/api.dart';
+import '../core/brand.dart'; // round 145: Accounting / SmartVyapari
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -166,10 +167,17 @@ class _LoginScreenState extends State<LoginScreen> {
             onDoubleTap: openServerBox,
             onLongPress: openServerBox,
             // round 143: the SmartVyapari icon
-            child: const Logo(size: 30),
+            child: Brand.iconLogo
+                ? const Logo(size: 30)
+                : Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(9)),
+                    alignment: Alignment.center,
+                    child: const Ic('Package', size: 17, color: Colors.white)),
           ),
           const SizedBox(width: 10),
-          Text('SmartVyapari', style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
+          Text(Brand.name, style: ts(size: 14, w: FontWeight.w600, color: Colors.white)),
         ]),
         const SizedBox(height: 18),
         Text('Stock, billing and books —\nall in one place.', style: ts(size: 22, w: FontWeight.w700, color: Colors.white, ls: -.4, height: 1.2)),
@@ -241,10 +249,17 @@ class _LoginScreenState extends State<LoginScreen> {
             Row(children: [
               GestureDetector(
                 onLongPress: openServerBox,
-                child: const Logo(size: 38), // round 143: the SmartVyapari icon
+                child: Brand.iconLogo
+                    ? const Logo(size: 38) // round 143: the SmartVyapari icon
+                    : Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .2), borderRadius: BorderRadius.circular(11)),
+                        alignment: Alignment.center,
+                        child: const Ic('Package', size: 21, color: Colors.white)),
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text('SmartVyapari', style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
+              Expanded(child: Text(Brand.name, style: ts(size: 16, w: FontWeight.w700, color: Colors.white))),
               IconButton(
                   tooltip: 'Toggle theme',
                   onPressed: () => ctl.setDark(!ctl.dark),
