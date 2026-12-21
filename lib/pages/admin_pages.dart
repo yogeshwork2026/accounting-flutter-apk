@@ -572,7 +572,7 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
 
   @override
   Widget build(BuildContext context) {
-    final A = [...accounts(db), ...maps(db['parties']).map((p) => 'P:${p['id']}')].map((a) => [a, acc(db, a)]).toList();
+    final A = [...accounts(db), ...maps(db['parties']).map((p) => 'P:${p['id']}')].map((a) => [a, accOpt(db, a)]).toList();
     final fk = jsonOf([from, to, bf]);
     if (fk != _fk) {
       _fk = fk;

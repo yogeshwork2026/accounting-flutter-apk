@@ -146,7 +146,7 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'card B', reason: 'Tab skips the button inside card A');
   });
 
-  testDesk('entry list: → goes to the row\'s buttons, ← / → move, Enter presses, Esc back to the rows', (t) async {
+  testDesk('entry list: → to the Action column, Enter to its buttons, ← / → move, Enter presses, Esc back to the rows', (t) async {
     final done = <String>[];
     final opened = <int>[];
     await show(
@@ -171,10 +171,9 @@ void main() {
     );
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'entry list', reason: 'the list has the keyboard');
     await key(t, LogicalKeyboardKey.arrowDown); // row 1
-    await key(t, LogicalKeyboardKey.tab); // Tab still goes from row to row (not into the buttons)
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'entry list');
-    await key(t, LogicalKeyboardKey.arrowUp); // row 1
+    // round 149: → goes along the columns of the row (the Action column is first); Enter there reaches its buttons
     await key(t, LogicalKeyboardKey.arrowRight);
+    await key(t, LogicalKeyboardKey.enter);
     expect(onBtn(), 'Edit');
     await key(t, LogicalKeyboardKey.arrowRight);
     expect(onBtn(), 'Delete');
@@ -280,8 +279,10 @@ void main() {
     expect(onBtn(), 'Menu');
   });
 
+  // round 148: GST mode starts on the Party ledger (the bill type is GST by itself); GST + STP mode starts on the Bill
+  // type (the last test below)
   testDesk('Challan: the cursor starts on the Party ledger (Customer) and its list is open', (t) async {
-    Api.bookView.value = 'all';
+    Api.bookView.value = 'gst';
     ignoreOverflow();
     await show(t, const SingleChildScrollView(child: DocForm(kind: 'challan')), h: 2600);
     await t.pump(const Duration(milliseconds: 400));
@@ -293,7 +294,7 @@ void main() {
   });
 
   testDesk('Purchase: the cursor starts on the Supplier', (t) async {
-    Api.bookView.value = 'all';
+    Api.bookView.value = 'gst';
     ignoreOverflow();
     await show(t, const SingleChildScrollView(child: PurchaseForm()), h: 2600);
     await t.pump(const Duration(milliseconds: 400));
@@ -302,5 +303,21 @@ void main() {
     expect(find.text('Greenply'), findsWidgets);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 8));
+  });
+
+  testDesk('round 148: GST + STP mode – a new Challan / Purchase starts on the Bill type', (t) async {
+    Api.bookView.value = 'all';
+    ignoreOverflow();
+    await show(t, const SingleChildScrollView(child: DocForm(kind: 'challan')), h: 2600);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<KeyChoice>()?.first, isTrue, reason: 'the challan starts on Tax / STP');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 8));
+    await show(t, const SingleChildScrollView(child: PurchaseForm()), h: 2600);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<KeyChoice>()?.first, isTrue, reason: 'the purchase starts on GST / STP');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 8));
+    Api.bookView.value = 'gst';
   });
 }

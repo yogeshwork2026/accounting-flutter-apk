@@ -126,7 +126,7 @@ Future<void> shareBilty(String url, String title) async {
     final ct = r.headers['content-type'] ?? 'image/jpeg';
     final ext = ct.contains('png') ? 'png' : ct.contains('webp') ? 'webp' : 'jpg';
     final name = '${title.replaceAll(RegExp(r'[^A-Za-z0-9-]+'), '_')}.$ext';
-    // round 65 (Windows / Linux app): Share opens Gmail with the photo ready to attach
+    // round 65 / 148 (Windows / Linux app): Share opens WhatsApp with the photo ready to attach
     if (gmailShareOn) return await gmailShareFile(name, r.bodyBytes, subject: title);
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows)) {
       await sp.SharePlus.instance.share(sp.ShareParams(files: [sp.XFile.fromData(r.bodyBytes, mimeType: ct, name: name)], fileNameOverrides: [name])); // round 73: the photo only, no text under it

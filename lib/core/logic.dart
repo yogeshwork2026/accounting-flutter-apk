@@ -406,6 +406,19 @@ M prod(M db, dynamic id) {
 Object? _pbL;
 int _pbN = -1;
 Map<String, M> _pb = {};
+/// round 148: an account as a dropdown / search shows it – a bank with its account number ("HDFC Bank · A/c 5010…"),
+/// so two accounts at the same bank can be told apart. Everything else as [acc].
+String accOpt(M db, dynamic a) {
+  final s = str(a), name = acc(db, a);
+  for (final b in [...banks(db), ...maps(db['banks'])]) {
+    if (str(b['id']).toLowerCase() == s.toLowerCase()) {
+      final no = str(b['accountNo']).trim();
+      return no.isEmpty || name.contains(no) ? name : '$name · A/c $no';
+    }
+  }
+  return name;
+}
+
 String acc(M db, dynamic a) {
   if (!truthy(a)) return '';
   final s = str(a);

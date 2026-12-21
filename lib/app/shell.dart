@@ -18,6 +18,7 @@ import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook;
 import '../ui/focus_guard.dart';
 import '../pages/registry.dart';
 import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
+import '../pages/details.dart' show convertOpenMoneyVoucher, detailActKey; // round 148: F5 / F6 convert, Alt keys on details
 import '../pages/print.dart' show openPrintSetup;
 import '../core/paper.dart';
 import 'ctl.dart';
@@ -188,6 +189,7 @@ class _ShellState extends State<Shell> {
     FocusGuard.install();
     _createMenu = _createSheet;
     InsertVch.open = _insertVch; // round 139: Alt + I in a ledger
+    openKeyHelpHook = _keyHelp; // round 148: Settings › Keyboard Shortcuts
     ctl.addListener(_r);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) => mounted ? setState(() {}) : null);
   }
@@ -196,6 +198,7 @@ class _ShellState extends State<Shell> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
     if (deskBackHook == _deskBack) deskBackHook = null;
+    if (openKeyHelpHook == _keyHelp) openKeyHelpHook = null;
     FocusGuard.uninstall();
     ctl.removeListener(_r);
     _clock?.cancel();
@@ -307,6 +310,73 @@ class _ShellState extends State<Shell> {
       if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return false;
       return DeskZone.enter(lb == 'M' ? 'menu' : 'bar');
     }
+    // round 148 (desktop app): Ctrl + Tab / Ctrl + Shift + Tab (also Ctrl + PgDn / PgUp) – the next / previous tab of
+    // the page (Pending → Approved → All → Deleted → Pending)
+    if (desktopApp && ctrlDown && !hw.isAltPressed && (e.logicalKey == LogicalKeyboardKey.tab || e.logicalKey == LogicalKeyboardKey.pageDown || e.logicalKey == LogicalKeyboardKey.pageUp)) {
+      final back = e.logicalKey == LogicalKeyboardKey.pageUp || (e.logicalKey == LogicalKeyboardKey.tab && hw.isShiftPressed);
+      if (TabsBar.keyStep(back ? -1 : 1)) return true;
+    }
+    // round 148 (Tally: F2 date, Alt + F2 period): the period filter of the page – the From date takes the keyboard
+    if (desktopApp && e.logicalKey == LogicalKeyboardKey.f2 && !ctrlDown && !hw.isShiftPressed) {
+      if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return false;
+      final pc = FocusManager.instance.primaryFocus?.context;
+      if (pc != null && pc.mounted && EntryKeys.maybe(pc) != null) return false; // an entry form keeps F2 (the product box)
+      return focusPagePeriod();
+    }
+    // round 148 (Tally): Alt + P print, Alt + W share on WhatsApp, Alt + D delete, Alt + E edit – on an entry's details page
+    if (desktopApp && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed) {
+      final what = switch (e.logicalKey) {
+        LogicalKeyboardKey.digit2 || LogicalKeyboardKey.numpad2 => 'duplicate', // round 149: Tally Alt + 2
+        LogicalKeyboardKey.keyP => 'print',
+        LogicalKeyboardKey.keyW => 'share',
+        LogicalKeyboardKey.keyD => 'delete',
+        LogicalKeyboardKey.keyE => 'edit',
+        _ => '',
+      };
+      if (what.isNotEmpty && detailActKey(what)) return true;
+    }
+    // round 149 (Tally): Ctrl + F8 credit note – the Sale return of the challan that is open
+    if (desktopApp && ctrlDown && !hw.isAltPressed && e.logicalKey == LogicalKeyboardKey.f8 && detailActKey('return')) return true;
+    // round 149 (Tally): F10 other vouchers (the Create list), F11 features (Settings), F12 configure (Print setup)
+    if (desktopApp && !ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && (e.logicalKey == LogicalKeyboardKey.f10 || e.logicalKey == LogicalKeyboardKey.f11 || e.logicalKey == LogicalKeyboardKey.f12)) {
+      final pc = FocusManager.instance.primaryFocus?.context;
+      final inForm = pc != null && pc.mounted && EntryKeys.maybe(pc) != null;
+      if (!inForm) {
+        if (e.logicalKey == LogicalKeyboardKey.f10) {
+          closeOpen();
+          _createSheet();
+        } else if (e.logicalKey == LogicalKeyboardKey.f11) {
+          if (!ctl.allowed().contains('Settings')) {
+            notify(NO_ACCESS);
+          } else {
+            closeOpen();
+            ctl.go('Settings');
+          }
+        } else {
+          openPrintSetup();
+        }
+        return true;
+      }
+    }
+    // round 148 (Tally): Ctrl + Q quits the open form / pop-up without saving (on a page with nothing open it is still
+    // New Quotation)
+    if (desktopApp && ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && lb == 'Q' && ((navKey.currentState?.canPop() ?? false) || shellNavCanPop())) {
+      closeOpen();
+      return true;
+    }
+    // round 148 (Tally): F4 – Contra (our Transfer between bank / STP accounts); a date box or dropdown keeps F4
+    if (e.logicalKey == LogicalKeyboardKey.f4 && !ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && !focusOwnsF4()) {
+      final pc = FocusManager.instance.primaryFocus?.context;
+      if (pc == null || !pc.mounted || EntryKeys.maybe(pc) == null) {
+        if (!canCreateKey('transfer')) {
+          notify(NO_ACCESS);
+          return true;
+        }
+        closeOpen();
+        openCreateKey('transfer');
+        return true;
+      }
+    }
     if (e.logicalKey == LogicalKeyboardKey.f1) {
       if (!_keyHelpOpen) _keyHelp();
       return true;
@@ -349,6 +419,8 @@ class _ShellState extends State<Shell> {
     const fk = {'F5': 'payment', 'F6': 'receipt', 'F7': 'party', 'F8': 'sale', 'F9': 'purchase'};
     final f = hw.isAltPressed || ctrlDown ? null : fk[e.logicalKey.keyLabel];
     if (f != null) {
+      // round 148 (Tally): F5 on an open receipt makes it a payment, F6 on an open payment makes it a receipt
+      if ((f == 'payment' || f == 'receipt') && convertOpenMoneyVoucher(e.logicalKey.keyLabel)) return true;
       if (!createList(ctl.me).any((c) => c[0] == f)) {
         notify(NO_ACCESS);
         return true;
@@ -373,6 +445,7 @@ class _ShellState extends State<Shell> {
   }
 
   void _keyHelp() {
+    if (_keyHelpOpen) return;
     _keyHelpOpen = true;
     openModal((ctx) => const _KeyHelp(), title: 'Keyboard shortcuts', maxWidth: 560).whenComplete(() => _keyHelpOpen = false);
   }
@@ -1980,9 +2053,24 @@ class _CmdkState extends State<_Cmdk> {
   @override
   void dispose() {
     _tc.dispose();
+    _sc.dispose();
     super.dispose();
   }
   int i = 0;
+  // round 148: the highlighted row always stays in view while ↑ / ↓ move it
+  final _sc = ScrollController();
+  final Map<int, GlobalKey> _rk = {};
+  void _go(int to, int len) {
+    if (len == 0) return;
+    setState(() => i = to.clamp(0, len - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _rk[i]?.currentContext;
+      if (c != null && c.mounted) Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      final c2 = _rk[i]?.currentContext;
+      if (c2 != null && c2.mounted) Scrollable.ensureVisible(c2, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+    });
+  }
+
   List<M> get list => widget.items.where((t) => '${t['name']} ${t['group']} ${DESC[t['id']] ?? ''}'.toLowerCase().contains(q.toLowerCase())).toList();
   void _open(M t) {
     Navigator.of(context).pop();
@@ -1999,12 +2087,17 @@ class _CmdkState extends State<_Cmdk> {
         Focus(
           onKeyEvent: (_, e) {
             if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-            if (e.logicalKey == LogicalKeyboardKey.arrowDown) {
-              setState(() => i = (i + 1).clamp(0, l.isEmpty ? 0 : l.length - 1));
+            final k = e.logicalKey;
+            if (k == LogicalKeyboardKey.arrowDown) {
+              _go(i + 1 >= l.length ? 0 : i + 1, l.length); // the end wraps to the top, like Tally's Go To
               return KeyEventResult.handled;
             }
-            if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
-              setState(() => i = (i - 1).clamp(0, l.isEmpty ? 0 : l.length - 1));
+            if (k == LogicalKeyboardKey.arrowUp) {
+              _go(i - 1 < 0 ? l.length - 1 : i - 1, l.length);
+              return KeyEventResult.handled;
+            }
+            if (k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.pageUp) {
+              _go(i + (k == LogicalKeyboardKey.pageDown ? 8 : -8), l.length);
               return KeyEventResult.handled;
             }
             if (e.logicalKey == LogicalKeyboardKey.enter && i < l.length) {
@@ -2057,19 +2150,26 @@ class _CmdkState extends State<_Cmdk> {
           constraints: const BoxConstraints(maxHeight: 360),
           child: l.isEmpty
               ? const Empty(t: 'No match', s: 'Try another word')
-              : ListView(
-                  shrinkWrap: true,
+              : SingleChildScrollView(
+                  controller: _sc,
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  children: [
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     for (var n = 0; n < l.length; n++)
                       MouseRegion(
+                        key: _rk.putIfAbsent(n, GlobalKey.new),
                         onEnter: (_) => setState(() => i = n),
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           onTap: () => _open(l[n]),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                            decoration: BoxDecoration(color: n == i ? C.acSoft : null, borderRadius: BorderRadius.circular(7)),
+                            key: n == i ? const ValueKey('cmdkHi') : null,
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                            // round 148: a clear mark on the picked row – tinted, with a coloured edge and the Enter key
+                            decoration: BoxDecoration(
+                              color: n == i ? C.acSoft : null,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: n == i ? C.ac : Colors.transparent, width: 1.5),
+                            ),
                             child: Row(
                               children: [
                                 Tile(ICONS[l[n]['id']] ?? 'FileText', c: TINTS[l[n]['id']] ?? 'blue', box: 24, icon: 13, radius: 6),
@@ -2081,12 +2181,13 @@ class _CmdkState extends State<_Cmdk> {
                                   str(l[n]['group']),
                                   style: ts(size: Z.fsXs, color: C.mu),
                                 ),
+                                if (n == i) ...[const SizedBox(width: 6), Ic('CornerDownLeft', size: 13, color: C.ac)],
                               ],
                             ),
                           ),
                         ),
                       ),
-                  ],
+                  ]),
                 ),
         ),
         Container(
@@ -2123,59 +2224,93 @@ class _CmdkState extends State<_Cmdk> {
 
 /// round 100: the shortcuts list (F1, Ctrl + /, the keyboard button in the top bar) – in groups
 final KEY_GROUPS = <(String, List<List<String>>)>[
+  // round 148: the Tally keys first (TallyPrime / Tally ERP 9), then the app's own
+  ('Tally keys (the same as TallyPrime)', [
+    ['Alt + G', 'Go To: a page or action (↑ / ↓ move and scroll, Enter opens)'],
+    ['F2  or  Alt + F2', 'Change the period: the filter opens on From with its calendar (Enter → To, Enter applies, Tab → Reset)'],
+    ['F4', 'Contra: a new Transfer between bank / STP accounts'],
+    ['F5', 'Payment. On an open receipt: turn it into a payment (filled in, the keyboard on Save: Enter saves)'],
+    ['F6', 'Receipt. On an open payment: turn it into a receipt (filled in, the keyboard on Save: Enter saves)'],
+    ['F7', 'Journal: a new General Entry (party to party)'],
+    ['F8', 'Sales: a new Sale (without challan)'],
+    ['F9', 'Purchase: a new Purchase invoice'],
+    ['Ctrl + F8', 'Credit note: the Sale return of the challan that is open'],
+    ['F10', 'Other vouchers: the Create list (every entry type)'],
+    ['F11', 'Features: Settings'],
+    ['F12', 'Configure: Print setup (paper and printer)'],
+    ['Alt + 2', 'Duplicate the open receipt / payment (a new one, filled in)'],
+    ['Ctrl + A', 'Accept: save the entry'],
+    ['Ctrl + Q', 'Quit the open form or pop-up without saving'],
+    ['Alt + C', 'Create a new party / product from the box you are in'],
+    ['Alt + I', 'Ledger: Insert Voucher on the date of the picked entry'],
+    ['Alt + P', 'Print the entry that is open'],
+    ['Alt + D', 'Delete the entry that is open'],
+    ['Enter', 'Next field; after the last field, Save'],
+    ['Backspace', 'Previous field (when the field is empty)'],
+    ['Esc', 'Close / go back'],
+  ]),
+  ('Tally keys that work differently here', [
+    ['Alt + W', 'Share the open entry on WhatsApp (Tally: Ctrl + M / Alt + M e-mail)'],
+    ['Alt + E', 'Edit the open entry (Tally: export; here use the PDF button)'],
+    ['Alt + M', 'The left menu (Tally: e-mail)'],
+    ['Ctrl + Q  on a page', 'New Quotation when no form is open'],
+    ['Ctrl + F9', 'Not here: a purchase return is made from the purchase'],
+    ['Alt + A · Alt + X', 'Not here yet: add / cancel a voucher in a list'],
+  ]),
   ('Create an entry', [for (final c in CTRL_CREATE) ['Ctrl + ${c[0]}', c[2]]]),
   ('Open a page', [for (final c in CTRL_PAGES) ['Ctrl + ${c[0]}', navLabel(c[1])]]),
   ('Anywhere', [
     ['Ctrl + I', 'Open the AI Assistant'],
-    ['Ctrl + F', 'Search everything (parties, challans, entries)'],
-    ['Ctrl + K  or  Alt + G', 'Go to a page or action'],
+    ['Ctrl + F', 'Search everything (parties, challans, entries, banks)'],
+    ['Ctrl + K', 'Go to a page or action (as Alt + G)'],
+    ['Ctrl + Tab', 'Next tab of the page (Pending → Approved → All → Deleted → Pending)'],
+    ['Type a letter or number', 'On a list or entry: it goes into the page\'s Search box by itself'],
+    ['Ctrl + Shift + Tab', 'Previous tab (also Ctrl + Page Up / Page Down)'],
     ['Ctrl + \\', 'Collapse / expand the menu'],
-    ['F1  or  Ctrl + /', 'Show this list of shortcuts'],
+    ['F1  or  Ctrl + /', 'Show this list of shortcuts (also in Settings)'],
   ]),
   ('Inside a form', [
     ['Ctrl + S', 'Save the form'],
     ['Ctrl + Enter', 'Save the form (desktop entry forms)'],
     ['Enter  or  Tab', 'Next field (Tally style) – after the last field the Save button'],
     ['← / →  on Save', 'Save ⇄ Cancel; Enter presses it'],
-    ['Backspace', 'Previous field when the field is empty (Tally)'],
     ['Shift + Enter  or  Shift + Tab', 'Previous field'],
     ['Alt + N', 'Add products / a line (Challan, Purchase, General Entry search)'],
-    ['Alt + I', 'Ledger: Insert Voucher – a new entry of the same kind on the date of the picked entry (like TallyPrime)'],
     ['↑ / ↓', 'Move through a dropdown (it opens by itself when the cursor comes in)'],
-    ['F4', 'Open the dropdown or the calendar'],
-    ['Type 5, 5/3 or 05/03/2026', 'Date box: the date; ↑ / ↓ a day'],
+    ['F4', 'Open the dropdown or the calendar (in a date box or dropdown)'],
+    ['Type 5, 5/3 or 05/03/2026', 'Date box: the date; ↑ / ↓ a day (entry forms); F4 or Space the calendar'],
+    ['Calendar: ← → ↑ ↓', 'A day / a week; Page Up / Down a month; T today; Enter takes it; Tab goes on; Esc closes'],
     ['← / →  or  Space', 'Switch a choice (Tax / STP, GST / STP)'],
+    ['Challan / Purchase', 'GST + STP mode: the cursor starts on the Bill type; GST mode: on the Party'],
     ['Esc', 'Close the dropdown, pop-up or the entry; Esc again → Dashboard'],
-    ['↑ / ↓ · Page Up / Page Down', 'Scroll the page (when no dropdown / list uses the arrows)'],
+  ]),
+  ('Lists and pages', [
+    ['↑ / ↓', 'The entry above / below (the list scrolls with it); past the last / first the page scrolls'],
+    ['Enter', 'Open the entry'],
+    ['Tab  /  Shift + Tab', 'The next / previous tab of the page (Pending → Approved → All → Deleted)'],
+    ['← / →', 'The columns of the picked entry (the list scrolls sideways); on the Action column Enter goes to its buttons'],
+    ['Shift + ← / →', 'Scroll a wide list sideways'],
+    ['Home / End', 'The first / last entry'],
+    ['↑ / ↓ · Page Up / Page Down', 'Scroll the page (when no list uses the arrows)'],
     ['Backspace  (on a page)', 'Back to the page before (when not typing in a box)'],
     ['Dashboard: ← → ↑ ↓ · Tab · Enter', 'Move between the cards (Challans first) and open one'],
-    ['Lists: ↑ / ↓ · Tab · Enter', 'Move through the entries (the first one is picked) and open one'],
-    ['Pending / SPH Orders: ↑ / ↓ · Enter', 'Move through the orders; Enter = Dispatch (or open its chat)'],
+    ['Pending / SPH Orders: ↑ / ↓ · Enter', 'The page opens on the newest order; Enter opens it (on its Dispatch button), Ctrl + Enter = Dispatch'],
+    ['↑ ↓ ← →  with nothing picked', 'The keyboard comes back to the page (its list, first entry picked)'],
   ]),
-  ('Moving around (like Tally)', [
-    ['Alt + M', 'The left menu: ↑ / ↓ choose a page, Enter opens it, → or Esc back to the page'],
+  ('Moving around', [
+    ['Alt + M', 'The left menu: ↑ / ↓ choose a page, Enter opens it; Alt + M again, → or Esc back to the page'],
     ['Alt + T', 'The top bar (AI Assistant, Create, date, alerts, user): ← / → choose, Enter opens, ↓ or Esc back'],
     ['Tab  /  Shift + Tab', 'Next / previous field, button, tab or option on the page (never into the menu)'],
     ['← / →', 'The button, card or option beside (Print · Party ledger · Edit … on a challan)'],
     ['↑ / ↓', 'The button above / below when it is on the screen, else scroll the page'],
     ['Enter  or  Space', 'Press / open what has the purple ring'],
-    ['→  on a list entry', 'Its buttons (Approve, Edit, Delete …): ← / → move, Enter presses, Esc back to the list'],
-    ['Esc', 'Close the pop-up / dropdown / form, then back to the Dashboard'],
-    ['Challan / Purchase', 'The cursor starts on the Party ledger and its list opens: type, ↑ / ↓, Enter'],
   ]),
   ('Product selection', [
     ['Enter on the Product box', 'Open the product list (F2 / Space change the product)'],
     ['↑ / ↓', 'Choose a product'],
-    ['Enter', 'Add it – back on the form at its Qty'],
+    ['Enter', 'Add it – back on the form at its Qty (a product already on the form is added as a new line)'],
     ['Shift + Enter  or  Insert', 'Tick / untick it (to add several)'],
     ['Ctrl + Enter', 'Add the ticked products'],
-  ]),
-  ('Also (as before)', [
-    ['F5', 'New payment (to supplier)'],
-    ['F6', 'New receipt (from customer)'],
-    ['F7', 'New general entry (party to party)'],
-    ['F8', 'New sale (without challan)'],
-    ['F9', 'New purchase invoice'],
   ]),
 ];
 final KEYS = [for (final g in KEY_GROUPS) ...g.$2];

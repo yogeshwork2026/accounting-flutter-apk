@@ -33,6 +33,13 @@ bool shellNavCanPop() => shellNavKey.currentState?.canPop() ?? false;
 BuildContext get rootCtx => navKey.currentContext!;
 
 // ───────── hover helper ─────────
+/// round 147: set by FocusGuard – ↓ on a page's main button puts the keyboard on the page's list (true when it did)
+bool Function(FocusNode from)? mainToList;
+/// round 147: set by FocusGuard – the keyboard onto the main button of the page / pop-up of [c] (true when it did)
+bool Function(BuildContext c)? focusMainHook;
+/// round 148: opens the Keyboard shortcuts list (set by the shell; Settings › Keyboard Shortcuts)
+void Function()? openKeyHelpHook;
+
 class Hover extends StatefulWidget {
   final Widget Function(bool hover) builder;
   final VoidCallback? onTap;
@@ -42,7 +49,11 @@ class Hover extends StatefulWidget {
   final bool focusable;
   /// round 141: the corner radius of the keyboard ring
   final double ring;
-  const Hover({super.key, required this.builder, this.onTap, this.cursor, this.focusable = true, this.ring = 8});
+  /// round 147 (desktop app): the page's main button (e.g. "+ New Challan") – the keyboard starts on it when a page opens
+  final bool main;
+  /// round 149: a keyboard node given from outside (kept by its owner)
+  final FocusNode? focusNode;
+  const Hover({super.key, required this.builder, this.onTap, this.cursor, this.focusable = true, this.ring = 8, this.main = false, this.focusNode});
   @override
   State<Hover> createState() => _HoverState();
 }
@@ -51,13 +62,16 @@ class _HoverState extends State<Hover> {
   bool h = false;
   /// round 141: has the keyboard
   bool f = false;
+  /// round 146: it got the keyboard from a mouse click – no ring until a key is pressed on it
+  bool _quiet = false;
   FocusNode? _fn;
   _TblKeysState? _tbl;
-  FocusNode get fn => _fn ??= FocusNode(debugLabel: 'button');
+  FocusNode get fn => widget.focusNode ?? (_fn ??= FocusNode(debugLabel: 'button'));
 
   @override
   void dispose() {
     _tbl?.acts.remove(_fn);
+    _tbl?.acts.remove(widget.focusNode);
     _fn?.dispose();
     super.dispose();
   }
@@ -77,6 +91,9 @@ class _HoverState extends State<Hover> {
     final hw = HardwareKeyboard.instance;
     if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed || hw.isShiftPressed) return KeyEventResult.ignored;
     final k = e.logicalKey;
+    if (_quiet) setState(() => _quiet = false); // the keyboard is used here now: the ring shows
+    // round 147: ↓ on the page's main button goes down into the page's list of entries
+    if (k == LogicalKeyboardKey.arrowDown && fn.debugLabel == 'main button' && mainToList != null && mainToList!(fn)) return KeyEventResult.handled;
     if (_isEnter(k) || k == LogicalKeyboardKey.space) {
       widget.onTap?.call();
       return KeyEventResult.handled;
@@ -93,12 +110,13 @@ class _HoverState extends State<Hover> {
   Widget build(BuildContext context) {
     final keys = desktopApp && widget.onTap != null && widget.focusable && !_owned();
     final t = keys ? context.findAncestorStateOfType<_TblKeysState>() : null;
+    if (keys) fn.debugLabel = widget.main && t == null ? 'main button' : 'button';
     if (!identical(t, _tbl)) {
-      _tbl?.acts.remove(_fn);
+      _tbl?.acts.remove(fn);
       _tbl = t;
       if (t != null) t.acts.add(fn);
     }
-    final ring = keys && f;
+    final ring = keys && f && !_quiet;
     Widget child = widget.builder(h || ring);
     if (ring) {
       child = DecoratedBox(
@@ -111,7 +129,21 @@ class _HoverState extends State<Hover> {
       cursor: widget.cursor ?? (widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer),
       onEnter: (_) => setState(() => h = true),
       onExit: (_) => setState(() => h = false),
-      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: child),
+      // round 146 (desktop app): a click also gives this button the keyboard, so Tab / the arrows go on from what was
+      // clicked (they used to go on from wherever the keyboard had been, or from the top of the page)
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap == null
+            ? null
+            : () {
+                if (keys && !fn.hasFocus && fn.canRequestFocus) {
+                  _quiet = true;
+                  fn.requestFocus();
+                }
+                widget.onTap!();
+              },
+        child: child,
+      ),
     );
     if (!keys) {
       if (f) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => f = false) : null);
@@ -123,7 +155,10 @@ class _HoverState extends State<Hover> {
       skipTraversal: t != null,
       onKeyEvent: _key,
       onFocusChange: (v) {
-        setState(() => f = v);
+        setState(() {
+          f = v;
+          if (!v) _quiet = false;
+        });
         if (v) keepInView(context);
       },
       child: w,
@@ -489,6 +524,8 @@ class Btn extends StatelessWidget {
   final double? height;
   /// round 141 (desktop app): false → the keyboard does not stop here (a button that has a key of its own)
   final bool focusable;
+  /// round 149: the button's keyboard node, so a key elsewhere can send the keyboard here (the filter's Reset)
+  final FocusNode? focusNode;
   const Btn(
     this.label, {
     super.key,
@@ -500,6 +537,7 @@ class Btn extends StatelessWidget {
     this.tip,
     this.height,
     this.focusable = true,
+    this.focusNode,
   });
   const Btn.primary(
     this.label, {
@@ -511,6 +549,7 @@ class Btn extends StatelessWidget {
     this.tip,
     this.height,
     this.focusable = true,
+    this.focusNode,
   }) : kind = BtnKind.primary;
   const Btn.bad(
     this.label, {
@@ -522,6 +561,7 @@ class Btn extends StatelessWidget {
     this.tip,
     this.height,
     this.focusable = true,
+    this.focusNode,
   }) : kind = BtnKind.bad;
 
   /// round 65: the square icon of a desktop Action column (name on hover)
@@ -566,10 +606,13 @@ class Btn extends StatelessWidget {
     // round 104 (desktop): a button with a name in a pop-up – Enter / the arrows can reach it (ModalKeys)
     final mk = ModalKeys.maybe(context);
     final inModal = mk != null && label != null && label!.trim().isNotEmpty;
-    if (inModal) mk.button(context, onTap, kind == BtnKind.primary);
+    if (inModal) mk.button(context, onTap, kind == BtnKind.primary, label!.trim());
     final w0 = Hover(
       onTap: onTap,
+      focusNode: focusNode,
       focusable: focusable && !inModal,
+      // round 147: a primary button with a name and an icon ("+ New Challan", "Dispatch" …) is the page's main button
+      main: kind == BtnKind.primary && icon != null && (label ?? '').trim().isNotEmpty && !RegExp(r'^\d+$').hasMatch(label!.trim()),
       cursor: dis ? SystemMouseCursors.forbidden : SystemMouseCursors.click,
       builder: (h) {
         final prim = kind == BtnKind.primary;
@@ -1365,7 +1408,9 @@ class _RowCur {
   /// GlobalKey was used multiple times")
   final GlobalKey Function(int i) keyOf;
   final void Function(int i) tap;
-  const _RowCur(this.i, this.on, this.keyOf, this.tap);
+  /// round 149: the column the keyboard is on in the picked entry (← / →), -1 none
+  final int col;
+  const _RowCur(this.i, this.on, this.keyOf, this.tap, [this.col = -1]);
 }
 
 /// round 138 (desktop app): keyboard use of a list whose rows open an entry
@@ -1415,18 +1460,131 @@ class _TblKeysState extends State<_TblKeys> {
     return [for (final x in l) x.$1];
   }
 
+  /// round 149: the column of the picked entry that ← / → are on (-1: none yet)
+  int col = -1;
+
+  /// the cell [c] of the picked entry (its render box), from the table the entry is drawn in
+  RenderBox? _cellBox(int c) {
+    final ctx = rowKey.currentContext;
+    if (ctx == null || !ctx.mounted) return null;
+    RenderObject? ro = ctx.findRenderObject();
+    while (ro != null && ro.parent is! RenderTable) {
+      ro = ro.parent;
+    }
+    final rt = ro?.parent;
+    if (ro is! RenderBox || rt is! RenderTable) return null;
+    for (var y = 0; y < rt.rows; y++) {
+      final cells = rt.row(y).toList();
+      if (cells.contains(ro)) return c >= 0 && c < cells.length ? cells[c] : null;
+    }
+    return null;
+  }
+
+  int get _cols {
+    final ctx = rowKey.currentContext;
+    RenderObject? ro = ctx?.findRenderObject();
+    while (ro != null && ro is! RenderTable) {
+      ro = ro.parent;
+    }
+    return ro is RenderTable ? ro.columns : 0;
+  }
+
+  /// ← / →: the column beside in the picked entry; the list scrolls sideways so the whole cell can be seen
+  void _col(int d) {
+    final n = _cols;
+    if (n == 0) return;
+    final to = (col < 0 ? (d > 0 ? 0 : 0) : col + d).clamp(0, n - 1);
+    setState(() => col = to);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final cell = _cellBox(col), sc = _hScrollable();
+      if (cell == null || sc == null || !cell.attached) return;
+      final vb = sc.context.findRenderObject();
+      if (vb is! RenderBox || !vb.attached) return;
+      final r = cell.localToGlobal(Offset.zero) & cell.size, v = vb.localToGlobal(Offset.zero) & vb.size;
+      final p = sc.position;
+      double by = 0;
+      if (r.right > v.right) by = r.right - v.right + 12;
+      if (r.left - by < v.left) by = r.left - v.left - 12;
+      if (col == 0) by = -p.pixels;
+      if (by.abs() < .5) return;
+      p.animateTo((p.pixels + by).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble(), duration: const Duration(milliseconds: 100), curve: Curves.easeOut);
+    });
+  }
+
+  /// the buttons in the column the keyboard is on (the Action column), left first
+  List<FocusNode> _actsInCol() {
+    final cell = _cellBox(col);
+    if (cell == null || !cell.attached) return const [];
+    final r = cell.localToGlobal(Offset.zero) & cell.size;
+    return [for (final n in rowActs()) if (_rectOf(n.context) case final x? when r.inflate(1).contains(x.center)) n];
+  }
+
+  ScrollableState? _hScrollable() {
+    ScrollableState? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e is StatefulElement && e.state is ScrollableState && axisDirectionToAxis((e.state as ScrollableState).axisDirection) == Axis.horizontal) {
+        found = e.state as ScrollableState;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    if (!mounted) return null;
+    (context as Element).visitChildren(visit);
+    return found;
+  }
+
+  /// round 148: the sideways scroll of the table (the first horizontal Scrollable inside the list)
+  ScrollPosition? _hPos() {
+    ScrollableState? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e is StatefulElement && e.state is ScrollableState && axisDirectionToAxis((e.state as ScrollableState).axisDirection) == Axis.horizontal) {
+        found = e.state as ScrollableState;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    if (!mounted) return null;
+    (context as Element).visitChildren(visit);
+    final p = found?.position;
+    return p != null && p.hasContentDimensions ? p : null;
+  }
+
+  /// ← / → (or Shift + ← / →): the list moves sideways by about two columns
+  void hScroll(int dir) {
+    final p = _hPos();
+    if (p == null || p.maxScrollExtent <= 0) return;
+    final to = (p.pixels + dir * 160).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+    if (to != p.pixels) p.animateTo(to, duration: const Duration(milliseconds: 110), curve: Curves.easeOut);
+  }
+
+  /// a row button gets the keyboard and is scrolled into view (also sideways)
+  void _focusAct(FocusNode n) {
+    n.requestFocus();
+    final c = n.context;
+    if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 90));
+  }
+
   /// a key on one of the row's buttons: ← / → the button before / after (← on the first one back to the row),
   /// ↑ / ↓ the row above / below, Esc / Tab back to the row
   KeyEventResult actKey(FocusNode n, LogicalKeyboardKey k) {
     final l = rowActs();
     final at = l.indexOf(n);
     if (k == LogicalKeyboardKey.arrowRight) {
-      if (at >= 0 && at < l.length - 1) l[at + 1].requestFocus();
+      if (at >= 0 && at < l.length - 1) {
+        _focusAct(l[at + 1]);
+      } else {
+        hScroll(1); // round 148: past the last button the list scrolls sideways
+      }
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.arrowLeft) {
       if (at > 0) {
-        l[at - 1].requestFocus();
+        _focusAct(l[at - 1]);
       } else {
         focus.requestFocus();
       }
@@ -1434,6 +1592,7 @@ class _TblKeysState extends State<_TblKeys> {
     }
     if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.tab) {
       focus.requestFocus();
+      setState(() => col = -1); // round 149: back on the whole entry – Enter opens it
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp) {
@@ -1463,6 +1622,8 @@ class _TblKeysState extends State<_TblKeys> {
       // only on the page / pop-up the user is looking at
       final r = ModalRoute.of(context);
       if (r != null && !r.isCurrent) return;
+      // round 147: a page that has a main button ("+ New …") starts on it; ↓ from it comes to this list
+      if (focusMainHook != null && focusMainHook!(context)) return;
       focus.requestFocus();
     });
   }
@@ -1563,28 +1724,44 @@ class _TblKeysState extends State<_TblKeys> {
     final k = e.logicalKey, shift = hw.isShiftPressed;
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       if (e is KeyRepeatEvent) return KeyEventResult.handled;
+      // round 149: on the Action column – the keyboard goes onto its first button (← / → there, Enter presses)
+      final a = col >= 0 ? _actsInCol() : const <FocusNode>[];
+      if (a.isNotEmpty) {
+        _focusAct(a.first);
+        return KeyEventResult.handled;
+      }
       if (i < widget.count) widget.onRow(i);
       return KeyEventResult.handled;
     }
-    if (shift && k != LogicalKeyboardKey.tab) return KeyEventResult.ignored;
-    if (k == LogicalKeyboardKey.arrowDown || (k == LogicalKeyboardKey.tab && !shift)) {
-      if (i >= widget.count - 1) return k == LogicalKeyboardKey.tab ? KeyEventResult.ignored : KeyEventResult.handled;
+    // round 148: Shift + ← / → scroll a wide list sideways (the columns past the right edge)
+    if (shift && (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
+      hScroll(k == LogicalKeyboardKey.arrowRight ? 1 : -1);
+      return KeyEventResult.handled;
+    }
+    // round 149: Tab / Shift + Tab switch the page's tabs (Pending → Approved → All → Deleted); a page without tabs:
+    // Tab goes on to the next control. The entries are moved with ↑ / ↓ only.
+    if (k == LogicalKeyboardKey.tab) {
+      if (e is KeyDownEvent && TabsBar.keyStep(shift ? -1 : 1)) return KeyEventResult.handled;
+      return e is KeyRepeatEvent ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (shift) return KeyEventResult.ignored;
+    // round 149: ↓ past the last entry / ↑ before the first – the page scrolls on (the rows under / the tabs above)
+    if (k == LogicalKeyboardKey.arrowDown) {
+      if (i >= widget.count - 1) return KeyEventResult.ignored;
       _to(i + 1);
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.arrowUp || (k == LogicalKeyboardKey.tab && shift)) {
-      if (i <= 0) return k == LogicalKeyboardKey.tab ? KeyEventResult.ignored : KeyEventResult.handled;
+    if (k == LogicalKeyboardKey.arrowUp) {
+      if (i <= 0) return KeyEventResult.ignored;
       _to(i - 1);
       return KeyEventResult.handled;
     }
-    // round 141: → the buttons of this row (Approve, Edit, Delete …); ← / → there, Enter presses one, Esc comes back
-    if (k == LogicalKeyboardKey.arrowRight) {
-      final l = rowActs();
-      if (l.isEmpty) return KeyEventResult.handled;
-      l.first.requestFocus();
+    // round 149: ← / → move through the columns of the picked entry (the list scrolls sideways to show it); Enter on
+    // the Action column goes to its buttons
+    if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.arrowLeft) {
+      _col(k == LogicalKeyboardKey.arrowRight ? 1 : -1);
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.arrowLeft) return KeyEventResult.handled;
     if (k == LogicalKeyboardKey.home) {
       _to(0);
       return KeyEventResult.handled;
@@ -1607,7 +1784,10 @@ class _TblKeysState extends State<_TblKeys> {
         },
         child: widget.builder(_RowCur(i, on, keyOf, (n) {
           if (n != i) setState(() => i = n);
-        })),
+          // round 146 (desktop app): a click on a row puts the keyboard on the list at that row (↑ / ↓ go on from it,
+          // and it is back on that row when the entry that opened is closed)
+          if (desktopApp && !focus.hasFocus && focus.canRequestFocus) focus.requestFocus();
+        }, col)),
       );
 }
 
@@ -2029,6 +2209,12 @@ class Tbl extends StatelessWidget {
       w = c is Text
           ? c
           : FittedBox(fit: BoxFit.scaleDown, alignment: num ? Alignment.centerRight : Alignment.centerLeft, child: c);
+      // round 148: the Action column (icons) keeps the full size of its buttons – a wide column next to it (Transfer's
+      // "From → To") squeezed the icons to a few pixels and they could not be clicked
+      if (c is IconActs) {
+        final n = _acts(c.child)?.length ?? 0;
+        if (n > 0) w = ConstrainedBox(constraints: BoxConstraints(minWidth: n * 34.0), child: w);
+      }
     } else {
       final s = _cellText(c);
       w = Text(
@@ -2131,7 +2317,7 @@ class Tbl extends StatelessWidget {
               for (var j = 0; j < h.length; j++)
                 KeyedSubtree(
                   key: j == 0 && cur != null ? cur.keyOf(i) : null,
-                  child: j == 0 ? _mark(i, _rowCell(i, j, nc, cur)) : _rowCell(i, j, nc, cur),
+                  child: _colMark(cur != null && cur.on && cur.i == i && cur.col == j, j == 0 ? _mark(i, _rowCell(i, j, nc, cur)) : _rowCell(i, j, nc, cur)),
                 ),
             ],
           ),
@@ -2153,6 +2339,16 @@ class Tbl extends StatelessWidget {
     ];
     return _layout(trows, skeleton);
   }
+
+  /// round 149: the cell the keyboard is on (← / → in the picked entry) – a purple frame
+  static Widget _colMark(bool on, Widget w) => on
+      ? DecoratedBox(
+          key: const ValueKey('tblColOn'),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(border: Border.all(color: C.ac, width: 2), borderRadius: BorderRadius.circular(4)),
+          child: w,
+        )
+      : w;
 
   Widget _rowCell(int i, int j, List<bool> nc, _RowCur? cur) {
     return onRow != null
@@ -2470,11 +2666,35 @@ class TabsBar extends StatelessWidget {
   const TabsBar({super.key, required this.v, required this.c, required this.o});
   /// dev only: the tab bars on screen (screenshots / API call checks press their tabs)
   static final dev = <TabsBar>[];
+  /// round 148 (desktop app): the tab bars on screen, for Ctrl + Tab / Ctrl + Shift + Tab (next / previous tab)
+  static final _on = <(TabsBar, BuildContext)>[];
+
+  /// the tab bar of the page in front moves [step] tabs (round: the last wraps to the first); false when none is shown
+  static bool keyStep(int step) {
+    _on.removeWhere((x) => !x.$2.mounted);
+    for (final x in _on.reversed) {
+      final c = x.$2, t = x.$1;
+      if (!_SwipeTabsState._onTop(c)) continue;
+      final ro = c.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize || t.o.length < 2) continue;
+      final at = t.o.indexWhere((o) => o[0] == t.v);
+      final to = ((at < 0 ? 0 : at) + step) % t.o.length;
+      tabSwitched();
+      t.c(t.o[to < 0 ? to + t.o.length : to][0]);
+      return true;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (kDebugMode) {
       dev.removeWhere((t) => t.o.length == o.length && t.o.first.first == o.first.first);
       dev.add(this);
+    }
+    if (desktopApp) {
+      _on.removeWhere((x) => identical(x.$2, context) || !x.$2.mounted);
+      _on.add((this, context));
     }
     return _build(context);
   }
@@ -2492,7 +2712,7 @@ class TabsBar extends StatelessWidget {
               children: [
                 for (var i = 0; i < o.length; i++)
                   Tooltip(
-                    message: 'Alt + ${i + 1}',
+                    message: 'Ctrl + Tab: next tab · Ctrl + Shift + Tab: previous tab',
                     waitDuration: const Duration(milliseconds: 600),
                     child: Hover(
                       onTap: () {
@@ -3658,6 +3878,153 @@ InputDecoration inputDeco({
 /// date input (yyyy-mm-dd) with a calendar picker
 /// round 102 (desktop entry forms): the box takes the cursor; type the date (5, 5/3, 5/3/26, 05032026) and press
 /// Enter, ↑ / ↓ change it by a day, F4 / Alt + ↓ / Space open the calendar
+/// round 149 (desktop app): a calendar that works from the keyboard. Returns null (Esc / closed), (date, false) when a
+/// date was taken (Enter / click), or (null, true) for Tab (go on without changing the date).
+Future<(String?, bool)?> showKeyCalendar(BuildContext context, {String v = '', String? min, String? max}) => showDialog<(String?, bool)>(
+      context: context,
+      barrierColor: Colors.black26,
+      builder: (ctx) => Dialog(
+        backgroundColor: C.card,
+        insetPadding: const EdgeInsets.all(24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: KeyCalendar(v: v, min: min, max: max),
+      ),
+    );
+
+class KeyCalendar extends StatefulWidget {
+  final String v;
+  final String? min, max;
+  const KeyCalendar({super.key, this.v = '', this.min, this.max});
+  @override
+  State<KeyCalendar> createState() => _KeyCalendarState();
+}
+
+class _KeyCalendarState extends State<KeyCalendar> {
+  late DateTime d = _fit(DateTime.tryParse(widget.v) ?? DateTime.parse(today()));
+  final focus = FocusNode(debugLabel: 'calendar');
+  DateTime? get _min => DateTime.tryParse(widget.min ?? '');
+  DateTime? get _max => DateTime.tryParse(widget.max ?? '');
+
+  DateTime _fit(DateTime x) {
+    final a = _min, b = _max;
+    if (a != null && x.isBefore(a)) return a;
+    if (b != null && x.isAfter(b)) return b;
+    return x;
+  }
+
+  bool _ok(DateTime x) => (_min == null || !x.isBefore(_min!)) && (_max == null || !x.isAfter(_max!));
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? focus.requestFocus() : null);
+  }
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
+  void _move(DateTime x) => setState(() => d = _fit(x));
+  DateTime _month(int by) {
+    final m = DateTime(d.year, d.month + by, 1);
+    final last = DateTime(m.year, m.month + 1, 0).day;
+    return DateTime(m.year, m.month, d.day > last ? last : d.day);
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final hw = HardwareKeyboard.instance;
+    if (k == LogicalKeyboardKey.arrowLeft) _move(d.subtract(const Duration(days: 1)));
+    else if (k == LogicalKeyboardKey.arrowRight) _move(d.add(const Duration(days: 1)));
+    else if (k == LogicalKeyboardKey.arrowUp) _move(d.subtract(const Duration(days: 7)));
+    else if (k == LogicalKeyboardKey.arrowDown) _move(d.add(const Duration(days: 7)));
+    else if (k == LogicalKeyboardKey.pageUp) _move(_month(-1));
+    else if (k == LogicalKeyboardKey.pageDown) _move(_month(1));
+    else if (k == LogicalKeyboardKey.home) _move(DateTime(d.year, d.month, 1));
+    else if (k == LogicalKeyboardKey.end) _move(DateTime(d.year, d.month + 1, 0));
+    else if (k == LogicalKeyboardKey.keyT && !hw.isControlPressed && !hw.isAltPressed) _move(DateTime.parse(today()));
+    else if (e is KeyDownEvent && (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.space)) {
+      Navigator.of(context).pop((ymd(d), false));
+    } else if (e is KeyDownEvent && k == LogicalKeyboardKey.tab) {
+      Navigator.of(context).pop((null, true));
+    } else if (e is KeyDownEvent && k == LogicalKeyboardKey.escape) {
+      Navigator.of(context).pop();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final first = DateTime(d.year, d.month, 1);
+    final lead = first.weekday - 1; // Monday first
+    final days = DateTime(d.year, d.month + 1, 0).day;
+    final now = DateTime.parse(today());
+    Widget cell(int day) {
+      final x = DateTime(d.year, d.month, day), on = day == d.day, ok = _ok(x);
+      final isToday = x == now;
+      return GestureDetector(
+        onTap: ok ? () => Navigator.of(context).pop((ymd(x), false)) : null,
+        child: MouseRegion(
+          cursor: ok ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          child: Container(
+            key: on ? const ValueKey('calOn') : null,
+            margin: const EdgeInsets.all(2),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: on ? C.ac : null,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: on ? C.ac : (isToday ? C.acIc : Colors.transparent), width: 1.5),
+            ),
+            child: Text('$day', style: ts(size: 13, w: on ? FontWeight.w700 : FontWeight.w500, color: on ? Colors.white : (ok ? C.tx : C.ph))),
+          ),
+        ),
+      );
+    }
+
+    return Focus(
+      focusNode: focus,
+      onKeyEvent: _key,
+      child: SizedBox(
+        width: 320,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              IconBtn('ChevronLeft', tip: 'Previous month (Page Up)', box: 30, onTap: () => _move(_month(-1))),
+              Expanded(child: Text('${names[d.month - 1]} ${d.year}', textAlign: TextAlign.center, style: ts(w: FontWeight.w700))),
+              IconBtn('ChevronRight', tip: 'Next month (Page Down)', box: 30, onTap: () => _move(_month(1))),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [for (final w in const ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) Expanded(child: Text(w, textAlign: TextAlign.center, style: ts(size: 11.5, color: C.mu, w: FontWeight.w600)))]),
+            const SizedBox(height: 4),
+            for (var row = 0; row * 7 < lead + days; row++)
+              SizedBox(
+                height: 36,
+                child: Row(children: [
+                  for (var c = 0; c < 7; c++)
+                    Expanded(
+                      child: () {
+                        final day = row * 7 + c - lead + 1;
+                        return day < 1 || day > days ? const SizedBox() : cell(day);
+                      }(),
+                    ),
+                ]),
+              ),
+            const SizedBox(height: 8),
+            Text('← → ↑ ↓ day · Page Up / Down month · T today · Enter pick · Tab next · Esc close', textAlign: TextAlign.center, style: ts(size: 11, color: C.mu)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class DateBox extends StatefulWidget {
   final String v;
   final void Function(String) c;
@@ -3668,6 +4035,14 @@ class DateBox extends StatefulWidget {
   final bool compact;
   /// round 82: shows a small × that empties an optional date
   final bool clearable;
+  /// round 146 (desktop app): the keyboard goes onto this box when it appears (a Custom period was just picked)
+  final bool autoFocus;
+  /// round 148: Enter (after the typed date is taken) runs this instead of going to the next box (the filter's Apply)
+  final VoidCallback? onEnter;
+  /// round 149 (desktop app): the calendar opens by itself when the keyboard comes onto the box (the filter's dates)
+  final bool openOnFocus;
+  /// round 149: Tab on the box or in its calendar runs this (the filter: the keyboard onto Reset)
+  final VoidCallback? onTab;
   const DateBox({
     super.key,
     required this.v,
@@ -3679,6 +4054,10 @@ class DateBox extends StatefulWidget {
     this.width,
     this.compact = false,
     this.clearable = false,
+    this.autoFocus = false,
+    this.onEnter,
+    this.openOnFocus = false,
+    this.onTab,
   });
   @override
   State<DateBox> createState() => _DateBoxState();
@@ -3696,8 +4075,24 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
     focus.addListener(() {
       if (!focus.hasFocus && typed.isNotEmpty) _commit();
       if (mounted) setState(() {});
+      // round 149: the filter's date box opens its calendar when the keyboard comes onto it
+      if (focus.hasFocus && widget.openOnFocus && desktopApp && !_noAuto && !_calOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && focus.hasFocus && !_calOpen) openCalendar();
+        });
+      }
+      if (!focus.hasFocus) _noAuto = false;
     });
+    if (widget.autoFocus && desktopApp && !widget.dis) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && focus.canRequestFocus) focus.requestFocus();
+      });
+    }
   }
+
+  /// round 146 (desktop app): the box takes the keyboard everywhere (Tab reaches it, the date can be typed), not only
+  /// in an entry form
+  bool get _keys => (entry != null || desktopApp) && !widget.dis;
 
   @override
   void dispose() {
@@ -3731,7 +4126,43 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
     return true;
   }
 
+  bool _noAuto = false, _calOpen = false;
+
+  /// round 149 (desktop app): the keyboard calendar – ← → ↑ ↓ a day / a week, Page Up / Down a month, Enter takes the
+  /// date (then Enter's action: the next box, or the filter's Apply), Tab goes on (the filter's Reset), Esc closes
+  Future<void> openCalendar() async {
+    if (widget.dis || _calOpen || !mounted) return;
+    if (!desktopApp) return _pick();
+    _calOpen = true;
+    final r = await showKeyCalendar(context, v: widget.v, min: widget.min, max: widget.max);
+    _calOpen = false;
+    if (!mounted) return;
+    if (r != null && r.$1 != null) widget.c(r.$1!);
+    _noAuto = true; // back on the box: the calendar does not open again by itself
+    if (focus.canRequestFocus) focus.requestFocus();
+    setState(() {});
+    if (r == null) return; // Esc
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (r.$2) {
+        // Tab
+        if (widget.onTab != null) {
+          widget.onTab!();
+        } else {
+          FocusScope.of(context).nextFocus();
+        }
+      } else if (r.$1 != null) {
+        if (widget.onEnter != null) {
+          widget.onEnter!();
+        } else {
+          entryEnter();
+        }
+      }
+    });
+  }
+
   Future<void> _pick() async {
+    if (desktopApp && !_calOpen) return openCalendar();
     final first = DateTime.tryParse(widget.min ?? '') ?? DateTime(2000), last = DateTime.tryParse(widget.max ?? '') ?? DateTime(2100);
     var init = DateTime.tryParse(widget.v) ?? DateTime.parse(today());
     if (init.isBefore(first)) init = first;
@@ -3744,7 +4175,7 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
       builder: (ctx, child) => Theme(data: buildTheme(), child: child!),
     );
     if (r != null) widget.c(ymd(r));
-    if (entry != null && mounted) focus.requestFocus();
+    if (_keys && mounted) focus.requestFocus();
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
@@ -3759,6 +4190,11 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
         return KeyEventResult.handled;
       }
       setState(() {});
+      if (widget.onEnter != null) {
+        // the new date reaches the form first (a frame later), then Enter's action
+        WidgetsBinding.instance.addPostFrameCallback((_) => widget.onEnter!());
+        return KeyEventResult.handled;
+      }
       entryEnter();
       return KeyEventResult.handled;
     }
@@ -3766,7 +4202,17 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
       _pick();
       return KeyEventResult.handled;
     }
-    if ((k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) && typed.isEmpty) {
+    if (k == LogicalKeyboardKey.tab && !hw.isShiftPressed && widget.onTab != null) {
+      if (typed.isNotEmpty && !_commit()) {
+        setState(() {});
+        return KeyEventResult.handled;
+      }
+      widget.onTab!();
+      return KeyEventResult.handled;
+    }
+    // round 149: ↑ / ↓ change the day only inside an entry form – on a page (the Dashboard's / a list's period) they move
+    // on to the card or entry above / below, so the keyboard never gets stuck on a date box
+    if ((k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) && typed.isEmpty && entry != null) {
       final d = DateTime.tryParse(widget.v) ?? DateTime.parse(today());
       final n = ymd(d.add(Duration(days: k == LogicalKeyboardKey.arrowUp ? 1 : -1)));
       if (_inRange(n)) widget.c(n);
@@ -3796,12 +4242,13 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
 
   @override
   Widget build(BuildContext context) {
-    final keys = entry != null && !widget.dis;
+    final keys = _keys;
     final on = keys && focus.hasFocus;
     final box = Hover(
       onTap: widget.dis
           ? null
           : () {
+              _noAuto = true; // round 149: the click opens the calendar itself
               if (keys) focus.requestFocus();
               _pick();
             },
@@ -3840,7 +4287,7 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
     );
     if (!keys) return box;
     return Tooltip(
-      message: on ? 'Type the date (5, 5/3, 05/03/2026) · ↑ ↓ a day · F4 calendar' : '',
+      message: on ? 'Type the date (5, 5/3, 05/03/2026) · F4 or Space: calendar' : '',
       waitDuration: const Duration(milliseconds: 600),
       child: Focus(focusNode: focus, onKeyEvent: _key, child: box),
     );
@@ -4121,6 +4568,14 @@ class _ComboState extends State<Combo> with EntryNode<Combo> {
   KeyEventResult _key(FocusNode n, KeyEvent ev) {
     if (ev is! KeyDownEvent && ev is! KeyRepeatEvent) return KeyEventResult.ignored;
     final k = ev.logicalKey;
+    // round 148 (Tally): Alt + C – create a new one (party, product …) from this box, as its "+ New"
+    if (k == LogicalKeyboardKey.keyC && HardwareKeyboard.instance.isAltPressed && widget.onNew != null) {
+      if (ev is KeyDownEvent) {
+        if (ctl.isShowing) _close();
+        widget.onNew!();
+      }
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.arrowDown) {
       _move(1);
       return KeyEventResult.handled;
@@ -4727,14 +5182,60 @@ class SearchIn extends StatefulWidget {
   State<SearchIn> createState() => _SearchInState();
 }
 
+/// round 149 (desktop app): a letter or number typed while a list / entry (not a box) has the keyboard goes into the
+/// Search box of the page or pop-up in front – no click needed. False when there is none, or the keyboard is in a
+/// box, a dropdown, a date or an entry form.
+bool typeToSearch(String ch) {
+  if (!desktopApp) return false;
+  final p = FocusManager.instance.primaryFocus;
+  final pc = p?.context;
+  if (pc != null && pc.mounted) {
+    if (pc.widget is EditableText || pc.findAncestorStateOfType<EditableTextState>() != null) return false;
+    if (focusOwnsF4() || EntryKeys.maybe(pc) != null) return false;
+  }
+  final route = pc != null && pc.mounted ? ModalRoute.of(pc) : null;
+  for (final st in _SearchInState._on.reversed) {
+    if (!st.mounted) continue;
+    final r = ModalRoute.of(st.context);
+    if (r != null && !r.isCurrent) continue;
+    if (route != null && r != null && r != route) continue;
+    final ro = st.context.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize || !st.focus.canRequestFocus) continue;
+    st._typed(ch);
+    return true;
+  }
+  return false;
+}
+
 class _SearchInState extends State<SearchIn> {
   late final ctl = TextEditingController(text: widget.v);
+  final focus = FocusNode(debugLabel: 'search');
+  static final _on = <_SearchInState>[];
   Timer? t;
   String last = '';
   @override
   void initState() {
     super.initState();
     last = widget.v;
+    _on.add(this);
+  }
+
+  void _typed(String ch) {
+    final v = ctl.text + ch;
+    ctl.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+    focus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ctl.selection = TextSelection.collapsed(offset: ctl.text.length);
+    });
+    _changed(v);
+  }
+
+  void _changed(String v) {
+    t?.cancel();
+    t = Timer(Duration(milliseconds: widget.ms), () {
+      last = v;
+      widget.c(v);
+    });
   }
 
   @override
@@ -4748,8 +5249,10 @@ class _SearchInState extends State<SearchIn> {
 
   @override
   void dispose() {
+    _on.remove(this);
     t?.cancel();
     ctl.dispose();
+    focus.dispose();
     super.dispose();
   }
 
@@ -4760,16 +5263,11 @@ class _SearchInState extends State<SearchIn> {
       height: widget.height ?? Z.hIn,
       child: stdDensity(context, TextField(
         controller: ctl,
+        focusNode: focus,
         autofocus: widget.autoFocus,
         style: ts(),
         textAlignVertical: TextAlignVertical.center,
-        onChanged: (v) {
-          t?.cancel();
-          t = Timer(Duration(milliseconds: widget.ms), () {
-            last = v;
-            widget.c(v);
-          });
-        },
+        onChanged: _changed,
         onSubmitted: (v) {
           t?.cancel();
           last = v;
@@ -5697,6 +6195,14 @@ class _FilterSheet extends StatefulWidget {
 
 class _FilterSheetState extends State<_FilterSheet> {
   late M f = {...widget.v};
+  /// round 149: Tab on a date (or in its calendar) – the keyboard onto Reset (Enter resets)
+  void _toReset() => ModalKeys.maybe(context)?.chooseButton('Reset');
+
+  void _apply() {
+    widget.c(f);
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget lbl(String t) => Padding(
@@ -5752,6 +6258,9 @@ class _FilterSheetState extends State<_FilterSheet> {
                 children: [
                   lbl('From'),
                   DateBox(
+                    autoFocus: true, // round 148 (desktop app): F2 opens the filters with the keyboard on From
+                    openOnFocus: true, // round 149: and its calendar open – Enter takes the date and goes to To
+                    onTab: _toReset,
                     v: str(f['from']),
                     c: (x) => setState(() => f = {...f, 'from': x}),
                     max: truthy(f['to']) ? str(f['to']) : null,
@@ -5767,6 +6276,9 @@ class _FilterSheetState extends State<_FilterSheet> {
                   lbl('To'),
                   DateBox(
                     v: str(f['to']),
+                    onEnter: _apply, // round 148: Enter on To applies the filter
+                    openOnFocus: true, // round 149: the To calendar opens too; Enter there applies
+                    onTab: _toReset,
                     c: (x) => setState(() => f = {...f, 'to': x}),
                     min: truthy(f['from']) ? str(f['from']) : null,
                   ),
@@ -5807,10 +6319,7 @@ class _FilterSheetState extends State<_FilterSheet> {
               child: Btn.primary(
                 'Apply',
                 icon: 'Check',
-                onTap: () {
-                  widget.c(f);
-                  Navigator.of(context).pop();
-                },
+                onTap: _apply,
               ),
             ),
           ],
@@ -5880,6 +6389,41 @@ class FilterBar extends StatefulWidget {
 
 class _FilterBarState extends State<FilterBar> {
   late final M def = {for (final k in const ['from', 'to', 'party']) k: str((widget.defaults ?? widget.v)[k])};
+  // round 148 (desktop app): F2 / Alt + F2 – the keyboard goes to the From date of the filter on the page (Tally's
+  // "change period"); Enter → To, Enter → Reset, Enter on Reset resets
+  static final _bars = <_FilterBarState>[];
+  final fromKey = GlobalKey<_DateBoxState>();
+  final toKey = GlobalKey<_DateBoxState>(); // round 149
+  final resetNode = FocusNode(debugLabel: 'button');
+
+  @override
+  void initState() {
+    super.initState();
+    _bars.add(this);
+  }
+
+  @override
+  void dispose() {
+    _bars.remove(this);
+    resetNode.dispose();
+    super.dispose();
+  }
+
+  static bool focusPeriod() {
+    for (final b in _bars.reversed) {
+      if (!b.mounted || ModalRoute.of(b.context)?.isCurrent == false) continue;
+      final d = b.fromKey.currentState;
+      if (d == null || !d.mounted || !d.focus.canRequestFocus) continue;
+      final ro = d.context.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      d.focus.requestFocus();
+      Scrollable.ensureVisible(d.context, alignment: .1);
+      d.openCalendar(); // round 149: the calendar opens at once
+      return true;
+    }
+    return false;
+  }
+
   bool get active => widget.extraActive || str(widget.v['from']) != def['from'] || str(widget.v['to']) != def['to'] || str(widget.v['party']) != def['party'];
   void reset() {
     widget.onResetExtra?.call();
@@ -5887,8 +6431,18 @@ class _FilterBarState extends State<FilterBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, trail: widget.trail, modeMenu: widget.modeMenu, children: widget.children);
+  Widget build(BuildContext context) => _FilterBarView(v: widget.v, c: widget.c, parties: widget.parties, active: active, reset: reset, def: {...widget.v, ...def}, lead: widget.lead, filterFirst: widget.filterFirst, compactDates: widget.compactDates, trail: widget.trail, modeMenu: widget.modeMenu, fromKey: fromKey, toKey: toKey, resetNode: resetNode, children: widget.children);
 }
+
+/// round 148: true while the keyboard is on a date box or a dropdown (they keep F4 for their calendar / list)
+bool focusOwnsF4() {
+  final c = FocusManager.instance.primaryFocus?.context;
+  if (c == null || !c.mounted) return false;
+  return c.findAncestorStateOfType<_DateBoxState>() != null || c.findAncestorStateOfType<_ComboState>() != null;
+}
+
+/// round 148: F2 / Alt + F2 on a page with a period filter – see [_FilterBarState.focusPeriod]
+bool focusPagePeriod() => desktopApp && (_FilterBarState.focusPeriod() || _DeskBarState.openPeriod());
 
 class _FilterBarView extends StatelessWidget {
   final M v;
@@ -5901,10 +6455,30 @@ class _FilterBarView extends StatelessWidget {
   final bool filterFirst, compactDates;
   final Widget? trail;
   final bool modeMenu;
-  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false, this.trail, this.modeMenu = false}) : _children = children;
+  final GlobalKey<_DateBoxState>? fromKey, toKey;
+  final FocusNode? resetNode;
+  const _FilterBarView({required this.v, required this.c, this.parties, List<Widget> children = const [], required this.active, required this.reset, required this.def, this.lead, this.filterFirst = false, this.compactDates = false, this.trail, this.modeMenu = false, this.fromKey, this.toKey, this.resetNode}) : _children = children;
   final List<Widget> _children;
   List<Widget> get children => [if (lead != null && !_phone) lead!, ..._children];
   static bool _phone = false;
+  /// round 149: Enter on the From date – the keyboard onto To, its calendar open
+  void _toTo() {
+    final t = toKey?.currentState;
+    if (t == null || !t.mounted) return;
+    t.focus.requestFocus();
+    t.openCalendar();
+  }
+
+  /// round 149: Tab on a date (or in its calendar) – the keyboard onto Reset when it shows, else the next control
+  void _onTab() {
+    final r = resetNode;
+    if (r != null && r.context != null && r.canRequestFocus) {
+      r.requestFocus();
+    } else {
+      FocusManager.instance.primaryFocus?.nextFocus();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     _phone = isPhone(context);
@@ -6041,7 +6615,6 @@ class _FilterBarView extends StatelessWidget {
                   children: [
                     modeMenu ? bookModeMenu(filterIcon(active)) : filterIcon(active), // round 95: Dashboard – tap → GST / GST + STP
                     seg,
-                    if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -6053,6 +6626,9 @@ class _FilterBarView extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         DateBox(
+                          key: fromKey,
+                          onEnter: _toTo, // round 149: Enter on From → the To date with its calendar
+                          onTab: _onTab,
                           v: str(v['from']),
                           c: (x) => c({...v, 'from': x}),
                           width: 128,
@@ -6069,6 +6645,8 @@ class _FilterBarView extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         DateBox(
+                          key: toKey,
+                          onTab: _onTab,
                           v: str(v['to']),
                           c: (x) => c({...v, 'to': x}),
                           width: 128,
@@ -6076,6 +6654,8 @@ class _FilterBarView extends StatelessWidget {
                         ),
                       ],
                     ),
+                    // round 148: Reset after the dates, so Tab / Enter from the To date reaches it
+                    if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', focusNode: resetNode, onTap: reset),
                   ],
                 ),
                 Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(vertical: 6)),
@@ -6099,7 +6679,6 @@ class _FilterBarView extends StatelessWidget {
                   modeMenu ? bookModeMenu(filterIcon(active)) : filterIcon(active), // round 95: Dashboard – tap → GST / GST + STP
                   // round 66 (Dashboard): a narrow window scrolls the period buttons sideways instead of cutting them
                   if (compactDates && deskUi(context)) HScroll(thin: true, child: seg) else seg,
-                  if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', onTap: reset),
                   if (compactDates && deskUi(context))
                     _compactDates()
                   else ...[
@@ -6114,6 +6693,9 @@ class _FilterBarView extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       DateBox(
+                        key: fromKey,
+                        onEnter: _toTo, // round 149: Enter on From → the To date with its calendar
+                        onTab: _onTab,
                         v: str(v['from']),
                         c: (x) => c({...v, 'from': x}),
                         width: 128,
@@ -6130,6 +6712,8 @@ class _FilterBarView extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       DateBox(
+                        key: toKey,
+                        onTab: _onTab,
                         v: str(v['to']),
                         c: (x) => c({...v, 'to': x}),
                         width: 128,
@@ -6138,6 +6722,8 @@ class _FilterBarView extends StatelessWidget {
                     ],
                   ),
                   ],
+                  // round 148: Reset after the dates, so Tab / Enter from the To date reaches it
+                  if (active) Btn('Reset', icon: 'RotateCcw', sm: true, tip: 'Reset filters', focusNode: resetNode, onTap: reset),
                   if (parties != null && children.isEmpty && !deskUi(context)) partyBox(220),
                 ],
               ),
@@ -6157,11 +6743,11 @@ class _FilterBarView extends StatelessWidget {
       const SizedBox(width: 4),
       Text('From', style: ts(size: Z.fsXs, color: C.mu)),
       const SizedBox(width: 4),
-      DateBox(v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 104, compact: true, max: truthy(v['to']) ? str(v['to']) : null),
+      DateBox(key: fromKey, onEnter: _toTo, onTab: _onTab, v: str(v['from']), c: (x) => c({...v, 'from': x}), width: 104, compact: true, max: truthy(v['to']) ? str(v['to']) : null),
       const SizedBox(width: 8),
       Text('To', style: ts(size: Z.fsXs, color: C.mu)),
       const SizedBox(width: 4),
-      DateBox(v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 104, compact: true, min: truthy(v['from']) ? str(v['from']) : null),
+      DateBox(key: toKey, onTab: _onTab, v: str(v['to']), c: (x) => c({...v, 'to': x}), width: 104, compact: true, min: truthy(v['from']) ? str(v['from']) : null),
     ],
   );
 
@@ -6257,6 +6843,31 @@ class _DeskBarState extends State<DeskBar> {
   bool get datesOrParty => str(v['from']) != def['from'] || str(v['to']) != def['to'] || str(v['party']) != def['party'];
 
   void _open() => openModal((ctx) => _FilterSheet(v: v, c: widget.c, parties: widget.parties, reset: {...v, ...def}, onReset: _reset), title: 'Filters');
+
+  // round 148: F2 / Alt + F2 opens the filters with the keyboard on the From date (see [focusPagePeriod])
+  static final _bars = <_DeskBarState>[];
+  @override
+  void initState() {
+    super.initState();
+    _bars.add(this);
+  }
+
+  @override
+  void dispose() {
+    _bars.remove(this);
+    super.dispose();
+  }
+
+  static bool openPeriod() {
+    for (final b in _bars.reversed) {
+      if (!b.mounted || ModalRoute.of(b.context)?.isCurrent == false) continue;
+      final ro = b.context.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      b._open();
+      return true;
+    }
+    return false;
+  }
   void _reset() {
     widget.onResetExtra?.call();
     widget.c({...v, ...def});
@@ -6273,7 +6884,7 @@ class _DeskBarState extends State<DeskBar> {
     final acts = _acts(b);
     if (acts == null || acts.length != 1) return b;
     final a = acts.first, l = a.label.toLowerCase();
-    if (l.contains('share')) return IconActs(child: Btn('Share', icon: 'Share2', tip: 'Share the filtered list as a PDF (Gmail)', onTap: a.onTap));
+    if (l.contains('share')) return IconActs(child: Btn('Share', icon: 'Share2', tip: 'Share the filtered list as a PDF (WhatsApp)', onTap: a.onTap));
     if (a.icon == 'Download' || l.contains('pdf') || l.contains('download')) return Btn('PDF', icon: 'Download', tip: 'Download the filtered list as a PDF', onTap: a.onTap);
     return IconActs(child: Btn(a.label, icon: a.icon, kind: a.kind, onTap: a.onTap));
   }

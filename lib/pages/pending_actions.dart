@@ -143,7 +143,33 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
       : 'incompleteDealers';
 
   // round 54: a tap opens the Edit product / Edit party page straight away (the details page only without edit rights)
-  void _open(M r) => openPendingEdit(tab, r, done: () => setS(() => reload++));
+  // round 148: after a save only that entry leaves the list (when it is complete now) – the list is not loaded again
+  // from the top, so it does not jump and stays where it was; the whole list is fresh when the page is opened again
+  void _open(M r) {
+    final t = tab;
+    openPendingEdit(t, r, done: () => _afterSave(t, r));
+  }
+
+  Future<void> _afterSave(String t, M r) async {
+    try {
+      final x = await Api.report('pending-actions', {'tab': t});
+      if (x is! Map || !mounted) return;
+      final fresh = {for (final f in maps(x[_key(t)])) str(f['id']): f};
+      setS(() {
+        counts = asMap(x['counts']);
+        // the rows on screen keep their order: a row the server no longer lists goes, the others get their new details
+        lists[t] = [
+          for (final o in lists[t] ?? const <M>[])
+            if (fresh.containsKey(str(o['id']))) fresh[str(o['id'])]!,
+        ];
+        _hay.remove(t);
+        _lastIn = null;
+      });
+    } catch (_) {
+      // offline: take the saved entry off; it comes back on the next visit if it is still incomplete
+      setS(() => lists[t] = [for (final o in lists[t] ?? const <M>[]) if (!eqId(o['id'], r['id'])) o]);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

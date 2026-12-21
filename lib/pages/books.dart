@@ -238,7 +238,8 @@ class _BookPageState extends State<BookPage> with Refetch {
         ('Head', (r) => str(r['head']).ifEmpty('–')),
         ('Description', (r) => cut(str(r['nar']).ifEmpty('–'), 280)),
       ] else ...[
-        ('No', (r) => Text(str(r['no']).ifEmpty('–'), style: ts(w: FontWeight.w600))),
+        // round 148: a transfer has no number of its own – no "No" column (it showed only "–" on every row)
+        if (kind != 'Transfer') ('No', (r) => Text(str(r['no']).ifEmpty('–'), style: ts(w: FontWeight.w600))),
         (kind == 'Transfer' ? 'From → To' : 'Party', (r) => Text(str(r['name']).ifEmpty('–'), style: ts(w: FontWeight.w600))),
         ('Narration', (r) => cut(str(r['nar']).ifEmpty('–'), 280)),
       ],

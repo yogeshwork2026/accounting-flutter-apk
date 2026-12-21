@@ -199,7 +199,7 @@ void main() {
       }
       expect(dc.last.queryParameters['group'], 'Local');
       expect(dc.last.queryParameters['tab'], 'recv');
-      expect(find.textContaining('Debtors (3)'), findsWidgets, reason: 'the tab counts come from the server summary');
+      expect(find.textContaining('Receivable (3)'), findsWidgets, reason: 'the tab counts come from the server summary (round 146: Debtors → Receivable)');
     }, server);
     debugDefaultTargetPlatformOverride = null;
   });

@@ -54,6 +54,7 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
   final t0 = today();
   late String tab = str(nav?['tab']).ifEmpty('all');
   late String mode = truthy(nav?['date']) ? 'date' : 'browse';
+  bool _modePicked = false; // round 146: a date mode was just picked – its date box takes the keyboard
   late String year = t0.substring(0, 4), month = t0.substring(5, 7), day = '';
   late String one = str(nav?['date']).ifEmpty(t0);
   late M rng = {'from': '${t0.substring(0, 8)}01', 'to': t0};
@@ -327,7 +328,10 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
         children: [
           Seg(
             v: mode,
-            c: (v) => setState(() => mode = v),
+            c: (v) => setState(() {
+              _modePicked = v != mode;
+              mode = v;
+            }),
             o: const [
               ['browse', 'Year · Month · Date', 'Calendar'],
               ['date', 'Single date'],
@@ -337,9 +341,10 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           const SizedBox(width: 12),
           if (mode == 'browse') yearBox,
           // round 66: plain date boxes (no empty label space), so they sit on the same line as the other filters
-          if (mode == 'date') DateBox(width: 150, v: one, c: (v) => setState(() => one = v.ifEmpty(t0))),
+          // round 146 (desktop app): picking Single date / Date range puts the keyboard in the (first) date box
+          if (mode == 'date') DateBox(width: 150, v: one, autoFocus: _modePicked, c: (v) => setState(() => one = v.ifEmpty(t0))),
           if (mode == 'range') ...[
-            DateBox(width: 140, v: str(rng['from']), c: (v) => setState(() => rng = {...rng, 'from': v})),
+            DateBox(width: 140, v: str(rng['from']), autoFocus: _modePicked, c: (v) => setState(() => rng = {...rng, 'from': v})),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(size: Z.fsSm, color: C.mu))),
             DateBox(width: 140, v: str(rng['to']), c: (v) => setState(() => rng = {...rng, 'to': v})),
           ],

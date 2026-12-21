@@ -276,7 +276,7 @@ Future<void> saveExportFile(String file, List<int> bytes, String what) async {
   }
 }
 
-/// round 65 (Windows / Linux app): Share opens Gmail. The PDF is saved in Downloads, a new Gmail message opens in the
+/// round 65 (Windows / Linux app): Share opened Gmail; since round 148 it opens WhatsApp (see [whatsappShareFile]). The PDF is saved in Downloads, a new Gmail message opens in the
 /// browser (subject and a short note filled in), and the Downloads folder opens with the file picked, so it can be
 /// dragged into the mail. Gmail on the web cannot take an attachment from another program, so this is the one step left.
 bool get gmailShareOn => desktopApp && defaultTargetPlatform != TargetPlatform.macOS && (Platform.isWindows || Platform.isLinux);
@@ -317,8 +317,43 @@ Future<void> gmailSharePdf(String name, List<int> bytes, {String? subject, Strin
   return gmailShareFile(clean.toLowerCase().endsWith('.pdf') ? clean : '$clean.pdf', bytes, subject: subject, body: body);
 }
 
-/// any file (PDF, bilty photo …) through Gmail – see [gmailSharePdf]
-Future<void> gmailShareFile(String file, List<int> bytes, {String? subject, String? body}) async {
+/// round 148: Share on the Windows / Linux app goes to WhatsApp. The file is saved in Downloads, WhatsApp Web opens in
+/// the browser with a short note ready (and the chat of [phone] when it is known); when the browser cannot be opened the
+/// WhatsApp desktop app is used (whatsapp://). On Windows the file is also put on the clipboard, so Ctrl+V in the chat
+/// attaches it; the Downloads folder opens with the file picked, so it can be dragged in too.
+String whatsappWebUrl({String phone = '', String text = ''}) => Uri(
+      scheme: 'https',
+      host: 'web.whatsapp.com',
+      path: '/send',
+      queryParameters: {if (waPhone(phone).isNotEmpty) 'phone': waPhone(phone), 'text': text},
+    ).toString();
+
+String whatsappAppUrl({String phone = '', String text = ''}) =>
+    'whatsapp://send?${waPhone(phone).isNotEmpty ? 'phone=${waPhone(phone)}&' : ''}text=${Uri.encodeComponent(text)}';
+
+/// digits only, with 91 in front of a 10 digit Indian number
+String waPhone(String p) {
+  final d = p.replaceAll(RegExp(r'[^0-9]'), '');
+  if (d.length == 10) return '91$d';
+  if (d.length == 11 && d.startsWith('0')) return '91${d.substring(1)}';
+  return d.length >= 11 ? d : '';
+}
+
+/// Windows: put the saved file on the clipboard (as a file, like Ctrl+C in Explorer)
+Future<bool> copyFileToClipboard(String path) async {
+  if (!Platform.isWindows) return false;
+  try {
+    final r = await Process.run('powershell', ['-NoProfile', '-Command', "Set-Clipboard -Path '${path.replaceAll("'", "''")}'"]);
+    return r.exitCode == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// any file (PDF, bilty photo …) through WhatsApp – see [gmailSharePdf] (the name is kept for the old call sites)
+Future<void> gmailShareFile(String file, List<int> bytes, {String? subject, String? body, String phone = ''}) => whatsappShareFile(file, bytes, subject: subject, body: body, phone: phone);
+
+Future<void> whatsappShareFile(String file, List<int> bytes, {String? subject, String? body, String phone = ''}) async {
   final clean = file.replaceAll(RegExp(r'\.[A-Za-z0-9]+$'), '');
   try {
     Directory? dir = await getDownloadsDirectory();
@@ -327,10 +362,20 @@ Future<void> gmailShareFile(String file, List<int> bytes, {String? subject, Stri
     await f.writeAsBytes(bytes);
     final co = str(firstSettings(store.db)?['name']);
     final su = subject ?? clean.replaceAll(RegExp(r'[-_]+'), ' ').trim();
-    final bd = body ?? 'Hello,\n\nPlease find attached $file.\n\nRegards${co.isEmpty ? '' : '\n$co'}';
-    final ok = await openOnDesktop(gmailComposeUrl(subject: su, body: bd));
+    final tx = body ?? '$su\nPlease find the attached $file.${co.isEmpty ? '' : '\n$co'}';
+    final clip = await copyFileToClipboard(f.path);
+    var how = 'WhatsApp Web';
+    var ok = await openOnDesktop(whatsappWebUrl(phone: phone, text: tx));
+    if (!ok) {
+      how = 'WhatsApp';
+      ok = await openOnDesktop(whatsappAppUrl(phone: phone, text: tx));
+    }
     await revealOnDesktop(f.path);
-    Toasts.push(ok ? 'Gmail is open in your browser. Attach $file from Downloads (the folder is open).' : 'PDF saved: ${f.path}. Could not open the browser – open Gmail and attach the file.', ok ? 'ok' : 'info');
+    Toasts.push(
+        ok
+            ? '$how is open. ${clip ? 'Press Ctrl+V in the chat to attach $file' : 'Attach $file from Downloads (the folder is open)'}.'
+            : 'File saved: ${f.path}. Could not open WhatsApp – open it and attach the file from Downloads.',
+        ok ? 'ok' : 'info');
   } catch (e) {
     notify('Could not share: $e');
   }

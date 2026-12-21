@@ -97,7 +97,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
   bool _atBottom = true, _newBelow = false;
   // round 138 (desktop app): the order the arrow keys are on, and the focus of the message list
   String? sel;
-  final listFocus = FocusNode(debugLabel: 'orders');
+  final listFocus = FocusNode(debugLabel: 'entry list'); // round 149: the page's list – the keyboard starts here
   bool listOn = false;
 
   String get grp => widget.grp;
@@ -140,6 +140,25 @@ class _OrderChatPageState extends State<OrderChatPage> {
     super.dispose();
   }
 
+  /// round 149 (desktop app): the page opens with the keyboard on its order list (the newest order picked), never on
+  /// the menu or the top bar – ↑ / ↓ move, Enter opens. Not while something on the page already has it.
+  bool _keysDone = false;
+  void _keysOnList() {
+    if (!desktopApp || _keysDone || rows.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _keysDone) return;
+      final p = FocusManager.instance.primaryFocus;
+      final c = p?.context;
+      final inPage = c != null && c.mounted && p is! FocusScopeNode && c.findAncestorStateOfType<_OrderChatPageState>() == this;
+      if (inPage) return;
+      _keysDone = true;
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      sel ??= str(rows.last['id']);
+      listFocus.requestFocus();
+      setState(() {});
+    });
+  }
+
   Future<void> _load({String around = ''}) async {
     // round 84: no loading screen – what the chat had stays on screen while it refreshes quietly
     setState(() {
@@ -166,6 +185,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       }
       if (mounted) setState(() {});
       _markRead();
+      _keysOnList();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -737,16 +757,16 @@ class _OrderChatPageState extends State<OrderChatPage> {
             ),
           )
         : dst == 'working'
-            ? _SmallBtn(icon: 'Clock', label: lockedByMe || str(ds['by']) == str(ctl.me?['name']) ? 'Working…' : 'Working… (${str(ds['by']).ifEmpty('someone')})', onTap: null)
+            ? _SmallBtn(focusable: false, icon: 'Clock', label: lockedByMe || str(ds['by']) == str(ctl.me?['name']) ? 'Working…' : 'Working… (${str(ds['by']).ifEmpty('someone')})', onTap: null)
             : dst == 'pending'
-                ? _SmallBtn(icon: 'AlertTriangle', label: 'Pending', warn: true, onTap: () => _dispatch(m), tip: str(ds['note']).replaceAll('**', '').ifEmpty('Open to see what is missing'))
+                ? _SmallBtn(focusable: false, icon: 'AlertTriangle', label: 'Pending', warn: true, onTap: () => _dispatch(m), tip: str(ds['note']).replaceAll('**', '').ifEmpty('Open to see what is missing'))
                 : dst == 'retry'
-                    ? _SmallBtn(icon: 'RotateCcw', label: 'Try Again', primary: true, onTap: () => _dispatch(m), tip: 'The message was changed – send it to the AI again')
+                    ? _SmallBtn(focusable: false, icon: 'RotateCcw', label: 'Try Again', primary: true, onTap: () => _dispatch(m), tip: 'The message was changed – send it to the AI again')
                 : m['sending'] == true
-                    ? _SmallBtn(icon: 'Clock', label: 'Sending…', onTap: null)
+                    ? _SmallBtn(focusable: false, icon: 'Clock', label: 'Sending…', onTap: null)
                 : lock == null
-                    ? _SmallBtn(icon: 'Truck', label: 'Dispatch', primary: true, onTap: () => _dispatch(m))
-                    : _SmallBtn(icon: 'Lock', label: lockedByMe ? 'You are dispatching' : '${str(lock['name']).ifEmpty('Someone')} is dispatching', onTap: null);
+                    ? _SmallBtn(focusable: false, icon: 'Truck', label: 'Dispatch', primary: true, onTap: () => _dispatch(m))
+                    : _SmallBtn(focusable: false, icon: 'Lock', label: lockedByMe ? 'You are dispatching' : '${str(lock['name']).ifEmpty('Someone')} is dispatching', onTap: null);
     final body = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Row(mainAxisSize: MainAxisSize.min, children: [
         Flexible(child: Text(mine ? 'You' : str(m['userName']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12.5, w: FontWeight.w700, color: mine ? C.acTx : C.vio))),
@@ -794,8 +814,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
       const SizedBox(height: 8),
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         dispatchBtn,
-        if (canDelete) _SmallBtn(icon: 'Pencil', label: phone ? '' : 'Edit', onTap: () => _edit(m), tip: 'Edit this message'),
-        if (canDelete) _SmallBtn(icon: 'Trash', label: phone ? '' : 'Delete', onTap: () => _delete(m), tip: 'Delete this message'),
+        if (canDelete) _SmallBtn(focusable: false, icon: 'Pencil', label: phone ? '' : 'Edit', onTap: () => _edit(m), tip: 'Edit this message'),
+        if (canDelete) _SmallBtn(focusable: false, icon: 'Trash', label: phone ? '' : 'Delete', onTap: () => _delete(m), tip: 'Delete this message'),
       ]),
     ]);
     return Align(
@@ -827,6 +847,11 @@ class _OrderChatPageState extends State<OrderChatPage> {
       await openDispatchThread(context, m, grp);
     } finally {
       _threadOpen = false;
+      // round 148 (desktop app): back on the order list, on the order that was open (↑ / ↓ / Enter go on from there)
+      if (mounted && desktopApp) {
+        setState(() => sel = str(m['id']));
+        listFocus.requestFocus();
+      }
     }
   }
 
@@ -1245,15 +1270,24 @@ class _SmallBtn extends StatelessWidget {
   final bool primary, warn;
   final VoidCallback? onTap;
   final String? tip;
-  const _SmallBtn({super.key, required this.icon, required this.label, this.primary = false, this.warn = false, this.onTap, this.tip});
+  /// round 149: the order thread's main action (Dispatch / Create) – the keyboard starts on it
+  final bool main;
+  /// round 149: false for the buttons of the order list (the list has its own keys: Enter, Ctrl + Enter)
+  final bool focusable;
+  const _SmallBtn({super.key, required this.icon, required this.label, this.primary = false, this.warn = false, this.onTap, this.tip, this.main = false, this.focusable = true});
   @override
   Widget build(BuildContext context) {
     final off = onTap == null;
     final fg = off ? C.mu : (primary || warn ? Colors.white : C.tx2);
-    final w = InkWell(mouseCursor: kClick, 
-      borderRadius: BorderRadius.circular(99),
+    // round 148 (desktop app): a Hover button – the keyboard can reach it with a clear ring, Enter presses it, and the
+    // main action (Dispatch / Create) is where the keyboard starts when an order is opened
+    final w = Hover(
       onTap: onTap,
-      child: Container(
+      ring: 99,
+      main: main && !off,
+      focusable: focusable,
+      cursor: off ? SystemMouseCursors.basic : kClick,
+      builder: (_) => Container(
         padding: EdgeInsets.symmetric(horizontal: label.isEmpty ? 8 : 11, vertical: 5),
         decoration: BoxDecoration(
           color: off ? C.mutedBg : (warn ? C.warn : primary ? C.ac : C.card),
@@ -1412,6 +1446,14 @@ class _DispatchThreadState extends State<_DispatchThread> {
     st = _DispatchThread.cache[widget.id] ?? {'status': str(ds['status']), 'challanNo': ds['challanNo'], 'challanId': ds['challanId'], 'view': const []};
     // round 106: Enter makes a new line (desktop and phone); only the Send button sends
     _get();
+    // round 148 (desktop app): the keyboard starts in the order – on its main action (Dispatch / Create), else the box
+    if (desktopApp) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (focusMainHook != null && focusMainHook!(context)) return;
+        focus.requestFocus();
+      });
+    }
     sub = Live.events.listen((e) {
       if (e.type == 'chat' && str(e.data['id']) == widget.id && (str(e.data['type']) == 'state' || str(e.data['type']) == 'unlock' || str(e.data['type']) == 'gone') && !busy) _get();
     });
@@ -1642,7 +1684,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
         ? Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Wrap(spacing: 6, runSpacing: 6, children: [
-              if (notYet) _SmallBtn(icon: status == 'retry' ? 'RotateCcw' : 'Truck', label: status == 'retry' ? 'Try Again' : 'Dispatch', primary: true, onTap: _start),
+              if (notYet) _SmallBtn(icon: status == 'retry' ? 'RotateCcw' : 'Truck', label: status == 'retry' ? 'Try Again' : 'Dispatch', primary: true, main: true, onTap: _start),
               // the AI's suggestions – one tap answers
               for (final c in choices) _SmallBtn(icon: 'Check', label: str(c.first), onTap: () => _reply({'text': str(c.length > 1 ? c[1] : c[0]), 'label': str(c.first)})),
               // round 99: a photo order with lines to check (the two readings did not agree, a row with no qty, rows missing):
@@ -1651,8 +1693,8 @@ class _DispatchThreadState extends State<_DispatchThread> {
                               // round 100: with the challan shown in the AI message, its own buttons are there (no extra ones here)
                               if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
                                 st['needCheck'] == true
-                                    ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
-                                    : _SmallBtn(icon: 'Save', label: 'Create', primary: true, onTap: () => _reply({'confirm': true})),
+                                    ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, main: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
+                                    : _SmallBtn(icon: 'Save', label: 'Create', primary: true, main: true, onTap: () => _reply({'confirm': true})),
                               // round 133: Create + Print (2 copies)
                               if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
                                 _SmallBtn(key: const ValueKey('threadCreatePrint'), icon: 'Printer', label: 'Create + Print', onTap: () => st['needCheck'] == true ? _checkedSave(asList(st['checks']).map(str).toList(), print: true) : _reply({'confirm': true, 'label': '🖨️ Create + Print'}, print: true)),

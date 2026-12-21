@@ -79,7 +79,7 @@ List<List<dynamic>> rcptModes(M db, [M? advInfo]) {
     if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
     if (cash > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(cash)}'], // round 92: not in GST mode
     if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
-    ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+    ...moneyAccts(db).map((a) => [a, accOpt(db, a)]),
     ['Cheque', 'Cheque (in hand)'],
   ];
 }
@@ -87,7 +87,7 @@ List<List<dynamic>> rcptModes(M db, [M? advInfo]) {
 List<List<dynamic>> _remModes(M db, String? exclude, M info, String chequeLabel) => [
       if (exclude == 'CASH' && n0(info['gst']) > 0.005) ['Advance_GST', 'Advance (GST) · ${money(info['gst'])}'],
       if (exclude == 'GST' && n0(info['cash']) > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(info['cash'])}'],
-      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ...moneyAccts(db).map((a) => [a, accOpt(db, a)]),
       ['Cheque', chequeLabel],
     ];
 
@@ -113,7 +113,9 @@ String receiptAutoAmount(M db, String party, String bill) {
 class ReceiptForm extends StatefulWidget {
   final VoidCallback? done;
   final M? init; // round 46: the form filled from a request on the Pending tab (party, bill, date, amt, mode, chq, note)
-  const ReceiptForm({super.key, this.done, this.init});
+  final VoidCallback? saved; // round 148: called only after a save (done is also called by Cancel)
+  final bool startOnSave; // round 149: a converted entry opens with the keyboard on Save (Enter saves)
+  const ReceiptForm({super.key, this.done, this.init, this.saved, this.startOnSave = false});
   @override
   State<ReceiptForm> createState() => _ReceiptFormState();
 }
@@ -176,6 +178,7 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
         _amtAuto = true; // round 105: the next receipt starts with what is still due
         f['amt'] = receiptAutoAmount(db, party, bill);
       });
+      widget.saved?.call();
       widget.done?.call();
     }
 
@@ -237,7 +240,7 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
           _amtAuto = true;
         });
 
-    return EntryKeys(onSave: save, onCancel: cancel, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    return EntryKeys(onSave: save, onCancel: cancel, startOnSave: widget.startOnSave, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: 3, children: [
         // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
         PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
@@ -586,6 +589,88 @@ Future<bool> deleteReceipt(M r) async {
   }
 }
 
+/// round 148 (Tally style): F5 on an open receipt makes it a payment, F6 on an open payment makes it a receipt. The new
+/// form opens with the same party, amount, date and account; only after it is saved is the old entry deleted (it goes
+/// to the Deleted tab), so there is never a duplicate and the party's ledger holds just the new entry. Returns true when
+/// the entry was converted.
+Future<bool> convertMoneyVoucher(M v, {required bool fromReceipt}) async {
+  final pAcc = fromReceipt ? str(v['cr']) : str(v['dr']);
+  final party = pAcc.toUpperCase().startsWith('P:') ? pAcc.substring(2) : '';
+  if (party.isEmpty) {
+    notify('This entry has no party to convert');
+    return false;
+  }
+  if (!await store.need(parties: [party])) return false;
+  final db = store.db!;
+  final mode = fromReceipt ? str(v['dr']) : str(v['cr']);
+  final m = mode.toUpperCase().startsWith('P:') || mode.startsWith('Advance') || (moneyAccts(db).every((a) => a != mode) && mode != 'Cheque') ? '' : mode;
+  final no = str(v['vno'] ?? v['ref']).ifEmpty(fromReceipt ? 'receipt' : 'payment');
+  final bill = str(v['bill']).ifEmpty('GST');
+  final date = str(v['date']).ifEmpty(today());
+  final amt = numStr(n0(v['amt']));
+  var ok = false;
+  await openModal(
+    (ctx) => fromReceipt
+        ? PaymentForm(
+            init: {
+              'party': party,
+              'date': date,
+              'against': 'ACC',
+              'bill': bill,
+              'rows': [<String, dynamic>{'m': m == 'Cheque' ? '' : m, 'amt': amt}],
+              'note': str(v['nar']),
+            },
+            saved: () => ok = true,
+            startOnSave: true,
+            done: () => Navigator.of(ctx).pop(),
+          )
+        : ReceiptForm(
+            init: {'party': party, 'bill': bill, 'date': date, 'amt': amt, 'mode': m, 'note': str(v['nar'])},
+            saved: () => ok = true,
+            startOnSave: true,
+            done: () => Navigator.of(ctx).pop(),
+          ),
+    title: fromReceipt ? 'Convert receipt $no to a payment (F5)' : 'Convert payment $no to a receipt (F6)',
+    maxWidth: 760,
+  );
+  if (!ok) return false;
+  try {
+    final id = str(v['id']);
+    if (id.isNotEmpty) await Api.vouchers.trash(id);
+    if (fromReceipt && truthy(v['dep'])) await Api.vouchers.remove(str(v['dep']));
+    store.up();
+    notify('Done – $no converted to a ${fromReceipt ? 'payment' : 'receipt'}; the old ${fromReceipt ? 'receipt' : 'payment'} is in the Deleted tab', 'ok');
+    return true;
+  } catch (e) {
+    notify('The new entry is saved, but the old one could not be deleted: ${e is ApiError ? e.message : e}. Please delete $no yourself.');
+    return true;
+  }
+}
+
+/// round 149 (Tally Alt + 2): a new receipt / payment with the same party, amount, date, account and mode as [v]; the
+/// form opens with the keyboard on Save. Nothing is deleted.
+Future<void> duplicateMoneyVoucher(M v, {required bool receipt}) async {
+  final pAcc = receipt ? str(v['cr']) : str(v['dr']);
+  final party = pAcc.toUpperCase().startsWith('P:') ? pAcc.substring(2) : '';
+  if (party.isEmpty) return notify('This entry has no party');
+  if (!await store.need(parties: [party])) return;
+  final db = store.db!;
+  final mode = receipt ? str(v['dr']) : str(v['cr']);
+  final m = mode.toUpperCase().startsWith('P:') || mode.startsWith('Advance') || (moneyAccts(db).every((a) => a != mode) && mode != 'Cheque') ? '' : mode;
+  final bill = str(v['bill']).ifEmpty('GST'), date = str(v['date']).ifEmpty(today()), amt = numStr(n0(v['amt']));
+  await openModal(
+    (ctx) => receipt
+        ? ReceiptForm(init: {'party': party, 'bill': bill, 'date': date, 'amt': amt, 'mode': m, 'note': str(v['nar'])}, startOnSave: true, done: () => Navigator.of(ctx).pop())
+        : PaymentForm(
+            init: {'party': party, 'date': date, 'against': 'ACC', 'bill': bill, 'rows': [<String, dynamic>{'m': m, 'amt': amt}], 'note': str(v['nar'])},
+            startOnSave: true,
+            done: () => Navigator.of(ctx).pop(),
+          ),
+    title: 'Duplicate ${receipt ? 'receipt' : 'payment'} ${str(v['vno'] ?? v['ref'])}'.trim(),
+    maxWidth: 760,
+  );
+}
+
 /// round 39: deposit a cheque received (from the receipt's details page)
 Future<void> openDeposit(M v) async {
   if (!await store.need(parties: [str(v['cr']).replaceFirst(RegExp('^P:', caseSensitive: false), '')])) return; // round 119
@@ -766,7 +851,7 @@ List<List<dynamic>> payFrom(M db, [M? advInfo]) {
     if (gst > 0.005) ['Advance_GST', 'Advance (GST) · ${money(gst)}'],
     if (cash > 0.005 && !Api.gstOnly) ['Advance_CASH', 'Advance (STP) · ${money(cash)}'], // round 92: not in GST mode
     if (gst <= 0.005 && cash <= 0.005 && tot > 0.005) ['Advance', 'Advance · ${money(tot)}'],
-    ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+    ...moneyAccts(db).map((a) => [a, accOpt(db, a)]),
     ['Cheque', 'Cheques in hand'],
   ];
 }
@@ -784,7 +869,9 @@ String payKindP(dynamic m) {
 class PaymentForm extends StatefulWidget {
   final VoidCallback? done;
   final M? init; // round 46: the form filled from a request on the Pending tab (party, date, against, bill, rows, chq, note)
-  const PaymentForm({super.key, this.done, this.init});
+  final VoidCallback? saved; // round 148: called only after a save (done is also called by Cancel)
+  final bool startOnSave; // round 149: a converted entry opens with the keyboard on Save (Enter saves)
+  const PaymentForm({super.key, this.done, this.init, this.saved, this.startOnSave = false});
   @override
   State<PaymentForm> createState() => _PaymentFormState();
 }
@@ -981,6 +1068,7 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
         sh = false;
         _lastLim = '';
       });
+      widget.saved?.call();
       widget.done?.call();
     }
 
@@ -1010,7 +1098,7 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
           sh = false;
         });
 
-    return EntryKeys(onSave: save, onCancel: cancel, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    return EntryKeys(onSave: save, onCancel: cancel, startOnSave: widget.startOnSave, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Grid(cols: against == 'ACC' ? 4 : 3, children: [
         PartyBox(
             l: 'Supplier',

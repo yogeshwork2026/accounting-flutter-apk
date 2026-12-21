@@ -124,7 +124,7 @@ Future<void> listPdf(String title, List<String> lines, List<String> head, List<L
       if (Platform.isAndroid || Platform.isIOS) {
         await Printing.sharePdf(bytes: Uint8List.fromList(await make()), filename: '$name.pdf');
       } else if (gmailShareOn) {
-        // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+        // round 65 / 148 (Windows / Linux app): Share opens WhatsApp with the PDF ready to attach
         await gmailSharePdf(name, await make(), subject: title);
       } else {
         // desktop has no share sheet: the PDF is saved, ready to attach

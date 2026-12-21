@@ -1281,6 +1281,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   M? get data => t.loaded ? t.meta : null;
   // round 131: the period – All, Till Today, Till Yesterday or a Custom From / To range
   String per = 'all', cFrom = '', cTo = '';
+  bool _perPicked = false; // round 146: Custom was just picked – the From date takes the keyboard
   (String, String) get _range => switch (per) {
         'today' => ('', today()),
         'yday' => ('', ymd(DateTime.parse(today()).subtract(const Duration(days: 1)))),
@@ -1297,17 +1298,24 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Seg(key: const ValueKey('plPer'), v: per, c: (v) => setState(() => per = v), o: const [
-          ['all', 'All'],
-          ['today', 'Till Today'],
-          ['yday', 'Till Yesterday'],
-          ['custom', 'Custom'],
-        ]),
+        // round 146 (desktop app): Tab reaches each choice (Enter / Space picks it); picking Custom puts the keyboard
+        // in the From date, where the date is typed (5, 5/3, 05/03/2026) or picked (Space / F4); Tab goes on to To
+        FocusTraversalGroup(
+          child: Seg(key: const ValueKey('plPer'), v: per, c: (v) => setState(() {
+                _perPicked = v == 'custom' && per != 'custom';
+                per = v;
+              }), o: const [
+            ['all', 'All'],
+            ['today', 'Till Today'],
+            ['yday', 'Till Yesterday'],
+            ['custom', 'Custom'],
+          ]),
+        ),
         if (per == 'custom')
           Row(mainAxisSize: MainAxisSize.min, children: [
-            DateBox(width: phone ? 130 : 145, v: cFrom, clearable: true, max: cTo.isEmpty ? null : cTo, c: (v) => setState(() => cFrom = v)),
+            DateBox(key: const ValueKey('plFrom'), width: phone ? 130 : 145, v: cFrom, clearable: true, autoFocus: _perPicked, max: cTo.isEmpty ? null : cTo, c: (v) => setState(() => cFrom = v)),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(color: C.mu))),
-            DateBox(width: phone ? 130 : 145, v: cTo, clearable: true, min: cFrom.isEmpty ? null : cFrom, c: (v) => setState(() => cTo = v)),
+            DateBox(key: const ValueKey('plTo'), width: phone ? 130 : 145, v: cTo, clearable: true, min: cFrom.isEmpty ? null : cFrom, c: (v) => setState(() => cTo = v)),
           ]),
         if (data != null && (a.isNotEmpty || b.isNotEmpty))
           Text(

@@ -46,7 +46,7 @@ List<List<dynamic>> payMethodOpts(M db, M advInfo, String bill) {
         'Advance_${bill == 'CASH' ? 'CASH' : 'GST'}',
         'Advance payment (${bill == 'CASH' ? 'STP' : 'GST'} balance) · ${money(a)}',
       ],
-    ...moneyAccts(db).map((m) => [m, acc(db, m)]),
+    ...moneyAccts(db).map((m) => [m, accOpt(db, m)]),
     ['Credit', 'Credit (pay supplier later)'],
   ];
 }
@@ -282,6 +282,8 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
 
   // ── round 36: drafts of a New purchase invoice (see the challan form): kept when the form is left without saving,
   // brought back when it opens again; removed on save or "Discard draft"
+  /// round 148: GST + STP mode, a new purchase – the cursor starts on the Bill type
+  bool get _billFirst => desktopApp && !Api.gstOnly && v0 == null;
   bool get _drafts => widget.init == null && _ins == null; // round 139: an inserted entry keeps the other draft
   // round 139: Alt + I in a ledger (Insert Voucher)
   final String? _ins = InsertVch.take();
@@ -695,6 +697,8 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
                           v: bill,
                           c: (v) => set('bill', v),
                           // round 141: the cursor starts on the Supplier (Party ledger), not on the Bill type
+                          // round 148: GST + STP mode – a new purchase starts on the Bill type (GST or STP is picked first)
+                          first: _billFirst,
                           o: [
                             const ['GST', 'GST bill (with tax)'],
                             if (!Api.gstOnly || bill == 'CASH') const ['CASH', 'STP bill (no tax)'], // round 91: GST + STP view
@@ -747,7 +751,7 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
                     Fld(l: 'Purchase date', t: 'date', minDate: Api.entryMinDate, req: true, v: h['date'], c: (v) => set('date', v)),
                     // round 32: a selection page with Creditors and Debtors (type shown) instead of the dropdown
                     PartyBox(
-                      first: true, // round 141: the Party ledger has the cursor when the form opens and its list opens
+                      first: !_billFirst, // round 141: the Party ledger has the cursor when the form opens and its list opens
                       l: 'Supplier',
                       req: true,
                       v: sup,
@@ -1024,8 +1028,10 @@ class _PurchaseFormState extends State<PurchaseForm> with NeedParty {
   /// round 32: tick products (with their quantity) on the selection page, the same page as a challan
   /// round 64: the same product may be on the purchase more than once. A product on one line opens ticked (as before);
   /// a product on two or more lines is changed on the form, and ticking it on the page adds one more line of it.
+  /// round 148 (desktop app): the page always ADDS – a product picked again goes on a new line (its own Qty and rate),
+  /// it no longer changes the line already there (that line is changed on the form)
   Future<void> _addMany() async {
-    final pre = docSingles(lines);
+    final pre = docSingles(desktopApp ? <M>[] : lines);
     final ek = _ek.currentState, before = ek?.snap(); // round 103: the form's own keyboard layer (below this State)
     final got = await pickProductsPage(stock: true, pre: pre);
     if (got == null || !mounted) return;

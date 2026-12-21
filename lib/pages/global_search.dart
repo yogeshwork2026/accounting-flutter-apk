@@ -3,9 +3,14 @@
 // results under it. Every result says which module it is from, and a click opens that entry on its own page
 // (Challans › the challan, Customer Payments › the receipt, Supplier Payments › the payment, Purchases › the bill,
 // Bank Details › the bank's statement or the bank entry).
+// Round 146 (desktop app): the first result is picked as soon as results show; ↑ / ↓ move the pick, Enter opens it,
+// and the cursor stays in the search box (a click on a filter chip or the list never takes it away). STP (cash in hand)
+// entries are found too (module "STP"), and receipts / payments by their STP / bank account. The whole book is loaded
+// when the search opens, so entries of parties not opened yet are found as well.
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../app/ctl.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
@@ -77,8 +82,11 @@ class SearchHit {
   const SearchHit({required this.module, required this.page, required this.no, required this.name, required this.date, required this.amount, required this.row, this.sub = ''});
 }
 
-const _MODULES = ['Party', 'Challan', 'Receipt', 'Payment', 'Purchase', 'Bank']; // round 106: Party first
-const _ICON = {'Party': 'Users', 'Challan': 'Receipt', 'Sale': 'IndianRupee', 'Receipt': 'ArrowDownLeft', 'Payment': 'ArrowUpRight', 'Purchase': 'ShoppingCart', 'Bank': 'Landmark'};
+const _MODULES = ['Party', 'Challan', 'Receipt', 'Payment', 'Purchase', 'Bank', 'STP']; // round 106: Party first; round 146: STP
+const _ICON = {'Party': 'Users', 'Challan': 'Receipt', 'Sale': 'IndianRupee', 'Receipt': 'ArrowDownLeft', 'Payment': 'ArrowUpRight', 'Purchase': 'ShoppingCart', 'Bank': 'Landmark', 'STP': 'Banknote'};
+
+/// round 146: the names a money account is found by – "STP" and "Cash" for the cash in hand, else the bank's name
+List<String> _moneyNames(M db, dynamic a) => str(a) == 'Cash' ? const ['STP', 'Cash'] : [acc(db, a)];
 
 String _amtKey(num v) {
   final d = v.abs().toDouble();
@@ -163,7 +171,7 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
       if (v['type'] != 'Receipt' || (v['dr'] == v['cr'])) continue; // an advance adjusted is not a receipt of money
       final name = str(v['cr']).length > 2 ? pname(db, str(v['cr']).substring(2)) : '';
       final no = str(v['ref'] ?? v['vno']);
-      final s = _score(q, no: no, names: [name, str(v['vno'])], amount: n0(v['amt']));
+      final s = _score(q, no: no, names: [name, str(v['vno']), ..._moneyNames(db, v['dr'])], amount: n0(v['amt']));
       add('Receipt', s, SearchHit(module: 'Receipt', page: 'Customer Payments', no: no, name: name, date: str(v['date']), amount: n0(v['amt']).toDouble(), row: v, sub: acc(db, v['dr'])));
     }
   }
@@ -173,7 +181,7 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
       if (v['type'] != 'Payment' || (v['dr'] == v['cr'])) continue;
       final name = str(v['dr']).length > 2 && str(v['dr']).toUpperCase().startsWith('P:') ? pname(db, str(v['dr']).substring(2)) : acc(db, v['dr']);
       final no = str(v['vno']).ifEmpty(str(v['ref']));
-      final s = _score(q, no: no, names: [name, str(v['ref'])], amount: n0(v['amt']));
+      final s = _score(q, no: no, names: [name, str(v['ref']), ..._moneyNames(db, v['cr'])], amount: n0(v['amt']));
       add('Payment', s, SearchHit(module: 'Payment', page: 'Supplier Payments', no: no, name: name, date: str(v['date']), amount: n0(v['amt']).toDouble(), row: v, sub: acc(db, v['cr'])));
     }
   }
@@ -206,6 +214,23 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
       add('Bank', s, SearchHit(module: 'Bank', page: 'Bank Details', no: no, name: other.ifEmpty(bank), date: str(v['date']), amount: n0(v['amt']).toDouble(), row: v, sub: '${t.isEmpty ? 'Entry' : t} · $bank'));
     }
   }
+  // round 146: STP (cash in hand) – every entry that moves money in or out of the STP account and is not a receipt /
+  // payment (those are under Receipt / Payment): expenses, incomes, transfers, general entries, the opening balance …
+  // Found by the other account (party, expense / income category, bank), number, narration, amount, or "STP" / "Cash".
+  final stpPage = can('Ledger') ? 'Ledger' : can('Bank Details') ? 'Bank Details' : '';
+  if (stpPage.isNotEmpty && !stpHidden()) {
+    for (final v in vs) {
+      final t = str(v['type']);
+      if (t == 'Receipt' || t == 'Payment' || v['dr'] == v['cr']) continue;
+      final dIn = str(v['dr']) == 'Cash', cIn = str(v['cr']) == 'Cash';
+      if (!dIn && !cIn) continue;
+      final oa = str(dIn ? v['cr'] : v['dr']);
+      final other = (oa == 'Expense' || oa == 'Income') && truthy(v['cat']) ? '${v['cat']} (${oa.toLowerCase()})' : acc(db, oa);
+      final no = str(v['vno']).ifEmpty(str(v['ref']));
+      final s = _score(q, no: no, names: [other, str(v['cat']), str(v['ref']), str(v['nar']), 'STP', 'Cash'], amount: n0(v['amt']));
+      add('STP', s, SearchHit(module: 'STP', page: stpPage, no: no, name: other.ifEmpty('STP'), date: str(v['date']), amount: n0(v['amt']).toDouble(), row: v, sub: '${dIn ? 'Into STP' : 'Out of STP'} · ${t.isEmpty ? 'Entry' : t}'));
+    }
+  }
   return {
     for (final e in out.entries)
       e.key: (e.value..sort((a, b) {
@@ -233,7 +258,12 @@ Future<void> openHit(SearchHit h) async {
     ctl.go('Bank Details', {'bankId': str(h.row['bankId'])});
     return;
   }
-  if (current != h.page) ctl.go(h.page);
+  if (h.module == 'STP' && h.page == 'Ledger') {
+    // round 146: an STP entry opens over the STP ledger
+    if (current != 'Ledger') ctl.go('Ledger', {'acct': 'Cash'});
+  } else if (current != h.page) {
+    ctl.go(h.page);
+  }
   // the page is drawn first, then the entry opens over it
   await Future<void>.delayed(const Duration(milliseconds: 250));
   switch (h.module) {
@@ -263,10 +293,14 @@ class _GlobalSearch extends StatefulWidget {
 class _GlobalSearchState extends State<_GlobalSearch> {
   final tc = TextEditingController();
   final fn = FocusNode();
+  final sc = ScrollController();
   Timer? _t;
   String q = '';
   String only = ''; // '' = every module
   Map<String, List<SearchHit>> res = {};
+  /// round 146: the result the keyboard is on (the first one as soon as results show)
+  int hi = 0;
+  final _rowKeys = <int, GlobalKey>{};
 
   @override
   void initState() {
@@ -276,25 +310,50 @@ class _GlobalSearchState extends State<_GlobalSearch> {
       tc.text = widget.init;
       _run(widget.init);
     }
+    // round 146: the search looks through the whole book – only part of it is on the device until it is asked for
+    if (!store.full) {
+      store.addListener(_bookChanged);
+      store.ensureFull();
+    }
+  }
+
+  void _bookChanged() {
+    if (!mounted) return;
+    if (store.full) store.removeListener(_bookChanged);
+    if (q.isNotEmpty) {
+      _now(tc.text);
+    } else {
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
+    store.removeListener(_bookChanged);
     _t?.cancel();
     tc.dispose();
     fn.dispose();
+    sc.dispose();
     super.dispose();
+  }
+
+  /// the search at once (also when Enter is pressed before the short typing pause is over)
+  void _now(String v) {
+    _t?.cancel();
+    _t = null;
+    final db = store.db;
+    setState(() {
+      q = v.trim();
+      res = q.isEmpty || db == null ? {} : searchBook(db, q, pages: ctl.allowed().toSet());
+      hi = 0;
+    });
+    if (sc.hasClients) sc.jumpTo(0);
   }
 
   void _run(String v) {
     _t?.cancel();
     _t = Timer(const Duration(milliseconds: 200), () {
-      if (!mounted) return;
-      final db = store.db;
-      setState(() {
-        q = v.trim();
-        res = q.isEmpty || db == null ? {} : searchBook(db, q, pages: ctl.allowed().toSet());
-      });
+      if (mounted) _now(v);
     });
   }
 
@@ -303,12 +362,76 @@ class _GlobalSearchState extends State<_GlobalSearch> {
     openHit(h);
   }
 
+  List<SearchHit> get _shown {
+    final mods = _MODULES.where((m) => (res[m] ?? const []).isNotEmpty);
+    return [for (final m in mods) if (only.isEmpty || only == m) ...res[m]!];
+  }
+
+  /// round 146: the picked result is kept on the screen while ↑ / ↓ move it
+  void _moveTo(int n) {
+    final l = _shown;
+    if (l.isEmpty) return;
+    setState(() => hi = n.clamp(0, l.length - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _rowKeys[hi]?.currentContext;
+      if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 80), alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      final c2 = _rowKeys[hi]?.currentContext;
+      if (c2 != null && c2.mounted) Scrollable.ensureVisible(c2, duration: const Duration(milliseconds: 80), alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+    });
+  }
+
+  /// round 146: keys of the search box – ↑ / ↓ (and Page Up / Down) move through the results, Enter opens the picked one
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (e is KeyRepeatEvent) return KeyEventResult.handled;
+      if (_t != null || tc.text.trim() != q) _now(tc.text);
+      final l = _shown;
+      if (l.isNotEmpty) _pick(l[hi.clamp(0, l.length - 1)]);
+      return KeyEventResult.handled;
+    }
+    final l = _shown;
+    if (l.isEmpty) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.arrowDown) {
+      _moveTo(hi + 1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp) {
+      _moveTo(hi - 1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.pageDown) {
+      _moveTo(hi + 6);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.pageUp) {
+      _moveTo(hi - 6);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _only(String m) {
+    setState(() {
+      only = m;
+      hi = 0;
+    });
+    fn.requestFocus(); // round 146: a click on a chip keeps the cursor in the search box
+  }
+
   @override
   Widget build(BuildContext context) {
     final mods = _MODULES.where((m) => (res[m] ?? const []).isNotEmpty).toList();
-    final shown = [for (final m in mods) if (only.isEmpty || only == m) ...res[m]!];
+    final shown = _shown;
+    if (hi >= shown.length) hi = shown.isEmpty ? 0 : shown.length - 1;
     final count = mods.fold<int>(0, (a, m) => a + res[m]!.length);
-    return Column(
+    final loadingBook = !store.full && store.fullErr.isEmpty;
+    // round 146: a click anywhere in the search (chips, list, empty space) never takes the cursor out of the box
+    return TextFieldTapRegion(
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -318,61 +441,82 @@ class _GlobalSearchState extends State<_GlobalSearch> {
             Ic('Search', size: 18, color: C.mu),
             const SizedBox(width: 10),
             Expanded(
-              child: TextField(
-                key: const ValueKey('global-search-input'),
-                controller: tc,
-                focusNode: fn,
-                style: ts(size: 15),
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  hintText: 'Search party, challan, receipt, payment, purchase, bank – by name, number or amount',
-                  hintStyle: ts(size: 14, color: C.mu),
+              child: Focus(
+                onKeyEvent: _key,
+                skipTraversal: true,
+                canRequestFocus: false,
+                child: TextField(
+                  key: const ValueKey('global-search-input'),
+                  controller: tc,
+                  focusNode: fn,
+                  style: ts(size: 15),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    hintText: 'Search party, challan, receipt, payment, purchase, bank, STP – by name, number or amount',
+                    hintStyle: ts(size: 14, color: C.mu),
+                  ),
+                  onChanged: _run,
+                  // the phone keyboard's Search / Done key (the desktop Enter is handled above)
+                  onSubmitted: (_) {
+                    if (_t != null) _now(tc.text);
+                    final l = _shown;
+                    if (l.isNotEmpty) _pick(l[hi.clamp(0, l.length - 1)]);
+                  },
                 ),
-                onChanged: _run,
-                onSubmitted: (_) {
-                  if (shown.isNotEmpty) _pick(shown.first);
-                },
               ),
             ),
             IconButton(tooltip: 'Close', icon: Ic('X', size: 18, color: C.tx2), onPressed: () => Navigator.of(context).pop()),
           ]),
         ),
         Container(height: 1, color: C.bdCard),
+        if (loadingBook)
+          Padding(
+            key: const ValueKey('global-search-loading'),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Row(children: [
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6)),
+              const SizedBox(width: 8),
+              Text('Loading all entries – more results will show in a moment…', style: ts(size: 12, color: C.mu)),
+            ]),
+          ),
         if (mods.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Wrap(spacing: 6, runSpacing: 6, children: [
-              _chip('All ($count)', only.isEmpty, () => setState(() => only = '')),
-              for (final m in mods) _chip('${_label(m)} (${res[m]!.length})', only == m, () => setState(() => only = m)),
+              _chip('All ($count)', only.isEmpty, () => _only('')),
+              for (final m in mods) _chip('${_label(m)} (${res[m]!.length})', only == m, () => _only(m)),
             ]),
           ),
         Flexible(
           child: q.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(22),
-                  child: Text('Type a party name, mobile or GST number (a party opens its ledger), a bank name, a number (GST-0012, RCP-0005, PAY-0003, PUR-0010) or an amount (4500).', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+                  child: Text('Type a party name, mobile or GST number (a party opens its ledger), a bank name, "STP", a number (GST-0012, RCP-0005, PAY-0003, PUR-0010) or an amount (4500).${desktopApp ? '\n↑ ↓ choose a result · Enter opens it · Esc closes' : ''}', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
                 )
               : shown.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(22),
-                  child: Text('Nothing found for "$q"', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
+                  child: Text(loadingBook ? 'Searching all entries…' : 'Nothing found for "$q"', style: ts(size: 13, color: C.mu), textAlign: TextAlign.center),
                 )
               : ListView.separated(
+                  controller: sc,
                   shrinkWrap: true,
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
                   itemCount: shown.length,
                   separatorBuilder: (_, __) => Container(height: 1, color: C.bdCard, margin: const EdgeInsets.symmetric(horizontal: 6)),
-                  itemBuilder: (_, i) => _row(shown[i]),
+                  itemBuilder: (_, i) => _row(shown[i], i),
                 ),
         ),
       ],
+    ),
     );
   }
 
   String _label(String m) => m == 'Challan' ? 'Challan' : m;
 
-  Widget _chip(String t, bool on, VoidCallback tap) => InkWell(mouseCursor: kClick, 
+  Widget _chip(String t, bool on, VoidCallback tap) => InkWell(mouseCursor: kClick,
+    canRequestFocus: false,
     borderRadius: BorderRadius.circular(999),
     onTap: tap,
     child: Container(
@@ -386,30 +530,45 @@ class _GlobalSearchState extends State<_GlobalSearch> {
     ),
   );
 
-  Widget _row(SearchHit h) => InkWell(mouseCursor: kClick, 
-    key: ValueKey('hit-${h.module}-${h.no}-${str(h.row['id'])}'),
-    borderRadius: BorderRadius.circular(8),
-    onTap: () => _pick(h),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-      child: Row(children: [
-        SizedBox(width: isPhone(context) ? 92 : 104, child: Align(alignment: Alignment.centerLeft, child: Tag(h.module, icon: _ICON[h.module]))),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(h.name.ifEmpty('–'), style: ts(size: 14, w: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text(
-              [if (h.no.isNotEmpty) h.no, if (h.date.isNotEmpty) fmtD(h.date), if (h.sub.isNotEmpty) h.sub].join(' · '),
-              style: ts(size: 12, color: C.mu),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ]),
-        ),
-        if (!h.amount.isNaN) Text(money(h.amount), style: ts(size: 14, w: FontWeight.w700)),
-        const SizedBox(width: 6),
-        Ic('ChevronRight', size: 15, color: C.mu),
-      ]),
+  Widget _row(SearchHit h, int i) {
+    final on = i == hi;
+    return Container(
+      key: _rowKeys.putIfAbsent(i, () => GlobalKey()),
+      decoration: BoxDecoration(
+        color: on ? C.acSoft : null,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: on ? C.ac : Colors.transparent, width: 1.4),
+      ),
+      child: InkWell(mouseCursor: kClick,
+      key: ValueKey('hit-${h.module}-${h.no}-${str(h.row['id'])}'),
+      canRequestFocus: false, // round 146: the cursor stays in the search box; ↑ / ↓ pick the result
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => _pick(h),
+      onHover: (v) {
+        if (v && hi != i) setState(() => hi = i);
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        child: Row(children: [
+          SizedBox(width: isPhone(context) ? 92 : 104, child: Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, child: Tag(h.module, icon: _ICON[h.module])))),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(h.name.ifEmpty('–'), style: ts(size: 14, w: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(
+                [if (h.no.isNotEmpty) h.no, if (h.date.isNotEmpty) fmtD(h.date), if (h.sub.isNotEmpty) h.sub].join(' · '),
+                style: ts(size: 12, color: C.mu),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ]),
+          ),
+          if (!h.amount.isNaN) Text(money(h.amount), style: ts(size: 14, w: FontWeight.w700)),
+          const SizedBox(width: 6),
+          Ic(on ? 'CornerDownLeft' : 'ChevronRight', size: 15, color: on ? C.ac : C.mu),
+        ]),
+      ),
     ),
-  );
+    );
+  }
 }

@@ -84,7 +84,9 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     }
   }
 
-  M get _q => {'account': a, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to};
+  // round 146: STP = only the money paid / received through the STP account (via=Cash); the bill is still sent for an
+  // older server
+  M get _q => {'account': a, 'bill': bf == 'ALL' ? '' : bf, if (bf == 'CASH') 'via': 'Cash', 'from': from, 'to': to};
 
   Future<void> exportCsv() async {
     var rows = maps(d['rows']);
@@ -140,7 +142,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
     final isAll = a == 'ALL';
     final co = str(firstSettings(db)?['name']).ifEmpty('Accounting');
     final name = isAll ? 'All accounts' : acc(db, a);
-    final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'STP account'].join(' · ');
+    final period = [if (from.isNotEmpty) 'From ${fmtD(from)}', if (to.isNotEmpty) 'To ${fmtD(to)}', if (bf != 'ALL') bf == 'GST' ? 'GST account' : 'STP – paid / received in STP'].join(' · ');
     final op = n0(top['opening']), cl = n0(top['closing']);
     // round 21: DD-MM-YYYY dates; no Bill / Details columns – GST Debit, GST Credit, Cash Debit and Cash Credit instead
     final cols = ledgerPdfCols(rows, balance: !isAll, first: !isAll && (op != 0 || from.isNotEmpty) ? [from.isNotEmpty ? dmy(from) : '', 'Opening balance', '', '', '', '', crdr(op)] : null);
@@ -163,7 +165,7 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
   Widget build(BuildContext context) {
     final A = [
       ['ALL', 'All accounts'],
-      ...accounts(db).map((x) => [x, acc(db, x)]),
+      ...accounts(db).map((x) => [x, accOpt(db, x)]),
       ...maps(db['parties']).map((p) => ['P:${p['id']}', pname(db, p['id'])]),
     ];
     final fk = jsonOf([a, from, to, bf]);
@@ -1414,7 +1416,19 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     // round 140: WhatsApp Message Settings / GST Data API only when the Super Admin allows them for the shop
     if (shopModOn(ctl.me, 'waSettings')) ...[const SizedBox(height: 14), _whatsapp()],
     if (shopModOn(ctl.me, 'gstApi')) ...[const SizedBox(height: 14), _gst()],
+    // round 148 (desktop app): the keyboard shortcuts – the Tally keys first, then the app's own (the same list as F1)
+    if (desktopApp) ...[const SizedBox(height: 14), _keys()],
   ]);
+
+  Widget _keys() => AppCard(
+        title: 'Keyboard Shortcuts',
+        ic: 'Keyboard',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('The whole app works from the keyboard, like Tally. The Tally keys (F2, F4–F9, Alt + G, Ctrl + A, Ctrl + Q, Alt + C, Alt + P, Alt + D …) come first in the list, then the keys of this app. F1 opens the same list on any page.', style: ts(size: Z.fsSm, color: C.tx2)),
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerLeft, child: Btn('Show all shortcuts (F1)', key: const ValueKey('settingsKeys'), icon: 'Keyboard', onTap: openKeyHelpHook)),
+        ]),
+      );
 }
 
 final Map<String, Uint8List> _logoCache = {};

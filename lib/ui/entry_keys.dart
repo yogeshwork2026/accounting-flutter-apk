@@ -23,7 +23,9 @@ class EntryKeys extends StatefulWidget {
   /// kept for older callers; round 103 has no "Accept?" box any more (Enter on the last input goes to Save)
   final String accept;
   final bool autoFocus;
-  const EntryKeys({super.key, required this.child, this.onSave, this.onAdd, this.onCancel, this.accept = 'Accept?', this.autoFocus = true});
+  /// round 149: the form opens with the keyboard on Save (a filled-in form: Enter saves it)
+  final bool startOnSave;
+  const EntryKeys({super.key, required this.child, this.onSave, this.onAdd, this.onCancel, this.accept = 'Accept?', this.autoFocus = true, this.startOnSave = false});
 
   /// the form this input is in – null on the phone app or outside an entry form
   static EntryKeysState? of(BuildContext c) => desktopApp ? c.dependOnInheritedWidgetOfExactType<_EntryScope>()?.s : null;
@@ -323,6 +325,10 @@ class EntryKeysState extends State<EntryKeys> {
     // unless an input of the form already has it
     void go() {
       if (!mounted) return;
+      if (widget.startOnSave && widget.onSave != null) {
+        if (!onButtons) toButtons();
+        return;
+      }
       if (_cur(order) == null && !onButtons) focusFirst();
     }
 
@@ -396,7 +402,8 @@ class EntryKeysState extends State<EntryKeys> {
       if (e is KeyDownEvent) save();
       return KeyEventResult.handled;
     }
-    if (ctrl && k == LogicalKeyboardKey.keyS && widget.onSave != null) {
+    // round 148 (Tally): Ctrl + A accepts (saves) the voucher, like Ctrl + S
+    if (ctrl && (k == LogicalKeyboardKey.keyS || k == LogicalKeyboardKey.keyA) && widget.onSave != null) {
       if (e is KeyDownEvent) save();
       return KeyEventResult.handled;
     }
@@ -797,7 +804,8 @@ class _ModalScope extends InheritedWidget {
 class _MBtn {
   final VoidCallback onTap;
   final bool primary;
-  _MBtn(this.onTap, this.primary);
+  final String label;
+  _MBtn(this.onTap, this.primary, [this.label = '']);
 }
 
 class ModalKeysState extends State<ModalKeys> {
@@ -823,13 +831,13 @@ class ModalKeysState extends State<ModalKeys> {
   }
 
   /// a Btn of this pop-up (called from its build); [onTap] null = disabled
-  void button(BuildContext c, VoidCallback? onTap, bool primary) {
+  void button(BuildContext c, VoidCallback? onTap, bool primary, [String label = '']) {
     final e = c as Element;
     if (onTap == null) {
       _btns.remove(e);
       if (chosen.value == e) chosen.value = null;
     } else {
-      _btns[e] = _MBtn(onTap, primary);
+      _btns[e] = _MBtn(onTap, primary, label);
     }
   }
 
@@ -885,6 +893,14 @@ class ModalKeysState extends State<ModalKeys> {
     if (t == null) return;
     chosen.value = t;
     _self.requestFocus();
+  }
+
+  /// round 149: the keyboard onto the pop-up's button named [label] (the filter's Reset); false when there is none
+  bool chooseButton(String label) {
+    final e = buttons.where((x) => _btns[x]?.label.toLowerCase() == label.toLowerCase()).firstOrNull;
+    if (e == null) return false;
+    toButtons(e);
+    return true;
   }
 
   void press([Element? e]) {

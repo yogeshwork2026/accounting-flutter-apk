@@ -85,7 +85,7 @@ class _TransferFormState extends State<TransferForm> {
   @override
   Widget build(BuildContext context) {
     // round 91: in GST only view the STP account is not offered
-    final opts = moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, acc(db, a)]).toList();
+    final opts = moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, accOpt(db, a)]).toList();
     final fromOpts = [
       if (!Api.gstOnly) ['Cash', acc(db, 'Cash'), 'available ${money(availToPay(db, 'Cash'))}'],
       ...banksThatCanPay(db, f['amt'], init?['cr']).map((b) => [str(b['id']), acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}']),
@@ -256,7 +256,7 @@ class _TransfersPageState extends State<TransfersPage> with Refetch {
                   width: isPhone(context) ? double.infinity : 220,
                   child: Fld(l: 'Account', ns: true, v: ac, c: (v) => setState(() => ac = v), o: [
                     ['', 'All accounts'],
-                    ...moneyAccts(db).map((a) => [a, acc(db, a)])
+                    ...moneyAccts(db).map((a) => [a, accOpt(db, a)])
                   ])),
               Padding(padding: const EdgeInsets.only(bottom: 4), child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Note', maxWidth: 260)),
             ]),
@@ -1547,7 +1547,7 @@ class _JournalEntryFormState extends State<JournalEntryForm> with Refetch {
             const ['', 'Select the bank / cash account'],
             // round 87: on the Credit side (money goes out) only the accounts that can pay the line's amount, and every
             // OD account whatever the amount; the Debit side (money comes in) lists them all
-            for (final a in _bankOpts(side, l)) [a, '${acc(db, a)} · ${money(bal(db, a))}'],
+            for (final a in _bankOpts(side, l)) [a, '${accOpt(db, a)} · ${money(bal(db, a))}'],
           ],
           hint: geJNature(side, kind)),
       _ => Fld(
@@ -1882,37 +1882,85 @@ class GeSearch extends StatefulWidget {
 
 class GeHit {
   final String kind, value, bill, name, cat;
-  const GeHit(this.kind, this.value, this.name, this.cat, [this.bill = '']);
+  /// round 146: more words the item is found by (a party's company, code, mobile, city)
+  final String more;
+  const GeHit(this.kind, this.value, this.name, this.cat, [this.bill = '', this.more = '']);
+}
+
+/// round 146: a party is also found by its company, code, mobile numbers and city
+String _geMore(M p) => [p['company'], p['code'], p['mobile'], p['altMobile'], p['altMobile2'], p['city'], p['group'] ?? p['area']].where(truthy).map(str).join(' ');
+
+/// round 146: the General Entry search – every match (not only the first 10 in book order), best first: a name that
+/// starts with the words typed, then a word of the name that starts with them, then the rest (parties before the
+/// other kinds when equal). A party's GST and STP lines stay together.
+List<GeHit> geFind(List<GeHit> all, String q) {
+  if (q.trim().isEmpty) return const [];
+  final found = smartFilter(all, q, (GeHit h) => '${h.name} ${h.cat} ${h.more}');
+  final t = q.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  int rank(GeHit h) {
+    final n = h.name.toLowerCase();
+    if (n == t) return 0;
+    if (n.startsWith(t)) return 1;
+    if (RegExp('(^|[^a-z0-9])${RegExp.escape(t)}').hasMatch(n)) return 2;
+    if (n.contains(t)) return 3;
+    return 4;
+  }
+
+  final idx = {for (var i = 0; i < found.length; i++) found[i]: i};
+  final l = [...found]..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      if (r != 0) return r;
+      final k = (a.kind == 'party' ? 0 : 1).compareTo(b.kind == 'party' ? 0 : 1);
+      if (k != 0) return k;
+      return idx[a]!.compareTo(idx[b]!);
+    });
+  return l;
 }
 
 /// every party / expense / income / bank a General Entry line may take, for [GeSearch]
 List<GeHit> geHits(M db, M heads) => [
-  for (final p in partiesOf(db).where((p) => !truthy(p['inactive']))) ...[
-    GeHit('party', str(p['id']), str(p['name']), 'Party · GST${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'GST'),
-    if (!Api.gstOnly && !stpHidden()) GeHit('party', str(p['id']), str(p['name']), 'Party · STP${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'CASH'),
+  for (final p in partiesOf(db).where((p) => !truthy(p['inactive']) && str(p['name']).trim().isNotEmpty)) ...[
+    GeHit('party', str(p['id']), str(p['name']), 'Party · GST${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'GST', _geMore(p)),
+    if (!Api.gstOnly && !stpHidden()) GeHit('party', str(p['id']), str(p['name']), 'Party · STP${p['type'] == 'Supplier' ? ' · Creditor' : ' · Debtor'}', 'CASH', _geMore(p)),
   ],
   for (final h in books.catsOf(heads, 'Expense', db)) GeHit('expense', h, h, 'Expense'),
   for (final h in books.catsOf(heads, 'Income', db)) GeHit('income', h, h, 'Income'),
-  for (final a in moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash'))) GeHit('bank', a, acc(db, a), a == 'Cash' ? 'Cash' : 'Bank'),
+  for (final a in moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash'))) GeHit('bank', a, accOpt(db, a), a == 'Cash' ? 'Cash' : 'Bank'),
 ];
 
 class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
   @override
   FocusNode get entryFocus => widget.focus;
   final ctl = TextEditingController();
+  final _sc = ScrollController();
+  final _keys = <int, GlobalKey>{};
   int hi = 0;
   List<GeHit> found = const [];
 
   @override
   void dispose() {
     ctl.dispose();
+    _sc.dispose();
     super.dispose();
   }
 
+  // round 146: every party that matches (best first, up to 60) in a list that scrolls – it used to show only the first
+  // 10 matches in book order, so a party could be missing when others matched first
   void _find(String q) {
     setState(() {
       hi = 0;
-      found = q.trim().isEmpty ? const [] : smartFilter(widget.hits(), q, (GeHit h) => '${h.name} ${h.cat}').take(10).toList();
+      found = geFind(widget.hits(), q).take(60).toList();
+    });
+    if (_sc.hasClients) _sc.jumpTo(0);
+  }
+
+  void _hiTo(int n) {
+    setState(() => hi = n);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _keys[hi]?.currentContext;
+      if (c != null && c.mounted) Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      final c2 = _keys[hi]?.currentContext;
+      if (c2 != null && c2.mounted) Scrollable.ensureVisible(c2, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
     });
   }
 
@@ -1928,11 +1976,11 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
     if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) return KeyEventResult.ignored;
     final k = e.logicalKey;
     if (k == LogicalKeyboardKey.arrowDown && found.isNotEmpty) {
-      setState(() => hi = math.min(found.length - 1, hi + 1));
+      _hiTo(math.min(found.length - 1, hi + 1));
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.arrowUp && found.isNotEmpty) {
-      setState(() => hi = math.max(0, hi - 1));
+      _hiTo(math.max(0, hi - 1));
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.escape && ctl.text.isNotEmpty) {
@@ -1990,8 +2038,14 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
           child: found.isEmpty
               ? Padding(padding: const EdgeInsets.all(8), child: Text('No party, expense, income or bank matches “${ctl.text.trim()}”', style: ts(size: Z.fsXs, color: C.mu)))
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: SingleChildScrollView(
+                      controller: _sc,
+                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (var n = 0; n < found.length; n++)
                     MouseRegion(
+                      key: _keys.putIfAbsent(n, () => GlobalKey()),
                       cursor: SystemMouseCursors.click,
                       onEnter: (_) => setState(() => hi = n),
                       child: GestureDetector(
@@ -2010,6 +2064,9 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
                         ),
                       ),
                     ),
+                      ]),
+                    ),
+                  ),
                   Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 2), child: Text(desktopApp ? '↑ ↓ choose · Enter adds the line · Esc clears' : 'Tap a result to add the line', style: ts(size: 11, color: C.mu))),
                 ]),
         ),

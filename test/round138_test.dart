@@ -71,7 +71,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('entry list: the first entry is picked, ↑ / ↓ / Tab move, Enter opens', (t) async {
+  testWidgets('entry list: the first entry is picked, ↑ / ↓ move, Enter opens', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final opened = <int>[];
     await show(
@@ -88,7 +88,7 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown); // round 149: Tab switches the page's tabs, ↑ / ↓ move entries
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pump();

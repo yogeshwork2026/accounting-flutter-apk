@@ -18,7 +18,7 @@ M headEntry(M f, String kind) => kind == 'Income'
     : {...V('Expense', 'Expense', f['mode'], f['amt'], str(f['nar']).trim()), 'date': f['date'], 'cat': f['cat']};
 
 // round 91: in GST only view the STP account is not offered (cash expenses, incomes and transfers are STP entries)
-List<List<dynamic>> payRecModes(M db) => [...moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, acc(db, a)]), ['Cheque', 'Cheques in hand']];
+List<List<dynamic>> payRecModes(M db) => [...moneyAccts(db).where((a) => !(Api.gstOnly && a == 'Cash')).map((a) => [a, accOpt(db, a)]), ['Cheque', 'Cheques in hand']];
 List<List<dynamic>> payFromModes(M db, dynamic amt, dynamic keep) => [
       if (!Api.gstOnly) ['Cash', 'STP', 'available ${money(availToPay(db, 'Cash'))}'],
       ...banksThatCanPay(db, amt, keep).map((b) => [b['id'], acc(db, b['id']), 'available ${money(availToPay(db, str(b['id'])))}']),

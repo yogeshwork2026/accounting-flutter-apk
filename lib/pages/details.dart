@@ -16,11 +16,12 @@ import 'doc.dart' show docTotals, openDoc;
 import 'parties.dart' show openPartyLedger;
 import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
-import 'payments.dart' show modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment;
+import 'challans.dart' show ReturnForm;
+import 'payments.dart' show duplicateMoneyVoucher, modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment, convertMoneyVoucher;
 import 'books.dart' show HeadEntryForm;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm;
-import 'print.dart' show openPrint;
+import 'print.dart' show openPrint, shareDoc;
 import 'purchases.dart' show openPurchaseView, payBreakdown, payLabel, openPurchaseForm, needPurchase;
 import '../core/store.dart' show DataLayer;
 
@@ -593,6 +594,39 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> with Refetch {
   M get db => store.db!;
   String get kind => widget.kind;
+  // round 148: the receipt / payment on show, for F5 / F6 (convert it, Tally style)
+  static _DetailPageState? _money;
+  M? _mv;
+
+  @override
+  void dispose() {
+    if (_top == this) _top = null;
+    if (_money == this) _money = null;
+    super.dispose();
+  }
+
+  /// F5 on a receipt → payment, F6 on a payment → receipt (only when this page is the top one)
+  static bool convertKey(String fkey) {
+    final s = _money;
+    if (s == null || !s.mounted || s._mv == null || s.ctlBusy) return false;
+    if (ModalRoute.of(s.context)?.isCurrent != true) return false;
+    final rc = s.kind == 'receipt';
+    if ((fkey == 'F5') != rc) return false; // F5 converts a receipt, F6 a payment
+    final v = s._mv!;
+    if (v['id'] == null || !canMod(ctl.me, rc ? 'receipt' : 'payment', 'd') || !canMod(ctl.me, rc ? 'payment' : 'receipt', 'a')) {
+      notify(NO_ACCESS);
+      return true;
+    }
+    s.ctlBusy = true;
+    convertMoneyVoucher(v, fromReceipt: rc).then((ok) {
+      if (!s.mounted) return;
+      s.ctlBusy = false;
+      if (ok) Navigator.of(s.context).pop();
+    });
+    return true;
+  }
+
+  bool ctlBusy = false;
   List<M> hist = [], hist2 = [];
   bool busy = true;
   String from = '', to = ''; // round 17: date filter of a party's challans / purchases
@@ -654,7 +688,35 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   }
 
   // ───────── building blocks ─────────
-  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc}) => AppCard(
+  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc}) {
+    _top = this;
+    _acts = [for (final b in actions.whereType<Btn>()) if (b.onTap != null) ((b.label ?? '').toLowerCase(), b.onTap!)];
+    return _head0(title, sub, tags, actions, ic: ic, tc: tc);
+  }
+
+  // round 148 (Tally keys on a details page): Alt + P print, Alt + W share (WhatsApp), Alt + D delete, Alt + E edit
+  static _DetailPageState? _top;
+  List<(String, VoidCallback)> _acts = const [];
+  static bool actKey(String what) {
+    final s = _top;
+    if (s == null || !s.mounted || ModalRoute.of(s.context)?.isCurrent != true) return false;
+    bool has(String l, List<String> w) => w.any((x) => l == x || l.startsWith('$x ') || l.endsWith(' $x') || l.contains(' $x '));
+    final words = switch (what) {
+      'print' => const ['print', 'voucher'],
+      'share' => const ['share'],
+      'delete' => const ['delete'],
+      'edit' => const ['edit', 'edit / move'],
+      'duplicate' => const ['duplicate'],
+      'return' => const ['return'],
+      _ => const <String>[],
+    };
+    final a = s._acts.where((x) => has(x.$1, words)).firstOrNull;
+    if (a == null) return false;
+    a.$2();
+    return true;
+  }
+
+  Widget _head0(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc}) => AppCard(
     child: Wrap(
       spacing: 14,
       runSpacing: 10,
@@ -948,6 +1010,16 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
+            // round 149: Share (WhatsApp) and Sale return here too, as on the list (Alt + W / Ctrl + F8)
+            Btn('Share', icon: 'Share2', tip: 'Share as PDF (Alt + W)', onTap: () => shareDoc(() => openPrint(c, q ? 'quote' : 'challan'))),
+            if (!q && isAdmin(ctl.me) && live(c) && !truthy(c['ret']) && !truthy(c['deleted']) && c['id'] != null)
+              Btn('Return', icon: 'RotateCcw', tip: 'Sale return – credit note (Ctrl + F8)', onTap: () async {
+                if (!await store.need(parties: [c['party']])) return;
+                if (!mounted) return;
+                final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
+                final r = await openModal<bool>((ctx) => ReturnForm(c: h), title: 'Sale return · ${c['no']}', wide: true);
+                if (r == true) store.up();
+              }),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
             // round 135: Edit opens the challan / sale form with this one loaded (as on the Challans / Sales list)
             if (_canEditDoc(c)) Btn('Edit', icon: 'Pencil', onTap: () => _editDoc(c)),
@@ -1577,6 +1649,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             // round 39: edit / delete an expense, income, transfer or general entry here (its list rows open this page)
             // round 46: print an expense, income, transfer or general entry
             if (_entryPage(v) != null) Btn('Print', icon: 'Printer', onTap: () => _printEntry(v)),
+            // round 148: the list's Share is here too (every action of a list row is on its details page)
+            if (_entryPage(v) != null) Btn('Share', icon: 'Share2', tip: 'Share as PDF', onTap: () => shareDoc(() => _printEntry(v))),
             if (_entryPage(v) case final pg? when _canEdit(pg) && v['id'] != null) ...[
               if (canMod(ctl.me, _modOf(pg), 'e')) Btn('Edit', icon: 'Pencil', onTap: () => _editEntry(v)),
               if (canMod(ctl.me, _modOf(pg), 'd')) Btn.bad('Delete', icon: 'Trash', onTap: () => _deleteEntry(v)),
@@ -1740,6 +1814,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   // ───────── receipt / payment ─────────
   Widget _voucher(M v) {
     final rc = kind == 'receipt';
+    _money = this;
+    _mv = v;
     final partyAcc = rc ? str(v['cr']) : str(v['dr']), party = partyAcc.startsWith('P:') ? partyAcc.substring(2) : '';
     final p = partyById(db, party) ?? {};
     final no = str(rc ? (widget.row['no'] ?? v['ref'] ?? v['vno']) : (v['vno'] ?? v['ref']));
@@ -1753,6 +1829,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [billTag(str(v['bill'])), toneTag(money(v['amt']), rc ? 'ok' : 'warn')],
           [
             Btn(rc ? 'Receipt voucher' : 'Payment voucher', icon: 'Printer', onTap: () => rc ? openRcptView(widget.row) : openPayView(v)),
+            Btn('Share', icon: 'Share2', tip: 'Share as PDF', onTap: () => shareDoc(() => rc ? openRcptView(widget.row) : openPayView(v))), // round 148
             // round 38: edit the receipt here too, or move it to another customer
             // a Godown user never edits an entry (the server refuses it too)
             if (rc && v['id'] != null && ctl.me != null && !isGodown(ctl.me) && pagesOf(ctl.me!, db).contains('Customer Payments') && canMod(ctl.me, 'receipt', 'e'))
@@ -1781,6 +1858,12 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 if (ok && mounted) Navigator.of(context).pop();
               }),
             if (party.isNotEmpty) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(party)),
+            // round 149 (Tally Alt + 2): the same receipt / payment once more – a new entry, filled in, keyboard on Save
+            if (v['id'] != null && party.isNotEmpty && canMod(ctl.me, rc ? 'receipt' : 'payment', 'a'))
+              Btn('Duplicate', icon: 'FileText', tip: 'A new ${rc ? 'receipt' : 'payment'} with the same details (Alt + 2)', onTap: () => duplicateMoneyVoucher(v, receipt: rc)),
+            // round 148: F5 / F6 (Tally) – the same as a button
+            if (v['id'] != null && party.isNotEmpty && canMod(ctl.me, rc ? 'receipt' : 'payment', 'd') && canMod(ctl.me, rc ? 'payment' : 'receipt', 'a'))
+              Btn(rc ? 'Make payment (F5)' : 'Make receipt (F6)', icon: 'Repeat', tip: rc ? 'Turn this receipt into a payment: same party, amount and date; the receipt is deleted after the payment is saved' : 'Turn this payment into a receipt: same party, amount and date; the payment is deleted after the receipt is saved', onTap: () => convertKey(rc ? 'F5' : 'F6')),
           ],
           ic: rc ? 'ArrowDownLeft' : 'ArrowUpRight',
         ),
@@ -2150,3 +2233,9 @@ class InvoiceLines extends StatelessWidget {
     );
   }
 }
+
+/// round 148: F5 / F6 on an open receipt / payment details page – see [convertMoneyVoucher]
+bool convertOpenMoneyVoucher(String fkey) => _DetailPageState.convertKey(fkey);
+
+/// round 148: Alt + P / W / D / E on a details page – see [_DetailPageState.actKey]
+bool detailActKey(String what) => _DetailPageState.actKey(what);

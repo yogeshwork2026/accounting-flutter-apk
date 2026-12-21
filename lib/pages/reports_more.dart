@@ -340,7 +340,7 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
 
   List<List<dynamic>> get accts => [
     ['Cash', 'STP'],
-    ...banks(db).map((b) => [str(b['id']), fmtBankName(b['name'], str(b['kind']).ifEmpty('Bank'))]),
+    ...banks(db).map((b) => [str(b['id']), accOpt(db, b['id'])]),
   ];
   static const _sides = [
     ['Dr', 'Dr – Money in hand / account'],
@@ -661,7 +661,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   );
 
 
-  String get _filterNote => [_period, if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
+  String get _filterNote => [_period, if (tab == 'recv') 'Receivable only', if (tab == 'pay') 'Payable only', if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
 
   /// round 21: the Debtors & Creditors PDF of one category, or of all categories together ('')
   /// round 112: how = 'print' (printer dialog), 'download' (saved PDF) or 'share' (the phone's share sheet)
@@ -670,15 +670,17 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     List<M> rows;
     setState(() => pdfBusy = true);
     try {
-      rows = await _allRows(g);
+      rows = await _allRows(g, side: tab); // round 146: only the Receivable / Payable rows when that filter is on
     } catch (e) {
       return notify(e is ApiError ? e.message : 'Could not load the debtors and creditors');
     } finally {
       if (mounted) setState(() => pdfBusy = false);
     }
-    if (rows.isEmpty) return notify('No debtors or creditors${g.isEmpty ? '' : ' in $g'} for this period');
-    final name = 'Debtors-Creditors-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
-    Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp);
+    final what = tab == 'recv' ? 'receivables' : tab == 'pay' ? 'payables' : 'debtors or creditors';
+    if (rows.isEmpty) return notify('No $what${g.isEmpty ? '' : ' in $g'} for this period');
+    final kind = tab == 'recv' ? 'Receivable' : tab == 'pay' ? 'Payable' : 'Debtors-Creditors';
+    final name = '$kind-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
+    Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp, side: tab);
     switch (how) {
       case 'print':
         return printPdfNow(name, build);
@@ -835,7 +837,23 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             final x = asMap(sGroups[g]);
             return (g, n0(x['recv']).toInt(), n0(x['recvTotal']), n0(x['pay']).toInt(), n0(x['payTotal']));
           }(),
-      ].where((x) => x.$2 > 0 || x.$4 > 0 || (tf.isEmpty && lf.isEmpty && q.isEmpty)).toList();
+      ].where((x) => tab == 'recv' ? x.$2 > 0 : tab == 'pay' ? x.$4 > 0 : x.$2 > 0 || x.$4 > 0 || (tf.isEmpty && lf.isEmpty && q.isEmpty)).toList();
+      // round 146: Receivable / Payable – only that side's columns; a click on an amount opens that side's parties
+      final rOnly = tab == 'recv', pOnly = tab == 'pay';
+      void openSide(String g, String side) => setState(() {
+            gf = g;
+            vw = 'list';
+            tab = side;
+            page = 1;
+          });
+      Widget amt(String g, String side, double v, Color col) => Hover(
+            key: ValueKey('dcAmt-$side-$g'),
+            onTap: () => openSide(g, side),
+            builder: (h) => Text(
+              money(v),
+              style: ts(w: FontWeight.w600, color: col).copyWith(decoration: h ? TextDecoration.underline : null, decorationColor: col),
+            ),
+          );
       final allA = rowsC.fold<int>(0, (a, x) => a + x.$2), allB = rowsC.fold<int>(0, (a, x) => a + x.$4);
       final allAT = r2(rowsC.fold<double>(0, (a, x) => a + x.$3)), allBT = r2(rowsC.fold<double>(0, (a, x) => a + x.$5));
       String net(double n) =>
@@ -848,13 +866,17 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       return Tbl(
         loading: busyAll,
         empty: 'No debtors or creditors',
-        cardKeys: const ['Debtors', 'To receive', 'Creditors', 'To pay', 'Net'],
+        cardKeys: rOnly ? const ['Debtors', 'To receive'] : pOnly ? const ['Creditors', 'To pay'] : const ['Debtors', 'To receive', 'Creditors', 'To pay', 'Net'],
         onRow: (i) => setState(() {
           gf = rowsC[i].$1;
           vw = 'list';
         }),
-        h: const ['S No', 'Area / category', 'Debtors', 'To receive', 'Creditors', 'To pay', 'Net', ''],
-        numCols: const {2, 3, 4, 5, 6},
+        h: rOnly
+            ? const ['S No', 'Area / category', 'Debtors', 'To receive', '']
+            : pOnly
+            ? const ['S No', 'Area / category', 'Creditors', 'To pay', '']
+            : const ['S No', 'Area / category', 'Debtors', 'To receive', 'Creditors', 'To pay', 'Net', ''],
+        numCols: rOnly || pOnly ? const {2, 3} : const {2, 3, 4, 5, 6},
         // round 30: skeleton cards (not rows of ₹0.00) until every party's balance is in
         rows: [
           if (!busyAll)
@@ -878,17 +900,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     Text(g.ifEmpty('No category'), style: ts(w: FontWeight.w700)),
                   ],
                 ),
-                '$a',
-                Text(
-                  money(at),
-                  style: ts(w: FontWeight.w600, color: C.ok),
-                ),
-                '$b',
-                Text(
-                  money(bt),
-                  style: ts(w: FontWeight.w600, color: C.warn),
-                ),
-                Text(
+                if (!pOnly) ...['$a', amt(g, 'recv', at, C.ok)],
+                if (!rOnly) ...['$b', amt(g, 'pay', bt, C.warn)],
+                if (!rOnly && !pOnly) Text(
                   net(n),
                   style: ts(
                     w: FontWeight.w700,
@@ -920,7 +934,13 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               ];
             }(),
         ],
-        foot: busyAll || rowsC.isEmpty ? null : ['', 'All categories', '$allA', money(allAT), '$allB', money(allBT), net(r2(allAT - allBT)), ''],
+        foot: busyAll || rowsC.isEmpty
+            ? null
+            : rOnly
+            ? ['', 'All categories', '$allA', money(allAT), '']
+            : pOnly
+            ? ['', 'All categories', '$allB', money(allBT), '']
+            : ['', 'All categories', '$allA', money(allAT), '$allB', money(allBT), net(r2(allAT - allBT)), ''],
       );
     }
 
@@ -936,8 +956,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             c: (v) => setState(() => tab = v),
             o: [
               // round 62: the number of parties each tab shows (category, search and filters applied)
-              ['recv', sides.isEmpty ? 'Debtors' : 'Debtors (${n0(sides['recv']).toInt()})', 'ArrowDownLeft'],
-              ['pay', sides.isEmpty ? 'Creditors' : 'Creditors (${n0(sides['pay']).toInt()})', 'ArrowUpRight'],
+              // round 146: the Receivable / Payable filters (debtors = receivable, creditors = payable)
+              ['recv', sides.isEmpty ? 'Receivable' : 'Receivable (${n0(sides['recv']).toInt()})', 'ArrowDownLeft'],
+              ['pay', sides.isEmpty ? 'Payable' : 'Payable (${n0(sides['pay']).toInt()})', 'ArrowUpRight'],
               ['all', sides.isEmpty ? 'Both' : 'Both (${n0(sides['all']).toInt()})', 'Scale'],
             ],
           ),
@@ -1120,6 +1141,19 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               // the categories as tabs, the same as on the Debtors and Creditors pages
               catTabs,
               if (catView) ...[
+                // round 146: the Receivable / Payable filter on the category rows too (Print / Download follow it)
+                HScroll(
+                  thin: true,
+                  child: TabsBar(
+                    v: tab,
+                    c: (v) => setState(() => tab = v),
+                    o: [
+                      ['recv', busyAll ? 'Receivable' : 'Receivable (${n0(sm['recvCount']).toInt()})', 'ArrowDownLeft'],
+                      ['pay', busyAll ? 'Payable' : 'Payable (${n0(sm['payCount']).toInt()})', 'ArrowUpRight'],
+                      ['all', 'Both', 'Scale'],
+                    ],
+                  ),
+                ),
                 // round 133 (update): no help text and no Share Statement button on top – Share Statement is in each category's ⋮
                 catTable(),
               ] else ...[

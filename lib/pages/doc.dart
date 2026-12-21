@@ -745,6 +745,8 @@ class _DocFormState extends State<DocForm> {
   final _ek = GlobalKey<EntryKeysState>(); // round 103 (desktop): the keyboard layer of this form
   M get db0 => store.db!;
   M? get init => widget.init;
+  /// round 148: GST + STP mode, a new challan / sale – the cursor starts on the Bill type (Tax or STP is picked first)
+  bool get _billFirst => desktopApp && !Api.gstOnly && init == null && kind != 'quote';
   String get kind => widget.kind;
   bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
   bool get kc => kind != 'quote';
@@ -947,7 +949,8 @@ class _DocFormState extends State<DocForm> {
 
   /// round 103 (desktop): only one bill type (GST mode → Tax Challan) – it is picked by itself
   void _oneBill() {
-    if (desktopApp && Api.gstOnly && bill.isEmpty) bill = 'GST';
+    // round 148: GST mode – GST / Tax is the bill type on every device
+    if (Api.gstOnly && bill.isEmpty) bill = 'GST';
   }
 
   double base(M d, M l) => truthy(l['pid']) ? n0(lineVals(prod(d, l['pid']), l)['qty']) : 0;
@@ -1360,7 +1363,7 @@ class _DocFormState extends State<DocForm> {
               cols: 1,
               children: [
                 BillChoice(
-                  first: false, // round 141: the cursor starts on the Party ledger (Customer)
+                  first: _billFirst, // round 141: the cursor starts on the Party ledger (Customer); round 148: GST + STP mode – on the Bill type
                   v: bill,
                   c: (v) => setState(() {
                     switchMode(v, inc); // round 29: the lines are worked out again for Tax / Cash
@@ -1386,7 +1389,7 @@ class _DocFormState extends State<DocForm> {
                   children: [
                     // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
                     PartyBox(
-                      first: true, // round 141: the Party ledger has the cursor when the form opens and its list opens (Tally)
+                      first: !_billFirst, // round 141: the Party ledger has the cursor when the form opens and its list opens (Tally)
                       l: 'Customer',
                       req: true,
                       v: party,
@@ -1715,8 +1718,10 @@ class _DocFormState extends State<DocForm> {
   /// taken off) is changed on the form too, so the two always show the same quantity
   /// round 64: a product on two or more lines is not ticked on the page (its lines are changed on the form); ticking it
   /// there adds one more line of it
+  /// round 148 (desktop app): the page always ADDS – a product picked again goes on a new line (its own Qty and rate),
+  /// it no longer changes the line already there (that line is changed on the form)
   Future<void> _addMany() async {
-    final pre = docSingles(items);
+    final pre = docSingles(desktopApp ? <M>[] : items);
     final got = await pickProductsPage(stock: kc, pre: pre);
     if (got == null || !mounted) return;
     final want = {for (final (pid, q) in got) pid: q};

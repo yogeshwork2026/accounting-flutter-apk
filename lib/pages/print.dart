@@ -1553,7 +1553,7 @@ Future<void> sendPdf(String name, Future<Uint8List> Function() bytes) async {
   try {
     final dev = kDebugMode ? Platform.environment['PLY_PDFOUT'] : null;
     if (dev != null) return await savePdf(file, bytes);
-    // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+    // round 65 / 148 (Windows / Linux app): Share opens WhatsApp with the PDF ready to attach
     if (gmailShareOn) {
       Toasts.push('Preparing the PDF…', 'info');
       return await gmailSharePdf(file, await bytes());
@@ -1582,7 +1582,11 @@ Future<void> _pdfModal(_PdfView v, {String? title}) async {
 /// The Debtors & Creditors statement (the same layout as the server's round 18 PDF): company head, receivable /
 /// payable / net cards, A. Debtors and B. Creditors (grouped by category when [group] is empty, with subtotals),
 /// C. category summary. [rows] are the report rows ({p, g, c, t, side}).
-Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = '', Paper? paper}) async {
+/// round 146: [side] 'recv' = only the receivables, 'pay' = only the payables, else both (Debtors & Creditors' filter)
+Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = '', Paper? paper, String side = 'all'}) async {
+  if (side == 'recv') rows = rows.where((r) => str(r['side']) != 'pay').toList();
+  if (side == 'pay') rows = rows.where((r) => str(r['side']) == 'pay').toList();
+  final rOnly = side == 'recv', pOnly = side == 'pay';
   final pp = (paper ?? Paper.saved).forReport;
   final co = coForBill(co0, 'GST');
   final theme = await _pdfTheme();
@@ -1766,7 +1770,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
             pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
-                pw.Text('DEBTORS & CREDITORS', style: s(12, true)),
+                pw.Text(rOnly ? 'RECEIVABLE' : pOnly ? 'PAYABLE' : 'DEBTORS & CREDITORS', style: s(12, true)),
                 pw.Text(group.isEmpty ? 'All categories' : 'Category: $group', style: s(9, true, blue)),
                 pw.Text('As on ${dmy(today())} · generated $stamp', style: s(7.5, false, grey)),
                 if (filters.isNotEmpty) pw.Text(filters, style: s(7.5, false, grey)),
@@ -1777,39 +1781,50 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
         pw.SizedBox(height: 10),
         pw.Row(
           children: [
-            card('Total receivable (${recv.length})', rt, rg, rc, green),
-            pw.SizedBox(width: 8),
-            card('Total payable (${pay.length})', pt, pg, pc, amber),
-            pw.SizedBox(width: 8),
-            card(rt - pt >= 0 ? 'Net receivable' : 'Net payable', r2(rt - pt), r2(rg - pg), r2(rc - pc), blue),
+            if (!pOnly) card('Total receivable (${recv.length})', rt, rg, rc, green),
+            if (!rOnly && !pOnly) pw.SizedBox(width: 8),
+            if (!rOnly) card('Total payable (${pay.length})', pt, pg, pc, amber),
+            if (!rOnly && !pOnly) ...[
+              pw.SizedBox(width: 8),
+              card(rt - pt >= 0 ? 'Net receivable' : 'Net payable', r2(rt - pt), r2(rg - pg), r2(rc - pc), blue),
+            ],
           ],
         ),
-        ...section('A. Debtors – amount to receive', recv, green),
-        ...section('B. Creditors – amount to pay', pay, amber),
+        if (!pOnly) ...section('${rOnly ? 'A. Receivable' : 'A. Debtors'} – amount to receive', recv, green),
+        if (!rOnly) ...section('${pOnly ? 'A. Payable' : 'B. Creditors'} – amount to pay', pay, amber),
         pw.SizedBox(height: 12),
-        pw.Text('C. Summary${group.isEmpty ? ' by category' : ''}', style: s(11, true, blue)),
+        pw.Text('${rOnly || pOnly ? 'B' : 'C'}. Summary${group.isEmpty ? ' by category' : ''}', style: s(11, true, blue)),
         pw.SizedBox(height: 4),
-        pw.TableHelper.fromTextArray(
-          headers: ['Category', 'Debtors', 'Receivable', 'Creditors', 'Payable', 'Net'],
-          data: [
-            for (final g in group.isEmpty ? groups : [group])
-              () {
-                final a = recv.where((r) => group.isNotEmpty || grp(r) == g).toList(), b = pay.where((r) => group.isNotEmpty || grp(r) == g).toList();
-                final net = r2(t(a, 't') - t(b, 't'));
-                return [g, '${a.length}', money(t(a, 't')), '${b.length}', money(t(b, 't')), '${money(net.abs())} ${net >= 0 ? 'Dr' : 'Cr'}'];
-              }(),
-            ['Grand total', '${recv.length}', money(rt), '${pay.length}', money(pt), '${money(r2(rt - pt).abs())} ${rt - pt >= 0 ? 'Dr' : 'Cr'}'],
-          ],
-          border: pw.TableBorder.all(color: line, width: .5),
-          headerStyle: s(8.5, true, PdfColors.white),
-          headerDecoration: const pw.BoxDecoration(color: blue),
-          cellStyle: s(8.5),
-          cellAlignments: {for (var i = 1; i < 6; i++) i: pw.Alignment.centerRight},
-          headerAlignments: {for (var i = 1; i < 6; i++) i: pw.Alignment.centerRight},
-        ),
+        () {
+          final cols = rOnly ? 3 : pOnly ? 3 : 6;
+          List<String> sumRow(String g, List<M> a, List<M> b) {
+            final net = r2(t(a, 't') - t(b, 't'));
+            if (rOnly) return [g, '${a.length}', money(t(a, 't'))];
+            if (pOnly) return [g, '${b.length}', money(t(b, 't'))];
+            return [g, '${a.length}', money(t(a, 't')), '${b.length}', money(t(b, 't')), '${money(net.abs())} ${net >= 0 ? 'Dr' : 'Cr'}'];
+          }
+
+          return pw.TableHelper.fromTextArray(
+            headers: rOnly ? ['Category', 'Debtors', 'Receivable'] : pOnly ? ['Category', 'Creditors', 'Payable'] : ['Category', 'Debtors', 'Receivable', 'Creditors', 'Payable', 'Net'],
+            data: [
+              for (final g in group.isEmpty ? groups : [group]) sumRow(g, recv.where((r) => group.isNotEmpty || grp(r) == g).toList(), pay.where((r) => group.isNotEmpty || grp(r) == g).toList()),
+              sumRow('Grand total', recv, pay),
+            ],
+            border: pw.TableBorder.all(color: line, width: .5),
+            headerStyle: s(8.5, true, PdfColors.white),
+            headerDecoration: const pw.BoxDecoration(color: blue),
+            cellStyle: s(8.5),
+            cellAlignments: {for (var i = 1; i < cols; i++) i: pw.Alignment.centerRight},
+            headerAlignments: {for (var i = 1; i < cols; i++) i: pw.Alignment.centerRight},
+          );
+        }(),
         pw.SizedBox(height: 6),
         pw.Text(
-          'Dr = net amount to receive, Cr = net amount to pay. A party on the other side is marked, e.g. "Name (Customer)" under Creditors is a customer who paid an advance.',
+          rOnly
+              ? 'Receivable only: the parties with an amount to receive (net Dr balance).'
+              : pOnly
+              ? 'Payable only: the parties with an amount to pay (net Cr balance).'
+              : 'Dr = net amount to receive, Cr = net amount to pay. A party on the other side is marked, e.g. "Name (Customer)" under Creditors is a customer who paid an advance.',
           style: s(7.5, false, grey),
         ),
       ],
@@ -1916,7 +1931,7 @@ class _PrintFrameState extends State<PrintFrame> {
     setState(() => busy = true);
     try {
       final bytes = await (widget.shareBuild ?? widget.build)(pp);
-      // round 65 (Windows / Linux app): Share opens Gmail with the PDF ready to attach
+      // round 65 / 148 (Windows / Linux app): Share opens WhatsApp with the PDF ready to attach
       if (gmailShareOn) {
         await gmailSharePdf(file, bytes);
       } else {

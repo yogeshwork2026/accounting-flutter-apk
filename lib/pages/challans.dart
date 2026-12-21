@@ -861,7 +861,7 @@ class _ApproveFormState extends State<ApproveForm> {
   @override
   Widget build(BuildContext context) {
     final modes = [
-      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ...moneyAccts(db).map((a) => [a, accOpt(db, a)]),
       ['Cheque', 'Cheque (in hand)'],
     ];
     final amt = r2(num0(f['amt']).toDouble());
@@ -1456,7 +1456,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
   @override
   Widget build(BuildContext context) {
     final modes = [
-      ...moneyAccts(db).map((a) => [a, acc(db, a)]),
+      ...moneyAccts(db).map((a) => [a, accOpt(db, a)]),
       ['Cheque', 'Cheque (in hand)'],
     ];
     final t = deepCopy(db) as M;
