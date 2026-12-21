@@ -82,6 +82,7 @@ void main() {
       ),
     ));
     await t.pump(const Duration(milliseconds: 200));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown); // round 152: the first ↓ picks the first entry
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.pump();

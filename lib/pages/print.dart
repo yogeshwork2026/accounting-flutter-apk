@@ -21,6 +21,7 @@ import '../core/paper.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/desk_keys.dart' show backPages;
 import 'common.dart' show gmailShareOn, gmailSharePdf;
 import 'statement.dart' show savePdf;
 
@@ -44,7 +45,7 @@ Future<void> openPrint(M doc, String kind, {String part = '', int copies = 0, bo
   // round 119: a challan / sale / quotation paper needs its party's rows only (payments received); the others still the
   // whole book
   final byParty = kind == 'challan' || kind == 'sale' || kind == 'quote';
-  if (byParty && !await store.need(parties: [if (truthy(doc['party'])) doc['party']])) return; // round 120: no whole book
+  if (byParty && !await Opening.run('print', () => store.need(parties: [if (truthy(doc['party'])) doc['party']]))) return; // round 120: no whole book; round 150: loader
   // round 48: Share goes straight to the share sheet, without the print preview
   if (PrintFrame.shareNext) {
     PrintFrame.shareNext = false;
@@ -1918,8 +1919,15 @@ class _PrintFrameState extends State<PrintFrame> {
   late int copies = widget.copies > 0 ? widget.copies.clamp(1, 5) : 1;
 
   @override
+  void dispose() {
+    backPages.remove(this);
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
+    backPages.add(this); // round 150: Backspace goes back from the print view
     if (widget.autoPrint) WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 600), () { if (mounted) _print(); }));
     share = PrintFrame.shareNext;
     PrintFrame.shareNext = false;

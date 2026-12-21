@@ -14,12 +14,13 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook;
+import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook, entryPageOnTop, closeEntryPage;
 import '../ui/focus_guard.dart';
 import '../pages/registry.dart';
 import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
 import '../pages/details.dart' show convertOpenMoneyVoucher, detailActKey; // round 148: F5 / F6 convert, Alt keys on details
 import '../pages/print.dart' show openPrintSetup;
+import '../pages/dashboard.dart' show openDashCard, DASH_QUICK_HELP; // round 150: Ctrl + 1 … 0, quick keys
 import '../core/paper.dart';
 import 'ctl.dart';
 import '../core/store.dart' show DataLayer;
@@ -317,11 +318,37 @@ class _ShellState extends State<Shell> {
       if (TabsBar.keyStep(back ? -1 : 1)) return true;
     }
     // round 148 (Tally: F2 date, Alt + F2 period): the period filter of the page – the From date takes the keyboard
-    if (desktopApp && e.logicalKey == LogicalKeyboardKey.f2 && !ctrlDown && !hw.isShiftPressed) {
-      if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return false;
+    // round 150 (Tally): Page Up / Page Down on an entry's details page – the entry above / below in its list
+    if (desktopApp && !ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && (e.logicalKey == LogicalKeyboardKey.pageUp || e.logicalKey == LogicalKeyboardKey.pageDown) && entryPageOnTop()) {
+      final pc = FocusManager.instance.primaryFocus?.context;
+      final typing = pc != null && pc.mounted && (pc.widget is EditableText || pc.findAncestorStateOfType<EditableTextState>() != null);
+      if (!typing && stepOpenEntry(e.logicalKey == LogicalKeyboardKey.pageUp ? -1 : 1, closeEntryPage)) return true;
+    }
+    // round 151 (Tally): Alt + A add a voucher (ledger: the picked entry's kind; a list page: its "+ New …"), Alt + X
+    // cancel (delete) the picked entry – asked first, it can be restored from the Deleted tab
+    if (desktopApp && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed && (lb == 'A' || lb == 'X')) {
+      final pc = FocusManager.instance.primaryFocus?.context;
+      final inForm = pc != null && pc.mounted && EntryKeys.maybe(pc) != null;
+      if (!inForm) {
+        if (lb == 'A' && addVoucherKey()) return true;
+        if (lb == 'X') {
+          if (entryPageOnTop()) return detailActKey('delete') || true;
+          if (cancelVoucherKey(entryPageOnTop, () => detailActKey('delete'))) return true;
+        }
+      }
+    }
+    // round 150 (Tally ERP 9: Alt + R remove line, Alt + U restore last, Alt + S restore all) – as Ctrl + R / Ctrl + U
+    if (desktopApp && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed && (lb == 'R' || lb == 'U') && listHideKey(lb == 'R')) return true;
+    // round 150: Alt + F12 (Tally: Range filter) – the same: the period filter with its calendar, on every list page
+    final f12 = e.logicalKey == LogicalKeyboardKey.f12 && hw.isAltPressed;
+    if (desktopApp && (e.logicalKey == LogicalKeyboardKey.f2 || f12) && !ctrlDown && !hw.isShiftPressed) {
       final pc = FocusManager.instance.primaryFocus?.context;
       if (pc != null && pc.mounted && EntryKeys.maybe(pc) != null) return false; // an entry form keeps F2 (the product box)
-      return focusPagePeriod();
+      // a pop-up in front (the party ledger): only its own period choice
+      if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return focusPopPeriod() || f12;
+      if (focusPagePeriod()) return true;
+      if (f12) notify('This page has no date filter');
+      return f12;
     }
     // round 148 (Tally): Alt + P print, Alt + W share on WhatsApp, Alt + D delete, Alt + E edit – on an entry's details page
     if (desktopApp && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed) {
@@ -337,6 +364,11 @@ class _ShellState extends State<Shell> {
     }
     // round 149 (Tally): Ctrl + F8 credit note – the Sale return of the challan that is open
     if (desktopApp && ctrlDown && !hw.isAltPressed && e.logicalKey == LogicalKeyboardKey.f8 && detailActKey('return')) return true;
+    // round 151 (Tally Ctrl + F9 – Debit note): no purchase return in this app yet – say so instead of doing nothing
+    if (desktopApp && ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && e.logicalKey == LogicalKeyboardKey.f9) {
+      notify('Debit note (purchase return) is not in the app yet. For now, a General Entry or an Expense can adjust the supplier\'s account.', 'warn');
+      return true;
+    }
     // round 149 (Tally): F10 other vouchers (the Create list), F11 features (Settings), F12 configure (Print setup)
     if (desktopApp && !ctrlDown && !hw.isAltPressed && !hw.isShiftPressed && (e.logicalKey == LogicalKeyboardKey.f10 || e.logicalKey == LogicalKeyboardKey.f11 || e.logicalKey == LogicalKeyboardKey.f12)) {
       final pc = FocusManager.instance.primaryFocus?.context;
@@ -384,6 +416,20 @@ class _ShellState extends State<Shell> {
     // round 100: Ctrl shortcuts – entry forms (Ctrl + letter), pages (Ctrl + number), AI, search and this list
     // round 101: they work with a form or pop-up open too (that one is closed first) – Ctrl + S etc. stay the form's own
     final ctrl = ctrlDown && !hw.isAltPressed && !hw.isShiftPressed;
+    // round 150 (Tally): Ctrl + R on an entry list hides that entry, Ctrl + U brings back the last one hidden
+    if (desktopApp && ctrl && (lb == 'R' || lb == 'U') && listHideKey(lb == 'R')) return true;
+    // round 150: Ctrl + ` – the Dashboard from any page
+    if (desktopApp && ctrl && (e.logicalKey == LogicalKeyboardKey.backquote || e.physicalKey == PhysicalKeyboardKey.backquote)) {
+      closeOpen();
+      ctl.go('Dashboard');
+      return true;
+    }
+    // round 150: Ctrl + 1 … 9, 0 – the Dashboard cards in their order (1 = Challans, 2 = the second card …)
+    if (desktopApp && ctrl && lb != null && RegExp(r'^[0-9]$').hasMatch(lb)) {
+      closeOpen();
+      openDashCard(lb == '0' ? 10 : int.parse(lb));
+      return true;
+    }
     if (ctrl && lb != null) {
       if (lb == '/') {
         if (!_keyHelpOpen) _keyHelp();
@@ -2227,7 +2273,11 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
   // round 148: the Tally keys first (TallyPrime / Tally ERP 9), then the app's own
   ('Tally keys (the same as TallyPrime)', [
     ['Alt + G', 'Go To: a page or action (↑ / ↓ move and scroll, Enter opens)'],
-    ['F2  or  Alt + F2', 'Change the period: the filter opens on From with its calendar (Enter → To, Enter applies, Tab → Reset)'],
+    ['F2  ·  Alt + F2  ·  Alt + F12', 'Filter by date: on any list (also the party ledger and Account ledger) Custom opens with the From calendar – pick with the arrows, Enter → To\'s calendar, Enter applies (Tab → Reset)'],
+    ['Ctrl + R  (Alt + R)', 'On a list entry: asks first, Enter hides it – totals and balances are worked out without it; nothing is deleted. No entry picked: New Receipt'],
+    ['Alt + A', 'Add voucher: on a ledger a new entry of the picked entry\'s kind; on a list page its "+ New …" button'],
+    ['Ctrl + U  (Alt + U)', 'Bring back the last hidden entry (again for the one before it)'],
+    ['Page Up / Page Down', 'On an entry\'s details page: the entry above / below in the list it was opened from'],
     ['F4', 'Contra: a new Transfer between bank / STP accounts'],
     ['F5', 'Payment. On an open receipt: turn it into a payment (filled in, the keyboard on Save: Enter saves)'],
     ['F6', 'Receipt. On an open payment: turn it into a receipt (filled in, the keyboard on Save: Enter saves)'],
@@ -2248,17 +2298,31 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['Enter', 'Next field; after the last field, Save'],
     ['Backspace', 'Previous field (when the field is empty)'],
     ['Esc', 'Close / go back'],
+    ['Backspace  (not typing)', 'On a details page (challan, receipt, purchase …), a party ledger or a print view: back to the list'],
   ]),
   ('Tally keys that work differently here', [
     ['Alt + W', 'Share the open entry on WhatsApp (Tally: Ctrl + M / Alt + M e-mail)'],
     ['Alt + E', 'Edit the open entry (Tally: export; here use the PDF button)'],
     ['Alt + M', 'The left menu (Tally: e-mail)'],
     ['Ctrl + Q  on a page', 'New Quotation when no form is open'],
-    ['Ctrl + F9', 'Not here: a purchase return is made from the purchase'],
-    ['Alt + A · Alt + X', 'Not here yet: add / cancel a voucher in a list'],
+    ['Ctrl + F9', 'Debit note: not in the app yet (a message says so)'],
+    ['Alt + X', 'Cancel voucher: here it deletes the picked entry, after asking (restore it from the Deleted tab)'],
+    ['Ctrl + R  outside a list', 'New Receipt (in a list it hides the entry, as in Tally)'],
   ]),
   ('Create an entry', [for (final c in CTRL_CREATE) ['Ctrl + ${c[0]}', c[2]]]),
-  ('Open a page', [for (final c in CTRL_PAGES) ['Ctrl + ${c[0]}', navLabel(c[1])]]),
+  // round 150: Ctrl + ` the Dashboard, Ctrl + 1 … 0 its cards in their order (a card the shop does not show is skipped)
+  ('Open a page (from any page)', [
+    ['Ctrl + `', 'Dashboard'],
+    ['Ctrl + 1', 'Challans (the 1st Dashboard card)'],
+    ['Ctrl + 2', 'The 2nd Dashboard card (Day Book)'],
+    ['Ctrl + 3', 'The 3rd card (Stock in godown)'],
+    ['Ctrl + 4  /  5', 'Due Debtors  /  Locked Debtors'],
+    ['Ctrl + 6  /  7', 'Outstanding receivable  /  Outstanding payable'],
+    ['Ctrl + 8  /  9', 'Receipt  /  Payment'],
+    ['Ctrl + 0', 'The 10th card (Total sale)'],
+    ['Note', 'The numbers follow the Dashboard card order – if your shop hides a card, the next one moves up'],
+  ]),
+  ('Dashboard quick keys (not while typing in a box)', [for (final q in DASH_QUICK_HELP) q]),
   ('Anywhere', [
     ['Ctrl + I', 'Open the AI Assistant'],
     ['Ctrl + F', 'Search everything (parties, challans, entries, banks)'],
@@ -2285,8 +2349,9 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['Esc', 'Close the dropdown, pop-up or the entry; Esc again → Dashboard'],
   ]),
   ('Lists and pages', [
-    ['↑ / ↓', 'The entry above / below (the list scrolls with it); past the last / first the page scrolls'],
-    ['Enter', 'Open the entry'],
+    ['↑ / ↓', 'The entry above / below (the list scrolls with it). On the last / first entry the page scrolls and the cursor stays on it'],
+    ['↑ / ↓  from a button or the Search box', 'Onto the list\'s entries (the picked one has a purple bar and colour)'],
+    ['Enter  ·  double click', 'Open the entry (one click only picks it)'],
     ['Tab  /  Shift + Tab', 'The next / previous tab of the page (Pending → Approved → All → Deleted)'],
     ['← / →', 'The columns of the picked entry (the list scrolls sideways); on the Action column Enter goes to its buttons'],
     ['Shift + ← / →', 'Scroll a wide list sideways'],

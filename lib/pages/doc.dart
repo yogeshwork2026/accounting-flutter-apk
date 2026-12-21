@@ -713,7 +713,8 @@ void devSaveSale() {
 Future<void> openDoc(String kind, {M? init}) async {
   // round 119: only the rows of the challan's (quotation's) party are loaded; another party picked on the form is
   // loaded when it is picked
-  if (!await store.need(parties: [if (truthy(init?['party'])) init!['party']])) return;
+  // round 150: a loader while the party's rows come; a second click meanwhile is ignored
+  if (!await Opening.run(init == null ? 'form' : 'edit form', () => store.need(parties: [if (truthy(init?['party'])) init!['party']]))) return;
   final okEdit = init != null && init['status'] == 'Approved' && kind != 'quote';
   final title = kind == 'quote'
       ? (truthy(init?['id']) && quotesOf(store.db!).any((x) => eqId(x['id'], init!['id'])) ? 'Edit quotation ${init!['no']}' : 'New Quotation')
@@ -1157,6 +1158,7 @@ class _DocFormState extends State<DocForm> {
     var no = str(init?['no']);
     final tr = {'driver': driver.trim(), 'vehicle': vehicle.trim().toUpperCase(), if (kc) 'project': project.trim()}; // round 57: project
     String newChId = '';
+    final moneyNote = okEdit ? paidNote(k.total) : ''; // round 150: what the edit does to money already received
     final saved = await store.save(slice: true, (d) {
       // round 46: Edit quotation – [init] is a saved quotation: it is changed in place (same number)
       final qOld = kind == 'quote' && truthy(init?['id']) ? quotesOf(d).where((x) => eqId(x['id'], init!['id'])).firstOrNull : null;
@@ -1255,7 +1257,7 @@ class _DocFormState extends State<DocForm> {
           ? ' – stock, sale and party balance updated'
           : init != null
           ? ''
-          : ' – waiting for admin approval'}${noRate > 0 ? ' · rate to be added by the admin for $noRate product${noRate == 1 ? '' : 's'}' : ''}',
+          : ' – waiting for admin approval'}${moneyNote.isNotEmpty && !moneyNote.endsWith('fully paid') ? ' · $moneyNote'.replaceAll(' on save', '') : ''}${noRate > 0 ? ' · rate to be added by the admin for $noRate product${noRate == 1 ? '' : 's'}' : ''}',
     );
     if (mounted) Navigator.of(context).pop();
   }
@@ -1282,10 +1284,23 @@ class _DocFormState extends State<DocForm> {
     if (cashTxt.trim().isNotEmpty && !(double.tryParse(cashTxt.trim()) != null && n0(cashTxt) >= 0)) return 'Enter a valid STP part, or leave it empty';
     if (gstTyped != null && gstTyped!.trim().isNotEmpty && double.tryParse(gstTyped!.trim()) == null) return 'Enter a valid GST bill amount';
     if (cash > full - 0.005 && cash > 0) return 'The GST bill must be more than ₹0. The STP part can be at most ${money(r2(full - 1))}';
-    final gstPaid = n0(init?['paid']), cashPaid = stpPaidOf(db0)[str(init?['id'])] ?? 0;
-    if (r2(full - cash) < gstPaid - 0.005) return '${money(gstPaid)} is already received against the GST bill, so the GST bill cannot be less than that. Change the payments first (Payments in the list).';
-    if (cash < cashPaid - 0.005) return '${money(cashPaid)} is already received against the STP part, so the STP part cannot be less than that.';
+    // round 150: an approved and paid challan may be edited to any amount. Money already received is never
+    // refused: the books work it out again on save (paid amount less than received → the rest is the party's advance;
+    // more → the extra is outstanding). [paidNote] says which.
     return '';
+  }
+
+  /// round 150: on an edit of a challan that already has money received, what the new total does to it
+  /// ('' = nothing received yet, or no change). Same rule as the books (settle): receipts clear dues oldest first and
+  /// what is left over stays with the party as advance.
+  String paidNote(double full) {
+    if (init == null || !truthy(init!['id'])) return '';
+    final got = r2(n0(init!['paid']) + (stpPaidOf(db0)[str(init!['id'])] ?? 0));
+    if (got < 0.005) return '';
+    final diff = r2(full - got);
+    if (diff.abs() < 0.005) return '${money(got)} received · fully paid';
+    if (diff < 0) return '${money(got)} received · new total ${money(full)} · ${money(-diff)} goes to the party\'s advance (credit) on save';
+    return '${money(got)} received · new total ${money(full)} · ${money(diff)} will be outstanding from the party';
   }
 
   /// round 41: the two boxes – GST bill amount and Cash part – that always add up to the challan total
@@ -1500,6 +1515,14 @@ class _DocFormState extends State<DocForm> {
                   ),
                 // round 41: an approved Tax challan – the GST bill and the Cash part, and the totals split the same way
                 if (splitOn && ok.isNotEmpty) _split(k.total),
+                if (okEdit && ok.isNotEmpty && paidNote(k.total).isNotEmpty)
+                  Container(
+                    key: const ValueKey('paidNote'),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(color: C.infoBg, borderRadius: BorderRadius.circular(10)),
+                    child: Text(paidNote(k.total), style: ts(size: Z.fsXs, w: FontWeight.w600, color: C.info)),
+                  ),
                 docTotals(splitOn && cashPart > 0 && cashPart < k.total ? calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true, 'stp': cashPart}) : k, bill, inter, incOn, totalQtyText(db, ok)),
                 if (me?['role'] == 'admin' && ok.isNotEmpty)
                   Align(

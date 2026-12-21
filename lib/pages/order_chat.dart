@@ -832,10 +832,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
           border: Border.all(color: light ? C.warn : picked ? C.ac : (lock != null ? C.bdIn : C.bd), width: light || picked ? 2 : 1),
           boxShadow: picked ? [BoxShadow(color: C.ac.withValues(alpha: .22), blurRadius: 8)] : null,
         ),
+        // round 151 (desktop app): one click picks the order, a double click opens its thread (phone: one tap opens)
         child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () {
           if (sel != id) setState(() => sel = id); // round 138: the arrow keys go on from the order clicked
+          if (!desktopApp) _thread(m);
+        }, onDoubleTap: desktopApp ? () {
+          if (sel != id) setState(() => sel = id);
           _thread(m);
-        }, child: body)), // round 85: tap → its AI thread (round 106: pointer cursor)
+        } : null, child: body)), // round 85: tap → its AI thread (round 106: pointer cursor)
       ),
     );
   }

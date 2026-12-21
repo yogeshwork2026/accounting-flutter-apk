@@ -14,7 +14,10 @@ class KeyNavScope extends StatefulWidget {
   final Widget child;
   /// the id of the card that gets the focus when the page opens
   final String? initial;
-  const KeyNavScope({super.key, required this.child, this.initial});
+  /// round 150: quick keys – the words that pick a card (card id → words, first match wins in this order). Typing the
+  /// start of a word (C, O, G, God, Pending …) puts the cursor on that card; Enter opens it.
+  final List<(String, List<String>)>? quick;
+  const KeyNavScope({super.key, required this.child, this.initial, this.quick});
   static KeyNavScopeState? of(BuildContext c) => c.findAncestorStateOfType<KeyNavScopeState>();
   @override
   State<KeyNavScope> createState() => KeyNavScopeState();
@@ -22,6 +25,63 @@ class KeyNavScope extends StatefulWidget {
 
 class KeyNavScopeState extends State<KeyNavScope> {
   final Map<String, KeyCellState> _cells = {};
+  static final _live = <KeyNavScopeState>[];
+  static String _typed = '';
+  static DateTime _at = DateTime(2000);
+
+  @override
+  void initState() {
+    super.initState();
+    _live.add(this);
+  }
+
+  @override
+  void dispose() {
+    _live.remove(this);
+    super.dispose();
+  }
+
+  /// round 150: the card whose word starts with [b] (letters only, any case); null when none
+  String? match(String b) {
+    final q = widget.quick;
+    if (q == null || b.isEmpty) return null;
+    for (final (id, words) in q) {
+      final c = _cells[id];
+      if (c == null || !c.mounted) continue;
+      if (words.any((w) => w.startsWith(b))) return id;
+    }
+    return null;
+  }
+
+  /// round 150: a letter typed while the cursor is not in a text box, on a page with quick keys – the cursor goes to
+  /// the card it picks (the letters typed within a second add up: G → GST, G O D → Stock in godown)
+  static bool quickKey(String ch) {
+    if (!desktopApp || typingNow()) return false;
+    final c = ch.toLowerCase();
+    if (!RegExp(r'^[a-z]$').hasMatch(c)) return false;
+    for (final st in _live.reversed) {
+      if (!st.mounted || st.widget.quick == null) continue;
+      final r = ModalRoute.of(st.context);
+      if (r != null && !r.isCurrent) continue;
+      final ro = st.context.findRenderObject();
+      if (ro is! RenderBox || !ro.attached) continue;
+      final now = DateTime.now();
+      var b = now.difference(_at) < const Duration(milliseconds: 1200) ? _typed + c : c;
+      var id = st.match(b);
+      if (id == null && b != c) {
+        b = c;
+        id = st.match(b);
+      }
+      _at = now;
+      _typed = id == null ? '' : b;
+      if (id == null) return false;
+      st._cells[id]!.focus.requestFocus();
+      final cx = st._cells[id]!.context;
+      if (cx.mounted) Scrollable.ensureVisible(cx, duration: const Duration(milliseconds: 90), alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      return true;
+    }
+    return false;
+  }
   bool _didInitial = false;
   String? last; // the card that had the focus last (kept when the page redraws)
 

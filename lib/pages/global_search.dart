@@ -17,10 +17,10 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/desk_keys.dart' show justWentBack;
 import 'details.dart' show openDetail, needEntry;
 import 'parties.dart' show openPartyLedger;
 import 'payments.dart' show rcptRow;
-import 'purchases.dart' show openPurchaseView;
 import 'statement.dart' show openAccountStatement;
 
 /// the Search icon of the Dashboard's filter row (desktop app)
@@ -48,7 +48,14 @@ class GlobalSearchButton extends StatelessWidget {
   );
 }
 
-Future<void> openGlobalSearch([String q = '']) => showDialog<void>(
+/// round 152 (desktop app): the search as it was when a result was opened – Esc on that result comes back to it
+class _Kept {
+  final String q, only;
+  final int hi;
+  const _Kept(this.q, this.only, this.hi);
+}
+
+Future<void> openGlobalSearch([String q = '', _Kept? kept]) => showDialog<void>(
   context: rootCtx,
   barrierColor: C.overlay,
   builder: (ctx) {
@@ -66,7 +73,7 @@ Future<void> openGlobalSearch([String q = '']) => showDialog<void>(
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 760, maxHeight: math.max(200, MediaQuery.sizeOf(ctx).height - kb - (phone ? MediaQuery.viewPaddingOf(ctx).top + 30 : 110))),
-          child: _GlobalSearch(init: q),
+          child: _GlobalSearch(init: kept?.q ?? q, kept: kept),
         ),
       ),
     ),
@@ -249,8 +256,7 @@ Future<void> openHit(SearchHit h) async {
   final current = ctl.tab;
   // round 106: a party → its ledger (over the page that is open)
   if (h.module == 'Party') {
-    openPartyLedger(h.row['id']);
-    return;
+    return openPartyLedger(h.row['id']);
   }
   if (h.module == 'Bank' && h.row['bankId'] != null) {
     // a bank account: Bank Details with its statement open
@@ -277,7 +283,7 @@ Future<void> openHit(SearchHit h) async {
     case 'Payment':
       return openDetail('payment', h.row);
     case 'Purchase':
-      return openPurchaseView(h.row);
+      return openDetail('purchase', {...h.row, 'lines': maps(h.row['lines'] ?? h.row['items'])}); // round 150: details, not the print view
     default:
       return openDetail('entry', h.row);
   }
@@ -285,7 +291,8 @@ Future<void> openHit(SearchHit h) async {
 
 class _GlobalSearch extends StatefulWidget {
   final String init;
-  const _GlobalSearch({this.init = ''});
+  final _Kept? kept;
+  const _GlobalSearch({this.init = '', this.kept});
   @override
   State<_GlobalSearch> createState() => _GlobalSearchState();
 }
@@ -308,7 +315,18 @@ class _GlobalSearchState extends State<_GlobalSearch> {
     WidgetsBinding.instance.addPostFrameCallback((_) => fn.requestFocus());
     if (widget.init.isNotEmpty) {
       tc.text = widget.init;
-      _run(widget.init);
+      final k = widget.kept;
+      if (k != null) {
+        // round 152: back from a result – the same results, the same one picked, at once
+        _now(widget.init, keepScroll: true);
+        only = k.only;
+        hi = k.hi.clamp(0, math.max(0, _shown.length - 1));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _moveTo(hi);
+        });
+      } else {
+        _run(widget.init);
+      }
     }
     // round 146: the search looks through the whole book – only part of it is on the device until it is asked for
     if (!store.full) {
@@ -338,15 +356,21 @@ class _GlobalSearchState extends State<_GlobalSearch> {
   }
 
   /// the search at once (also when Enter is pressed before the short typing pause is over)
-  void _now(String v) {
+  void _now(String v, {bool keepScroll = false}) {
     _t?.cancel();
     _t = null;
     final db = store.db;
-    setState(() {
+    void set() {
       q = v.trim();
       res = q.isEmpty || db == null ? {} : searchBook(db, q, pages: ctl.allowed().toSet());
       hi = 0;
-    });
+    }
+
+    if (keepScroll) {
+      set(); // from initState
+      return;
+    }
+    setState(set);
     if (sc.hasClients) sc.jumpTo(0);
   }
 
@@ -358,8 +382,20 @@ class _GlobalSearchState extends State<_GlobalSearch> {
   }
 
   void _pick(SearchHit h) {
+    final kept = _Kept(tc.text, only, hi);
     Navigator.of(context).pop();
-    openHit(h);
+    _openAndBack(h, kept);
+  }
+
+  /// round 152 (desktop app): the result opens over the page; when it is closed with Esc / Backspace (nothing else
+  /// open, the same page) the search comes back with its results – Esc again closes the search
+  static Future<void> _openAndBack(SearchHit h, _Kept kept) async {
+    await openHit(h);
+    if (!desktopApp || !justWentBack) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if ((navKey.currentState?.canPop() ?? false) || shellNavCanPop()) return;
+      openGlobalSearch('', kept);
+    });
   }
 
   List<SearchHit> get _shown {

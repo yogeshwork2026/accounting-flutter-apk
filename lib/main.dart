@@ -133,7 +133,7 @@ class PlywoodApp extends StatelessWidget {
               systemNavigationBarIconBrightness: C.dark ? Brightness.light : Brightness.dark,
             ),
             // round 92: every touch / click is activity (GST + STP stays open while the app is being used)
-            child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => StpGuard.poke(), child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: DeskKeys(root: navKey, shell: () => shellNavKey, home: _escHome, child: SelectAll(child: child)))), const Positioned.fill(child: BusyOverlay()), const ToastHost()]))),
+            child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => StpGuard.poke(), child: _KeyboardGuard(child: Stack(children: [if (child != null) Positioned.fill(child: SwipeTabs(child: DeskKeys(root: navKey, shell: () => shellNavKey, home: _escHome, child: SelectAll(child: child)))), const Positioned.fill(child: BusyOverlay()), const Positioned.fill(child: OpeningNote()), const ToastHost()]))),
           ),
           home: const _Root(),
         ),

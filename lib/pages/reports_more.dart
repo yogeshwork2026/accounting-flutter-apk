@@ -436,7 +436,10 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> with Refetch {
         for (final v in l)
           () {
             final a = other(v);
-            if (a.startsWith('P:')) return openPartyLedger(a.substring(2));
+            if (a.startsWith('P:')) {
+              openPartyLedger(a.substring(2));
+              return;
+            }
             ctl.go('Ledger', {'acct': a});
           },
       ],

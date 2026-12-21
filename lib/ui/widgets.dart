@@ -68,8 +68,12 @@ class _HoverState extends State<Hover> {
   _TblKeysState? _tbl;
   FocusNode get fn => widget.focusNode ?? (_fn ??= FocusNode(debugLabel: 'button'));
 
+  /// round 151: the pages' main buttons ("+ New …") – Alt + A (Tally: Add voucher) presses the one in front
+  static final _mains = <_HoverState>{};
+
   @override
   void dispose() {
+    _mains.remove(this);
     _tbl?.acts.remove(_fn);
     _tbl?.acts.remove(widget.focusNode);
     _fn?.dispose();
@@ -111,6 +115,11 @@ class _HoverState extends State<Hover> {
     final keys = desktopApp && widget.onTap != null && widget.focusable && !_owned();
     final t = keys ? context.findAncestorStateOfType<_TblKeysState>() : null;
     if (keys) fn.debugLabel = widget.main && t == null ? 'main button' : 'button';
+    if (keys && widget.main && t == null) {
+      _mains.add(this);
+    } else {
+      _mains.remove(this);
+    }
     if (!identical(t, _tbl)) {
       _tbl?.acts.remove(fn);
       _tbl = t;
@@ -1401,6 +1410,214 @@ void tabSwitched() {
 /// old tab, so [builder] gets stale = true and the table shows its skeleton until the new rows are in. (A load that
 /// starts later, e.g. the next page while scrolling, keeps the rows and adds skeleton rows under them as before.)
 /// round 138: the entry of a list that the keyboard is on
+/// round 150 (desktop app): the entry list of the page / pop-up in front that [from] is on (null: none). ↑ / ↓ pressed
+/// anywhere on a list page (a button, the period choice, nothing) go to its entries instead of scrolling the page.
+FocusNode? pageEntryList(FocusNode? from) {
+  final fc = from?.context;
+  final route = fc != null && fc.mounted ? ModalRoute.of(fc) : null;
+  for (final st in _TblKeysState._on.reversed) {
+    if (!st.mounted || st.widget.count == 0 || !st.focus.canRequestFocus) continue;
+    final r = ModalRoute.of(st.context);
+    if (r != null && !r.isCurrent) continue;
+    if (route != null && r != null && r != route) continue;
+    final ro = st.context.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize || ro.size.isEmpty) continue;
+    return st.focus;
+  }
+  return null;
+}
+
+/// round 150 (desktop app, Tally: Page Up / Page Down on a voucher): on an entry's details page – that page closes and
+/// the entry above (-1) / below (+1) in the list it was opened from opens instead. False: not opened from a list.
+bool stepOpenEntry(int d, Future<bool> Function() closeTop) {
+  final st = _TblKeysState._opener;
+  if (st == null || !st.mounted || st.widget.count == 0) return false;
+  final n = st.i + d;
+  if (n < 0 || n >= st.widget.count) {
+    notify(d < 0 ? 'This is the first entry of the list' : 'This is the last entry of the list');
+    return true;
+  }
+  closeTop().then((closed) {
+    if (!closed || !st.mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!st.mounted) return;
+      st._to(n);
+      _TblKeysState._opener = st;
+      st.widget.onRow(n);
+    });
+  });
+  return true;
+}
+
+/// round 151 (desktop app, Tally Alt + A – Add voucher): on a ledger the new entry of the picked entry's kind (as
+/// Alt + I); on another list page its main button ("+ New challan", "+ New receipt" …). False: none on the page in front.
+bool addVoucherKey() {
+  final from = FocusManager.instance.primaryFocus;
+  final l = pageEntryList(from is FocusScopeNode ? null : from);
+  final st = l == null ? null : _TblKeysState._on.where((x) => x.focus == l).firstOrNull;
+  if (st != null && st.widget.onInsert != null) {
+    st.widget.onInsert!(st.widget.count == 0 || st.i < 0 ? -1 : st.i.clamp(0, st.widget.count - 1));
+    return true;
+  }
+  for (final h in _HoverState._mains.toList().reversed) {
+    if (!h.mounted || h.widget.onTap == null) continue;
+    final r = ModalRoute.of(h.context);
+    if (r != null && !r.isCurrent) continue;
+    final ro = h.context.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+    h.widget.onTap!();
+    return true;
+  }
+  return false;
+}
+
+/// round 151 (desktop app, Tally Alt + X – Cancel voucher): on an entry list, the picked entry opens and its Delete is
+/// asked (the same as Alt + D on its details page; a deleted entry can be restored from its Deleted tab). False: the
+/// keyboard is not on an entry list.
+bool cancelVoucherKey(bool Function() onTop, bool Function() delete) {
+  final from = FocusManager.instance.primaryFocus;
+  final l = pageEntryList(from is FocusScopeNode ? null : from);
+  if (l == null || !(from == l || (from != null && from.ancestors.contains(l)))) return false;
+  final st = _TblKeysState._on.where((x) => x.focus == l).firstOrNull;
+  if (st == null || st.widget.count == 0 || st.i < 0) return false;
+  _TblKeysState._opener = st;
+  st.widget.onRow(st.i.clamp(0, st.widget.count - 1));
+  var n = 0;
+  void wait() {
+    if (n++ > 40) return; // about 4 s for the details page to come
+    if (onTop()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!delete()) notify('This entry cannot be deleted here');
+      });
+      return;
+    }
+    Timer(const Duration(milliseconds: 100), wait);
+  }
+
+  Timer(const Duration(milliseconds: 100), wait);
+  return true;
+}
+
+/// round 150 (desktop app): Ctrl + R / Ctrl + U from the app's key handler (it runs before the list). Ctrl + R hides the
+/// picked entry only while the keyboard is on an entry list (elsewhere Ctrl + R is still New Receipt); Ctrl + U brings
+/// back the last entry hidden on the list of the page in front. False: no such list.
+bool listHideKey(bool hide) {
+  final from = FocusManager.instance.primaryFocus;
+  final l = pageEntryList(from is FocusScopeNode ? null : from);
+  if (l == null) {
+    if (!hide) {
+      // every entry of the list hidden: the list has no rows, but Ctrl + U still brings one back
+      for (final st in _TblKeysState._on.reversed) {
+        final r = st.mounted ? ModalRoute.of(st.context) : null;
+        if (st.mounted && st.widget.onUnhide != null && (r == null || r.isCurrent)) return st.widget.onUnhide!() || true;
+      }
+    }
+    return false;
+  }
+  final st = _TblKeysState._on.where((x) => x.focus == l).firstOrNull;
+  if (st == null) return false;
+  if (hide) {
+    // round 152: no entry picked yet – Ctrl + R is New Receipt
+    if (st.widget.onHide == null || st.i < 0 || !(from == l || (from != null && from.ancestors.contains(l)))) return false;
+    if (st.widget.count > 0) st.widget.onHide!(st.i.clamp(0, st.widget.count - 1));
+    l.requestFocus();
+    return true;
+  }
+  if (st.widget.onUnhide == null) return false;
+  st.widget.onUnhide!();
+  return true;
+}
+
+/// round 152: the keyboard comes onto a list from above (↓: its first entry is picked) or below (↑: its last) – only
+/// when nothing is picked on it yet
+void enterEntryList(FocusNode l, bool fromTop) {
+  final st = _TblKeysState._on.where((x) => x.focus == l).firstOrNull;
+  if (st != null && st.mounted && st.i < 0 && st.widget.count > 0) st._to(fromTop ? 0 : st.widget.count - 1);
+}
+
+/// round 150 (desktop app): entries hidden from a list with Ctrl + R (TallyPrime: Remove Line), per list (its columns and
+/// view). Ctrl + U brings back the last one hidden. Only the view changes – nothing is deleted or changed in the books,
+/// and every entry is shown again when the app starts.
+class HideRows {
+  static final rev = ValueNotifier<int>(0);
+  static final _hid = <String, List<String>>{};
+  static List<String> of(String scope) => _hid[scope] ?? const [];
+  static int get count => _hid.values.fold(0, (a, l) => a + l.length);
+  static void hide(String scope, String id) {
+    final l = _hid.putIfAbsent(scope, () => []);
+    if (l.contains(id)) return;
+    l.add(id);
+    rev.value++;
+    notify('Entry hidden – totals and balances are worked out without it. Ctrl + U brings it back.');
+  }
+
+  /// round 151: Ctrl + R asks first – Enter hides the entry, Esc keeps it. The keyboard comes back to the list.
+  static bool _asking = false;
+  static Future<void> ask(String scope, String id) async {
+    if (_asking) return;
+    _asking = true;
+    final back = FocusManager.instance.primaryFocus;
+    try {
+      final ok = await askConfirm('Hide this entry from the list?\nTotals and balances are worked out without it. Nothing is deleted – Ctrl + U brings it back.\n\nEnter = Hide · Esc = Cancel', title: 'Hide entry (Ctrl + R)', okText: 'Hide', danger: false);
+      if (ok) hide(scope, id);
+    } finally {
+      _asking = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (back != null && back.context != null && back.canRequestFocus) back.requestFocus();
+      });
+    }
+  }
+
+  static bool unhide(String scope) {
+    final l = _hid[scope];
+    if (l == null || l.isEmpty) {
+      notify('No hidden entry on this list');
+      return false;
+    }
+    l.removeLast();
+    if (l.isEmpty) _hid.remove(scope);
+    rev.value++;
+    notify('Hidden entry shown again${l.isNotEmpty ? ' · ${l.length} still hidden' : ''}');
+    return true;
+  }
+
+  static void clear() {
+    _hid.clear();
+    rev.value++;
+  }
+
+  /// the text of a cell: a string, a Text, or a number cell around one
+  static String? textOf(dynamic c) => c is String
+      ? c
+      : c is Text
+      ? c.data
+      : c is NumCell
+      ? textOf(c.child)
+      : c is num
+      ? '$c'
+      : null;
+
+  /// the amount in a cell (₹1,250.50 · -₹20 · ₹300.00 Dr / Cr – Cr is minus); null when it holds no amount
+  static double? numOf(dynamic c) {
+    final s0 = textOf(c)?.trim();
+    if (s0 == null) return null;
+    if (s0.isEmpty || s0 == '–' || s0 == '—' || s0 == '-') return 0;
+    final m = RegExp(r'-?₹?\s*-?[0-9][0-9,]*(\.[0-9]+)?').firstMatch(s0);
+    if (m == null) return null;
+    final neg = m.group(0)!.contains('-');
+    final v = double.tryParse(m.group(0)!.replaceAll(RegExp(r'[^0-9.]'), ''));
+    if (v == null) return null;
+    final cr = RegExp(r'\bCr\b').hasMatch(s0);
+    return (neg || cr) ? -v : v;
+  }
+
+  /// a running balance: ₹… Dr (red) / ₹… Cr (green)
+  static Widget balCell(double r) => NumCell(Text(
+        '${money(r.abs())} ${r > 0.005 ? 'Dr' : r < -0.005 ? 'Cr' : ''}'.trim(),
+        style: ts(w: FontWeight.w600, color: r > 0.005 ? C.bad : r < -0.005 ? C.ok : C.tx),
+      ));
+}
+
 class _RowCur {
   final int i;
   final bool on; // the list has the cursor
@@ -1410,7 +1627,9 @@ class _RowCur {
   final void Function(int i) tap;
   /// round 149: the column the keyboard is on in the picked entry (← / →), -1 none
   final int col;
-  const _RowCur(this.i, this.on, this.keyOf, this.tap, [this.col = -1]);
+  /// round 151: a double click – opens the entry (and remembers the list for Page Up / Page Down)
+  final void Function(int i) open;
+  const _RowCur(this.i, this.on, this.keyOf, this.tap, this.open, [this.col = -1]);
 }
 
 /// round 138 (desktop app): keyboard use of a list whose rows open an entry
@@ -1424,7 +1643,10 @@ class _TblKeys extends StatefulWidget {
   final void Function(int i)? onInsert; // round 139: Alt + I
   final Widget Function(_RowCur cur) builder;
   final List<String>? ids; // round 142: the row the keyboard is on stays the same row when the rows change
-  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert, this.ids});
+  /// round 150: Ctrl + R hides the entry the keyboard is on, Ctrl + U brings back the last one hidden
+  final void Function(int i)? onHide;
+  final bool Function()? onUnhide;
+  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert, this.ids, this.onHide, this.onUnhide});
   @override
   State<_TblKeys> createState() => _TblKeysState();
 }
@@ -1434,7 +1656,8 @@ class _TblKeysState extends State<_TblKeys> {
   final _rowKeys = <int, GlobalKey>{};
   GlobalKey keyOf(int n) => _rowKeys.putIfAbsent(n, () => GlobalKey());
   GlobalKey get rowKey => keyOf(i);
-  int i = 0;
+  /// round 152: no entry is picked when the page opens (-1): ↓ starts on the first entry, ↑ on the last
+  int i = -1;
   bool on = false, claimed = false;
   /// round 141: the buttons in the rows (Approve, Edit, Delete, Print …) – → from a row goes to that row's buttons
   final acts = <FocusNode>{};
@@ -1628,9 +1851,15 @@ class _TblKeysState extends State<_TblKeys> {
     });
   }
 
+  /// round 150: the entry lists on screen (newest last) – ↑ / ↓ from elsewhere on the page come to one of them
+  static final _on = <_TblKeysState>[];
+  /// round 150: the list whose entry was opened last (Page Up / Page Down on its details page: the entry above / below)
+  static _TblKeysState? _opener;
+
   @override
   void initState() {
     super.initState();
+    _on.add(this);
     _claim();
     HardwareKeyboard.instance.addHandler(_altI);
   }
@@ -1645,7 +1874,7 @@ class _TblKeysState extends State<_TblKeys> {
     if (!hw.isAltPressed || hw.isControlPressed || hw.isMetaPressed || e.logicalKey != LogicalKeyboardKey.keyI) return false;
     final r = ModalRoute.of(context);
     if (r != null && !r.isCurrent) return false;
-    f(widget.count == 0 ? -1 : i.clamp(0, widget.count - 1));
+    f(widget.count == 0 || i < 0 ? -1 : i.clamp(0, widget.count - 1));
     return true;
   }
 
@@ -1669,7 +1898,7 @@ class _TblKeysState extends State<_TblKeys> {
         }
       }
     }
-    if (i >= widget.count) i = widget.count == 0 ? 0 : widget.count - 1;
+    if (i >= widget.count) i = widget.count == 0 ? -1 : widget.count - 1;
     _claim();
   }
 
@@ -1677,6 +1906,7 @@ class _TblKeysState extends State<_TblKeys> {
   /// the keyboard) – the page is never scrolled for it. When the picked entry is not on the screen (the list was
   /// scrolled with the mouse / finger), the first entry on the screen is picked instead.
   void _pickOnScreen() {
+    if (i < 0) return; // round 152: nothing picked – the arrows start from the first / last entry
     final h = MediaQuery.maybeSizeOf(context)?.height ?? 2000;
     bool seen(int n) {
       final r = _rectOf(_rowKeys[n]?.currentContext);
@@ -1697,14 +1927,36 @@ class _TblKeysState extends State<_TblKeys> {
 
   @override
   void dispose() {
+    _on.remove(this);
     HardwareKeyboard.instance.removeHandler(_altI);
     focus.dispose();
     super.dispose();
   }
 
-  void _show() {
+  /// round 150: the page around the list moves a little (↑ on the first entry, ↓ on the last) – the keyboard stays on
+  /// the entry, so the tabs / filters above and the totals / pages under can still be seen
+  void _pageScroll(int dir) {
+    final p = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+    if (p == null || !p.hasContentDimensions) return;
+    final t = (p.pixels + dir * 80).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+    if ((t - p.pixels).abs() > .5) p.jumpTo(t);
+  }
+
+  void _show([int dir = 0, int tries = 0]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final c = rowKey.currentContext;
+      // round 150: the entry is in a block of rows that is not drawn yet (far down a long ledger) – the page moves
+      // towards it until it is drawn, so the picked entry never goes out of sight
+      if ((c == null || !c.mounted) && dir != 0 && tries < 40) {
+        final p = Scrollable.maybeOf(context, axis: Axis.vertical)?.position;
+        if (p == null || !p.hasContentDimensions) return;
+        final t = (p.pixels + dir * 300).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+        if ((t - p.pixels).abs() < .5) return;
+        p.jumpTo(t);
+        _show(dir, tries + 1);
+        return;
+      }
       if (c == null || !c.mounted) return;
       Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd, duration: const Duration(milliseconds: 90));
       Scrollable.ensureVisible(c, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart, duration: const Duration(milliseconds: 90));
@@ -1713,13 +1965,25 @@ class _TblKeysState extends State<_TblKeys> {
 
   void _to(int n) {
     if (widget.count == 0) return;
+    final was = i;
     setState(() => i = n.clamp(0, widget.count - 1));
-    _show();
+    _show((i - was).sign);
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final hw = HardwareKeyboard.instance;
+    // round 150: Ctrl + R / Ctrl + U (TallyPrime) – hide the picked entry / bring back the last one hidden
+    if ((hw.isControlPressed || hw.isMetaPressed) && !hw.isAltPressed && !hw.isShiftPressed) {
+      if (e.logicalKey == LogicalKeyboardKey.keyR && widget.onHide != null) {
+        if (e is KeyDownEvent && widget.count > 0 && i >= 0) widget.onHide!(i.clamp(0, widget.count - 1));
+        return KeyEventResult.handled;
+      }
+      if (e.logicalKey == LogicalKeyboardKey.keyU && widget.onUnhide != null) {
+        if (e is KeyDownEvent) widget.onUnhide!();
+        return KeyEventResult.handled;
+      }
+    }
     if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed || widget.count == 0) return KeyEventResult.ignored;
     final k = e.logicalKey, shift = hw.isShiftPressed;
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
@@ -1730,7 +1994,12 @@ class _TblKeysState extends State<_TblKeys> {
         _focusAct(a.first);
         return KeyEventResult.handled;
       }
-      if (i < widget.count) widget.onRow(i);
+      if (i < 0) {
+        _to(0); // round 152: nothing picked yet – Enter picks the first entry
+      } else if (i < widget.count) {
+        _opener = this; // round 150: Page Up / Page Down on the details page that opens
+        widget.onRow(i);
+      }
       return KeyEventResult.handled;
     }
     // round 148: Shift + ← / → scroll a wide list sideways (the columns past the right edge)
@@ -1745,20 +2014,30 @@ class _TblKeysState extends State<_TblKeys> {
       return e is KeyRepeatEvent ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     if (shift) return KeyEventResult.ignored;
-    // round 149: ↓ past the last entry / ↑ before the first – the page scrolls on (the rows under / the tabs above)
+    // round 150: ↓ on the last entry / ↑ on the first – the page scrolls on (the rows under / the tabs above) and the
+    // keyboard stays on that entry (it used to leave the list for the Search box or nothing)
     if (k == LogicalKeyboardKey.arrowDown) {
-      if (i >= widget.count - 1) return KeyEventResult.ignored;
-      _to(i + 1);
+      if (i >= widget.count - 1) {
+        _pageScroll(1);
+      } else {
+        _to(i + 1);
+      }
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.arrowUp) {
-      if (i <= 0) return KeyEventResult.ignored;
-      _to(i - 1);
+      if (i < 0) {
+        _to(widget.count - 1); // round 152: nothing picked yet – ↑ starts on the last entry
+      } else if (i == 0) {
+        _pageScroll(-1);
+      } else {
+        _to(i - 1);
+      }
       return KeyEventResult.handled;
     }
     // round 149: ← / → move through the columns of the picked entry (the list scrolls sideways to show it); Enter on
     // the Action column goes to its buttons
     if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.arrowLeft) {
+      if (i < 0) _to(0);
       _col(k == LogicalKeyboardKey.arrowRight ? 1 : -1);
       return KeyEventResult.handled;
     }
@@ -1787,6 +2066,9 @@ class _TblKeysState extends State<_TblKeys> {
           // round 146 (desktop app): a click on a row puts the keyboard on the list at that row (↑ / ↓ go on from it,
           // and it is back on that row when the entry that opened is closed)
           if (desktopApp && !focus.hasFocus && focus.canRequestFocus) focus.requestFocus();
+        }, (n) {
+          _opener = this;
+          widget.onRow(n);
         }, col)),
       );
 }
@@ -2267,9 +2549,92 @@ class Tbl extends StatelessWidget {
     if (!_desk && deskUi(context)) return _deskArranged();
     // round 138 (desktop app): a list whose rows open something can be used with the keyboard alone
     if (desktopApp && onRow != null && !isPhone(context)) {
-      return _TblKeys(count: rows.length, ids: ids, onRow: onRow!, onInsert: onInsert, builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)));
+      // round 150: Ctrl + R / Ctrl + U hide / bring back entries of a list whose rows have ids
+      if (ids != null && ids!.length == rows.length) return ValueListenableBuilder<int>(valueListenable: HideRows.rev, builder: (c, _, _) => _hidden(c));
+      return _keys(context);
     }
     return _TabFresh(loading: loading, builder: (stale) => _body(context, stale));
+  }
+
+  Widget _keys(BuildContext context, {String? scope}) => _TblKeys(
+        count: rows.length,
+        ids: ids,
+        onRow: onRow!,
+        onInsert: onInsert,
+        onHide: scope == null ? null : (i) => HideRows.ask(scope, ids![i]),
+        onUnhide: scope == null ? null : () => HideRows.unhide(scope),
+        builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)),
+      );
+
+  /// round 150: the list without the entries hidden with Ctrl + R. Its Debit / Credit totals and the running Balance are
+  /// worked out again without them (a hidden entry is never deleted: Ctrl + U brings it back, and every entry is shown
+  /// again when the app starts).
+  Widget _hidden(BuildContext context) {
+    final scope = '${[for (final x in h) _hs(x)].join('|')}#${view ?? ''}';
+    final hid = HideRows.of(scope).toSet();
+    final keep = [for (var i = 0; i < rows.length; i++) if (!hid.contains(ids![i])) i];
+    // the list keeps its state (and the keyboard) when the note above it comes and goes
+    Widget wrap(Widget note, Widget list) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [note, KeyedSubtree(key: const ValueKey('tblKeys'), child: list)]);
+    if (hid.isEmpty || keep.length == rows.length) return wrap(const SizedBox.shrink(), _keys(context, scope: scope));
+    final gone = [for (var i = 0; i < rows.length; i++) if (hid.contains(ids![i])) i];
+    int col(String name) => h.indexWhere((x) => _hs(x).trim().toLowerCase() == name);
+    final dc = col('debit'), cc = col('credit'), bc = col('balance'), dt = col('date');
+    double amt(List<dynamic> r, int j) => j >= 0 && j < r.length ? (HideRows.numOf(r[j]) ?? 0) : 0;
+    double eff(int i) => amt(rows[i], dc) - amt(rows[i], cc);
+    // the latest entry first (as the app shows ledgers) unless the dates go the other way
+    final newestFirst = dt < 0 || rows.length < 2 || _hs(rows.first[dt]).compareTo(_hs(rows.last[dt])) >= 0 || rows.first[dt] is! String;
+    final out = <List<dynamic>>[];
+    for (final i in keep) {
+      final r = [...rows[i]];
+      if (bc >= 0 && dc >= 0 && cc >= 0 && bc < r.length) {
+        final b = HideRows.numOf(r[bc]);
+        if (b != null) {
+          final delta = gone.where((j) => newestFirst ? j > i : j < i).fold<double>(0, (a, j) => a + eff(j));
+          if (delta.abs() > 0.004) r[bc] = HideRows.balCell(r2(b - delta));
+        }
+      }
+      out.add(r);
+    }
+    List<dynamic>? f;
+    if (foot != null) {
+      f = [...foot!];
+      for (var j = 0; j < f.length; j++) {
+        final v = HideRows.numOf(f[j]);
+        if (v == null) continue;
+        final less = j == bc ? gone.fold<double>(0, (a, i) => a + eff(i)) : (j == dc || j == cc ? gone.fold<double>(0, (a, i) => a + amt(rows[i], j)) : null);
+        if (less != null && less.abs() > 0.004) f[j] = j == bc ? HideRows.balCell(r2(v - less)) : money(r2(v - less));
+      }
+    }
+    final t = Tbl._desk(
+      h: h,
+      rows: out,
+      foot: f,
+      empty: empty,
+      loading: loading,
+      minWidth: minWidth,
+      maxHeight: maxHeight,
+      numCols: numCols,
+      onRow: (i) => onRow!(keep[i]),
+      phoneTable: phoneTable,
+      cardKeys: cardKeys,
+      onInsert: onInsert == null ? null : (i) => onInsert!(i >= 0 && i < keep.length ? keep[i] : i),
+      ids: [for (final i in keep) ids![i]],
+      view: view,
+    );
+    final n = gone.length;
+    return wrap(
+      Container(
+        key: const ValueKey('hiddenNote'),
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(color: C.warnBg, borderRadius: BorderRadius.circular(8)),
+        child: Text(
+          '$n entr${n == 1 ? 'y' : 'ies'} hidden (Ctrl + R) – totals and balances below are without ${n == 1 ? 'it' : 'them'} · Ctrl + U brings back the last one hidden · nothing is deleted',
+          style: ts(size: Z.fsXs, w: FontWeight.w600, color: C.warn),
+        ),
+      ),
+      t._keys(context, scope: scope),
+    );
   }
 
   Widget _body(BuildContext context, bool stale, [_RowCur? cur]) {
@@ -2354,11 +2719,18 @@ class Tbl extends StatelessWidget {
     return onRow != null
                       ? MouseRegion(
                           cursor: SystemMouseCursors.click,
+                          // round 151 (desktop app): one click picks the entry (the keyboard goes onto it), a double
+                          // click opens it; the phone opens on one tap as before
                           child: GestureDetector(
-                            onTap: () {
-                              cur?.tap(i);
-                              onRow!(i);
-                            },
+                            onTap: cur != null
+                                ? () => cur.tap(i)
+                                : () => onRow!(i),
+                            onDoubleTap: cur != null
+                                ? () {
+                                    cur.tap(i);
+                                    cur.open(i);
+                                  }
+                                : null,
                             child: j == 0 && cur != null && cur.on && cur.i == i
                                 ? DecoratedBox(
                                     decoration: BoxDecoration(border: Border(left: BorderSide(color: C.ac, width: 3))),
@@ -3210,6 +3582,66 @@ class _ApiProgressState extends State<ApiProgress> {
   );
 }
 
+/// round 150 (loaders): the rows an entry's page needs are fetched before it opens (details, edit form, print). While
+/// that runs a small "Opening …" note shows at the top (after a moment, so quick opens do not flash; the app is not
+/// blocked), a second click on the same or another entry is ignored, and a failure shows its message.
+class Opening {
+  static final now = ValueNotifier<String?>(null);
+  static int _n = 0;
+  static bool get busy => _n > 0;
+
+  /// runs [prep]; false when it failed, said no, or another open was still running (that click is ignored)
+  static Future<bool> run(String what, Future<bool> Function() prep) async {
+    if (_n > 0) return false;
+    _n++;
+    final t = Timer(const Duration(milliseconds: 180), () {
+      if (_n > 0) now.value = what;
+    });
+    try {
+      return await prep();
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not open it. Check the connection and try again.', 'bad');
+      return false;
+    } finally {
+      t.cancel();
+      _n--;
+      if (_n == 0) now.value = null;
+    }
+  }
+}
+
+/// the "Opening …" note of [Opening] (top of the window, never in the way of a click)
+class OpeningNote extends StatelessWidget {
+  const OpeningNote({super.key});
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: ValueListenableBuilder<String?>(
+          valueListenable: Opening.now,
+          builder: (_, w, _) => w == null
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 64),
+                    child: Material(
+                      key: const ValueKey('openingNote'),
+                      color: Colors.transparent,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
+                        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: C.bd), boxShadow: C.shPop),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2.2, color: C.ac, backgroundColor: C.acSoft)),
+                          const SizedBox(width: 10),
+                          Text('Opening $w…', style: ts(size: Z.fsSm, w: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      );
+}
+
 /// app-wide "working…" feedback while a create / update / delete / submit is with the server (Api.busy).
 /// It waits a moment so quick saves do not flash, blocks double taps, and leaves the page's own GET skeletons alone.
 class BusyOverlay extends StatefulWidget {
@@ -3421,6 +3853,9 @@ class Fld extends StatefulWidget {
   /// round 105: a number box whose value goes up / down by 1 with the mouse wheel while the cursor is in it
   /// (Challan / Purchase Qty)
   final bool wheel;
+  /// round 150 (date box): goes up → the box takes the keyboard with its calendar open; Enter after a date → [dateEnter]
+  final int openNow;
+  final VoidCallback? dateEnter;
   const Fld({
     super.key,
     required this.l,
@@ -3452,6 +3887,8 @@ class Fld extends StatefulWidget {
     this.fn,
     this.onEnter,
     this.wheel = false,
+    this.openNow = 0,
+    this.dateEnter,
   });
   @override
   State<Fld> createState() => _FldState();
@@ -3651,7 +4088,7 @@ class _FldState extends State<Fld> with EntryNode<Fld> {
   Widget _input(bool err, bool good) {
     final t = widget.t;
     if (t == 'date') {
-      return DateBox(v: str(widget.v), c: widget.c, dis: widget.dis, err: err, min: widget.minDate, max: widget.maxDate, clearable: widget.clearable);
+      return DateBox(v: str(widget.v), c: widget.c, dis: widget.dis, err: err, min: widget.minDate, max: widget.maxDate, clearable: widget.clearable, openNow: widget.openNow, onEnter: widget.dateEnter);
     }
     final multi = t == 'textarea';
     final field = TextField(
@@ -4043,6 +4480,9 @@ class DateBox extends StatefulWidget {
   final bool openOnFocus;
   /// round 149: Tab on the box or in its calendar runs this (the filter: the keyboard onto Reset)
   final VoidCallback? onTab;
+  /// round 150 (desktop app): each time this number goes up the box takes the keyboard and opens its calendar (the
+  /// page's filter key)
+  final int openNow;
   const DateBox({
     super.key,
     required this.v,
@@ -4058,6 +4498,7 @@ class DateBox extends StatefulWidget {
     this.onEnter,
     this.openOnFocus = false,
     this.onTab,
+    this.openNow = 0,
   });
   @override
   State<DateBox> createState() => _DateBoxState();
@@ -4088,6 +4529,23 @@ class _DateBoxState extends State<DateBox> with EntryNode<DateBox> {
         if (mounted && focus.canRequestFocus) focus.requestFocus();
       });
     }
+    if (widget.openNow > 0) _openNow();
+  }
+
+  /// round 150: the page's filter key – onto this box with its calendar open
+  void _openNow() {
+    if (!desktopApp || widget.dis) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (focus.canRequestFocus) focus.requestFocus();
+      openCalendar();
+    });
+  }
+
+  @override
+  void didUpdateWidget(DateBox old) {
+    super.didUpdateWidget(old);
+    if (widget.openNow > old.openNow) _openNow();
   }
 
   /// round 146 (desktop app): the box takes the keyboard everywhere (Tab reaches it, the date can be typed), not only
@@ -6442,7 +6900,25 @@ bool focusOwnsF4() {
 }
 
 /// round 148: F2 / Alt + F2 on a page with a period filter – see [_FilterBarState.focusPeriod]
-bool focusPagePeriod() => desktopApp && (_FilterBarState.focusPeriod() || _DeskBarState.openPeriod());
+bool focusPagePeriod() => desktopApp && (_pagePeriod() || _FilterBarState.focusPeriod() || _DeskBarState.openPeriod());
+
+/// round 150: the period filter of a pop-up in front (the party ledger)
+bool focusPopPeriod() => desktopApp && _pagePeriod();
+
+/// round 150: pages with a period choice of their own (the party ledger's All / Till Today / Custom) – the filter key
+/// picks Custom and opens the From calendar there. The page in front only.
+final pagePeriodHooks = <State, VoidCallback>{};
+bool _pagePeriod() {
+  for (final e in pagePeriodHooks.entries.toList().reversed) {
+    final st = e.key;
+    if (!st.mounted) continue;
+    final r = ModalRoute.of(st.context);
+    if (r != null && !r.isCurrent) continue;
+    e.value();
+    return true;
+  }
+  return false;
+}
 
 class _FilterBarView extends StatelessWidget {
   final M v;

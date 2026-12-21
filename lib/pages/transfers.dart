@@ -2054,13 +2054,26 @@ class _GeSearchState extends State<GeSearch> with EntryNode<GeSearch> {
                           key: ValueKey('geHit${widget.side}$n'),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(color: n == hi ? C.acSoft : Colors.transparent, borderRadius: BorderRadius.circular(7)),
-                          child: Row(children: [
-                            Ic(switch (found[n].kind) { 'party' => 'Users', 'expense' => 'TrendingDown', 'income' => 'TrendingUp', _ => 'Landmark' }, size: 14, color: C.mu),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(found[n].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600))),
-                            const SizedBox(width: 8),
-                            Tag(found[n].cat),
-                          ]),
+                          // round 151: the full name on its own line(s), the type (Party · GST · Debtor) under it – a
+                          // narrow box squeezed the name to nothing beside the type tag
+                          child: Tooltip(
+                            message: '${found[n].name} – ${found[n].cat}',
+                            waitDuration: const Duration(milliseconds: 600),
+                            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Ic(switch (found[n].kind) { 'party' => 'Users', 'expense' => 'TrendingDown', 'income' => 'TrendingUp', _ => 'Landmark' }, size: 14, color: C.mu),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                                  Text(found[n].name.isEmpty ? '(no name)' : found[n].name, key: ValueKey('geName${widget.side}$n'), maxLines: 3, softWrap: true, style: ts(w: FontWeight.w600, height: 1.25)),
+                                  const SizedBox(height: 2),
+                                  Text(found[n].cat, key: ValueKey('geType${widget.side}$n'), maxLines: 2, softWrap: true, style: ts(size: Z.fsXs, w: FontWeight.w600, color: found[n].bill == 'CASH' ? C.warn : C.ac)),
+                                ]),
+                              ),
+                            ]),
+                          ),
                         ),
                       ),
                     ),

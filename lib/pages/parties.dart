@@ -16,6 +16,7 @@ import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/desk_keys.dart' show backPages;
 import 'details.dart';
 import 'common.dart';
 import 'print.dart';
@@ -1252,11 +1253,12 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false, String from = '', S
   await sharePdfBytes(name, (_, pp) => bytes(pp), share: false);
 }
 
-void openPartyLedger(dynamic id) async {
-  if (await store.need(parties: [id])) _openPartyLedger(id); // round 120: the party's own rows
+/// round 152: the future ends when the ledger is closed (Global Search comes back after it)
+Future<void> openPartyLedger(dynamic id) async {
+  if (await store.need(parties: [id])) await _openPartyLedger(id); // round 120: the party's own rows
 }
 
-void _openPartyLedger(dynamic id) => openModal(
+Future<void> _openPartyLedger(dynamic id) => openModal(
   (ctx) => PartyLedger(id: id),
   title: 'Ledger: ${pname(store.db!, id)}',
   maxWidth: 1180,
@@ -1272,6 +1274,26 @@ class PartyLedger extends StatefulWidget {
 }
 
 class _PartyLedgerState extends State<PartyLedger> with Refetch {
+  @override
+  void initState() {
+    super.initState();
+    backPages.add(this); // round 150: Backspace closes the ledger
+    // round 150: the filter key (F2 / Alt + F12): Custom, the From calendar open; Enter → To's calendar; Enter applies
+    pagePeriodHooks[this] = () => setState(() {
+          per = 'custom';
+          _openFrom++;
+        });
+  }
+
+  @override
+  void dispose() {
+    backPages.remove(this);
+    pagePeriodHooks.remove(this);
+    super.dispose();
+  }
+
+  int _openFrom = 0, _openTo = 0;
+
   String f = 'ALL';
   // round 45: the latest 10 entries first, scrolling up loads the 10 before them (phone and desktop)
   final t = TailRows();
@@ -1313,9 +1335,10 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
         ),
         if (per == 'custom')
           Row(mainAxisSize: MainAxisSize.min, children: [
-            DateBox(key: const ValueKey('plFrom'), width: phone ? 130 : 145, v: cFrom, clearable: true, autoFocus: _perPicked, max: cTo.isEmpty ? null : cTo, c: (v) => setState(() => cFrom = v)),
+            DateBox(key: const ValueKey('plFrom'), width: phone ? 130 : 145, v: cFrom, clearable: true, autoFocus: _perPicked, max: cTo.isEmpty ? null : cTo, c: (v) => setState(() => cFrom = v), openNow: _openFrom, onEnter: () => setState(() => _openTo++)),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('to', style: ts(color: C.mu))),
-            DateBox(key: const ValueKey('plTo'), width: phone ? 130 : 145, v: cTo, clearable: true, min: cFrom.isEmpty ? null : cFrom, c: (v) => setState(() => cTo = v)),
+            // round 150: Enter on To applies the dates – the keyboard goes onto the entries
+            DateBox(key: const ValueKey('plTo'), width: phone ? 130 : 145, v: cTo, clearable: true, min: cFrom.isEmpty ? null : cFrom, c: (v) => setState(() => cTo = v), openNow: _openTo, onEnter: () => WidgetsBinding.instance.addPostFrameCallback((_) => pageEntryList(null)?.requestFocus())),
           ]),
         if (data != null && (a.isNotEmpty || b.isNotEmpty))
           Text(

@@ -149,6 +149,7 @@ void main() {
     await t.pump();
     expect(tab, 'approved', reason: 'Tab goes to the next tab, not the next entry');
     expect(label(), 'entry list');
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown); // round 152: row 0 (nothing picked on open)
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);

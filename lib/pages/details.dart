@@ -11,6 +11,7 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/desk_keys.dart' show backPages, entryPages;
 import 'common.dart';
 import 'doc.dart' show docTotals, openDoc;
 import 'parties.dart' show openPartyLedger;
@@ -59,14 +60,19 @@ String detailParty(String kind, M row) {
 Future<void> openDetail(String kind, M row) async {
   // round 119: a challan, quotation, party, receipt, payment or purchase needs only its party's rows
   final pty = detailParty(kind, row);
-  if (!await (kind == 'purchase' ? needPurchase(row) : pty.isNotEmpty ? store.need(parties: [pty]) : kind == 'entry' ? needEntry(row) : Future.value(true))) return;
-  // round 120: a product's latest sales and purchases come from the server (its stock is already right on the phone)
-  if (kind == 'product' && !store.full && truthy(row['id'])) {
-    try {
-      final r = asMap(await Api.api('/data', params: {'part': 'product', 'id': str(row['id'])}));
-      if (r['part'] == 'product') row = {...row, '_recent': r};
-    } catch (_) {}
-  }
+  // round 150: a loader while its rows come; a second click meanwhile is ignored
+  final ok = await Opening.run(kind == 'debtor' || kind == 'creditor' ? 'party' : kind == 'entry' ? 'entry' : kind, () async {
+    if (!await (kind == 'purchase' ? needPurchase(row) : pty.isNotEmpty ? store.need(parties: [pty]) : kind == 'entry' ? needEntry(row) : Future.value(true))) return false;
+    // round 120: a product's latest sales and purchases come from the server (its stock is already right on the phone)
+    if (kind == 'product' && !store.full && truthy(row['id'])) {
+      try {
+        final r = asMap(await Api.api('/data', params: {'part': 'product', 'id': str(row['id'])}));
+        if (r['part'] == 'product') row = {...row, '_recent': r};
+      } catch (_) {}
+    }
+    return true;
+  });
+  if (!ok) return;
   final t = switch (kind) {
     'challan' => 'Challan ${row['no']}',
     'sale' => 'Sale ${row['no']}',
@@ -154,9 +160,19 @@ String _ledgerParty(M row, M? v) => str(row['partyId']).replaceFirst(RegExp(r'^P
 /// the receipt, the payment voucher or the purchase invoice
 Future<void> openTxn(M row) async {
   // round 119: the entry itself, then its party's rows (no whole book)
-  if (!await needEntry(row)) return;
-  final db = store.db!, type = str(row['type']), ref = str(row['ref']).trim();
-  final v = vouchersOf(db).where((x) => eqId(x['id'], row['id'])).firstOrNull;
+  // round 150: with a loader; a second click meanwhile is ignored
+  final type = str(row['type']), ref = str(row['ref']).trim();
+  M? found;
+  if (!await Opening.run('entry', () async {
+    if (!await needEntry(row)) return false;
+    found = vouchersOf(store.db!).where((x) => eqId(x['id'], row['id'])).firstOrNull;
+    // a receipt / payment not in the app's book is read from the server – it still opens its details page
+    if (found == null && (type == 'Receipt' || type == 'Payment')) found = await _ledgerVoucher(row);
+    return true;
+  })) {
+    return;
+  }
+  final db = store.db!, v = found;
   switch (type) {
     case 'Sale' || 'Sale Return':
       return openChallanNo(ref, id: row['ch'] ?? v?['ch'], party: _ledgerParty(row, v));
@@ -170,7 +186,8 @@ Future<void> openTxn(M row) async {
       // round 127: supplier bill numbers repeat across suppliers – the ledger's supplier picks the right one
       final sup = _ledgerParty(row, v);
       final pi = supplierBill(purchaseInvoices(db), ref, sup);
-      if (pi != null) return openPurchaseView(pi);
+      // round 150: its details page (as on the Purchases page), not the print view
+      if (pi != null) return openDetail('purchase', {...pi, 'lines': maps(pi['lines'] ?? pi['items'])});
     default:
       // a challan number in the reference opens that challan (e.g. an STP or general entry against a challan)
       if (RegExp(r'^(SALE-)?(GST|CASH)-').hasMatch(ref)) return openChallanNo(ref, party: _ledgerParty(row, v));
@@ -565,7 +582,7 @@ Future<void> openPurchaseList(String title, List<M> pis, {String sub = ''}) {
       for (final i in pis)
         [str(i['no']), fmtD(i['date']), truthy(i['sup']) ? pname(db, i['sup']) : 'STP purchase', str(i['billNo']).ifEmpty('–'), money(i['total']), money(i['paid']), money(i['bal'])],
     ],
-    taps: [for (final i in pis) () => openPurchaseView(i)],
+    taps: [for (final i in pis) () => openDetail('purchase', {...i, 'lines': maps(i['lines'] ?? i['items'])})], // round 150: its details
     foot: ['', '', '', 'Total', money(sum(pis, (i) => n0(i['total']))), money(sum(pis, (i) => n0(i['paid']))), money(sum(pis, (i) => n0(i['bal'])))],
     empty: 'No invoices',
   );
@@ -599,7 +616,16 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   M? _mv;
 
   @override
+  void initState() {
+    super.initState();
+    backPages.add(this); // round 150: Backspace goes back
+    entryPages.add(this); // round 150: Page Up / Page Down – the entry above / below in the list
+  }
+
+  @override
   void dispose() {
+    backPages.remove(this);
+    entryPages.remove(this);
     if (_top == this) _top = null;
     if (_money == this) _money = null;
     super.dispose();
@@ -1135,6 +1161,18 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                     ),
                   ],
                 ),
+                // round 150: after an edit lowered a paid challan, the money over its total stays with the party
+                if (!q && truthy(c['party']) && advance(db, c['party']) > 0.005)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      key: const ValueKey('partyAdvance'),
+                      children: [
+                        Expanded(child: Text('Party advance (credit)', style: ts(color: C.mu))),
+                        Text(money(advance(db, c['party'])), style: ts(w: FontWeight.w600, color: C.ok)),
+                      ],
+                    ),
+                  ),
               ],
             ),
             ic: 'IndianRupee',
@@ -1234,11 +1272,17 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     final nm = str(p['name']);
     if (cust) {
       final cs = challansOf(db).where((c) => eqId(c['party'], p['id']) && billOf(c) == b && due(c) > 0.005).toList();
-      if (cs.isEmpty) return openPartyLedger(p['id']);
+      if (cs.isEmpty) {
+        openPartyLedger(p['id']);
+        return;
+      }
       openChallanList('$nm · ${BILLS[b] ?? b} bills due', cs);
     } else {
       final pis = purchaseInvoices(db).where((i) => eqId(i['sup'], p['id']) && str(i['bill']) == b && n0(i['bal']) > 0.005).toList();
-      if (pis.isEmpty) return openPartyLedger(p['id']);
+      if (pis.isEmpty) {
+        openPartyLedger(p['id']);
+        return;
+      }
       openPurchaseList('$nm · ${BILLS[b] ?? b} invoices due', pis);
     }
   }

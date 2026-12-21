@@ -24,6 +24,60 @@ String stockTilePage() {
 
 M? _kept; // the filter is kept while the app is open, so coming back shows the same view
 
+/// round 150 (desktop app): the Overview cards in the order they are shown (name, what opening it does) – Ctrl + 1 …
+/// Ctrl + 9, Ctrl + 0 open them from any page; typing a name on the Dashboard picks one ([dashQuick])
+List<(String, VoidCallback)> dashCards = [];
+
+/// round 150: the Dashboard quick keys – type the start of a word (not in a text box) and the cursor goes to that
+/// card; Enter opens it. Earlier lines win, so C = Challans, O = Outstanding payable, S = STP, G = GST, God = Stock in
+/// godown, P / Pending = Pending Challan.
+const DASH_QUICK = <(String, List<String>)>[
+  ('Challans', ['challans']),
+  ('Pending Challan', ['pending', 'pendingchallan']),
+  ('Outstanding payable', ['outstandingpayable', 'opayable', 'payable']),
+  ('STP', ['stp']),
+  ('Net GST', ['gst', 'netgst']),
+  ('Stock in godown', ['godown', 'stock', 'stockingodown']),
+  ('Day Book', ['daybook', 'db']),
+  ('Due Debtors (30 & 40 Days)', ['due', 'duedebtors']),
+  ('Locked Debtors (50 to 60 Days)', ['locked', 'lockeddebtors']),
+  ('Outstanding receivable', ['receivable', 'outstandingreceivable', 'oreceivable']),
+  ('Receipt (received)', ['receipt', 'received']),
+  ('Payment (paid)', ['payment', 'paid']),
+  ('Total sale', ['totalsale', 'sale']),
+  ('Total purchase', ['totalpurchase', 'purchase']),
+  ('Bank balance', ['bank', 'bankbalance']),
+  ('SPH Orders', ['sph', 'sphorders']),
+];
+
+/// the quick keys as shown in the shortcut list (F1 / Settings › Keyboard Shortcuts)
+const DASH_QUICK_HELP = [
+  ['C', 'Challans'],
+  ['O', 'Outstanding payable (O R → Outstanding receivable)'],
+  ['S', 'STP'],
+  ['G', 'Net GST'],
+  ['God  or  Sto', 'Stock in godown'],
+  ['P  or  Pending', 'Pending Challan (orders group)'],
+  ['D  /  Du', 'Day Book  /  Due Debtors'],
+  ['R  /  Recei  /  Receip', 'Outstanding receivable  /  Receipt'],
+  ['Pa  /  Paym  /  Pu', 'Outstanding payable  /  Payment  /  Total purchase'],
+  ['T  /  B  /  L  /  Sp', 'Total sale  /  Bank balance  /  Locked Debtors  /  SPH Orders'],
+  ['Enter', 'Open the card the cursor is on'],
+];
+int? _wantCard;
+State? _dashOn;
+
+/// round 150: Ctrl + [n] (1 = the first card). Not on the Dashboard: it opens first, then the card once its figures are in.
+void openDashCard(int n) {
+  final i = n - 1;
+  if (_dashOn != null && _dashOn!.mounted && dashCards.isNotEmpty) {
+    if (i < dashCards.length) return dashCards[i].$2();
+    return notify('There is no card $n on the Dashboard');
+  }
+  _wantCard = i;
+  ctl.go('Dashboard');
+}
+
 class DashboardPage extends StatefulWidget {
   final PageArgs a;
   const DashboardPage(this.a, {super.key});
@@ -32,6 +86,18 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> with Refetch {
+  @override
+  void initState() {
+    super.initState();
+    _dashOn = this; // round 150: Ctrl + 1 … 0
+  }
+
+  @override
+  void dispose() {
+    if (_dashOn == this) _dashOn = null;
+    super.dispose();
+  }
+
   // round 89: All time by default (was This month)
   late M fl = _kept ?? {'from': '', 'to': '', 'party': ''};
   M? d;
@@ -112,6 +178,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
     // round 133: the desktop app's cards all use the same fixed layout (see Stat.desk)
     final deskCards = desktopApp && !kIsWeb && !isPhone(context);
+    final made = <Widget, (String, VoidCallback)>{}; // round 150
     Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) {
       final open = on ?? (page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra}));
       final w = Stat(
@@ -125,7 +192,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         on: open,
       );
       // round 138 (desktop app): every card can be reached and opened with the keyboard
-      return desktopApp ? KeyCell(id: k, onEnter: open, radius: 12, child: w) : w;
+      final out = desktopApp ? KeyCell(id: k, onEnter: open, radius: 12, child: w) : w;
+      if (open != null) made[out] = (k, open);
+      return out;
     }
 
     final children = <Widget>[
@@ -240,6 +309,20 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
             [if (on('receivable')) recvT, if (on('payable')) payT, if (on('receipt')) receiptT, if (on('payment')) paymentT],
             [if (on('sale')) saleT, if (on('purchase')) purchaseT, if (on('bank')) bankT, if (!Api.gstOnly && on('stp')) stpT, if (on('gst')) gstT],
           ].where((r) => r.isNotEmpty).toList();
+          // round 150: Ctrl + 1 … 0 and the quick keys follow this order
+          dashCards = [for (final r in rows) for (final w in r) if (made[w] case final x?) x];
+          if (_wantCard != null) {
+            final n = _wantCard!;
+            _wantCard = null;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (n < dashCards.length) {
+                dashCards[n].$2();
+              } else {
+                notify('There is no card ${n + 1} on the Dashboard');
+              }
+            });
+          }
           if (isPhone(context)) return [CardGrid(cols: 2, minW: 120, equal: true, children: [for (final r in rows) ...r])];
           return [
             for (var i = 0; i < rows.length; i++) ...[
@@ -271,7 +354,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     }
     // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)
     // round 138 (desktop app): the Challans card has the cursor when the Dashboard opens; ← → ↑ ↓ / Tab move, Enter opens
-    return KeyNavScope(initial: 'Challans', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
+    return KeyNavScope(initial: 'Challans', quick: DASH_QUICK, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
   }
 
   /// round 81: Pending Orders / SPH Orders – how many orders wait in each group and how many are new for this user

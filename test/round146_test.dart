@@ -254,8 +254,13 @@ void main() {
     await t.pump();
     expect(focusIn(find.byKey(const ValueKey('beta'))), isTrue, reason: 'the clicked button has the keyboard');
     await t.tap(find.text('Two'));
-    await t.pump();
-    expect(opened, 1);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(opened, -1, reason: 'round 151: one click only picks the entry');
+    await t.tap(find.text('Two'));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(find.text('Two'));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(opened, 1, reason: 'a double click opens it');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'entry list', reason: 'the clicked row\'s list has the keyboard');
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.pump();

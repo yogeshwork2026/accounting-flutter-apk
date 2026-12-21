@@ -1264,7 +1264,7 @@ List<List<String>> purchasePayRows(M db, M v0, double total) {
 
 /// purchase invoice print-out (internal copy) – round 102: in the Challan print's layout (print.dart buildPurchasePdf)
 Future<void> openPurchaseView(M v) async {
-  if (await needPurchase(v)) await openPurchasePrint(purchasePrintSpec(store.db!, v)); // round 119: the paper shows payments
+  if (await Opening.run('print', () => needPurchase(v))) await openPurchasePrint(purchasePrintSpec(store.db!, v)); // round 119: the paper shows payments; round 150: loader
 }
 
 PurchasePrintSpec purchasePrintSpec(M db, M v) {

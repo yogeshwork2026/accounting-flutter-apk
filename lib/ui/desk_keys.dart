@@ -15,6 +15,71 @@ import 'theme.dart';
 /// round 138: Backspace on a page – back to the page seen before (set by the shell). Returns false when there is none.
 bool Function()? deskBackHook;
 
+/// round 152: when Esc / Backspace last closed a page or pop-up (Global Search comes back after the ledger it opened
+/// is closed this way)
+DateTime lastBackKey = DateTime(2000);
+bool get justWentBack => DateTime.now().difference(lastBackKey) < const Duration(seconds: 2);
+
+/// round 150: the pages that Backspace closes (a challan / receipt / purchase … details page, a party ledger): they
+/// add themselves while they are open. A form is never closed by Backspace (typed work is kept).
+final backPages = <State>{};
+
+/// round 150: the entry details pages among [backPages] (Page Up / Page Down step through the list's entries there)
+final entryPages = <State>{};
+
+/// round 150: the entry details page in front, closed (true when one was)
+Future<bool> closeEntryPage() async {
+  for (final st in entryPages.toList().reversed) {
+    if (!st.mounted) continue;
+    final r = ModalRoute.of(st.context);
+    if (r == null || !r.isCurrent) continue;
+    return Navigator.of(st.context).maybePop();
+  }
+  return false;
+}
+
+/// is an entry details page in front?
+bool entryPageOnTop() => entryPages.any((st) {
+      if (!st.mounted) return false;
+      final r = ModalRoute.of(st.context);
+      return r != null && r.isCurrent;
+    });
+
+/// round 150: Backspace on a details page in front – back to the page / list it was opened from
+bool closeBackPage() {
+  for (final st in backPages.toList().reversed) {
+    if (!st.mounted) continue;
+    final r = ModalRoute.of(st.context);
+    if (r == null || !r.isCurrent) continue;
+    lastBackKey = DateTime.now();
+    Navigator.of(st.context).maybePop();
+    return true;
+  }
+  return false;
+}
+
+/// round 150: the entry list of the page in front (set by FocusGuard: widgets.dart pageEntryList)
+FocusNode? Function(FocusNode? from)? pageListHook;
+/// round 152: picks the first (from above) / last (from below) entry of a list the keyboard comes onto
+void Function(FocusNode list, bool fromTop)? enterListHook;
+
+/// round 150: ↑ / ↓ on a list page go to its entries – from a button / choice above it (↓) or under it (↑), from the
+/// Search box (↓), or when the keyboard is on nothing that can be seen. Never from inside a pop-up form.
+bool toPageList(FocusNode? from, bool down, {bool typing = false}) {
+  final list = pageListHook?.call(from);
+  if (list == null || from == list || (from != null && from.ancestors.contains(list))) return false;
+  if (typing && !(down && from?.debugLabel == 'search')) return false;
+  final a = from == null ? null : focusRect(from), l = focusRect(list);
+  if (l == null) return false;
+  if (a != null && !typing) {
+    if (down && !(l.bottom > a.bottom + 1)) return false;
+    if (!down && !(l.top < a.top - 1)) return false;
+  }
+  list.requestFocus();
+  enterListHook?.call(list, down);
+  return true;
+}
+
 Rect? focusRect(FocusNode n) {
   final c = n.context;
   if (c == null || !c.mounted) return null;
@@ -130,10 +195,12 @@ KeyEventResult deskKey(KeyEvent e, {required GlobalKey<NavigatorState> root, req
     if (e is KeyRepeatEvent) return KeyEventResult.handled; // a held Esc closes one thing, not everything
     final r = root.currentState, s = shell.currentState;
     if (r != null && r.canPop()) {
+      lastBackKey = DateTime.now();
       r.maybePop();
       return KeyEventResult.handled;
     }
     if (s != null && s.canPop()) {
+      lastBackKey = DateTime.now();
       s.maybePop();
       return KeyEventResult.handled;
     }
@@ -145,6 +212,8 @@ KeyEventResult deskKey(KeyEvent e, {required GlobalKey<NavigatorState> root, req
     final fc0 = FocusManager.instance.primaryFocus?.context;
     final typing = fc0 != null && fc0.mounted && (fc0.widget is EditableText || fc0.findAncestorStateOfType<EditableTextState>() != null);
     if (typing) return KeyEventResult.ignored;
+    // round 150: a details page in front (not a form): Backspace goes back to where it was opened from
+    if (closeBackPage()) return KeyEventResult.handled;
     // a pop-up or an entry form is open: Backspace does nothing here (Esc closes it) – no typed work is ever lost
     final r = root.currentState, s = shell.currentState;
     if ((r != null && r.canPop()) || (s != null && s.canPop())) return KeyEventResult.ignored;
@@ -155,6 +224,11 @@ KeyEventResult deskKey(KeyEvent e, {required GlobalKey<NavigatorState> root, req
   final fc = FocusManager.instance.primaryFocus?.context;
   final et = fc == null || !fc.mounted ? null : fc.findAncestorStateOfType<EditableTextState>();
   if (et != null && et.widget.maxLines != 1) return KeyEventResult.ignored;
+  // round 150: ↑ / ↓ on a list page always move through its entries (not to the Search box, not a page scroll)
+  if (!ctrl && (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp)) {
+    final from = FocusManager.instance.primaryFocus;
+    if (toPageList(from is FocusScopeNode ? null : from, k == LogicalKeyboardKey.arrowDown, typing: et != null)) return KeyEventResult.handled;
+  }
   // round 141: a button / card / option has the keyboard – the arrows go to the nearest one in that direction (like
   // Tally). ↑ / ↓ go to one only when it is on the screen; else the page scrolls (so a long page can still be read).
   if (et == null && !ctrl) {

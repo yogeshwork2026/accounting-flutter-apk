@@ -170,6 +170,7 @@ void main() {
       ),
     );
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'entry list', reason: 'the list has the keyboard');
+    await key(t, LogicalKeyboardKey.arrowDown); // round 152: row 0 (nothing picked on open)
     await key(t, LogicalKeyboardKey.arrowDown); // row 1
     // round 149: → goes along the columns of the row (the Action column is first); Enter there reaches its buttons
     await key(t, LogicalKeyboardKey.arrowRight);

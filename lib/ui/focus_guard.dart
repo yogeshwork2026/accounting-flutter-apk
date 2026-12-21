@@ -18,9 +18,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'desk_keys.dart' show focusRect, onScreen;
+import 'desk_keys.dart' show focusRect, onScreen, pageListHook, enterListHook;
+import 'key_nav.dart' show KeyNavScopeState;
 import 'theme.dart';
-import 'widgets.dart' show SearchIn, mainToList, focusMainHook, typeToSearch;
+import 'widgets.dart' show SearchIn, mainToList, focusMainHook, typeToSearch, pageEntryList, enterEntryList;
 
 class DeskZone extends StatefulWidget {
   final String name;
@@ -166,6 +167,8 @@ class FocusGuard {
     FocusManager.instance.addListener(_changed);
     mainToList = _toList;
     focusMainHook = (c) => focusMain(c);
+    pageListHook = pageEntryList; // round 150
+    enterListHook = enterEntryList; // round 152
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
     HardwareKeyboard.instance.addHandler(_arrow);
   }
@@ -179,6 +182,8 @@ class FocusGuard {
     HardwareKeyboard.instance.removeHandler(_arrow);
     mainToList = null;
     focusMainHook = null;
+    pageListHook = null;
+    enterListHook = null;
     _last = null;
     _downAt = null;
   }
@@ -203,6 +208,7 @@ class FocusGuard {
     final hw = HardwareKeyboard.instance;
     final ch = e.character;
     if (ch != null && ch.length == 1 && ch.codeUnitAt(0) > 32 && ch.codeUnitAt(0) != 127 && !hw.isControlPressed && !hw.isAltPressed && !hw.isMetaPressed) {
+      if (KeyNavScopeState.quickKey(ch)) return true; // round 150: Dashboard quick keys (C, O, G, God …)
       if (typeToSearch(ch)) return true;
     }
     if (!_lost() && !_hidden()) return false;
@@ -355,6 +361,7 @@ class FocusGuard {
     }
     if (best == null) return false;
     best.requestFocus();
+    enterEntryList(best, true); // round 152: ↓ from the main button – the first entry is picked
     return true;
   }
 

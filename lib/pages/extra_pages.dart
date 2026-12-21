@@ -59,6 +59,20 @@ class LedgerPage extends StatefulWidget {
 }
 
 class _LedgerPageState extends State<LedgerPage> with Refetch {
+  // round 150: the filter key (F2 / Alt + F12) – the From calendar opens; Enter → To's calendar; Enter applies
+  int _openFrom = 0, _openTo = 0;
+  @override
+  void initState() {
+    super.initState();
+    pagePeriodHooks[this] = () => setState(() => _openFrom++);
+  }
+
+  @override
+  void dispose() {
+    pagePeriodHooks.remove(this);
+    super.dispose();
+  }
+
   M get db => store.db!;
   M? get nav => widget.a.nav;
   late String a = str(nav?['acct']).ifEmpty('ALL'), from = str(nav?['from']), to = str(nav?['to']);
@@ -235,11 +249,11 @@ class _LedgerPageState extends State<LedgerPage> with Refetch {
               ),
               SizedBox(
                 width: phone ? 150 : 170,
-                child: Fld(l: 'From', t: 'date', v: from, c: (v) => setState(() => from = v)),
+                child: Fld(l: 'From', t: 'date', v: from, c: (v) => setState(() => from = v), openNow: _openFrom, dateEnter: () => setState(() => _openTo++)),
               ),
               SizedBox(
                 width: phone ? 150 : 170,
-                child: Fld(l: 'To', t: 'date', v: to, c: (v) => setState(() => to = v)),
+                child: Fld(l: 'To', t: 'date', v: to, c: (v) => setState(() => to = v), openNow: _openTo, dateEnter: () => WidgetsBinding.instance.addPostFrameCallback((_) => pageEntryList(null)?.requestFocus())) /* round 150: Enter on To applies – onto the entries */,
               ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -1424,7 +1438,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
         title: 'Keyboard Shortcuts',
         ic: 'Keyboard',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('The whole app works from the keyboard, like Tally. The Tally keys (F2, F4–F9, Alt + G, Ctrl + A, Ctrl + Q, Alt + C, Alt + P, Alt + D …) come first in the list, then the keys of this app. F1 opens the same list on any page.', style: ts(size: Z.fsSm, color: C.tx2)),
+          Text('The whole app works from the keyboard, like Tally. The Tally keys (F2, F4–F9, Alt + G, Ctrl + A, Ctrl + Q, Alt + C, Alt + P, Alt + D …) come first in the list, then the keys of this app. F1 opens the same list on any page. New: Ctrl + R / Ctrl + U hide / bring back an entry, Ctrl + ` the Dashboard, Ctrl + 1 … 0 its cards, quick letters on the Dashboard (C, O, S, G, God, Pending), Alt + F12 the date filter, Backspace back from a details page.', style: ts(size: Z.fsSm, color: C.tx2)),
           const SizedBox(height: 10),
           Align(alignment: Alignment.centerLeft, child: Btn('Show all shortcuts (F1)', key: const ValueKey('settingsKeys'), icon: 'Keyboard', onTap: openKeyHelpHook)),
         ]),

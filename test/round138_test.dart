@@ -82,6 +82,7 @@ void main() {
         onRow: opened.add,
       ),
     );
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown); // round 152: nothing is picked on open – ↓ picks the first entry
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pump();
     expect(opened, [0]);

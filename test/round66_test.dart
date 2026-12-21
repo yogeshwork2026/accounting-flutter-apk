@@ -79,7 +79,11 @@ void main() {
     expect(find.text('Party 23'), findsOneWidget);
     expect(find.text('Party 20'), findsNothing);
     expect(find.text('21'), findsOneWidget, reason: 'S No 21 on page 3');
+    // round 151: a double click opens (one click picks)
     await t.tap(find.text('Party 22'));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(find.text('Party 22'));
+    await t.pump(const Duration(milliseconds: 400));
     expect(tapped, [21], reason: 'the 22nd row (index 21) is opened, not the 2nd');
     await t.tap(find.text('‹ Previous'));
     await t.pumpAndSettle();
