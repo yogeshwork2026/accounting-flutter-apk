@@ -3907,10 +3907,36 @@ class _FldState extends State<Fld> with EntryNode<Fld> {
   void initState() {
     super.initState();
     // round 102 (desktop entry forms): the text is selected when the cursor comes in, so typing replaces it (Tally)
+    // round 154: not when the cursor only comes back because the app / window was left and opened again – then the text
+    // stays as it was, with the cursor where it was (nothing is selected)
     focus.addListener(() {
-      if (focus.hasFocus && entry != null && widget.t != 'textarea' && ctl.text.isNotEmpty) {
+      if (!focus.hasFocus) {
+        _awayByApp = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+        _awaySel = ctl.selection;
+        return;
+      }
+      if (_awayByApp) {
+        _awayByApp = false;
+        _keepSel();
+        return;
+      }
+      if (entry != null && widget.t != 'textarea' && ctl.text.isNotEmpty) {
         ctl.selection = TextSelection(baseOffset: 0, extentOffset: ctl.text.length);
       }
+    });
+  }
+
+  /// round 154: the focus left because the app went to the background (or the window lost focus)
+  bool _awayByApp = false;
+  TextSelection? _awaySel;
+  void _keepSel() {
+    final n = ctl.text.length;
+    final s0 = _awaySel;
+    final sel = s0 != null && s0.isValid && s0.isCollapsed && s0.baseOffset <= n ? s0 : TextSelection.collapsed(offset: n);
+    ctl.selection = sel;
+    // the text field may set its own selection while it takes the focus back: the cursor is put back once more
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && focus.hasFocus && !ctl.selection.isCollapsed) ctl.selection = sel;
     });
   }
   bool showPw = false;

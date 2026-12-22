@@ -84,7 +84,9 @@ class ResumeState {
       if (p != null && p != n && editableOf(p) != null) return;
       n.requestFocus();
     }
-    if (sel != null && c.text == text && sel.isValid && sel.end <= c.text.length && c.selection != sel) c.selection = sel;
+    // round 154: only the cursor comes back – a selected text (e.g. all of it) is not selected again
+    final cur = sel == null || !sel.isValid ? null : TextSelection.collapsed(offset: sel.extentOffset);
+    if (cur != null && c.text == text && cur.end <= c.text.length && c.selection != cur) c.selection = cur;
     ed.requestKeyboard();
     if (last) SystemChannels.textInput.invokeMethod('TextInput.show').ignore();
   }
@@ -181,7 +183,8 @@ class ResumeState {
     _filled = true;
     if (c.text != text) c.text = text;
     final b = n0(f['base']).toInt(), x = n0(f['ext']).toInt();
-    if (b >= 0 && b <= text.length && x >= 0 && x <= text.length) c.selection = TextSelection(baseOffset: b, extentOffset: x);
+    // round 154: the cursor only, never a selected text
+    if (b >= 0 && b <= text.length && x >= 0 && x <= text.length) c.selection = TextSelection.collapsed(offset: x);
     ed.widget.focusNode.requestFocus();
     if (f['kb'] == true) {
       Future.delayed(const Duration(milliseconds: 150), () {

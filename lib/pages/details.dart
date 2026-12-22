@@ -1051,8 +1051,9 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             if (_canEditDoc(c)) Btn('Edit', icon: 'Pencil', onTap: () => _editDoc(c)),
             if (!q) Btn('Activity', icon: 'History', onTap: () => openChallanActivity(c)), // round 131
             // round 45/56: the bilty photo – View Bilty (with Share) and Edit Bilty, or Add Bilty when there is none yet
-            if (!q && truthy(c['bilty'])) Btn('View Bilty', icon: 'Eye', onTap: () => viewBilty(c, changed: () => setState(() {}))),
-            if (!q && !truthy(c['deleted']) && canBilty(c))
+            // round 154: a quotation's bilty too
+            if (truthy(c['bilty'])) Btn('View Bilty', icon: 'Eye', onTap: () => viewBilty(c, changed: () => setState(() {}))),
+            if (!truthy(c['deleted']) && (!q || c['status'] == 'Open') && canBilty(c))
               Btn(truthy(c['bilty']) ? 'Edit Bilty' : 'Add Bilty', icon: truthy(c['bilty']) ? 'Pencil' : 'Camera', onTap: () => openBiltyEditor(c, changed: () => setState(() {}))),
           ],
           ic: q

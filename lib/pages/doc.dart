@@ -751,10 +751,15 @@ class _DocFormState extends State<DocForm> {
   String get kind => widget.kind;
   bool get okEdit => init != null && init!['status'] == 'Approved' && kind != 'quote';
   bool get kc => kind != 'quote';
+  /// round 154: the challan's own fields that a quotation has too – Narration, Bilty, Freight amount, Claim / Discount,
+  /// round off and Create new product (same fields, same rules, same look as on a challan)
+  bool get kx => true;
+  /// round 154: the word for this form in hints and messages
+  String get docWord => kind == 'quote' ? 'quotation' : kind == 'sale' ? 'sale' : 'challan';
   /// round 57: the projects used on earlier challans (suggestions for the Project box)
   List<String> get _projects => {for (final c in maps(db['challans'])) if (str(c['project']).isNotEmpty) str(c['project'])}.toList();
   // round 45: the bilty photo picked on this form (sent once the challan is saved)
-  final bilty = BiltyPick();
+  late final bilty = BiltyPick(base: kind == 'quote' ? '/quotations' : '/challans'); // round 154: a quotation's bilty too
   // round 11 (speed): the book without this challan is made once per book version, not on every read
   M? _dbE;
   Object? _dbBase;
@@ -777,7 +782,7 @@ class _DocFormState extends State<DocForm> {
   late String dlv = n0(init?['dlv']) > 0 ? numStr(n0(init!['dlv'])) : '', nar = str(init?['nar']);
 
   /// what the delivery charge adds to the saved challan: its amount and the GST % on it (the highest GST % of the products)
-  M dlvFields(List<M> ok) => kc && n0(dlv) > 0 ? {'dlv': r2(n0(dlv)), 'dlvGst': bill == 'GST' ? dlvRateFor(ok) : 0} : {};
+  M dlvFields(List<M> ok) => kx && n0(dlv) > 0 ? {'dlv': r2(n0(dlv)), 'dlvGst': bill == 'GST' ? dlvRateFor(ok) : 0} : {};
 
   // round 38: optional discount on the products, as a % or a ₹ amount (on the rates as typed)
   late String disc = n0(init?['discPct']) > 0
@@ -788,7 +793,7 @@ class _DocFormState extends State<DocForm> {
   late String discMode = n0(init?['discPct']) > 0 ? '%' : '₹';
   // round 69: the tab above the box – Discount (taken off, the default) or Claim (added to the total)
   late bool claim = truthy(init?['claim']);
-  M discFields() => kc && n0(disc) > 0 ? {...(discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}), if (claim) 'claim': true} : {};
+  M discFields() => kx && n0(disc) > 0 ? {...(discMode == '%' ? {'discPct': r2(n0(disc))} : {'disc': r2(n0(disc))}), if (claim) 'claim': true} : {};
 
   // round 41: the GST bill amount and the Cash part of an approved Tax challan can be changed here (the admin). They
   // always add up to the challan total; the Cash part is what is stored (the challan's STP), as at approval.
@@ -799,7 +804,8 @@ class _DocFormState extends State<DocForm> {
 
   /// round 21: new challans and sales are rounded to whole rupees; a challan made before round 21 keeps its exact total
   // round 75: a challan / sale is always rounded (Add and Edit) – the preview and the saved challan are the same
-  bool get roundOn => kc;
+  // round 154: a quotation is rounded the same way (its total is the challan's total later)
+  bool get roundOn => kx;
   bool? ov;
   late List<M> items;
   // round 11: rates typed including GST (default for a new document); an older GST challan opens as Exclusive
@@ -1166,10 +1172,18 @@ class _DocFormState extends State<DocForm> {
         qOld.addAll({'date': date, 'party': party, 'bill': bill, 'inter': inter, 'items': ok});
         qOld.remove('inc');
         if (gst && inc) qOld['inc'] = true;
+        // round 154: Freight, Claim / Discount, Narration and round off – the same as Edit Challan
+        for (final x in const ['dlv', 'dlvGst', 'disc', 'discPct', 'claim', 'nar']) {
+          qOld.remove(x);
+        }
+        qOld.addAll(dlvFields(ok));
+        qOld.addAll(discFields());
+        if (nar.trim().isNotEmpty) qOld['nar'] = nar.trim();
+        qOld['ro'] = true;
         no = str(qOld['no']);
       } else if (kind == 'quote') {
         (d['quotes'] as List).add({
-          'id': uid('Q'),
+          'id': newChId = uid('Q'),
           'no': nextNo(quotesOf(d), 'QT-'),
           'date': date,
           'party': party,
@@ -1178,6 +1192,11 @@ class _DocFormState extends State<DocForm> {
           if (gst && inc) 'inc': true,
           'items': ok,
           'status': 'Open',
+          // round 154: the same extra fields as a new challan
+          if (nar.trim().isNotEmpty) 'nar': nar.trim(),
+          'ro': true,
+          ...dlvFields(ok),
+          ...discFields(),
         });
         no = str((d['quotes'] as List).last['no']);
       } else if (init != null) {
@@ -1235,9 +1254,10 @@ class _DocFormState extends State<DocForm> {
     });
     if (!saved) return; // refused by the server: its message is shown and the form stays open
     // round 45: the bilty photo goes to the shop's storage once the challan is on the server
-    if (kc && bilty.changed) {
-      final note = await bilty.apply(init != null ? str(init!['id']) : newChId);
-      if (note.isNotEmpty) notify(note, note.startsWith('The challan is saved') ? 'warn' : 'ok');
+    // round 154: a quotation's too (POST /quotations/:id/bilty)
+    if (kx && bilty.changed) {
+      final note = await bilty.apply(newChId.isNotEmpty ? newChId : str(init?['id']));
+      if (note.isNotEmpty) notify(note, note.startsWith('The ${bilty.word} is saved') ? 'warn' : 'ok');
       if (note == 'Bilty photo saved' || note == 'Bilty photo removed') store.up();
     }
     if (_drafts) {
@@ -1432,26 +1452,26 @@ class _DocFormState extends State<DocForm> {
                 ),
                 // round 21: the 45-day stop, said plainly before anything is typed
                 if (stop.isNotEmpty) DueStopBanner(msg: stop, admin: me?['role'] == 'admin'),
-                // round 16: a narration on a Sale without challan; round 21: on challans too
-                if (kc)
+                // round 16: a narration on a Sale without challan; round 21: on challans too; round 154: on quotations
+                if (kx)
                   Fld(
                     l: 'Narration (optional)',
                     v: nar,
                     c: (v) => setState(() => nar = v),
                     ph: kind == 'sale' ? 'e.g. Sold at the counter, delivered by own tempo' : 'e.g. Site delivery, rate as per phone talk',
-                    hint: 'Optional · printed on the challan and shown on its details',
+                    hint: 'Optional · printed on the $docWord and shown on its details',
                     noCheck: true,
                   ),
               ],
             ),
             // round 45: Bilty photo – camera or gallery, on Add and Edit (stored on the shop's Wasabi storage)
-            if (kc)
+            if (kx)
               FormSec(
                 ic: 'Camera',
                 t: 'Bilty photo',
                 d: 'Take a photo of the transport bilty or pick one from the gallery',
                 cols: 1,
-                children: [BiltyBox(pick: bilty, challanId: init != null ? str(init!['id']) : null, hasSaved: truthy(init?['bilty']))],
+                children: [BiltyBox(pick: bilty, challanId: init != null && truthy(init!['id']) ? str(init!['id']) : null, hasSaved: truthy(init?['bilty']))],
               ),
             FormSec(
               ic: 'Package',
@@ -1462,7 +1482,7 @@ class _DocFormState extends State<DocForm> {
               // round 98: on a challan (with Create new product) both buttons are in the list itself – one above the other
               // while there is no product, side by side under the products after that
               // round 99: on a challan the buttons are always in the list, side by side (never in the header)
-              action: hasProducts || kind == 'challan'
+              action: hasProducts || _twoBtns
                   ? null
                   : Wrap(spacing: 8, runSpacing: 6, children: [
                       Btn('Add product', icon: 'Plus', tip: billOn ? 'Alt + N' : noBillMsg, onTap: billOn ? addProduct : null), // round 18: icon + text, as before
@@ -1475,7 +1495,7 @@ class _DocFormState extends State<DocForm> {
                   for (var i = 0, n = 0; i < items.length; i++)
                     if (truthy(items[i]['pid'])) _phoneLine(d, i, gst, ++n),
                   // round 99: no "No products yet" text on a challan (the two buttons say it); the bill-type hint stays
-                  if (!items.any((l) => truthy(l['pid'])) && (kind != 'challan' || !billOn))
+                  if (!items.any((l) => truthy(l['pid'])) && (!_twoBtns || !billOn))
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
@@ -1486,8 +1506,8 @@ class _DocFormState extends State<DocForm> {
                     ),
                 ] else
                   for (var i = 0; i < items.length; i++) _line(d, i, G, gst),
-                if (kind == 'challan') _prodBtns() else if (hasProducts) _addBtn(),
-                if (kc || gst)
+                if (_twoBtns) _prodBtns() else if (hasProducts) _addBtn(),
+                if (kx || gst)
                   Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
@@ -1499,8 +1519,8 @@ class _DocFormState extends State<DocForm> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (kc) _delivery(ok, gst),
-                        if (kc) _discount(ok, gst),
+                        if (kx) _delivery(ok, gst),
+                        if (kx) _discount(ok, gst),
                         if (gst)
                           gstIncChoice(
                             inc,
@@ -1591,10 +1611,10 @@ class _DocFormState extends State<DocForm> {
     final hint = a > 0
         ? gst
               ? '${money(a)} + ${numStr(g)}% GST ${money(r2(a * g / 100))} = ${money(r2(a * (1 + g / 100)))} · GST at the highest rate of the products'
-              : 'Added to the challan total'
+              : 'Added to the $docWord total'
         : gst
         ? 'Optional · GST is added on it (at the highest GST % of the products)'
-        : 'Optional · added to the challan total';
+        : 'Optional · added to the $docWord total';
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Align(
@@ -2049,7 +2069,7 @@ class _DocFormState extends State<DocForm> {
 
   /// round 28: Add product stays disabled until the bill type is picked
   bool get billOn => bill.isNotEmpty;
-  String get noBillMsg => 'Select the ${kind == 'challan' ? 'challan' : 'bill'} type first: Tax Challan or STP Challan';
+  String get noBillMsg => kind == 'quote' ? 'Select the bill type first: Tax or STP' : 'Select the ${kind == 'challan' ? 'challan' : 'bill'} type first: Tax Challan or STP Challan';
 
   /// round 22: the quantities of all products on the form added together (as typed, e.g. 2 + 3 = 5)
   double get totalQty => r2(items.where((l) => truthy(l['pid'])).fold(0.0, (a, l) => a + n0(l['uq'])));
@@ -2147,7 +2167,10 @@ class _DocFormState extends State<DocForm> {
   /// round 97: "Create new product" next to "Add product" on Create Challan and Edit Challan (for users who may add
   /// products). It opens the New product page on top of this form; after saving, that page closes, this same form
   /// (Create or Edit, with everything typed so far) is shown again and the new product is added as a line.
-  bool get canNewProduct => kind == 'challan' && can(ctl.me, 'product', 'a');
+  // round 154: on a quotation too
+  bool get canNewProduct => (kind == 'challan' || kind == 'quote') && can(ctl.me, 'product', 'a');
+  /// round 99: Add product + Create new product side by side in the list (challan; round 154: quotation too)
+  bool get _twoBtns => kind == 'challan' || kind == 'quote';
   Widget _newProductBtn() => Btn(
     'Create new product',
     icon: 'Package',
@@ -2304,10 +2327,19 @@ class _ConvertFormState extends State<ConvertForm> {
 
   Future<void> go() => saveOnce(this, _go); // round 103 (desktop): one save only
 
+  /// round 154: the quotation's Freight, Claim / Discount and Narration go to the challan made from it (the Freight GST
+  /// follows the bill type picked here, at the highest GST % of the lines – as on a challan)
+  M extras(List<M> items) => {
+        if (n0(q['dlv']) > 0) ...{'dlv': r2(n0(q['dlv'])), 'dlvGst': bill == 'GST' ? dlvRateFor(items) : 0},
+        if (n0(q['discPct']) > 0) 'discPct': n0(q['discPct']) else if (n0(q['disc']) > 0) 'disc': n0(q['disc']),
+        if (truthy(q['claim']) && (n0(q['disc']) > 0 || n0(q['discPct']) > 0)) 'claim': true,
+        if (str(q['nar']).trim().isNotEmpty) 'nar': str(q['nar']).trim(),
+      };
+
   Future<void> _go() async {
     final me = ctl.me, co = firstSettings(db) ?? {};
     final inc = bill == 'GST' && truthy(q['inc']);
-    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items']});
+    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items'], ...extras(maps(q['items'])), 'ro': true});
     if (bill.isEmpty) return notify('Select the bill type');
     if (bill == 'GST' && !truthy(co['gst'])) return notify('Add your company GSTIN in Settings before issuing Tax challans');
     // each line is taken from the first godown that has enough stock
@@ -2364,6 +2396,7 @@ class _ConvertFormState extends State<ConvertForm> {
         'from': q['no'],
         'ro': true, // round 21: automatic round off
         ...madeBy(me),
+        ...extras(items), // round 154
       };
       (d['challans'] as List).add(c);
       final z = quotesOf(d).where((z) => eqId(z['id'], q['id'])).firstOrNull;
@@ -2376,7 +2409,7 @@ class _ConvertFormState extends State<ConvertForm> {
   @override
   Widget build(BuildContext context) {
     final inc = bill == 'GST' && truthy(q['inc']);
-    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items']});
+    final k = calc({'bill': bill, 'inter': inter, if (inc) 'inc': true, 'items': q['items'], ...extras(maps(q['items'])), 'ro': true});
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,

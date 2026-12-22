@@ -2575,7 +2575,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
           }
           if (areaField && x == newKey) {
             final admin = isAdmin(ctl.me);
-            final n = (await askPrompt(admin ? 'Type the name of the new category. You are the Admin, so it is made at once.' : 'Type the name of the new category. It is sent to the Admin for approval and can be picked once the Admin approves it.', title: 'New ${label.toLowerCase()}', placeholder: label, okText: 'Create'))?.trim() ?? '';
+            final n = (await askPrompt(admin ? 'Type the name of the new category. It is sent to Approvals › New Area / Category; approve it there, then pick it.' : 'Type the name of the new category. It is sent to the Admin for approval and can be picked once the Admin approves it.', title: 'New ${label.toLowerCase()}', placeholder: label, okText: 'Create'))?.trim() ?? '';
             if (n.isEmpty || !mounted) return setState(() {});
             final same = opts.where((o) => o[0] != newKey && !isPendingOption(o[0]) && o[0].toLowerCase().replaceAll(RegExp(r'\s+'), ' ') == n.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')).firstOrNull;
             if (same != null) return setState(() => v[k] = same[0]);

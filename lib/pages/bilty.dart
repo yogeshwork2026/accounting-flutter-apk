@@ -19,7 +19,7 @@ import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart' as sp;
 
 import '../app/ctl.dart';
-import '../core/logic.dart' show can;
+import '../core/logic.dart' show can, quotesOf;
 import 'common.dart' show saveExportFile, gmailShareOn, gmailShareFile;
 
 import '../core/api.dart';
@@ -29,6 +29,10 @@ import '../ui/widgets.dart';
 
 /// what the form picked: a new photo, "remove the saved one", or nothing
 class BiltyPick {
+  /// round 154: '/challans' (a challan or sale) or '/quotations' (a quotation's bilty)
+  final String base;
+  BiltyPick({this.base = '/challans'});
+  String get word => base == '/quotations' ? 'quotation' : 'challan';
   Uint8List? bytes;
   String type = 'image/jpeg';
   bool remove = false;
@@ -39,13 +43,15 @@ class BiltyPick {
     if (!changed || challanId.isEmpty) return '';
     try {
       if (bytes != null) {
-        await Api.api('/challans/$challanId/bilty', method: 'POST', body: {'image': base64Encode(bytes!), 'type': type}, timeout: const Duration(seconds: 90));
+        await Api.api('$base/$challanId/bilty', method: 'POST', body: {'image': base64Encode(bytes!), 'type': type}, timeout: const Duration(seconds: 90));
         return 'Bilty photo saved';
       }
-      await Api.api('/challans/$challanId/bilty', method: 'DELETE');
+      await Api.api('$base/$challanId/bilty', method: 'DELETE');
       return 'Bilty photo removed';
     } catch (e) {
-      return 'The challan is saved, but the bilty photo was not: ${e is ApiError ? e.message : e}. Open the challan with Edit to try again.';
+      // round 154: a Manager's new quotation may wait for the Admin's approval – it is not on the server yet
+      if (base == '/quotations' && e is ApiError && e.status == 404) return 'The quotation is saved, but the bilty photo was not: the quotation is waiting for the Admin\'s approval. Add the photo with Edit once it is approved.';
+      return 'The $word is saved, but the bilty photo was not: ${e is ApiError ? e.message : e}. Open the $word with Edit to try again.';
     }
   }
 }
@@ -64,9 +70,9 @@ Future<bool> biltyStorageReady() async {
 }
 
 /// a link to see a challan's saved bilty photo (works for about 15 minutes)
-Future<String?> biltyUrl(String challanId) async {
+Future<String?> biltyUrl(String challanId, {String base = '/challans'}) async {
   try {
-    final r = await Api.rawApi('/challans/$challanId/bilty');
+    final r = await Api.rawApi('$base/$challanId/bilty');
     return r is Map && truthy(r['url']) ? str(r['url']) : null;
   } catch (_) {
     return null;
@@ -79,7 +85,7 @@ bool canBilty(M? c) {
   final me = ctl.me;
   if (me == null) return false;
   if (isAdminRole(me)) return true;
-  final mod = c != null && (truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-')) ? 'sales' : 'challan';
+  final mod = isQuoteDoc(c) ? 'quote' : c != null && (truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-')) ? 'sales' : 'challan';
   return (can(me, mod, 'a') || can(me, mod, 'e')) && !truthy(c?['bilty']);
 }
 
@@ -110,9 +116,19 @@ void showBilty(String url, {String title = 'Bilty photo', M? c, VoidCallback? ch
   wide: true,
 );
 
-/// round 56: open the saved bilty of challan [c] (View Bilty)
+/// round 154: is [c] a quotation (its bilty is under /quotations)?
+bool isQuoteDoc(M? c) {
+  if (c == null) return false;
+  if (str(c['no']).toUpperCase().startsWith('QT-')) return true;
+  final d = store.db;
+  return d != null && quotesOf(d).any((q) => str(q['id']) == str(c['id']));
+}
+
+String biltyBase(M? c) => isQuoteDoc(c) ? '/quotations' : '/challans';
+
+/// round 56: open the saved bilty of challan [c] (View Bilty); round 154: or of a quotation
 Future<void> viewBilty(M c, {VoidCallback? changed}) async {
-  final u = await biltyUrl(str(c['id']));
+  final u = await biltyUrl(str(c['id']), base: biltyBase(c));
   if (u == null) return notify('Could not load the bilty photo. Check the internet connection and try again.');
   showBilty(u, title: 'Bilty · ${c['no']}', c: c, changed: changed);
 }
@@ -140,7 +156,7 @@ Future<void> shareBilty(String url, String title) async {
 
 /// round 56: Add Bilty / Edit Bilty of a saved challan on its own (from View Challan or the Bilty view)
 Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
-  final pick = BiltyPick();
+  final pick = BiltyPick(base: biltyBase(c)); // round 154: a quotation's bilty too
   final has = truthy(c['bilty']);
   return openModal(
     (ctx) => StatefulBuilder(builder: (ctx, ss) {
@@ -158,7 +174,7 @@ Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
                   final note = await pick.apply(str(c['id']));
                   if (note == 'Bilty photo saved' || note == 'Bilty photo removed') {
                     store.upSlice((d) {
-                      for (final x in maps(d['challans'])) {
+                      for (final x in maps(d[pick.base == '/quotations' ? 'quotes' : 'challans'])) {
                         if (x['id'] == c['id']) x['bilty'] = note == 'Bilty photo saved' ? (truthy(x['bilty']) ? x['bilty'] : true) : null;
                       }
                     });
@@ -169,7 +185,7 @@ Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
                     changed?.call();
                   } else {
                     ss(() => busy = false);
-                    notify(note.replaceFirst('The challan is saved, but the bilty photo was not', 'The bilty photo was not saved'));
+                    notify(note.replaceFirst('The ${pick.word} is saved, but the bilty photo was not', 'The bilty photo was not saved'));
                   }
                 }),
         ]),
@@ -256,7 +272,7 @@ class _BiltyBoxState extends State<BiltyBox> {
     });
     if (widget.hasSaved && widget.challanId != null) {
       loadingUrl = true;
-      biltyUrl(widget.challanId!).then((u) {
+      biltyUrl(widget.challanId!, base: widget.pick.base).then((u) {
         if (mounted) {
           setState(() {
             url = u;
@@ -379,7 +395,7 @@ class _BiltyBoxState extends State<BiltyBox> {
         padding: const EdgeInsets.only(top: 6),
         child: Text(
           p.bytes != null
-              ? 'New photo – saved with the challan'
+              ? 'New photo – saved with the ${p.word}'
               : p.remove
               ? 'The saved photo is removed when you save'
               : has

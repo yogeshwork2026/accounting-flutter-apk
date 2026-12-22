@@ -87,13 +87,13 @@ void main() {
     expect((a.height - m.height).abs() < 1, isTrue, reason: 'same height'); // round 99: Create new product is wider (full label)
   });
 
-  testWidgets('Quotation keeps its own Add product button (no change)', (t) async {
+  testWidgets('Quotation has the same two product buttons as a challan (round 154)', (t) async {
     t.view.physicalSize = const Size(1400, 3000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: DocForm(kind: 'quote')))));
     await t.pump(const Duration(milliseconds: 200));
-    expect(find.byKey(const ValueKey('r98-Add product')), findsNothing);
+    expect(find.byKey(const ValueKey('r98-Add product')), findsOneWidget); // round 154: same as a challan
     expect(find.text('Add product'), findsWidgets);
   });
 }

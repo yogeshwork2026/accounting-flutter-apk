@@ -159,7 +159,7 @@ void main() {
       await t.pump();
       final f = st.f as M;
       expect(f['company'], 'Shree Traders');
-      expect(f['name'], 'Kamal Kumar'); // round 111: Party Name = the legal name, Company = the trade name
+      expect(f['name'], 'Shree Traders'); // round 154: Party Name = the trade name (was the legal name in round 111)
       // round 111: the pincode has its own box now (and state / city), so it is no longer added to the address
       expect(f['address'], '12, MG Road, Jaipur');
       expect(f['pincode'], '302001');

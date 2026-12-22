@@ -77,7 +77,7 @@ void main() {
     expect(find.text('Create new product'), findsOneWidget);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: DocForm(kind: 'quote')))));
     await t.pump(const Duration(milliseconds: 200));
-    expect(find.text('Create new product'), findsNothing);
+    expect(find.text('Create new product'), findsOneWidget); // round 154: a quotation has it too
   });
 
   test('a plain http:// server on the internet is "not secure"; https and local addresses are fine', () {

@@ -1,8 +1,8 @@
 // Round 153: the Area / Category of a party – a dropdown of the approved categories, with Create New.
 //
 // The list: the categories the parties already have (approved by being used) + the new ones the Admin approved.
-// Create New → a name and Create: the Admin's category is made at once and picked; anyone else's goes to the Admin for
-// approval (Approvals › New categories) and cannot be picked until it is approved. A waiting one shows in the list
+// Create New → a name and Create: the category goes to Approvals › New Area / Category and cannot be picked until the
+// Admin approves it (round 154: the Admin's own new category too – it is no longer made at once). A waiting one shows in the list
 // greyed with "waiting for Admin approval"; picking it says "This category has not yet been approved by the Admin."
 // Used by the manual Debtor / Creditor form and the AI Assistant's party form (the same list from the server).
 import 'package:flutter/material.dart';
@@ -76,7 +76,7 @@ class AreaList {
     return last;
   }
 
-  /// Create New → (name to use now or '', message). The Admin's is approved at once; anyone else's waits.
+  /// Create New → (name to use now or '', message). Round 154: every new one waits for the Admin's approval.
   static Future<(String, String)> create(String name) async {
     final r = asMap(await Api.api('/party-areas', method: 'POST', body: {'name': name.trim()}));
     final list = asMap(r['list']);
@@ -213,7 +213,7 @@ class _AreaPickerState extends State<AreaPicker> {
           alignment: Alignment.centerLeft,
           child: Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Btn('Create New', key: const ValueKey('areaNew'), icon: 'Plus', sm: true, tip: 'A new Area / Category${isAdmin(ctl.me) ? '' : ' – sent to the Admin for approval'}', onTap: () => setState(() {
+            child: Btn('Create New', key: const ValueKey('areaNew'), icon: 'Plus', sm: true, tip: isAdmin(ctl.me) ? 'A new Area / Category – sent to Approvals; approve it there to use it' : 'A new Area / Category – sent to the Admin for approval', onTap: () => setState(() {
                   open = true;
                   msg = '';
                 })),
@@ -232,7 +232,7 @@ class _AreaPickerState extends State<AreaPicker> {
                 ph: 'e.g. Churu Dealer',
                 autoFocus: true,
                 onEnter: _create,
-                hint: admin ? 'You are the Admin: it is made at once' : 'Goes to the Admin for approval',
+                hint: admin ? 'Goes to Approvals – approve it there to use it' : 'Goes to the Admin for approval',
               ),
             ),
             const SizedBox(width: 8),

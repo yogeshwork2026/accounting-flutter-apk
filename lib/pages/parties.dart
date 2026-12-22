@@ -205,9 +205,9 @@ class _PartyFormState extends State<PartyForm> {
     try {
       final r = asMap(await Api.gstLookup(g));
       if (!mounted || str(f['gst']) != g) return;
-      // round 111: Company name = trade_name, Party name = legal_name (each falls back to the other)
+      // round 154: Party name = trade_name too (was legal_name); Company name = trade_name; each falls back to legal_name
       final co = str(r['tradeName']).ifEmpty(str(r['company'])).ifEmpty(str(r['legalName'])).trim();
-      final legal = str(r['legalName']).ifEmpty(str(r['partyName'])).ifEmpty(co).trim();
+      final legal = str(r['tradeName']).ifEmpty(str(r['partyName'])).ifEmpty(str(r['legalName'])).ifEmpty(co).trim();
       setState(() {
         final cur = str(f['company']).trim();
         if (co.isNotEmpty && (cur.isEmpty || cur == _coAuto)) {

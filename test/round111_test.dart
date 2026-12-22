@@ -156,7 +156,7 @@ void main() {
     }, server);
   });
 
-  testWidgets('GST details: Party Name = legal name, Company = trade name, and address / city / state / pincode / e-mail / mobile', (t) async {
+  testWidgets('GST details: Party Name = trade name (round 154), Company = trade name, and address / city / state / pincode / e-mail / mobile', (t) async {
     await http.runWithClient(() async {
       store.db = book();
       await big(t);
@@ -167,7 +167,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
       await t.pump();
       final f = (t.state(find.byType(PartyForm)) as dynamic).f as M;
-      expect(f['name'], 'Kamal Kumar');
+      expect(f['name'], 'Shree Balaji Ply'); // round 154: the trade name (was the legal name)
       expect(f['company'], 'Shree Balaji Ply');
       expect(f['address'], '12 Station Road');
       expect(f['city'], 'Kota');
