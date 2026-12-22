@@ -132,7 +132,8 @@ void main() {
 
   testWidgets('Debtor form: GST number first, Company name under it, URP when empty, saved without a GST number', (t) async {
     M? saved;
-    await open(t, PartyForm(kind: 'Debtor', save: (f) => saved = f));
+    // round 153: the Area / Category is a dropdown now – the form starts with one picked
+    await open(t, PartyForm(kind: 'Debtor', init: const {'group': 'Pandri'}, save: (f) => saved = f));
     final gst = find.widgetWithText(TextField, 'e.g. 22ABCDE1234F1Z5');
     final co = find.widgetWithText(TextField, 'Optional · registered company / firm name');
     final name = find.widgetWithText(TextField, 'Enter customer name');
@@ -145,7 +146,6 @@ void main() {
     expect(find.text('URP · Unregistered'), findsOneWidget);
     await t.enterText(name, 'Ramesh Hardware');
     await t.enterText(find.widgetWithText(TextField, '10-digit mobile number'), '9876543210');
-    await t.enterText(find.widgetWithText(TextField, 'e.g. Pandri, Nagpur'), 'Pandri');
     await t.enterText(find.widgetWithText(TextField, 'Full street address, shop / office / warehouse location'), 'Station Road');
     await t.pump();
     await t.pump();

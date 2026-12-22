@@ -14,7 +14,7 @@ import '../core/logic.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook, entryPageOnTop, closeEntryPage;
+import '../ui/desk_keys.dart' show NoKeyScroll, deskBackHook, entryPageOnTop, closeEntryPage, popInnerBack;
 import '../ui/focus_guard.dart';
 import '../pages/registry.dart';
 import '../pages/global_search.dart' show openGlobalSearch; // round 100: Ctrl + F
@@ -230,6 +230,8 @@ class _ShellState extends State<Shell> {
 
   /// phone back: from a bottom-bar page → the Dashboard; from any other page → the previous page, else home
   void _back() {
+    // round 153: the page's own steps first (Debtors & Creditors: Payable → Receivable → … → the page as it opened)
+    if (popInnerBack()) return;
     _goingBack = true;
     try {
       final home = ctl.home();
@@ -263,6 +265,7 @@ class _ShellState extends State<Shell> {
   /// the Dashboard. False on the Dashboard with nothing before it.
   bool _deskBack() {
     if (ctl.me == null || store.db == null) return false;
+    if (popInnerBack()) return true; // round 153: the page's own steps first
     _goingBack = true;
     try {
       while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {

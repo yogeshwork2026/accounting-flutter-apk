@@ -294,6 +294,7 @@ class DataLayer {
         'urp': str(p['gst']).trim().isEmpty, // round 106
         'area': truthy(p['group']) ? p['group'] : p['area'],
         'loc': p['loc'],
+        if (p['account'] != null) 'account': str(p['account']), // round 153: Account Name (GST | STP | '')
         'creditLimit': p['creditLimit'],
         'creditDays': p['creditDays'],
         if (p['dob'] != null) 'dob': str(p['dob']),

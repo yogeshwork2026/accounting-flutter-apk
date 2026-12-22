@@ -14,6 +14,7 @@ import 'common.dart';
 import 'entry_tabs.dart' show entryLines, pname0, editRequest, mainPart;
 import 'doc.dart' show openDoc;
 import '../core/store.dart' show DataLayer;
+import 'party_areas.dart' show AreaList; // round 153
 
 const _STATUS = [
   ['Pending', 'Waiting'],
@@ -40,6 +41,73 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
   String _st = 'Pending';
 
   bool get admin => isAdmin(ctl.me);
+
+  // ───────── round 153: new Area / Category requests (Create New on the party forms) ─────────
+  bool _areaAsked = false;
+  final Set<String> _areaBusy = {};
+  void _areaRe() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    AreaList.changed.addListener(_areaRe);
+  }
+
+  @override
+  void dispose() {
+    AreaList.changed.removeListener(_areaRe);
+    super.dispose();
+  }
+
+  Future<void> _areaDecide(M r, bool ok) async {
+    final id = str(r['id']);
+    setState(() => _areaBusy.add(id));
+    try {
+      notify(await AreaList.decide(id, ok), ok ? 'ok' : 'info');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not save');
+    } finally {
+      if (mounted) setState(() => _areaBusy.remove(id));
+    }
+  }
+
+  /// the waiting categories: the Admin approves / rejects; a Manager sees their own
+  Widget? _areaBox() {
+    if (!_areaAsked) {
+      _areaAsked = true;
+      AreaList.load();
+    }
+    final me = str(ctl.me?['id']);
+    final list = AreaList.pending().where((r) => admin || str(r['byId']) == me).toList();
+    if (list.isEmpty) return null;
+    return Container(
+      key: const ValueKey('apprAreas'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: C.warnBg, border: Border.all(color: C.warn.withValues(alpha: .35)), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('New Area / Category · ${list.length} waiting', style: ts(size: 13.5, w: FontWeight.w700)),
+        const SizedBox(height: 2),
+        Text(admin ? 'Asked for on the party forms. Once approved, the category can be picked for any party.' : 'Your new categories – they can be picked once the Admin approves them.', style: ts(size: 12, color: C.mu)),
+        const SizedBox(height: 6),
+        for (final r in list)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(str(r['name']), style: ts(w: FontWeight.w700)),
+              Text('by ${str(r['by']).ifEmpty('–')}${truthy(r['at']) ? ' · ${_when(r['at'])}' : ''}', style: ts(size: 12, color: C.mu)),
+              if (admin) ...[
+                Btn.primary(_areaBusy.contains(str(r['id'])) ? '…' : 'Approve', key: ValueKey('areaOk-${r['id']}'), icon: 'Check', sm: true, onTap: _areaBusy.contains(str(r['id'])) ? null : () => _areaDecide(r, true)),
+                Btn('Reject', key: ValueKey('areaNo-${r['id']}'), icon: 'X', sm: true, onTap: _areaBusy.contains(str(r['id'])) ? null : () => _areaDecide(r, false)),
+              ] else
+                toneTag('Waiting', 'warn'),
+            ]),
+          ),
+      ]),
+    );
+  }
 
   Future<void> _approve(M b) async {
     if (str(b['module']) == 'general') {
@@ -394,6 +462,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
       }
     });
     final phone = isPhone(context);
+    final areas = status == 'Pending' || status == 'all' ? _areaBox() : null; // round 153: new categories waiting
     final intro = admin
         ? 'Changes made by Managers. Nothing here counts in stock, balances, ledgers or reports until you approve it.'
         : 'Your changes waiting for the admin. They count once the admin approves them.';
@@ -405,6 +474,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
         const SizedBox(height: 8),
         filter,
         const SizedBox(height: 10),
+        ?areas,
         if (busy && rows.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
         if (!busy && rows.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(status == 'Pending' ? 'Nothing is waiting for approval' : 'No requests', style: ts(color: C.mu)))),
         for (final b in rows)
@@ -445,6 +515,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> with Refetch {
         const SizedBox(height: 10),
         Align(alignment: Alignment.centerLeft, child: filter),
         const SizedBox(height: 10),
+        ?areas,
         Tbl(
           loading: busy && rows.isEmpty,
           empty: status == 'Pending' ? 'Nothing is waiting for approval' : 'No requests',

@@ -1373,7 +1373,13 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           // round 128: the text that goes in body_2 of the wishes template (body_1 is always the party's name)
           // round 133 (update): the statements too (body_5 – "<Warm Regards> Team"); the field and Save on ONE row
           if (k == 'due') _duePanel(),
-          if (k == 'birthday' || k == 'anniversary' || _stKinds.contains(k))
+          // round 153: the updated payment_due_reminder has no body_5 (Warm Regards) – it sends the statement PDF instead
+          if (k == 'due')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
+              child: Text('Sends the party\'s account statement PDF (GST + STP, last 90 days) with: party name · outstanding · days pending · lock date.', style: ts(size: 12, color: C.mu)),
+            ),
+          if (k == 'birthday' || k == 'anniversary' || (_stKinds.contains(k) && k != 'due'))
             Padding(
               padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

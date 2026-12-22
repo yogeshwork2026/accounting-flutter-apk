@@ -27,7 +27,8 @@ import '../core/api.dart';
 import '../core/brand.dart'; // round 145: Accounting / SmartVyapari
 import '../core/js.dart';
 import '../core/search.dart' show similarScore;
-import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2;
+import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2, isAdmin;
+import 'party_areas.dart' show AreaList, areaOptions, isPendingOption, pendingAreaMsg; // round 153
 import 'doc.dart' show gstIncChoice;
 import '../core/voice.dart' show voiceSentence, voiceNumber;
 import '../ui/dictation.dart';
@@ -2508,6 +2509,7 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     );
   }
 
+  bool _areaAsked = false; // round 153: the category list asked for once
   Widget _field(M f, bool dis, bool chg) {
     final k = str(f['key']), type = str(f['type']);
     final rawVal = v[k] ?? '';
@@ -2525,6 +2527,20 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     // "+ Create new …" which asks for the name – nothing is made up from a typo
     final allowNew = type == 'select' && f['allowNew'] == true;
     const newKey = '__new__';
+    // round 153: the Area / Category – the categories waiting for the Admin show (marked) and cannot be picked; Create
+    // New sends a new one to the Admin (the Admin's own is made at once)
+    final areaField = allowNew && k == 'group';
+    if (areaField) {
+      if (AreaList.last == null && !_areaAsked) {
+        _areaAsked = true;
+        AreaList.load().then((_) {
+          if (mounted) setState(() {});
+        });
+      }
+      for (final o in areaOptions().where((o) => isPendingOption(o[0]))) {
+        if (!opts.any((x) => x[0].toLowerCase() == o[1].split(' · ').first.toLowerCase())) opts.add(o);
+      }
+    }
     if (allowNew) opts.add([newKey, '➕ Create new ${str(f['label']).toLowerCase()}…']);
     final showErr = str(f['error']).isNotEmpty && val.trim().isNotEmpty && val.trim() == (init[k] ?? '').trim();
     final label = str(f['label']);
@@ -2553,6 +2569,32 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
         e: showErr ? str(f['error']) : null,
         hint: !showErr && type == 'select' && str(f['hint']).isNotEmpty ? str(f['hint']) : (allowNew ? 'Pick an existing one, or Create new' : null),
         c: (x) async {
+          if (areaField && isPendingOption(x)) {
+            notify(pendingAreaMsg, 'warn');
+            return setState(() {});
+          }
+          if (areaField && x == newKey) {
+            final admin = isAdmin(ctl.me);
+            final n = (await askPrompt(admin ? 'Type the name of the new category. You are the Admin, so it is made at once.' : 'Type the name of the new category. It is sent to the Admin for approval and can be picked once the Admin approves it.', title: 'New ${label.toLowerCase()}', placeholder: label, okText: 'Create'))?.trim() ?? '';
+            if (n.isEmpty || !mounted) return setState(() {});
+            final same = opts.where((o) => o[0] != newKey && !isPendingOption(o[0]) && o[0].toLowerCase().replaceAll(RegExp(r'\s+'), ' ') == n.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')).firstOrNull;
+            if (same != null) return setState(() => v[k] = same[0]);
+            if (AreaList.isPending(n)) {
+              notify(pendingAreaMsg, 'warn');
+              return setState(() {});
+            }
+            try {
+              final (use, m) = await AreaList.create(n);
+              notify(m, use.isNotEmpty ? 'ok' : 'info');
+              if (!mounted) return;
+              return setState(() {
+                if (use.isNotEmpty) v[k] = use;
+              });
+            } catch (e) {
+              notify(e is ApiError ? e.message : 'Could not send the category');
+              return setState(() {});
+            }
+          }
           if (allowNew && x == newKey) {
             final n = (await askPrompt('Type the name of the new ${label.toLowerCase()}. It is made only when this form is confirmed.', title: 'New ${label.toLowerCase()}', placeholder: label, okText: 'Use'))?.trim() ?? '';
             if (n.isEmpty || !mounted) return setState(() {});

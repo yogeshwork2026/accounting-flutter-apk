@@ -135,10 +135,19 @@ class _ShareStatementState extends State<_ShareStatement> {
       final nm = asList(r['noMobile']).length;
       notify(
           n > 0
-              ? 'Sending the ${ledger == 'BOTH' ? 'GST + STP' : ledger} statement to $n part${n == 1 ? 'y' : 'ies'} on WhatsApp${nm > 0 ? ' · $nm without a mobile number' : ''}. See Administration › WhatsApp Activity.'
+              ? 'Sending the ${ledger == 'BOTH' ? 'GST + STP' : ledger} statement to $n part${n == 1 ? 'y' : 'ies'} on WhatsApp${nm > 0 ? ' · $nm without a mobile number' : ''}.'
               : 'Nothing sent: ${nm == 1 ? 'the party has' : 'these parties have'} no WhatsApp number',
           n > 0 ? 'ok' : 'warn');
-      widget.close();
+      // round 153: the window stays open and shows how the sending goes (sent / delivered / failed, with the reason)
+      if (!mounted) return;
+      setState(() {
+        sending = false;
+        batch = str(r['batch']);
+        batchTotal = n0(r['parties']).toInt().clamp(list.length, 1 << 30);
+        status = null;
+        step = 3;
+      });
+      _poll();
     } catch (e) {
       notify(e is ApiError ? e.message : 'Could not share the statements: $e');
       if (mounted) setState(() => sending = false);
@@ -265,6 +274,119 @@ class _ShareStatementState extends State<_ShareStatement> {
     ]);
   }
 
+  // ───────── round 153: step 3 – the sending status ─────────
+  String batch = '';
+  int batchTotal = 0, _polls = 0;
+  M? status;
+  bool _polling = false;
+
   @override
-  Widget build(BuildContext context) => step == 1 ? _step1() : _step2();
+  void dispose() {
+    _polls = 1 << 20; // stops the polling
+    super.dispose();
+  }
+
+  Future<void> _poll() async {
+    if (_polling || batch.isEmpty) return;
+    _polling = true;
+    _polls = 0;
+    try {
+      // every 2 seconds while messages are still going (at most ~4 minutes); the server keeps sending after a close
+      while (mounted && _polls < 120) {
+        _polls++;
+        try {
+          final r = asMap(await Api.api('/statements/share/${Uri.encodeComponent(batch)}', params: {'total': batchTotal, 't': DateTime.now().millisecondsSinceEpoch})); // a fresh answer every time (no cached copy)
+          if (!mounted) return;
+          setState(() => status = r);
+          if (r['done'] == true) break;
+        } catch (_) {/* try again */}
+        await Future.delayed(const Duration(seconds: 2));
+      }
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _retryFailed() async {
+    final failed = maps(status?['rows']).where((r) => str(r['status']) == 'Failed').toList();
+    final ids = {for (final r in failed) str(r['partyId'])};
+    final again = (parties ?? []).where((p) => ids.contains(str(p['id'])) && _hasMobile(p)).toList();
+    if (again.isEmpty) return notify('The failed parties have no valid WhatsApp number – add it in the party details first', 'warn');
+    setState(() {
+      who = 'custom';
+      picked
+        ..clear()
+        ..addAll([for (final p in again) str(p['id'])]);
+    });
+    await _send();
+  }
+
+  Widget _step3() {
+    final st = status;
+    final rows = maps(st?['rows']);
+    final failed = rows.where((r) => str(r['status']) == 'Failed').toList();
+    final total = n0(st?['total']).toInt().clamp(batchTotal, 1 << 30);
+    final sent = n0(st?['sent']).toInt(), del = n0(st?['delivered']).toInt() + n0(st?['read']).toInt(), pend = n0(st?['pending']).toInt();
+    final done = st?['done'] == true;
+    final pr = total == 0 ? 0.0 : ((total - (st == null ? total : pend)) / total).clamp(0.0, 1.0);
+    Widget box(String k, int v, Color col, String key) => Expanded(
+          child: Container(
+            key: ValueKey(key),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(color: col.withValues(alpha: .08), borderRadius: BorderRadius.circular(9), border: Border.all(color: col.withValues(alpha: .3))),
+            child: Column(children: [
+              Text('$v', style: ts(size: 17, w: FontWeight.w800, color: col)),
+              Text(k, style: ts(size: 11.5, color: C.tx2, w: FontWeight.w600), textAlign: TextAlign.center),
+            ]),
+          ),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Text(done ? 'Finished – $total part${total == 1 ? 'y' : 'ies'}' : 'Sending to $total part${total == 1 ? 'y' : 'ies'}…', style: ts(size: 14, w: FontWeight.w700)),
+      const SizedBox(height: 8),
+      ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: st == null ? null : pr, minHeight: 6)),
+      const SizedBox(height: 10),
+      Row(children: [
+        box('Sending', st == null ? total : pend, C.mu, 'stPend'),
+        box('Sent', sent, C.acTx, 'stSent'),
+        box('Delivered', del, C.ok, 'stDel'),
+        box('Failed', failed.length, C.bad, 'stFail'),
+      ]),
+      if (failed.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text('Not sent', style: ts(size: 13, w: FontWeight.w700, color: C.bad)),
+        const SizedBox(height: 4),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .3),
+          child: ListView(shrinkWrap: true, children: [
+            for (final r in failed)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.error_outline, size: 15, color: C.bad)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text.rich(TextSpan(children: [
+                      TextSpan(text: str(r['name']).ifEmpty('Party'), style: ts(size: 12.5, w: FontWeight.w600)),
+                      TextSpan(text: '${str(r['mobile']).isNotEmpty ? ' · ${str(r['mobile'])}' : ''} – ${str(r['error']).ifEmpty('failed')}', style: ts(size: 12, color: C.mu)),
+                    ])),
+                  ),
+                ]),
+              ),
+          ]),
+        ),
+      ],
+      const SizedBox(height: 8),
+      Text(done ? 'Delivery (Delivered / Read) keeps updating on Administration › WhatsApp Activity.' : 'You can close this window – the messages keep going. Administration › WhatsApp Activity lists every message.', style: ts(size: 12, color: C.mu)),
+      const SizedBox(height: 14),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        if (failed.isNotEmpty && done && !widget.single) ...[Btn('Send again to failed', key: const ValueKey('stRetry'), icon: 'RefreshCw', onTap: sending ? null : _retryFailed), const SizedBox(width: 8)],
+        if (failed.isNotEmpty && done && widget.single) ...[Btn('Send again', key: const ValueKey('stRetry'), icon: 'RefreshCw', onTap: sending ? null : _send), const SizedBox(width: 8)],
+        Btn.primary('Close', key: const ValueKey('stClose'), onTap: widget.close),
+      ]),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) => step == 1 ? _step1() : step == 2 ? _step2() : _step3();
 }

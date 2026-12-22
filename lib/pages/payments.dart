@@ -99,6 +99,38 @@ String modeText(M db, M? v) {
   return m + (truthy(v['chq']) ? ' · chq ${v['chq']}' : '');
 }
 
+/// round 153: a party's default account for its Payments / Receipts – its Account Name (STP → the STP account), else GST
+String partyDefaultAcct(M db, String party) {
+  if (party.isEmpty) return 'GST';
+  final p = partyById(db, party);
+  return str(p?['account']).toUpperCase() == 'STP' && !Api.gstOnly ? 'CASH' : 'GST';
+}
+
+/// round 153: the warning under the Account of a Payment / Receipt when the account picked has a ₹0.00 balance and the
+/// other one has money (only to inform – the entry can still be saved). [balOf] gives each account's balance.
+Widget? zeroAcctWarn(String party, String bill, double Function(String b) balOf) {
+  if (party.isEmpty || Api.gstOnly || !const ['GST', 'CASH'].contains(bill)) return null;
+  final me = r2(balOf(bill).abs()), other = bill == 'GST' ? 'CASH' : 'GST', ob = r2(balOf(other).abs());
+  if (me > 0.005 || ob <= 0.005) return null;
+  final name = (String b) => b == 'GST' ? 'GST' : 'STP';
+  return Container(
+    key: const ValueKey('zeroAcctWarn'),
+    margin: const EdgeInsets.only(top: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(color: C.warnBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.warn.withValues(alpha: .35))),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, size: 16, color: C.warn)),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          'The selected ${name(bill)} account has a balance of ${money(0)}, while the other account (${name(other)}) has a balance of ${money(ob)}.',
+          style: ts(size: 12.5, color: C.warn, w: FontWeight.w600),
+        ),
+      ),
+    ]),
+  );
+}
+
 Widget _hintT(String s, {Color? color}) => Padding(padding: const EdgeInsets.only(top: 6), child: Text(s, style: ts(size: Z.fsXs, color: color ?? C.mu)));
 
 /// round 105: the amount a new receipt starts with – what the party still owes on the account (Tax / STP) picked;
@@ -133,12 +165,19 @@ M _insert(M blank) {
 class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
   M get db => store.db!;
   static M _blank() => {'party': '', 'bill': 'GST', 'date': today(), 'amt': '', 'mode': Api.gstOnly ? '' : 'Cash', 'partMode': Api.gstOnly ? '' : 'Cash', 'chq': '', 'note': ''}; // round 92: GST mode has no STP account
-  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank());
+  late M f = _withDefault(widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank()), widget.init);
+  /// round 153: a form opened for a party (from its ledger, Alt + I …) without an account starts on the party's default
+  M _withDefault(M x, M? init) {
+    if (str(x['party']).isNotEmpty && (init == null || !init.containsKey('bill'))) x['bill'] = partyDefaultAcct(db, str(x['party']));
+    return x;
+  }
   bool sh = false;
   // round 105: the Amount follows the party's outstanding of the account picked until the user types an amount
   late bool _amtAuto = str(f['amt']).trim().isEmpty;
   void set(String k, String v) => setState(() {
         f[k] = v;
+        // round 153: a party picked → its default account (Account Name; GST when not set). It can still be changed.
+        if (k == 'party' && v.isNotEmpty) f['bill'] = partyDefaultAcct(db, v);
         if (k == 'amt') _amtAuto = false;
         if ((k == 'party' || k == 'bill') && (_amtAuto || str(f['amt']).trim().isEmpty)) {
           f['amt'] = receiptAutoAmount(db, str(f['party']), str(f['bill']));
@@ -244,14 +283,19 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
       Grid(cols: 3, children: [
         // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
         PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
-        Fld(
-            l: 'Account',
-            req: true,
-            ns: true,
-            v: bill,
-            c: (v) => set('bill', v),
-            o: billOpts(ACCT, str(f['bill'])).map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
-            hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : Api.gstOnly ? 'Tax challans' : 'Tax challans and STP challans are kept in separate accounts'),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Fld(
+              key: const ValueKey('rcptAccount'),
+              l: 'Account',
+              req: true,
+              ns: true,
+              v: bill,
+              c: (v) => set('bill', v),
+              o: billOpts(ACCT, str(f['bill'])).map((x) => [x[0], x[1] + (party.isNotEmpty ? ' · due ${money(outstanding(db, party, x[0]))}' : '')]).toList(),
+              hint: party.isNotEmpty ? 'Outstanding ${money(out)}${ob > 0.005 ? ' (opening ${money(ob)})' : ''} · Advance ${money(isAdv ? availAdv : advInfo['total'])}' : Api.gstOnly ? 'Tax challans' : 'Tax challans and STP challans are kept in separate accounts'),
+          // round 153: the account picked has ₹0.00 and the other one has money → a warning (saving is still allowed)
+          ?zeroAcctWarn(party, bill, (b) => outstanding(db, party, b)),
+        ]),
         Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => set('date', v)),
         Fld(
             l: 'Amount (₹)',
@@ -776,7 +820,10 @@ class _EditRcptState extends State<_EditRcpt> with NeedParty {
             hint: moved ? 'Moves to ${pname(db, newP)} – both accounts change on save' : 'Pick another customer to move this receipt'),
         Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (x) => set('date', x)),
         Fld(l: 'Amount (₹)', height: Z.hPay, t: 'number', req: true, e: vAmt(f['amt'], req: true), v: f['amt'], c: (x) => set('amt', x)),
-        Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: billOpts(ACCT, str(f['bill']))),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Fld(l: 'Account', ns: true, v: f['bill'], c: (x) => set('bill', x), o: billOpts(ACCT, str(f['bill']))),
+          ?zeroAcctWarn(str(f['party']), str(f['bill']), (b) => outstanding(db, str(f['party']), b)), // round 153
+        ]),
         if (!memo) Fld(l: 'Received in', height: Z.hPay, ns: true, dis: dep, v: f['mode'], c: (x) => set('mode', x), o: rcptModes(db), hint: dep ? 'Cheque already deposited in ${acc(db, v['depBank'])}' : null),
         if (f['mode'] == 'Cheque') Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note (optional)', v: f['note'], c: (x) => set('note', x)),
@@ -889,7 +936,12 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
         'chq': '',
         'note': ''
       };
-  late M f = widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank());
+  late M f = _withDefault(widget.init != null ? {..._blank(), ...widget.init!} : _insert(_blank()), widget.init);
+  /// round 153: opened for a party without an account → the party's default account (Account Name)
+  M _withDefault(M x, M? init) {
+    if (str(x['party']).isNotEmpty && (init == null || !init.containsKey('bill'))) x['bill'] = partyDefaultAcct(db, str(x['party']));
+    return x;
+  }
   bool sh = false;
   String _lastLim = '';
 
@@ -1129,10 +1181,12 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
                   (against.startsWith('OB:') && (ob2[against.substring(3)] ?? 0) > 0.005) ||
                   (against.startsWith('I:') && open2.any((i) => 'I:${i['no']}' == against));
               setState(() {
+                // round 153: the supplier's default account (Account Name; GST when not set) – it can still be changed
+                final defBill = v.isNotEmpty ? partyDefaultAcct(db, v) : str(f['bill']).ifEmpty('GST');
                 if (editing) {
-                  f = {...f, 'party': v, 'against': agOk ? against : defAgainst};
+                  f = {...f, 'party': v, 'against': agOk ? against : defAgainst, 'bill': defBill};
                 } else {
-                  f = {...f, 'party': v, 'against': defAgainst, 'rows': <M>[{'m': '', 'amt': ''}]};
+                  f = {...f, 'party': v, 'against': defAgainst, 'bill': defBill, 'rows': <M>[{'m': '', 'amt': ''}]};
                   _lastLim = ''; // round 105: fill the bill's due at once
                 }
               });
@@ -1160,7 +1214,12 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
                     : party.isNotEmpty
                         ? '${open.length} unpaid invoice(s) · total ${money(totalOpenInv)}'
                         : 'Pick the purchase invoice this payment is for'),
-        if (against == 'ACC') Fld(l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: acctOpts),
+        if (against == 'ACC')
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Fld(key: const ValueKey('payAccount'), l: 'Account', req: true, ns: true, v: f['bill'], c: (v) => setState(() => f['bill'] = v), o: acctOpts),
+            // round 153: ₹0.00 on the account picked while the other one has a balance → a warning (saving is allowed)
+            ?zeroAcctWarn(party, str(f['bill']), (b) => b == 'GST' ? bGst : bCash),
+          ]),
         Fld(l: 'Date', t: 'date', minDate: Api.entryMinDate, req: true, v: f['date'], c: (v) => setState(() => f['date'] = v)),
       ]),
       const SizedBox(height: 6),
@@ -1465,14 +1524,18 @@ class _EditPayState extends State<_EditPay> {
             e: vAmt(f['amt'], req: true).ifEmpty(lim != null && n0(f['amt']) > lim + 0.005 ? 'Cannot be more than ${money(lim)}' : ''),
             v: f['amt'],
             c: (x) => set('amt', x)),
-        Fld(
-            l: 'Account',
-            ns: true,
-            dis: inv != null,
-            v: f['bill'],
-            c: (x) => set('bill', x),
-            o: billOpts(ACCT, str(f['bill'])),
-            hint: inv != null ? 'Same as purchase invoice ${inv['no']}' : null),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Fld(
+              l: 'Account',
+              ns: true,
+              dis: inv != null,
+              v: f['bill'],
+              c: (x) => set('bill', x),
+              o: billOpts(ACCT, str(f['bill'])),
+              hint: inv != null ? 'Same as purchase invoice ${inv['no']}' : null),
+          // round 153: ₹0.00 on the account picked while the other one has a balance → a warning only
+          if (inv == null && str(v['dr']).startsWith('P:')) ?zeroAcctWarn(str(v['dr']).substring(2), str(f['bill']), (b) => bal(db, str(v['dr']), b)),
+        ]),
         Fld(l: 'Paid from', height: Z.hPay, ns: true, v: f['mode'], c: (x) => set('mode', x), o: payFrom(db)),
         Fld(l: 'Cheque no', v: f['chq'], c: (x) => set('chq', x)),
         Fld(l: 'Note (optional)', v: f['note'], c: (x) => set('note', x)),

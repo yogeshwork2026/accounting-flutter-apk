@@ -24,6 +24,17 @@ bool get justWentBack => DateTime.now().difference(lastBackKey) < const Duration
 /// add themselves while they are open. A form is never closed by Backspace (typed work is kept).
 final backPages = <State>{};
 
+/// round 153: a page's own back steps (a tab / category opened inside the page, e.g. Debtors & Creditors): the back
+/// arrow, the phone's Back and Backspace undo them one at a time, newest first, before the page itself is left.
+/// A page adds its handler while it is open; the handler answers true when it went one step back.
+final innerBack = <bool Function()>[];
+bool popInnerBack() {
+  for (final h in innerBack.reversed.toList()) {
+    if (h()) return true;
+  }
+  return false;
+}
+
 /// round 150: the entry details pages among [backPages] (Page Up / Page Down step through the list's entries there)
 final entryPages = <State>{};
 

@@ -85,7 +85,9 @@ void main() {
       expect(find.text('Payment Due Reminder – Mon, Wed, Fri 9:00 AM'), findsOneWidget);
       expect(find.text('payment_due_reminder'), findsOneWidget);
       expect(find.byKey(const ValueKey('waOn-due')), findsOneWidget);
-      expect(find.byKey(const ValueKey('waBody2-due')), findsOneWidget);
+      // round 153: the updated template has no body_5 – no Warm Regards box; it sends the statement PDF
+      expect(find.byKey(const ValueKey('waBody2-due')), findsNothing);
+      expect(find.textContaining('account statement PDF'), findsOneWidget);
       expect(find.textContaining('2 parties due 40–59 days now'), findsOneWidget);
       expect(find.textContaining('locked at 60 days (the lock rule is not changed)'), findsOneWidget);
       await t.tap(find.text('View parties'));

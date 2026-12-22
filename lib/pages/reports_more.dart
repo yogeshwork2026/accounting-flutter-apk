@@ -16,6 +16,7 @@ import 'parties.dart' show openPartyLedger, partyLedgerPdf, openPartyEdit;
 import 'details.dart';
 import 'print.dart';
 import 'share_statement.dart'; // round 133
+import '../ui/desk_keys.dart' show innerBack; // round 153
 
 String _coName(M db) => str(firstSettings(db)?['name']).ifEmpty('Accounting');
 
@@ -811,7 +812,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     final nParties = n0(asMap(sm['sidesAll'])['parties']).toInt();
     final catTabs = TabsBar(
       v: vw == 'cat' && gf.isEmpty ? '#cat' : gf,
-      c: (v) => setState(() {
+      c: (v) => _go(() {
         if (v == '#cat') {
           gf = '';
           vw = 'cat';
@@ -843,7 +844,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       ].where((x) => tab == 'recv' ? x.$2 > 0 : tab == 'pay' ? x.$4 > 0 : x.$2 > 0 || x.$4 > 0 || (tf.isEmpty && lf.isEmpty && q.isEmpty)).toList();
       // round 146: Receivable / Payable – only that side's columns; a click on an amount opens that side's parties
       final rOnly = tab == 'recv', pOnly = tab == 'pay';
-      void openSide(String g, String side) => setState(() {
+      void openSide(String g, String side) => _go(() {
             gf = g;
             vw = 'list';
             tab = side;
@@ -870,7 +871,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         loading: busyAll,
         empty: 'No debtors or creditors',
         cardKeys: rOnly ? const ['Debtors', 'To receive'] : pOnly ? const ['Creditors', 'To pay'] : const ['Debtors', 'To receive', 'Creditors', 'To pay', 'Net'],
-        onRow: (i) => setState(() {
+        onRow: (i) => _go(() {
           gf = rowsC[i].$1;
           vw = 'list';
         }),
@@ -924,7 +925,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                       'Show parties',
                       icon: 'ChevronRight',
                       sm: true,
-                      onTap: () => setState(() {
+                      onTap: () => _go(() {
                         gf = g;
                         vw = 'list';
                       }),
@@ -952,20 +953,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     Widget partyTable() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        HScroll(
-          thin: true,
-          child: TabsBar(
-            v: tab,
-            c: (v) => setState(() => tab = v),
-            o: [
-              // round 62: the number of parties each tab shows (category, search and filters applied)
-              // round 146: the Receivable / Payable filters (debtors = receivable, creditors = payable)
-              ['recv', sides.isEmpty ? 'Receivable' : 'Receivable (${n0(sides['recv']).toInt()})', 'ArrowDownLeft'],
-              ['pay', sides.isEmpty ? 'Payable' : 'Payable (${n0(sides['pay']).toInt()})', 'ArrowUpRight'],
-              ['all', sides.isEmpty ? 'Both' : 'Both (${n0(sides['all']).toInt()})', 'Scale'],
-            ],
-          ),
-        ),
+        // round 62: the number of parties each tab shows (category, search and filters applied)
+        // round 146: the Receivable / Payable filters (debtors = receivable, creditors = payable)
+        // round 153: the three tabs share the row equally (none cut off on the phone) with the ⋮ menu at its end
+        _sideBar(sides.isEmpty ? null : (n0(sides['recv']).toInt(), n0(sides['pay']).toInt(), n0(sides['all']).toInt())),
         Text(
           all ? 'Debtors (to receive) and creditors (to pay) together. Amounts to pay are shown in amber. Tap a party to open its ledger.' : '${_DC[tab]![1]}. Tap a party to open its ledger.',
           style: ts(size: Z.fsXs, color: C.mu),
@@ -1090,22 +1081,22 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             child: Text(_filterNote, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
           ),
         StatStrip([
-          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
+          Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 tab = 'recv';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
+          Stat(ic: 'ArrowUpRight', k: 'Creditors · to pay', v: sm.isEmpty ? '…' : money(sm['payTotal'] ?? 0), sub: sm.isEmpty ? 'Loading…' : '$pc parties', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 tab = 'pay';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll && sm.isEmpty, on: () => setState(() {
+          Stat(ic: 'Scale', k: 'Net balance', v: sm.isEmpty ? '…' : money((n0(sm['recvTotal']) - n0(sm['payTotal'])).abs()), sub: n0(sm['recvTotal']) >= n0(sm['payTotal']) ? 'More to receive (Dr)' : 'More to pay (Cr)', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 tab = 'all';
                 vw = 'list';
                 page = 1;
               })),
-          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${n0(sm['recvCount']).toInt() + n0(sm['payCount']).toInt()} parties', loading: busyAll && sm.isEmpty, on: () => setState(() {
+          Stat(ic: 'Tag', k: 'Categories', v: '${groups.where((g) => g.isNotEmpty).length}', sub: '${n0(sm['recvCount']).toInt() + n0(sm['payCount']).toInt()} parties', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 gf = '';
                 vw = 'cat';
               })),
@@ -1124,7 +1115,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                         'Categories',
                         icon: 'ChevronLeft',
                         tip: 'Back to the category rows',
-                        onTap: () => setState(() {
+                        onTap: () => _go(() {
                           gf = '';
                           vw = 'cat';
                         }),
@@ -1145,18 +1136,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
               catTabs,
               if (catView) ...[
                 // round 146: the Receivable / Payable filter on the category rows too (Print / Download follow it)
-                HScroll(
-                  thin: true,
-                  child: TabsBar(
-                    v: tab,
-                    c: (v) => setState(() => tab = v),
-                    o: [
-                      ['recv', busyAll ? 'Receivable' : 'Receivable (${n0(sm['recvCount']).toInt()})', 'ArrowDownLeft'],
-                      ['pay', busyAll ? 'Payable' : 'Payable (${n0(sm['payCount']).toInt()})', 'ArrowUpRight'],
-                      ['all', 'Both', 'Scale'],
-                    ],
-                  ),
-                ),
+                _sideBar(busyAll ? null : (n0(sm['recvCount']).toInt(), n0(sm['payCount']).toInt(), n0(sm['recvCount']).toInt() + n0(sm['payCount']).toInt())),
                 // round 133 (update): no help text and no Share Statement button on top – Share Statement is in each category's ⋮
                 catTable(),
               ] else ...[
@@ -1168,6 +1148,157 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           ),
         ),
       ],
+    );
+  }
+
+  // ───────── round 153: the page's own back steps ─────────
+  // Dashboard → Debtors & Creditors → Receivable → Payable: Back → Receivable → Back → the page as it opened → Back →
+  // Dashboard. Every change of the view (tab, category, category rows / party list) is a step.
+  final List<(String, String, String)> _steps = [];
+  void _go(VoidCallback f) {
+    final b = (vw, gf, tab);
+    setState(f);
+    if ((vw, gf, tab) != b) {
+      _steps.add(b);
+      if (_steps.length > 60) _steps.removeAt(0);
+      page = 1;
+    }
+  }
+
+  bool _innerBack() {
+    if (!mounted || _steps.isEmpty) return false;
+    final (v, g, t) = _steps.removeLast();
+    setState(() {
+      vw = v;
+      gf = g;
+      tab = t;
+      page = 1;
+    });
+    return true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    innerBack.add(_innerBack);
+  }
+
+  @override
+  void dispose() {
+    innerBack.remove(_innerBack);
+    super.dispose();
+  }
+
+  String get _sideName => tab == 'recv' ? 'Receivable' : tab == 'pay' ? 'Payable' : 'Debtors & Creditors';
+
+  /// round 153: Share Statement to every party the open tab shows (category, Receivable / Payable / Both, filters)
+  void _shareShown() => openShareStatement(
+        title: '$_sideName – ${gf.isEmpty ? 'all categories' : gf}',
+        load: () async => [
+          for (final r in await _allRows(gf, side: tab))
+            () {
+              final p = _p(r);
+              return <String, dynamic>{'id': p['id'] ?? r['id'], 'name': p['name'], 'mobile': p['mobile'], 'group': p['group'] ?? p['area'], 'code': p['code']};
+            }(),
+        ],
+      );
+
+  /// round 153: the Receivable / Payable / Both tabs – equal parts of one row (never cut off), the ⋮ menu at the end:
+  /// Share Statement (WhatsApp, to the parties shown), Print, Share (phone) / Download (computer)
+  Widget _sideBar((int, int, int)? n) {
+    final items = [
+      ('recv', 'Receivable', 'ArrowDownLeft', n?.$1),
+      ('pay', 'Payable', 'ArrowUpRight', n?.$2),
+      ('all', 'Both', 'Scale', n?.$3),
+    ];
+    Widget seg((String, String, String, int?) x) {
+      final on = tab == x.$1;
+      final col = on ? (x.$1 == 'pay' ? C.warn : x.$1 == 'recv' ? C.ok : C.acTx) : C.tx2;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          label: x.$2,
+          child: InkWell(
+            key: ValueKey('dcSide-${x.$1}'),
+            mouseCursor: kClick,
+            borderRadius: BorderRadius.circular(9),
+            onTap: () => on ? null : _go(() => tab = x.$1),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              margin: const EdgeInsets.all(3),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              decoration: BoxDecoration(
+                color: on ? C.card : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: on ? Border.all(color: col.withValues(alpha: .45)) : null,
+                boxShadow: on ? C.sh : null,
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+                  Ic(x.$3, size: 14, color: col),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text(x.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: on ? FontWeight.w700 : FontWeight.w600, color: col))),
+                ]),
+                Text(x.$4 == null ? '…' : '${x.$4} parties', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11, color: on ? col : C.mu, w: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      key: const ValueKey('dcSideBar'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(11), border: Border.all(color: C.bd)),
+            child: Row(children: [for (final x in items) seg(x)]),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _sideMenu(),
+      ]),
+    );
+  }
+
+  Widget _sideMenu() {
+    final g = gf.isEmpty ? 'all categories' : gf;
+    final items = [
+      if (shopModOn(ctl.me, 'statement')) ('statement', 'Send', 'Share Statement (WhatsApp)'),
+      ('print', 'Printer', 'Print – $_sideName, $g'),
+      if (mobileShare) ('share', 'Share2', 'Share PDF – $_sideName, $g') else ('download', 'Download', 'Download PDF – $_sideName, $g'),
+    ];
+    return Tooltip(
+      message: 'Share Statement, Print, Share',
+      child: Material(
+        color: C.card,
+        borderRadius: BorderRadius.circular(10),
+        child: PopupMenuButton<String>(
+          key: const ValueKey('dcSideMore'),
+          tooltip: '',
+          position: PopupMenuPosition.under,
+          constraints: const BoxConstraints(minWidth: 250),
+          onSelected: (how) => how == 'statement' ? _shareShown() : _out(gf, how),
+          itemBuilder: (_) => [
+            for (final (how, ic, label) in items)
+              PopupMenuItem<String>(
+                key: ValueKey('dcSide-$how'),
+                value: how,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [Ic(ic, size: 16, color: how == 'statement' ? C.ok : C.tx2), const SizedBox(width: 10), Flexible(child: Text(label, style: ts(), overflow: TextOverflow.ellipsis))]),
+              ),
+          ],
+          child: Container(
+            width: 44,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(10)),
+            child: pdfBusy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Ic('MoreVertical', size: 18, color: C.tx2),
+          ),
+        ),
+      ),
     );
   }
 

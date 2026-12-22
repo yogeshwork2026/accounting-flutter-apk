@@ -199,7 +199,7 @@ void main() {
       }
       expect(dc.last.queryParameters['group'], 'Local');
       expect(dc.last.queryParameters['tab'], 'recv');
-      expect(find.textContaining('Receivable (3)'), findsWidgets, reason: 'the tab counts come from the server summary (round 146: Debtors → Receivable)');
+      expect(find.descendant(of: find.byKey(const ValueKey('dcSide-recv')), matching: find.text('3 parties')), findsOneWidget, reason: 'the tab counts come from the server summary (round 146: Debtors → Receivable; round 153: the count under the name)');
     }, server);
     debugDefaultTargetPlatformOverride = null;
   });

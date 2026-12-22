@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'share_statement.dart'; // round 133
+import 'party_areas.dart'; // round 153
 
 import '../app/ctl.dart';
 import '../core/insert_vch.dart';
@@ -71,7 +72,15 @@ M partyErr(M f, M? db, bool sh) {
   }
   if (t('address').isEmpty && (sh || str(f['address']).isNotEmpty)) e['address'] = 'Address is required';
   if (t('loc').isEmpty && (sh || str(f['loc']).isNotEmpty)) e['loc'] = 'City / Outer is required';
-  if (t('group').isEmpty && (sh || str(f['group']).isNotEmpty)) e['group'] = 'Area / category is required';
+  if (t('group').isEmpty && (sh || str(f['group']).isNotEmpty)) {
+    e['group'] = 'Area / category is required';
+  } else if (t('group').isNotEmpty && !isAdmin(ctl.me)) {
+    // round 153: a category waiting for the Admin (or new / rejected) cannot be used
+    final w = AreaList.problem(t('group'));
+    if (w.isNotEmpty) e['group'] = w;
+  }
+  // round 153: Account Name – GST or STP (optional; empty = GST)
+  if (t('account').isNotEmpty && !const ['GST', 'STP'].contains(t('account'))) e['account'] = 'Pick GST or STP';
   for (final k in ['obG', 'obC']) {
     final v = str(f[k]);
     if (v.isNotEmpty && (double.tryParse(v) == null || double.parse(v) < 0)) e[k] = 'Opening balance must be 0 or more';
@@ -290,6 +299,7 @@ class _PartyFormState extends State<PartyForm> {
       'anniversary': '',
       ...?init,
       'group': str(init?['group']).ifEmpty(str(init?['area'])),
+      'account': str(init?['account']), // round 153
       'code': str(init?['code']).ifEmpty(nextPartyCode(partiesOf(db), defaultType)),
       'type': defaultType,
       'obG': n0(g['amt']) != 0 ? numStr(n0(g['amt'])) : (truthy(init?['obG']) ? str(init!['obG']) : ''),
@@ -396,6 +406,7 @@ class _PartyFormState extends State<PartyForm> {
       'pincode': str(f['pincode']).replaceAll(RegExp(r'\D'), ''),
       'loc': str(f['loc']).ifEmpty('City'),
       'group': str(f['group']).trim(),
+      'account': str(f['account']).trim(), // round 153
       'creditLimit': str(f['creditLimit']).isEmpty ? '' : num0(f['creditLimit']),
       'creditDays': str(f['creditDays']).isEmpty ? '' : num0(f['creditDays']),
       'dob': str(f['dob']),
@@ -556,15 +567,25 @@ class _PartyFormState extends State<PartyForm> {
                 o: LOCS,
                 hint: 'Outer = outside the city (outstation)',
               ),
+              // round 153: a dropdown of the approved categories + Create New (a new one waits for the Admin)
+              AreaPicker(v: str(f['group']), e: er('group'), c: (v) => s('group', v)),
+              // round 153: Account Name – the default account of this party's Payments and Receipts (can still be
+              // changed on each entry)
               Fld(
-                l: 'Area / category',
-                req: true,
-                e: er('group'),
-                v: f['group'],
-                c: (v) => s('group', v),
-                dl: groupsOf(db),
-                ph: 'e.g. Pandri, Nagpur',
-                hint: 'Groups parties in lists and filters',
+                key: const ValueKey('partyAccount'),
+                l: 'Account Name',
+                ns: true,
+                e: er('account'),
+                v: str(f['account']),
+                c: (v) => s('account', v),
+                o: [
+                  const ['', 'Not set (GST by default)'],
+                  const ['GST', 'GST'],
+                  if (!Api.gstOnly || str(f['account']) == 'STP') const ['STP', 'STP'],
+                ],
+                hint: str(f['account']) == 'STP'
+                    ? 'Payments and Receipts of this party start on the STP account'
+                    : 'Optional · the default account of its Payments and Receipts (GST when not set)',
               ),
               Fld(
                 l: 'Address',
@@ -1233,6 +1254,7 @@ Future<void> partyLedgerPdf(dynamic id, {bool share = false, String from = '', S
     if (str(p['mobile']).isNotEmpty) ('Mobile', str(p['mobile'])),
     ('GST No.', str(p['gst']).isNotEmpty ? str(p['gst']).toUpperCase() : 'URP (Unregistered)'), // round 106
     if (str(p['group'] ?? p['area']).isNotEmpty) ('Area / category', str(p['group'] ?? p['area'])),
+    if (str(p['account']).isNotEmpty) ('Account Name', str(p['account'])), // round 153
     if (addr.isNotEmpty) ('Address', addr),
     ('GST balance', crdr(gstB)),
     if (!Api.gstOnly) ('STP balance', crdr(cashB)), // round 92: not in GST mode
