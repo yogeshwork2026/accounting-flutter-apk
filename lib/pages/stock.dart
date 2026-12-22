@@ -67,8 +67,9 @@ M prodErr(M f, M db, bool sh) {
   }
   if (t('obQty').isEmpty) {
     if (sh) e['obQty'] = 'Opening qty is required';
-  } else if (bad('obQty')) {
-    e['obQty'] = 'Opening qty must be 0 or more';
+  } else if (double.tryParse(t('obQty')) == null) {
+    // round 155: a minus Opening qty may be entered too (Add and Edit product), e.g. -5
+    e['obQty'] = 'Enter a valid Opening qty (e.g. 10, 2.5 or -5)';
   }
   if (t('obRate').isEmpty) {
     if (sh) e['obRate'] = '${isSqUnit(f['unit']) ? 'Rate per square feet' : 'Rate per unit'} is required';
@@ -325,7 +326,7 @@ class _ProductFormState extends State<ProductForm> {
           ic: 'IndianRupee',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Grid(cols: 3, children: [
-              Fld(l: 'Opening qty ($unit)', req: true, t: 'number', e: er('obQty'), v: f['obQty'], c: (v) => s('obQty', v), ph: '0'),
+              Fld(l: 'Opening qty ($unit)', req: true, t: 'number', e: er('obQty'), v: f['obQty'], c: (v) => s('obQty', v), ph: '0', hint: 'A minus qty (e.g. -5) is allowed'), // round 155
               Fld(l: isSqUnit(f['unit']) ? 'Rate per square feet (₹)' : 'Rate per unit (₹)', req: true, t: 'number', e: er('obRate'), v: f['obRate'], c: (v) => s('obRate', v), ph: '0.00'),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),

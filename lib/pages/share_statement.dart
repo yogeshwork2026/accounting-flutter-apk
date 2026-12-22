@@ -64,22 +64,24 @@ class StatementMenu extends StatelessWidget {
       );
 }
 
-Future<void> openShareStatement({required String title, required StatementParties load}) => openModal<void>(
-      (ctx) => _ShareStatement(title: title, load: load, close: () => Navigator.of(ctx).pop()),
+/// round 155: [ledger] GST / STP / BOTH – the statement of that account only (Debtors & Creditors' GST Party / STP Party /
+/// Both Party tab); the ledger choice is then fixed. null = the user picks it, as before.
+Future<void> openShareStatement({required String title, required StatementParties load, String? ledger}) => openModal<void>(
+      (ctx) => _ShareStatement(title: title, load: load, ledger: ledger, close: () => Navigator.of(ctx).pop()),
       title: 'Share Statement – $title',
       maxWidth: 620,
     );
 
 /// round 133 (update): Share Statement of ONE party (the ⋮ menu of a party on Debtors & Creditors, Debtors, Creditors) –
 /// straight to GST / STP / GST + STP and the period. [party]: {id, name, mobile}
-Future<void> openPartyStatement(M party) => openModal<void>(
-      (ctx) => _ShareStatement(title: str(party['name']), load: () async => [party], single: true, close: () => Navigator.of(ctx).pop()),
+Future<void> openPartyStatement(M party, {String? ledger}) => openModal<void>(
+      (ctx) => _ShareStatement(title: str(party['name']), load: () async => [party], single: true, ledger: ledger, close: () => Navigator.of(ctx).pop()),
       title: 'Share Statement – ${str(party['name'])}',
       maxWidth: 560,
     );
 
 /// the party ⋮ item / button: Share Statement on WhatsApp
-Widget partyStatementBtn(M party, {bool sm = false}) => !shopModOn(ctl.me, 'statement') ? const SizedBox.shrink() : Btn('Share Statement', key: ValueKey('stOne-${party['id']}'), icon: 'Send', sm: sm, tip: 'Send the GST / STP statement PDF on WhatsApp', onTap: () => openPartyStatement(party));
+Widget partyStatementBtn(M party, {bool sm = false, String? ledger}) => !shopModOn(ctl.me, 'statement') ? const SizedBox.shrink() : Btn('Share Statement', key: ValueKey('stOne-${party['id']}'), icon: 'Send', sm: sm, tip: 'Send the GST / STP statement PDF on WhatsApp', onTap: () => openPartyStatement(party, ledger: ledger));
 
 class _ShareStatement extends StatefulWidget {
   final String title;
@@ -87,7 +89,9 @@ class _ShareStatement extends StatefulWidget {
   final VoidCallback close;
   /// one party: no party step, Back is not shown
   final bool single;
-  const _ShareStatement({required this.title, required this.load, required this.close, this.single = false});
+  /// round 155: a fixed ledger (GST / STP / BOTH) – from the Debtors & Creditors tab
+  final String? ledger;
+  const _ShareStatement({required this.title, required this.load, required this.close, this.single = false, this.ledger});
   @override
   State<_ShareStatement> createState() => _ShareStatementState();
 }
@@ -95,7 +99,10 @@ class _ShareStatement extends StatefulWidget {
 class _ShareStatementState extends State<_ShareStatement> {
   late int step = widget.single ? 2 : 1;
   String who = 'all'; // all | custom
-  String ledger = 'GST';
+  late final bool fixed = _fixedOk(widget.ledger);
+  late String ledger = fixed ? widget.ledger! : 'GST';
+  // GST mode can only send GST statements
+  static bool _fixedOk(String? l) => l == 'GST' || (!Api.gstOnly && (l == 'STP' || l == 'BOTH'));
   late String to = today(), from = addDays(today(), -90);
   String q = '';
   List<M>? parties;
@@ -238,12 +245,24 @@ class _ShareStatementState extends State<_ShareStatement> {
       const SizedBox(height: 10),
       Text('2. Ledger', style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
       const SizedBox(height: 6),
+      if (fixed)
+        // round 155: the open GST Party / STP Party / Both Party tab decides the statement – not changed here
+        Container(
+          key: const ValueKey('stLedgerFixed'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(10)),
+          child: Text(
+            '${ledger == 'BOTH' ? 'GST + STP' : ledger} statement (the ${ledger == 'GST' ? 'GST Party' : ledger == 'STP' ? 'STP Party' : 'Both Party'} tab)',
+            style: ts(w: FontWeight.w600),
+          ),
+        )
+      else
       Seg(key: const ValueKey('stLedger'), v: ledger, c: (v) => setState(() => ledger = v), o: [
         const ['GST', 'GST'],
         if (!Api.gstOnly) const ['STP', 'STP'],
         if (!Api.gstOnly) const ['BOTH', 'GST + STP'],
       ]),
-      if (Api.gstOnly) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Switch to GST + STP view to share STP statements.', style: ts(size: 12, color: C.mu))),
+      if (Api.gstOnly && !fixed) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Switch to GST + STP view to share STP statements.', style: ts(size: 12, color: C.mu))),
       const SizedBox(height: 12),
       Text('3. Statement period', style: ts(size: 13, w: FontWeight.w700, color: C.tx2)),
       const SizedBox(height: 6),

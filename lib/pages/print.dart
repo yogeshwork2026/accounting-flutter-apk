@@ -1584,7 +1584,10 @@ Future<void> _pdfModal(_PdfView v, {String? title}) async {
 /// payable / net cards, A. Debtors and B. Creditors (grouped by category when [group] is empty, with subtotals),
 /// C. category summary. [rows] are the report rows ({p, g, c, t, side}).
 /// round 146: [side] 'recv' = only the receivables, 'pay' = only the payables, else both (Debtors & Creditors' filter)
-Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = '', Paper? paper, String side = 'all'}) async {
+/// round 155: [acct] 'gst' = GST Party, 'stp' = STP Party (one amount column, named so), else Both Party (GST, STP, Total)
+Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = '', String filters = '', Paper? paper, String side = 'all', String acct = 'both'}) async {
+  final split = acct != 'gst' && acct != 'stp';
+  final acctName = acct == 'gst' ? 'GST PARTY' : acct == 'stp' ? 'STP PARTY' : '';
   if (side == 'recv') rows = rows.where((r) => str(r['side']) != 'pay').toList();
   if (side == 'pay') rows = rows.where((r) => str(r['side']) == 'pay').toList();
   final rOnly = side == 'recv', pOnly = side == 'pay';
@@ -1622,7 +1625,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
           pw.Text(k.toUpperCase(), style: s(7.5, true, grey)),
           pw.SizedBox(height: 3),
           pw.Text(money(v.abs()), style: s(13, true, col)),
-          pw.Text('GST ${money(g.abs())}  |  STP ${money(c.abs())}', style: s(7.5, false, grey)),
+          if (split) pw.Text('GST ${money(g.abs())}  |  STP ${money(c.abs())}', style: s(7.5, false, grey)),
         ],
       ),
     ),
@@ -1658,6 +1661,11 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
         data.add(['', '', '$g total (${part.length})', '', '', money(t(part, 'g')), money(t(part, 'c')), money(t(part, 't'))]);
       }
     }
+    // round 155: GST Party / STP Party – no GST / STP split columns, the one amount is the Total column
+    List<String> cut(List<String> r) => split ? r : [...r.sublist(0, 5), r[7]];
+    final hs = cut(const ['#', 'Code', 'Party', 'Category · City/Outer', 'Mobile', 'GST', 'STP', 'Total']);
+    if (!split) hs[5] = acct == 'gst' ? 'GST amount' : 'STP amount';
+    final nc = hs.length;
     return [
       pw.SizedBox(height: 12),
       pw.Text(title, style: s(11, true, col)),
@@ -1667,26 +1675,35 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
       else
         pw.Table(
           border: pw.TableBorder.all(color: line, width: .5),
-          columnWidths: const {
-            0: pw.FixedColumnWidth(22),
-            1: pw.FixedColumnWidth(44),
-            2: pw.FlexColumnWidth(3),
-            3: pw.FlexColumnWidth(2.2),
-            4: pw.FixedColumnWidth(62),
-            5: pw.FixedColumnWidth(62),
-            6: pw.FixedColumnWidth(62),
-            7: pw.FixedColumnWidth(66),
-          },
+          columnWidths: split
+              ? const {
+                  0: pw.FixedColumnWidth(22),
+                  1: pw.FixedColumnWidth(44),
+                  2: pw.FlexColumnWidth(3),
+                  3: pw.FlexColumnWidth(2.2),
+                  4: pw.FixedColumnWidth(62),
+                  5: pw.FixedColumnWidth(62),
+                  6: pw.FixedColumnWidth(62),
+                  7: pw.FixedColumnWidth(66),
+                }
+              : const {
+                  0: pw.FixedColumnWidth(22),
+                  1: pw.FixedColumnWidth(44),
+                  2: pw.FlexColumnWidth(3),
+                  3: pw.FlexColumnWidth(2.2),
+                  4: pw.FixedColumnWidth(62),
+                  5: pw.FixedColumnWidth(72),
+                },
           children: [
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: blue),
               children: [
-                for (final h in const ['#', 'Code', 'Party', 'Category · City/Outer', 'Mobile', 'GST', 'STP', 'Total'])
+                for (final (j, h) in hs.indexed)
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(3),
                     child: pw.Text(
                       h,
-                      textAlign: ['GST', 'STP', 'Total'].contains(h) ? pw.TextAlign.right : pw.TextAlign.left,
+                      textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left,
                       style: s(8, true, PdfColors.white),
                     ),
                   ),
@@ -1696,17 +1713,17 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
               pw.TableRow(
                 decoration: bold.contains(i) ? const pw.BoxDecoration(color: hd) : null,
                 children: [
-                  for (var j = 0; j < 8; j++)
+                  for (var j = 0; j < nc; j++)
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(3),
-                      child: pw.Text(data[i][j], textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8, bold.contains(i))),
+                      child: pw.Text(cut(data[i])[j], textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8, bold.contains(i))),
                     ),
                 ],
               ),
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: hd),
               children: [
-                for (final (j, x) in [
+                for (final (j, x) in cut([
                   '',
                   '',
                   'Total (${list.length})',
@@ -1715,7 +1732,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
                   money(t(list, 'g')),
                   money(t(list, 'c')),
                   money(t(list, 't')),
-                ].indexed)
+                ]).indexed)
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(3),
                     child: pw.Text(x, textAlign: j >= 5 ? pw.TextAlign.right : pw.TextAlign.left, style: s(8.5, true)),
@@ -1736,7 +1753,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
       footer: (c) => pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
         children: [
-          pw.Text('$company · Debtors & Creditors${group.isNotEmpty ? ' · $group' : ''}', style: s(7, false, grey)),
+          pw.Text('$company · Debtors & Creditors${acctName.isNotEmpty ? ' · ${acct == 'gst' ? 'GST Party' : 'STP Party'}' : ''}${group.isNotEmpty ? ' · $group' : ''}', style: s(7, false, grey)),
           pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: s(7, false, grey)),
         ],
       ),
@@ -1772,6 +1789,7 @@ Future<Uint8List> debtorsCreditorsPdfBytes(M co0, List<M> rows, {String group = 
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
                 pw.Text(rOnly ? 'RECEIVABLE' : pOnly ? 'PAYABLE' : 'DEBTORS & CREDITORS', style: s(12, true)),
+                if (acctName.isNotEmpty) pw.Text(acctName, style: s(9.5, true, acct == 'stp' ? amber : green)), // round 155
                 pw.Text(group.isEmpty ? 'All categories' : 'Category: $group', style: s(9, true, blue)),
                 pw.Text('As on ${dmy(today())} · generated $stamp', style: s(7.5, false, grey)),
                 if (filters.isNotEmpty) pw.Text(filters, style: s(7.5, false, grey)),

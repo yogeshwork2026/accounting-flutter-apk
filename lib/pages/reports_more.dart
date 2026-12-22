@@ -590,6 +590,17 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   late String gf = str(widget.a.nav?['group']);
   String q = '', tf = '', lf = '', _fk = '';
 
+  /// round 155: GST Party / STP Party / Both Party – which account of each party the page, its totals, Print, Share and
+  /// Share Statement use. '' = not picked (GST Party in GST mode, Both Party in GST + STP mode). GST mode always uses
+  /// GST Party (it is the only tab shown there).
+  late String _acct0 = _acctOk(widget.a.nav?['acct']);
+  static String _acctOk(dynamic v) => const {'gst', 'stp', 'both'}.contains(str(v)) ? str(v) : '';
+  String get acct => Api.gstOnly ? 'gst' : _acct0.ifEmpty('both');
+  static const _ACCT = {'gst': 'GST Party', 'stp': 'STP Party', 'both': 'Both Party'};
+  String get _acctName => _ACCT[acct]!;
+  /// the Share Statement ledger of the open tab: GST, STP or GST + STP
+  String get _ledger => acct == 'gst' ? 'GST' : acct == 'stp' ? 'STP' : 'BOTH';
+
   /// round 112: the period of the balances – '' from = from the beginning, '' to = up to today (also from the Outstanding
   /// cards: nav from / to)
   late String from = _ymdOk(widget.a.nav?['from']), to = _ymdOk(widget.a.nav?['to']);
@@ -624,6 +635,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     if (lf.isNotEmpty) 'loc': lf,
     if (q.trim().isNotEmpty) 'search': q.trim(),
     'plain': 1,
+    'acct': acct, // round 155
     if (from.isNotEmpty) 'from': from,
     if (to.isNotEmpty) 'to': to,
   };
@@ -665,7 +677,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   );
 
 
-  String get _filterNote => [_period, if (tab == 'recv') 'Receivable only', if (tab == 'pay') 'Payable only', if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
+  String get _filterNote => [_acctName, _period, if (tab == 'recv') 'Receivable only', if (tab == 'pay') 'Payable only', if (tf.isNotEmpty) tf, if (lf.isNotEmpty) lf, if (q.trim().isNotEmpty) 'Search "${q.trim()}"'].join(' · ');
 
   /// round 21: the Debtors & Creditors PDF of one category, or of all categories together ('')
   /// round 112: how = 'print' (printer dialog), 'download' (saved PDF) or 'share' (the phone's share sheet)
@@ -683,8 +695,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     final what = tab == 'recv' ? 'receivables' : tab == 'pay' ? 'payables' : 'debtors or creditors';
     if (rows.isEmpty) return notify('No $what${g.isEmpty ? '' : ' in $g'} for this period');
     final kind = tab == 'recv' ? 'Receivable' : tab == 'pay' ? 'Payable' : 'Debtors-Creditors';
-    final name = '$kind-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
-    Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp, side: tab);
+    final name = '${_acctName.replaceAll(' ', '-')}-$kind-${g.isEmpty ? 'All-categories' : g}-${to.isEmpty ? dmy(today()) : dmy(to)}';
+    // round 155: only the open GST Party / STP Party / Both Party tab's parties and amounts
+    Future<Uint8List> build(M co, Paper pp) => debtorsCreditorsPdfBytes(co, rows, group: g, filters: _filterNote, paper: pp, side: tab, acct: acct);
     switch (how) {
       case 'print':
         return printPdfNow(name, build);
@@ -708,7 +721,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   /// round 133: the parties of the list shown (category, tab Debtors / Creditors / Both, filters) for Share Statement
   /// round 133 (update): from the ⋮ of a category on the "All categories" view – the debtors AND creditors of that category
   void _shareStatement(String g) => openShareStatement(
-        title: g.ifEmpty('No category'),
+        title: '$_acctName – ${g.ifEmpty('No category')}',
+        ledger: _ledger, // round 155: the statement of the open tab's account only
         load: () async => [
           for (final r in await _allRows(g, side: 'all'))
             () {
@@ -760,7 +774,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   @override
   Widget build(BuildContext context) {
-    final fk = jsonOf([tab, q, gf, tf, lf]);
+    final fk = jsonOf([acct, tab, q, gf, tf, lf]);
     if (fk != _fk) {
       // round 22: another tab / category / filter – the old parties go, so the skeleton shows while the new ones load
       if (_fk.isNotEmpty) data = {...data, 'rows': [], 'total': 0, 'page': 1, 'pages': 1};
@@ -773,7 +787,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     // rows. It used to ask for every party at once (pageSize=100000) and work it all out on the phone.
     final catView0 = vw == 'cat' && gf.isEmpty;
     final ps = listSize(30);
-    final key = jsonOf([from, to, tab, gf, tf, lf, q.trim(), catView0, page, ps]);
+    final key = jsonOf([acct, from, to, tab, gf, tf, lf, q.trim(), catView0, page, ps]);
     want('dc', key, () async {
       setS(() => busyAll = true);
       try {
@@ -950,6 +964,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
     // ── the parties of the open category (or all parties) ──
     final sides = asMap(sm['sides']);
+    final split = acct == 'both'; // round 155
+    final amtH = acct == 'gst' ? 'GST amount' : acct == 'stp' ? 'STP amount' : 'Total';
     Widget partyTable() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -988,8 +1004,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             loading: busy,
             empty: 'No ${_DC[tab]![0].toLowerCase()}${gf.isEmpty ? '' : ' in $gf'}',
             onRow: (i) => openPartyLedger(_p(list[i])['id'] ?? list[i]['id']), // round 21: tap a debtor / creditor → its ledger
-            cardKeys: const ['Total', 'GST account', 'STP account', 'Area / category'],
-            h: ['S No', 'Code', 'Party', 'Type', if (all) 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', 'GST account', 'STP account', 'Total', ''],
+            // round 155: the GST account / STP account columns only on Both Party; GST Party / STP Party show one amount
+            cardKeys: split ? const ['Total', 'GST account', 'STP account', 'Area / category'] : [amtH, 'Area / category'],
+            h: ['S No', 'Code', 'Party', 'Type', if (all) 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', if (split) ...['GST account', 'STP account'], amtH, ''],
             rows: [
               for (var i = 0; i < list.length; i++)
                 () {
@@ -1005,8 +1022,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     str(p['loc']).ifEmpty('City'),
                     str(p['group'] ?? p['area']).ifEmpty('–'),
                     str(p['mobile']).ifEmpty('–'),
-                    money(r['g'] ?? 0),
-                    money(r['c'] ?? 0),
+                    if (split) ...[money(r['g'] ?? 0), money(r['c'] ?? 0)],
                     Text(
                       '${all && pay ? '− ' : ''}${money(tv(r))}',
                       style: ts(w: FontWeight.w700, color: all ? (pay ? C.warn : C.ok) : C.tx),
@@ -1037,25 +1053,42 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                     '',
                     '',
                     '',
-                    '',
-                    '',
+                    if (split) ...['', ''],
                     'To receive ${money(tot('t', 'recv'))}',
                     'To pay ${money(tot('t', 'pay'))}',
                     'Net ${money(r2(tot('t', 'recv') - tot('t', 'pay')))}',
                     '',
                   ]
-                : ['${n0(data['total']).toInt()} parties', '', '', '', '', '', '', money(tot('g')), money(tot('c')), money(tot('t') == 0 ? tot('total') : tot('t')), ''],
+                : ['${n0(data['total']).toInt()} parties', '', '', '', '', '', '', if (split) ...[money(tot('g')), money(tot('c'))], money(tot('t') == 0 ? tot('total') : tot('t')), ''],
           ),
         Pager(page: pg, pages: n0(data['pages']).toInt(), total: n0(data['total']).toInt(), onPage: (p) => setState(() => page = p), noLen: true),
       ],
     );
 
     final catView = vw == 'cat' && gf.isEmpty;
-    final title = catView
-        ? 'Debtors & Creditors – category-wise'
-        : gf.isEmpty
-        ? 'All debtors & creditors'
-        : '$gf – debtors & creditors';
+    // round 155: no heading in the middle of the page ("All debtors & creditors" …) – the category tabs already say
+    // what is open. On the computer, Categories and Excel (CSV) sit at the end of the category tabs' row.
+    final deskActs = phone || catView
+        ? null
+        : Row(mainAxisSize: MainAxisSize.min, children: [
+            Btn(
+              'Categories',
+              icon: 'ChevronLeft',
+              tip: 'Back to the category rows',
+              onTap: () => _go(() {
+                gf = '';
+                vw = 'cat';
+              }),
+            ),
+            const SizedBox(width: 8),
+            Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () async {
+              try {
+                _export(await _allRows(gf, side: tab), tv); // round 116: every row of the list, not only the loaded ones
+              } catch (e) {
+                notify(e is ApiError ? e.message : 'Could not load the list');
+              }
+            }),
+          ]);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1080,6 +1113,9 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(_filterNote, key: const ValueKey('dcPeriodText'), style: ts(size: Z.fsXs, color: C.mu, w: FontWeight.w600)),
           ),
+        // round 155: GST Party / STP Party / Both Party (GST mode: GST Party only) – the cards, the list, Print, Share
+        // and Share Statement all follow the tab
+        _acctBar(phone),
         StatStrip([
           Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 tab = 'recv';
@@ -1103,37 +1139,12 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         ]),
         const SizedBox(height: 14),
         AppCard(
-          title: title,
-          action: phone
-              ? null
-              : Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    if (!catView)
-                      Btn(
-                        'Categories',
-                        icon: 'ChevronLeft',
-                        tip: 'Back to the category rows',
-                        onTap: () => _go(() {
-                          gf = '';
-                          vw = 'cat';
-                        }),
-                      ),
-                    if (!catView) Btn('Excel (CSV)', icon: 'Table', tip: 'Export the list as a CSV file (opens in Excel)', onTap: () async {
-                      try {
-                        _export(await _allRows(gf, side: tab), tv); // round 116: every row of the list, not only the loaded ones
-                      } catch (e) {
-                        notify(e is ApiError ? e.message : 'Could not load the list');
-                      }
-                    }),
-                  ],
-                ),
+          key: const ValueKey('dcCard'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // the categories as tabs, the same as on the Debtors and Creditors pages
-              catTabs,
+              if (deskActs == null) catTabs else Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Expanded(child: catTabs), const SizedBox(width: 12), deskActs]),
               if (catView) ...[
                 // round 146: the Receivable / Payable filter on the category rows too (Print / Download follow it)
                 _sideBar(busyAll ? null : (n0(sm['recvCount']).toInt(), n0(sm['payCount']).toInt(), n0(sm['recvCount']).toInt() + n0(sm['payCount']).toInt())),
@@ -1154,11 +1165,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   // ───────── round 153: the page's own back steps ─────────
   // Dashboard → Debtors & Creditors → Receivable → Payable: Back → Receivable → Back → the page as it opened → Back →
   // Dashboard. Every change of the view (tab, category, category rows / party list) is a step.
-  final List<(String, String, String)> _steps = [];
+  final List<(String, String, String, String)> _steps = [];
   void _go(VoidCallback f) {
-    final b = (vw, gf, tab);
+    final b = (vw, gf, tab, _acct0);
     setState(f);
-    if ((vw, gf, tab) != b) {
+    if ((vw, gf, tab, _acct0) != b) {
       _steps.add(b);
       if (_steps.length > 60) _steps.removeAt(0);
       page = 1;
@@ -1167,11 +1178,12 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   bool _innerBack() {
     if (!mounted || _steps.isEmpty) return false;
-    final (v, g, t) = _steps.removeLast();
+    final (v, g, t, a) = _steps.removeLast();
     setState(() {
       vw = v;
       gf = g;
       tab = t;
+      _acct0 = a;
       page = 1;
     });
     return true;
@@ -1191,9 +1203,56 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   String get _sideName => tab == 'recv' ? 'Receivable' : tab == 'pay' ? 'Payable' : 'Debtors & Creditors';
 
+  /// round 155: the GST Party / STP Party / Both Party tabs. GST mode: only GST Party. GST + STP mode: all three.
+  /// Phone: the tabs share the row equally (never cut off); computer: a compact row at the left.
+  Widget _acctBar(bool phone) {
+    final opts = [for (final k in Api.gstOnly ? const ['gst'] : const ['gst', 'stp', 'both']) k];
+    Widget seg(String k) {
+      final on = acct == k;
+      final col = on ? (k == 'stp' ? C.warn : k == 'gst' ? C.ok : C.acTx) : C.tx2;
+      final ic = k == 'gst' ? 'Receipt' : k == 'stp' ? 'Wallet' : 'Layers';
+      final body = Semantics(
+        button: true,
+        selected: on,
+        label: _ACCT[k],
+        child: InkWell(
+          key: ValueKey('dcAcct-$k'),
+          mouseCursor: kClick,
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => on || Api.gstOnly ? null : _go(() => _acct0 = k),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            margin: const EdgeInsets.all(3),
+            padding: EdgeInsets.symmetric(horizontal: phone ? 4 : 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: on ? C.card : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              border: on ? Border.all(color: col.withValues(alpha: .45)) : null,
+              boxShadow: on ? C.sh : null,
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+              Ic(ic, size: 14, color: col),
+              const SizedBox(width: 5),
+              Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(_ACCT[k]!, maxLines: 1, style: ts(size: 13, w: on ? FontWeight.w700 : FontWeight.w600, color: col)))),
+            ]),
+          ),
+        ),
+      );
+      return phone ? Expanded(child: body) : body;
+    }
+
+    final bar = Container(
+      key: const ValueKey('dcAcctBar'),
+      decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(11), border: Border.all(color: C.bd)),
+      child: Row(mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min, children: [for (final k in opts) seg(k)]),
+    );
+    return Padding(padding: const EdgeInsets.only(bottom: 10), child: phone ? bar : Align(alignment: Alignment.centerLeft, child: bar));
+  }
+
   /// round 153: Share Statement to every party the open tab shows (category, Receivable / Payable / Both, filters)
   void _shareShown() => openShareStatement(
-        title: '$_sideName – ${gf.isEmpty ? 'all categories' : gf}',
+        title: '$_acctName · $_sideName – ${gf.isEmpty ? 'all categories' : gf}',
+        ledger: _ledger, // round 155
         load: () async => [
           for (final r in await _allRows(gf, side: tab))
             () {
@@ -1238,9 +1297,10 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
                 Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
                   Ic(x.$3, size: 14, color: col),
                   const SizedBox(width: 4),
-                  Flexible(child: Text(x.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: on ? FontWeight.w700 : FontWeight.w600, color: col))),
+                  // round 155: the whole word always shows ("Receivable", never "Receiv…") – a narrow phone makes it smaller
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(x.$2, maxLines: 1, style: ts(size: 13, w: on ? FontWeight.w700 : FontWeight.w600, color: col)))),
                 ]),
-                Text(x.$4 == null ? '…' : '${x.$4} parties', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11, color: on ? col : C.mu, w: FontWeight.w600)),
+                FittedBox(fit: BoxFit.scaleDown, child: Text(x.$4 == null ? '…' : '${x.$4} parties', maxLines: 1, style: ts(size: 11, color: on ? col : C.mu, w: FontWeight.w600))),
               ]),
             ),
           ),
@@ -1316,7 +1376,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     Btn('Print / PDF', icon: 'Printer', tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(id)),
     Btn('Share', icon: 'Share2', tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(id, share: true)),
     // round 133 (update): this party's statement on WhatsApp (GST / STP / GST + STP, period)
-    partyStatementBtn({'id': id, 'name': full['name'], 'mobile': full['mobile'], 'group': full['group'] ?? full['area']}),
+    partyStatementBtn({'id': id, 'name': full['name'], 'mobile': full['mobile'], 'group': full['group'] ?? full['area']}, ledger: _ledger), // round 155
   ];
   Widget _dcCard(M r, bool all) {
     final p = _p(r), id = p['id'] ?? r['id'];
