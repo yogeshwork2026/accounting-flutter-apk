@@ -26,6 +26,7 @@ import '../app/ctl.dart';
 import '../core/api.dart';
 import '../core/brand.dart'; // round 145: Accounting / SmartVyapari
 import '../core/js.dart';
+import '../core/party_rates.dart';
 import '../core/search.dart' show similarScore;
 import '../core/logic.dart' show money, numStr, numRaw, pname, acc, istNow, istOf, partiesOf, productsOf, calc, Calc, aiSqPer, aiPieceUnit, r2, isAdmin;
 import 'party_areas.dart' show AreaList, areaOptions, isPendingOption, pendingAreaMsg; // round 153
@@ -729,9 +730,10 @@ class AiChat extends ChangeNotifier {
       final sale = k == 'challan';
       final party = str(sale ? sm['customer'] : sm['supplier']);
       final read = str(sm['partyRead']);
+      var sn = 0; // round 157: each line read gets its number (1, 2, 3 …)
       final rows = asList(sm['lines']).map((x) {
         final l = asMap(x);
-        return [str(l['desc']), numStr(l['qty']), money(n0(l['rate'])), money(n0(l['amt']) > 0 ? n0(l['amt']) : n0(l['qty']) * n0(l['rate'])), str(l['product']).ifEmpty(str(l['guess']).isNotEmpty ? '❓ maybe ${l['guess']} (I will ask)' : '❓ not found (I will ask)')];
+        return ['${++sn}', str(l['desc']), numStr(l['qty']), money(n0(l['rate'])), money(n0(l['amt']) > 0 ? n0(l['amt']) : n0(l['qty']) * n0(l['rate'])), str(l['product']).ifEmpty(str(l['guess']).isNotEmpty ? '❓ maybe ${l['guess']} (I will ask)' : '❓ not found (I will ask)')];
       }).toList();
       final who = sale ? 'Customer' : 'Supplier';
       final un = asList(sm['unmatched']).length;
@@ -746,7 +748,7 @@ class AiChat extends ChangeNotifier {
               '${un > 0 ? '\n⚠️ $un line(s) are not an exact match to your products. I will show the closest products and ask which one, or offer to add a new product.' : ''}'
               '${str(sm['warning']).isNotEmpty ? '\n⚠️ ${sm['warning']}' : ''}'
               '${_unclear(sm)}',
-          if (rows.isNotEmpty) 'table': {'title': 'Items read', 'columns': ['As written', 'Qty', 'Rate', 'Amount', 'Your product'], 'align': ['left', 'right', 'right', 'right', 'left'], 'rows': rows},
+          if (rows.isNotEmpty) 'table': {'title': 'Items read', 'columns': ['#', 'As written', 'Qty', 'Rate', 'Amount', 'Your product'], 'align': ['r', 'left', 'r', 'r', 'r', 'left'], 'rows': rows},
         },
       ];
       docPrompt = str(res['prompt']);
@@ -2182,6 +2184,13 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
     return m;
   }();
   late bool done = widget.form['_done'] == true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.form['module'] == 'Challan') PartyRates.load(); // round 156: the party-wise rates (for a product picked here)
+  }
+
   // round 41: the products of a challan / quotation / purchase as separate rows: Product, Qty, Rate (one input each)
   late final List<Map<String, String>> lines = () {
     final saved = widget.form['_lines'];
@@ -2708,7 +2717,9 @@ class _ChatFormState extends State<ChatForm> with AutomaticKeepAliveClientMixin 
             l.remove('qu');
           }
           l['gst'] = str(pr['gst']);
-          final sv = widget.form['module'] == 'Purchase' ? 0.0 : n0(pr['sell']).toDouble();
+          // round 156: a Challan takes the party's own rate of the product (Party-Wise Product Rates) before the selling price
+          final prt = widget.form['module'] == 'Challan' ? PartyRates.rateOfNamed(partiesOf(store.db ?? const {}), v['customer'] ?? '', pr['id']) : null;
+          final sv = widget.form['module'] == 'Purchase' ? 0.0 : (prt ?? n0(pr['sell']).toDouble());
           l['saved'] = sv > 0 ? numStr(sv) : '';
           if (str(l['rate']).trim().isEmpty && sv > 0) {
             l['rate'] = numStr(sv);

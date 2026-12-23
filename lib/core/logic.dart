@@ -32,6 +32,7 @@ const TABS = {
     'Sales',
     'Categories',
     'Products & Stocks',
+    'Party-Wise Product Rates', // round 156: Admin – a party's own rate for a product
     'Customers',
     'Suppliers',
     'Debtors & Creditors',

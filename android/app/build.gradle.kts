@@ -1,7 +1,27 @@
+import java.util.Properties
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// round 156: Play Store upload key. Put android/key.properties (storePassword, keyPassword, keyAlias, storeFile) and
+// the upload keystore next to it (both are in .gitignore). Without key.properties the release build is signed with
+// the debug key as before (fine for sideloaded APKs, refused by the Play Store).
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
+// round 156: the Play Store package id of each brand (brands/<brand>/android/app/brand.properties, copied by
+// tool/set_brand.dart). The Kotlin namespace stays in.accountingproject.accounting for both.
+val brandProperties = Properties()
+val brandPropertiesFile = file("brand.properties")
+if (brandPropertiesFile.exists()) {
+    brandProperties.load(FileInputStream(brandPropertiesFile))
 }
 
 android {
@@ -16,7 +36,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "in.accountingproject.accounting"
+        applicationId = (brandProperties["applicationId"] as String?) ?: "in.accountingproject.accounting"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -29,11 +49,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            create("upload") {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // round 156: the upload key when android/key.properties is there (Play Store), else the debug key
+            signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("upload") else signingConfigs.getByName("debug")
         }
     }
 }

@@ -13,6 +13,7 @@ import '../core/api.dart';
 import '../core/drafts.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/party_rates.dart';
 import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
@@ -461,8 +462,10 @@ List<Widget> qtyRate(
 /// round 11: [mul] = 1 + GST% when the rates are typed including GST (the hints are rates before GST)
 /// round 29: [sellMul] – the product's selling price is GST-inclusive already: shown as it is on an Inclusive GST (or
 /// Cash) challan, without its GST on an Exclusive GST challan (₹100 → ₹84.75 at 18%)
-Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, {double mul = 1, double? sellMul}) {
+Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, {double mul = 1, double? sellMul, double? partyRate}) {
   final H = <List<dynamic>>[
+    // round 156: the party's own rate (Party-Wise Product Rates) – shown as it is, like the selling price
+    ['Party rate', partyRate != null && partyRate > 0 ? partyRate : null, 1.0],
     // round 31: no "Selling" / "Avg cost" labels under the product (the selling price fills the rate by itself)
     ['Last to this party', truthy(party) ? lastSale(db, party, pid) : null, mul],
     ['Last purchase', lastBuy(db, pid), mul],
@@ -500,6 +503,22 @@ Widget rateHints(M db, dynamic pid, dynamic party, void Function(double r) use, 
 M madeBy(M? me) => {'by': str(me?['name']), 'byId': me?['id'] ?? ''};
 
 _DocFormState? _devForm;
+
+/// round 156 (tests): on the open form, set the party and / or pick a product on line [i]; → the line's rate box
+String? devPartyPick({String? party, String? pid, int i = 0}) {
+  final h = _devForm;
+  if (h == null || !h.mounted) return null;
+  if (party != null) h.devSet(h.bill.isEmpty ? 'GST' : h.bill, party, null);
+  if (pid != null) h.pick(i, pid);
+  return i < h.items.length ? str(h.items[i]['rv']) : null;
+}
+
+/// round 156 (tests): a rate typed by hand on line [i]
+void devTypeRate(int i, String v) {
+  final h = _devForm;
+  if (h == null || !h.mounted) return;
+  h.setL(i, 'rv', v);
+}
 
 /// development only (screenshots): fill the open form with [n] products, the last without a rate
 void devFillSheet({int n = 3, bool exclusive = false, String? lastRate}) {
@@ -911,7 +930,12 @@ class _DocFormState extends State<DocForm> {
     _draftWrite(); // leaving without saving keeps the draft
     if (identical(_devForm, this)) _devForm = null;
     store.removeListener(_onStore);
+    PartyRates.changed.removeListener(_onRates);
     super.dispose();
+  }
+
+  void _onRates() {
+    if (mounted) setState(() {});
   }
 
   // round 119: the party picked on the form has its rows loaded (dues, credit limit, last rates); the form redraws
@@ -931,6 +955,11 @@ class _DocFormState extends State<DocForm> {
     super.initState();
     store.addListener(_onStore);
     _devForm = this;
+    if (kind == 'challan') {
+      // round 156: the party-wise rates (the form redraws when they come)
+      PartyRates.changed.addListener(_onRates);
+      PartyRates.load(force: true);
+    }
     if (_ins != null && _insParty.isNotEmpty && partyById(db, _insParty) == null) party = ''; // round 139: not a party of this form
     ov = init != null ? truthy(init!['inter']) : null;
     final d = db;
@@ -982,8 +1011,13 @@ class _DocFormState extends State<DocForm> {
     setState(() => items = n);
   }
 
+  /// round 156: Party-Wise Product Rates – on a challan, the party's own rate of the product (else null)
+  double? partyRateOf(dynamic pid) => kind == 'challan' && party.isNotEmpty ? PartyRates.rateOf(party, pid) : null;
+
   double? rateOf(M d, dynamic pid) {
     final p = prod(d, pid);
+    final pr = partyRateOf(pid); // round 156: the party's rate first, then the selling price
+    if (pr != null && pr > 0) return pr;
     if (n0(p['sell']) > 0) return n0(p['sell']);
     if (kc && avg(d, pid) > 0) return r2(avg(d, pid));
     return null;
@@ -1047,7 +1081,7 @@ class _DocFormState extends State<DocForm> {
     final gd = kc ? str((G.where((g) => stockQtyFast(d, pid, str(g['id'])) > 0).firstOrNull ?? G[0])['id']) : str(G[0]['id']);
     // round 29/30: a selling price is shown as it is (Inclusive, Exclusive and Cash); an average cost is before GST
     // (GST added on Inclusive, as before)
-    final g = gstOfP(p), fromSell = n0(p['sell']) > 0;
+    final g = gstOfP(p), fromSell = n0(p['sell']) > 0 || (partyRateOf(pid) ?? 0) > 0; // round 156: a party rate is shown as it is, like the selling price
     final r0 = rateOf(d, pid), r = r0 == null ? null : (fromSell ? r2(r0 * sellMul(g)) : r4(r0 * incMul(g)));
     final rv = r != null ? numRaw(r) : null;
     setState(
@@ -1071,6 +1105,35 @@ class _DocFormState extends State<DocForm> {
               : items[j],
       ],
     );
+  }
+
+  /// round 156: the party changed, or the party rates came from the server: a rate the form filled by itself (not typed)
+  /// is filled again – the new party's own rate, else the selling price. Called at the start of build.
+  String _rpParty = '';
+  int _rpGen = -1;
+  void _syncPartyRates() {
+    if (kind != 'challan') return;
+    if (_rpParty == party && _rpGen == PartyRates.changed.value) return;
+    _rpParty = party;
+    _rpGen = PartyRates.changed.value;
+    final d = db;
+    var any = false;
+    final n = [
+      for (final l in items)
+        if (!truthy(l['pid']) || l['_src'] == null || l['_rv'] != l['rv'])
+          l
+        else
+          () {
+            final p = prod(d, l['pid']), g = gstOfP(p), fromSell = n0(p['sell']) > 0 || (partyRateOf(l['pid']) ?? 0) > 0;
+            final r0 = rateOf(d, l['pid']);
+            if (r0 == null) return l;
+            final r = fromSell ? r2(r0 * sellMul(g)) : r4(r0 * incMul(g)), rv = numRaw(r);
+            if (rv == l['rv']) return l;
+            any = true;
+            return {...l, 'rv': rv, '_rv': rv, '_src': fromSell ? 'sell' : 'avg', '_srcv': r0};
+          }(),
+    ];
+    if (any) items = n;
   }
 
   void useRate(int i, double r) => setState(
@@ -1368,6 +1431,7 @@ class _DocFormState extends State<DocForm> {
   @override
   Widget build(BuildContext context) {
     _needParty(); // round 119
+    _syncPartyRates(); // round 156
     final d = db, me = ctl.me, G = godowns(d), gst = bill == 'GST', pObj = partyById(d, party), inter = interOf(d);
     final ok = okLines(d), k = calc({'bill': bill, 'inter': inter, if (incOn) 'inc': true, 'items': ok, ...dlvFields(ok), ...discFields(), if (roundOn) 'ro': true});
     final credit = kc && party.isNotEmpty ? creditBlock(d, party).ifEmpty(creditDaysIssue(d, party)) : '';
@@ -1943,7 +2007,7 @@ class _DocFormState extends State<DocForm> {
               ),
             ],
           ),
-          rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst'])),
+          rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst']), partyRate: partyRateOf(it['pid'])),
           if (kc && G.length > 1)
             Fld(
               l: 'Godown',
@@ -2232,7 +2296,7 @@ class _DocFormState extends State<DocForm> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _prodBtn(d, i), // round 17: the product selection page instead of a dropdown
-                    if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst'])),
+                    if (truthy(it['pid'])) rateHints(d, it['pid'], party, (r) => useRate(i, r), mul: incMul(it['gst']), sellMul: sellMul(it['gst']), partyRate: partyRateOf(it['pid'])),
                   ],
                 ),
               ),

@@ -1,5 +1,6 @@
 // round 145: which app this build is – Accounting or SmartVyapari. Same code, only the name and logo differ.
-// This zip is the Accounting app (name + old logo).
+// Do not edit by hand: `dart run tool/set_brand.dart accounting` or `dart run tool/set_brand.dart smartvyapari`
+// copies this file (and the icons / names of brands/<brand>/) into place.
 class Brand {
   static const id = 'accounting';
   static const name = 'Accounting'; // app / window title, sign-in page, notifications

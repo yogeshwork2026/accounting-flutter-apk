@@ -68,9 +68,7 @@ void main() {
     await t.pump();
     await ctrl(t, LogicalKeyboardKey.keyR);
     await t.pumpAndSettle();
-    expect(find.text('Hide entry (Ctrl + R)'), findsOneWidget, reason: 'round 151: asked first');
-    await t.sendKeyEvent(LogicalKeyboardKey.enter);
-    await t.pumpAndSettle();
+    expect(find.text('Hide entry (Ctrl + R)'), findsNothing, reason: 'round 156: hidden at once – no question');
     expect(find.byKey(const ValueKey('hiddenNote')), findsOneWidget);
     expect(find.text('2026-12-02'), findsNothing, reason: 'hidden from the list');
     expect(find.text('₹700.00 Dr'), findsWidgets, reason: 'the later receipt\'s balance is worked out again: 1,200 − 500');
@@ -84,6 +82,31 @@ void main() {
     expect(find.byKey(const ValueKey('hiddenNote')), findsNothing);
     expect(find.text('₹1,200.00 Dr'), findsWidgets);
     await t.pump(const Duration(seconds: 5)); // the toasts go
+  });
+
+  testWidgets('round 156: the hide lasts only while the list is on the screen – leave and come back, every entry is there', (t) async {
+    final on = ValueNotifier<bool>(true);
+    await desk(t, ValueListenableBuilder<bool>(valueListenable: on, builder: (_, v, _) => v ? SingleChildScrollView(child: ledger([])) : const Text('other page')));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.pump();
+    await ctrl(t, LogicalKeyboardKey.keyR);
+    await t.pumpAndSettle();
+    expect(find.text('2026-12-02'), findsNothing, reason: 'hidden at once');
+    expect(HideRows.count, 1);
+    // a rebuild of the same page keeps it hidden
+    on.value = true;
+    await t.pump();
+    expect(find.text('2026-12-02'), findsNothing);
+    // another page, then back
+    on.value = false;
+    await t.pump();
+    await t.pump();
+    expect(HideRows.count, 0, reason: 'reset when the page is left');
+    on.value = true;
+    await t.pump();
+    expect(find.text('2026-12-02'), findsOneWidget, reason: 'visible again');
+    await t.pump(const Duration(seconds: 5));
   });
 
   testWidgets('↑ on the first / ↓ on the last entry: the page scrolls, the keyboard stays on the list', (t) async {

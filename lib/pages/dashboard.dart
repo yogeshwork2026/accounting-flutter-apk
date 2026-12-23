@@ -442,10 +442,9 @@ void openDueDebtors(String title, List<M> rows) {
           Tbl(
             h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount due'],
             numCols: const {2, 4},
-            onRow: (i) {
-              Navigator.of(ctx).pop();
-              openPartyLedger(shown[i]['id']);
-            },
+            // round 158: the ledger opens ON TOP of the Due Debtors list (it stays open), so Back goes
+            // Party Ledger → Due Debtors → Dashboard, one step at a time
+            onRow: (i) => openPartyLedger(shown[i]['id']),
             rows: [
               for (final r in shown)
                 [

@@ -19,7 +19,7 @@ const NO_ACCESS = 'You do not have permission to access this feature.';
 
 const ICONS = {
   'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale', 'Net Profit': 'TrendingUp', 'Pending Orders': 'MessageCircle', 'SPH Orders': 'MessageCircle',
-  'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'WhatsApp Activity': 'MessageCircle', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package',
+  'Day Book': 'BookOpen', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'WhatsApp Activity': 'MessageCircle', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package', 'Party-Wise Product Rates': 'Banknote',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
   'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
   'Payments': 'Wallet', 'Expenses': 'TrendingDown', 'Incomes': 'TrendingUp', 'Transfer': 'ArrowLeftRight', 'General Entry': 'Repeat', 'Vouchers': 'BookOpen', 'Reports': 'BarChart3',
@@ -27,7 +27,7 @@ const ICONS = {
 };
 const TINTS = {
   'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green', 'Net Profit': 'green', 'Pending Orders': 'teal', 'SPH Orders': 'purple',
-  'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'WhatsApp Activity': 'green', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Dashboard': 'blue',
+  'Day Book': 'teal', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'WhatsApp Activity': 'green', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Party-Wise Product Rates': 'green', 'Dashboard': 'blue',
   'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
   'Vouchers': 'purple', 'Ledger': 'purple', 'Receivables': 'amber', 'Bank Details': 'blue', 'Challan Report': 'purple', 'Reports': 'purple', 'Sales Register': 'blue', 'Users': 'purple', 'Settings': 'teal',
@@ -37,7 +37,7 @@ const DESC = {
   'Pending Orders': 'Group chat of all Admins and Managers – send orders, Dispatch one to make its challan',
   'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Pending Actions': 'Negative stock, and dealers and products with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital', 'Net Profit': 'Profit on sales − expenses + incomes (Profit & Loss)',
   'Day Book': 'Every entry date-wise, latest first', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when', 'WhatsApp Activity': 'Every WhatsApp message sent: challans, birthday and anniversary wishes',
-  'Products & Stocks': 'Products, live stock, average cost and value', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
+  'Products & Stocks': 'Products, live stock, average cost and value', 'Party-Wise Product Rates': 'A party\'s own rate for a product – used on that party\'s challans', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
   'Stock': 'Live stock, average cost and value', 'Customers': 'Debtors accounts, dues and ledgers', 'Suppliers': 'Creditors accounts and payables',
   'Debtors & Creditors': 'Who you receive from and who you pay', 'Purchases': 'Supplier purchase invoices',
@@ -53,7 +53,7 @@ const PAY_KIDS = [
 ];
 const GROUPS = [
   ['Overview', ['Dashboard', 'Approvals', 'Day Book', 'AI Assistant']],
-  ['Product Inventory', ['Categories', 'Products & Stocks']],
+  ['Product Inventory', ['Categories', 'Products & Stocks', 'Party-Wise Product Rates']], // round 156
   ['Parties', ['Customers', 'Suppliers']],
   // round 40: the order asked for (Sales & Purchase: Challans, Sales, Purchases, Receivables, Quotations;
   // Payments: Receipt, Payment, Transfer, Opening Balance, Bank Details)

@@ -1300,6 +1300,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   void initState() {
     super.initState();
     backPages.add(this); // round 150: Backspace closes the ledger
+    _pk0 = ctl.pageKey;
+    ctl.addListener(_onPage); // round 156: another page opened → the ledger goes back to its default state
     // round 150: the filter key (F2 / Alt + F12): Custom, the From calendar open; Enter → To's calendar; Enter applies
     pagePeriodHooks[this] = () => setState(() {
           per = 'custom';
@@ -1311,7 +1313,23 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   void dispose() {
     backPages.remove(this);
     pagePeriodHooks.remove(this);
+    ctl.removeListener(_onPage);
     super.dispose();
+  }
+
+  /// round 156: leaving for another page and coming back shows the ledger as it opens: All, every account (Total), no
+  /// custom dates (a new ledger window always opens that way too)
+  int _pk0 = 0;
+  void _onPage() {
+    if (ctl.pageKey == _pk0) return;
+    _pk0 = ctl.pageKey;
+    if (!mounted) return;
+    setState(() {
+      f = 'ALL';
+      per = 'all';
+      cFrom = cTo = '';
+      lp = 1;
+    });
   }
 
   int _openFrom = 0, _openTo = 0;
@@ -1388,6 +1406,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   /// round 15: the only cards on a ledger – GST, Cash and Total balance (tap one to see only that account; Total = all)
   Widget _balCards(double gstB, double cashB, double totB, String Function(double) crdr) {
     final phone = isPhone(context);
+    // round 156: a period with an end date – the cards are the balances as on that date (said under each amount)
+    final end = _range.$2, asOn = end.isEmpty ? '' : 'as on ${fmtD(end)}';
     Widget card(String k, String label, String ic, double b) {
       final on = f == k;
       return Expanded(
@@ -1445,6 +1465,7 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                             ),
                           ),
                         ),
+                        if (asOn.isNotEmpty) Text(asOn, key: ValueKey('plAsOn-$k'), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: phone ? 10.5 : 11.5, color: C.mu)),
                       ],
                     ),
                   ),
@@ -1584,7 +1605,10 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             : n < -0.005
             ? ' Cr'
             : '');
-    final pb = asMap(data?['partyBalances']);
+    // round 156: All → the complete outstanding balance; Till Today / Till Yesterday / Custom → the GST, STP and Total
+    // balance as on the period's end date (worked out on the server: rangeBalances)
+    final rb = asMap(data?['rangeBalances']);
+    final pb = _range.$2.isNotEmpty && rb.isNotEmpty && str(rb['to']) == _range.$2 ? rb : asMap(data?['partyBalances']);
     final gstB = pb['gst'] != null ? n0(pb['gst']) : bal(db, a, 'GST');
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);

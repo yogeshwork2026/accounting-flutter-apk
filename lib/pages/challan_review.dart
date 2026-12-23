@@ -13,6 +13,7 @@ import '../app/ctl.dart' show store;
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../core/party_rates.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -36,6 +37,12 @@ class ChallanReview extends StatefulWidget {
 }
 
 class _ChallanReviewState extends State<ChallanReview> {
+  @override
+  void initState() {
+    super.initState();
+    PartyRates.load(); // round 156: the party-wise rates (for a product picked here)
+  }
+
   bool edit = false;
   int _seq = 0;
   late List<M> fields = maps(widget.form['fields']);
@@ -158,7 +165,10 @@ class _ChallanReviewState extends State<ChallanReview> {
       l.remove('sq');
     }
     l['gst'] = str(p['gst']);
-    if (str(l['rate']).trim().isEmpty && n0(p['sell']) > 0) l['rate'] = numStr(n0(p['sell']));
+    // round 156: the party's own rate of the product (Party-Wise Product Rates), else the selling price
+    final pr = PartyRates.rateOfNamed(partiesOf(db!), v['customer'] ?? v['party'] ?? '', p['id']);
+    final sv = pr ?? (n0(p['sell']) > 0 ? n0(p['sell']).toDouble() : 0.0);
+    if (str(l['rate']).trim().isEmpty && sv > 0) l['rate'] = numStr(sv);
   }
 
   // ── pieces ──
@@ -329,17 +339,19 @@ class _ChallanReviewState extends State<ChallanReview> {
       if (sq > 0 && q > 0) '${numStr(r2(q * sq))} sq.ft',
       if (q > 0 && r > 0) money(r2(q * _sq(l) * r)),
     ].join(' · ');
+    // round 157: each product line shows its number (1, 2, 3 …)
+    final no = SizedBox(width: 30, child: Text('${i + 1}.', key: ValueKey('rv-no-$i'), style: ts(size: 13, w: FontWeight.w700, color: C.tx2)));
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.fromLTRB(8, 8, 4, 6),
       decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bd), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (narrow) ...[
-          Row(children: [Expanded(child: prod), del]),
+          Row(children: [no, Expanded(child: prod), del]),
           const SizedBox(height: 4),
           Row(children: [Expanded(child: _num('qty', l, 'Qty')), const SizedBox(width: 6), Expanded(child: _num('rate', l, 'Rate')), const SizedBox(width: 40)]),
         ] else
-          Row(children: [Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 120, child: _num('qty', l, 'Qty')), const SizedBox(width: 6), SizedBox(width: 130, child: _num('rate', l, 'Rate')), del]),
+          Row(children: [no, Expanded(child: prod), const SizedBox(width: 6), SizedBox(width: 120, child: _num('qty', l, 'Qty')), const SizedBox(width: 6), SizedBox(width: 130, child: _num('rate', l, 'Rate')), del]),
         if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3, left: 2), child: Text(note, style: ts(size: 11.5, color: C.mu))),
       ]),
     );
@@ -378,7 +390,7 @@ class _ChallanReviewState extends State<ChallanReview> {
           ]),
       ]),
       const SizedBox(height: 12),
-      Text('Products', style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2)),
+      Text('Products (${lines.length})', key: const ValueKey('rv-count'), style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2)),
       const SizedBox(height: 6),
       for (var i = 0; i < lines.length; i++) _lineEdit(i, narrow),
       Align(

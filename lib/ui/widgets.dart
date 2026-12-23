@@ -1537,7 +1537,8 @@ void enterEntryList(FocusNode l, bool fromTop) {
 
 /// round 150 (desktop app): entries hidden from a list with Ctrl + R (TallyPrime: Remove Line), per list (its columns and
 /// view). Ctrl + U brings back the last one hidden. Only the view changes – nothing is deleted or changed in the books,
-/// and every entry is shown again when the app starts.
+/// and every entry is shown again when the app starts. Round 156: Ctrl + R hides at once (no question), and the hidden
+/// entries are shown again as soon as the page / ledger is left (they stay hidden only while it is open).
 class HideRows {
   static final rev = ValueNotifier<int>(0);
   static final _hid = <String, List<String>>{};
@@ -1584,6 +1585,11 @@ class HideRows {
   static void clear() {
     _hid.clear();
     rev.value++;
+  }
+
+  /// round 156: the hidden entries of one list are shown again (its page / ledger was left)
+  static void clearScope(String scope) {
+    if (_hid.remove(scope) != null) rev.value++;
   }
 
   /// the text of a cell: a string, a Text, or a number cell around one
@@ -1646,7 +1652,9 @@ class _TblKeys extends StatefulWidget {
   /// round 150: Ctrl + R hides the entry the keyboard is on, Ctrl + U brings back the last one hidden
   final void Function(int i)? onHide;
   final bool Function()? onUnhide;
-  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert, this.ids, this.onHide, this.onUnhide});
+  /// round 156: the list's hide scope – its hidden entries are shown again once the list leaves the screen
+  final String? hideScope;
+  const _TblKeys({required this.count, required this.onRow, required this.builder, this.onInsert, this.ids, this.onHide, this.onUnhide, this.hideScope});
   @override
   State<_TblKeys> createState() => _TblKeysState();
 }
@@ -1928,6 +1936,14 @@ class _TblKeysState extends State<_TblKeys> {
   @override
   void dispose() {
     _on.remove(this);
+    // round 156: the page / ledger with this list was left – its hidden entries come back (the hide lasts only while the
+    // list stays on the screen). Checked after the frame, so a list that is only rebuilt keeps them.
+    final sc = widget.hideScope;
+    if (sc != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_on.any((x) => x.mounted && x.widget.hideScope == sc)) HideRows.clearScope(sc);
+      });
+    }
     HardwareKeyboard.instance.removeHandler(_altI);
     focus.dispose();
     super.dispose();
@@ -2561,8 +2577,10 @@ class Tbl extends StatelessWidget {
         ids: ids,
         onRow: onRow!,
         onInsert: onInsert,
-        onHide: scope == null ? null : (i) => HideRows.ask(scope, ids![i]),
+        // round 156: Ctrl + R hides the entry at once (no question any more); Ctrl + U still brings it back
+        onHide: scope == null ? null : (i) => HideRows.hide(scope, ids![i]),
         onUnhide: scope == null ? null : () => HideRows.unhide(scope),
+        hideScope: scope,
         builder: (cur) => _TabFresh(loading: loading, builder: (stale) => _body(context, stale, cur)),
       );
 

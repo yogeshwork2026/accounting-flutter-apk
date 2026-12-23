@@ -27,6 +27,7 @@ import 'pending_actions.dart';
 import 'entry_tabs.dart';
 import 'capital.dart';
 import 'order_chat.dart';
+import 'party_rates.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -49,6 +50,7 @@ final Map<String, PageBuilder> _views = {
   'Products & Stocks': (a) => StockPage(a),
   'Products': (a) => StockPage(a),
   'Stock': (a) => StockPage(a),
+  'Party-Wise Product Rates': (a) => PartyRatesPage(a), // round 156
   'Customers': (a) => PartiesPage(a, kind: 'Debtor'),
   'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
   'Activity Log': (a) => ActivityPage(a),

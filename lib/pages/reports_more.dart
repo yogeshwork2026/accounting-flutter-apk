@@ -1101,6 +1101,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           child: Row(
             children: [
               Expanded(child: SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search party / code / mobile / area')),
+              // round 156 (computer): the GST Party / STP Party / Both Party tabs sit in the Search row, not a row of their own
+              if (!phone) ...[const SizedBox(width: 8), _acctBar(false)],
               const SizedBox(width: 8),
               SqAct(key: const ValueKey('dcFilter'), icon: 'Filter', tip: 'Filters – period, type, City / Outer', onTap: _filters, badge: _filtersOn),
               const SizedBox(width: 8),
@@ -1115,7 +1117,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           ),
         // round 155: GST Party / STP Party / Both Party (GST mode: GST Party only) – the cards, the list, Print, Share
         // and Share Statement all follow the tab
-        _acctBar(phone),
+        if (phone) _acctBar(true), // round 156: the computer has them in the Search row above
         StatStrip([
           Stat(ic: 'ArrowDownLeft', k: 'Debtors · to receive', v: sm.isEmpty ? '…' : money(sm['recvTotal'] ?? 0), tone: 'bad', sub: sm.isEmpty ? 'Loading…' : '$rc parties', loading: busyAll && sm.isEmpty, on: () => _go(() {
                 tab = 'recv';
@@ -1204,7 +1206,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   String get _sideName => tab == 'recv' ? 'Receivable' : tab == 'pay' ? 'Payable' : 'Debtors & Creditors';
 
   /// round 155: the GST Party / STP Party / Both Party tabs. GST mode: only GST Party. GST + STP mode: all three.
-  /// Phone: the tabs share the row equally (never cut off); computer: a compact row at the left.
+  /// Phone: the tabs share the row equally (never cut off), in a row of their own under the Search row.
+  /// Round 156 – computer: a compact group in the Search row (after the Search box), as tall as the Search box.
   Widget _acctBar(bool phone) {
     final opts = [for (final k in Api.gstOnly ? const ['gst'] : const ['gst', 'stp', 'both']) k];
     Widget seg(String k) {
@@ -1223,7 +1226,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             margin: const EdgeInsets.all(3),
-            padding: EdgeInsets.symmetric(horizontal: phone ? 4 : 16, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: phone ? 4 : 14, vertical: phone ? 8 : 0),
+            alignment: phone ? null : Alignment.center,
             decoration: BoxDecoration(
               color: on ? C.card : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
@@ -1243,10 +1247,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
     final bar = Container(
       key: const ValueKey('dcAcctBar'),
-      decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(11), border: Border.all(color: C.bd)),
-      child: Row(mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min, children: [for (final k in opts) seg(k)]),
+      height: phone ? null : Z.hIn,
+      decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(phone ? 11 : 9), border: Border.all(color: C.bd)),
+      child: Row(mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min, crossAxisAlignment: phone ? CrossAxisAlignment.center : CrossAxisAlignment.stretch, children: [for (final k in opts) seg(k)]),
     );
-    return Padding(padding: const EdgeInsets.only(bottom: 10), child: phone ? bar : Align(alignment: Alignment.centerLeft, child: bar));
+    return phone ? Padding(padding: const EdgeInsets.only(bottom: 10), child: bar) : bar;
   }
 
   /// round 153: Share Statement to every party the open tab shows (category, Receivable / Payable / Both, filters)

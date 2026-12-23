@@ -2277,7 +2277,7 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
   ('Tally keys (the same as TallyPrime)', [
     ['Alt + G', 'Go To: a page or action (↑ / ↓ move and scroll, Enter opens)'],
     ['F2  ·  Alt + F2  ·  Alt + F12', 'Filter by date: on any list (also the party ledger and Account ledger) Custom opens with the From calendar – pick with the arrows, Enter → To\'s calendar, Enter applies (Tab → Reset)'],
-    ['Ctrl + R  (Alt + R)', 'On a list entry: asks first, Enter hides it – totals and balances are worked out without it; nothing is deleted. No entry picked: New Receipt'],
+    ['Ctrl + R  (Alt + R)', 'On a list entry: hides it at once – totals and balances are worked out without it; nothing is deleted. Leave the page and it shows again. No entry picked: New Receipt'],
     ['Alt + A', 'Add voucher: on a ledger a new entry of the picked entry\'s kind; on a list page its "+ New …" button'],
     ['Ctrl + U  (Alt + U)', 'Bring back the last hidden entry (again for the one before it)'],
     ['Page Up / Page Down', 'On an entry\'s details page: the entry above / below in the list it was opened from'],
