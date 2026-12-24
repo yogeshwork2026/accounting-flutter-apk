@@ -149,6 +149,10 @@ class PlywoodApp extends StatelessWidget {
 /// round 103 (desktop): Esc on a page with nothing open → the Dashboard (false when already there / not signed in)
 bool _escHome() {
   if (ctl.me == null || store.db == null) return false;
+  // round 164: Esc steps back like the phone's Back – the page's own steps first (Debtors & Creditors / Outstanding:
+  // a tab, a category), then the page seen before; on other pages Esc still goes to the Dashboard
+  if (popInnerBack()) return true;
+  if (ctl.cur() == 'Debtors & Creditors' && (deskBackHook?.call() ?? false)) return true;
   final h = ctl.home();
   if (ctl.cur() == h || ctl.cur().isEmpty) return false;
   FocusManager.instance.primaryFocus?.unfocus();

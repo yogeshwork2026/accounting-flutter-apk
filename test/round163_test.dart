@@ -1,6 +1,7 @@
 // Round 163: Product Summary (Summary with Overview / Sales / Purchase, Customers and Suppliers → documents, paged)
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:plywood_accounts/app/ctl.dart' show store, ctl;
 import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/logic.dart' show stpHidden;
-import 'package:plywood_accounts/pages/product_summary.dart' show ProductSummary;
+import 'package:plywood_accounts/ui/widgets.dart' show ModalPage, navKey;
+import 'package:plywood_accounts/ui/theme.dart' show buildTheme;
+import 'package:plywood_accounts/pages/product_summary.dart' show ProductSummary, ProductSummaryState;
 import 'round156_test.dart' as r156;
 
 http.Response js(Object body, [int code = 200]) => http.Response(jsonEncode(body), code, headers: {'content-type': 'application/json'});
@@ -55,10 +58,20 @@ void main() {
         await r156.show(t, ProductSummary(id: phone ? 'x2' : 'x1', name: '1025 Sf'), phone: phone, h: 3000);
         await r156.settle(t);
         expect(find.text('1025 Sf'), findsWidgets);
-        for (final k in ['In stock', 'Selling price (SP)', 'Cost price (CP)', 'Product Code', 'Category', 'Unit', 'HSN', 'GST', 'Total Net Sales', 'Min Rate', 'Max Rate', 'No of Invoices']) {
-          expect(find.text(k), findsWidgets, reason: k);
+        // round 164: one line-by-line list, each detail once
+        for (final k in ['In Stock', 'Selling Price (SP)', 'Cost Price (CP)', 'Stock Value', 'Product Code', 'Category', 'Unit', 'HSN', 'GST', 'Total Net Sales', 'Min Rate', 'Max Rate', 'No of Invoices']) {
+          expect(find.text(k), findsOneWidget, reason: k);
         }
-        expect(find.text('PROD-003'), findsWidgets);
+        expect(find.text('PROD-003'), findsOneWidget);
+        expect(find.text('Pvc Moulding'), findsOneWidget);
+        // ⋮ beside the dates: Edit, Adjust Stock, Price, Share Stock, Delete
+        await t.tap(find.byKey(const ValueKey('psMore')));
+        await r156.settle(t);
+        for (final k in ['Edit', 'Adjust Stock', 'Price', 'Share Stock', 'Delete']) {
+          expect(find.text(k), findsOneWidget, reason: k);
+        }
+        await t.tapAt(const Offset(5, 5));
+        await r156.settle(t);
         expect(find.text('Aug 2026'), findsNothing); // Sales closed at first
         await t.tap(find.byKey(const ValueKey('prs-sales')));
         await r156.settle(t);
@@ -77,7 +90,50 @@ void main() {
         expect(d.queryParameters['level'], 'docs');
         expect(d.queryParameters['party'], 'p0');
         expect(find.text('5445'), findsOneWidget);
+        // round 164: Back steps: the customer → the Customers list → the Summary tab → leaves
+        final st = t.state<ProductSummaryState>(find.byType(ProductSummary));
+        expect(st.stepBack(), isTrue);
+        await r156.settle(t);
+        expect(find.text('Shree Ram Treding Company'), findsOneWidget);
+        expect(find.text('5445'), findsNothing);
+        expect(st.stepBack(), isTrue);
+        await r156.settle(t);
+        expect(find.text('Total Net Sales'), findsOneWidget);
+        expect(st.stepBack(), isFalse);
       }, server);
     });
   }
+
+  testWidgets('round 164: phone Back steps inside the page, the header Back leaves at once', (t) async {
+    await http.runWithClient(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      t.view.physicalSize = const Size(400, 2400);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(navigatorKey: navKey, theme: buildTheme(), home: const Scaffold(body: Text('HOME'))));
+      Future<void> open() async {
+        navKey.currentState!.push(MaterialPageRoute(builder: (_) => const ModalPage(title: 'PS', child: ProductSummary(id: 'x3', name: '1025 Sf'))));
+        await r156.settle(t);
+        await t.tap(find.text('Customers'));
+        await r156.settle(t);
+        expect(find.text('Shree Ram Treding Company'), findsOneWidget);
+      }
+
+      await open();
+      // the phone's Back (the route's maybePop): back to the Summary tab, the page stays
+      await navKey.currentState!.maybePop();
+      await r156.settle(t);
+      expect(find.text('Total Net Sales'), findsOneWidget);
+      await navKey.currentState!.maybePop();
+      await r156.settle(t);
+      expect(find.text('HOME'), findsOneWidget);
+      // the header's Back: leaves at once, whatever was opened inside
+      await open();
+      await t.tap(find.byTooltip('Back'));
+      await r156.settle(t);
+      expect(find.byType(ProductSummary), findsNothing);
+      expect(find.text('HOME'), findsOneWidget);
+    }, server);
+  });
 }

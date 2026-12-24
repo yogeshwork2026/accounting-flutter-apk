@@ -580,12 +580,14 @@ class _AutoScrollCardsState extends State<AutoScrollCards> {
           onPointerDown: (_) => _touched = DateTime.now(),
           child: SizedBox(
             height: widget.height,
-            child: ListView.separated(
-              controller: sc,
-              scrollDirection: Axis.horizontal,
-              itemCount: widget.children.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 10),
-              itemBuilder: (_, i) => widget.children[i],
+            child: VFirst(
+              child: ListView.separated(
+                controller: sc,
+                scrollDirection: Axis.horizontal,
+                itemCount: widget.children.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) => widget.children[i],
+              ),
             ),
           ),
         ),

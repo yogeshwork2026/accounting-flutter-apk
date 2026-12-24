@@ -60,6 +60,8 @@ String detailParty(String kind, M row) {
 }
 
 Future<void> openDetail(String kind, M row) async {
+  // round 164: no Product Details page any more – a product opens its Product Summary
+  if (kind == 'product') return openProductSummary(row['id'], name: str(row['name']), row: row);
   // round 119: a challan, quotation, party, receipt, payment or purchase needs only its party's rows
   final pty = detailParty(kind, row);
   // round 150: a loader while its rows come; a second click meanwhile is ignored
@@ -715,9 +717,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   }
 
   // ───────── building blocks ─────────
-  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc}) {
+  Widget _head(String title, String sub, List<Widget> tags, List<Widget> actions, {String ic = 'FileText', Color? tc, List<(String, VoidCallback)> keysOnly = const []}) {
     _top = this;
-    _acts = [for (final b in actions.whereType<Btn>()) if (b.onTap != null) ((b.label ?? '').toLowerCase(), b.onTap!)];
+    // round 164: a pair kept together on one row (Party Ledger + Party Summary) is a _BtnPair – its buttons count too
+    _acts = [for (final b in actions.expand((w) => w is _BtnPair ? w.btns : [w]).whereType<Btn>()) if (b.onTap != null) ((b.label ?? '').toLowerCase(), b.onTap!), ...keysOnly];
     return _head0(title, sub, tags, actions, ic: ic, tc: tc);
   }
 
@@ -865,8 +868,13 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           '${fmtD(v['date'])} · ${truthy(v['sup']) ? _who(v['sup']) : str(v['supName']).ifEmpty('Cash purchase')}',
           [billTag(str(v['bill'])), statusTag(st == 'Accepted' ? 'Approved' : st)],
           [
+            // round 164: Party Ledger and Party Summary together on one row, as on a challan
+            if (truthy(v['sup']))
+              _BtnPair([
+                Btn('Party Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(v['sup'])),
+                Btn('Party Summary', icon: 'PieChart', onTap: () => openPartySummary(v['sup'], name: pname(db, v['sup']))),
+              ]),
             Btn('Print', icon: 'Printer', onTap: () => openPurchaseView({...v, 'lines': ls})),
-            if (truthy(v['sup'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(v['sup'])),
             // round 135: Edit opens the purchase form with this invoice loaded (as Purchases › Edit)
             if (_canEditPurchase(v)) Btn('Edit', icon: 'Pencil', onTap: () => _editPurchase(v, ls)),
             // round 159: the purchase's Bilty photo, as on a challan
@@ -1045,21 +1053,17 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             if (noRate > 0) toneTag('Rate pending · $noRate', 'warn', icon: 'AlertTriangle'),
           ],
           [
+            // round 164: Party Ledger and Party Summary together on one row first; no Return button here any more (a sale
+            // return is made from the Challans / Sales list's ⋮ menu, Ctrl + F8, or Sale Return in the Sales menu)
+            if (truthy(c['party']))
+              _BtnPair([
+                Btn('Party Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+                Btn('Party Summary', icon: 'PieChart', onTap: () => openPartySummary(c['party'], name: str(c['partyName']))),
+              ]),
             // round 31: one print for the whole challan (GST bill and cash part together)
             Btn('Print', icon: 'Printer', onTap: () => openPrint(c, q ? 'quote' : 'challan')),
-            // round 149: Share (WhatsApp) and Sale return here too, as on the list (Alt + W / Ctrl + F8)
+            // round 149: Share (WhatsApp) here too, as on the list (Alt + W)
             Btn('Share', icon: 'Share2', tip: 'Share as PDF (Alt + W)', onTap: () => shareDoc(() => openPrint(c, q ? 'quote' : 'challan'))),
-            if (!q && isAdmin(ctl.me) && live(c) && !truthy(c['ret']) && !truthy(c['deleted']) && c['id'] != null)
-              Btn('Return', icon: 'RotateCcw', tip: 'Sale return – credit note (Ctrl + F8)', onTap: () async {
-                if (!await store.need(parties: [c['party']])) return;
-                if (!mounted) return;
-                final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
-                final r = await openModal<bool>((ctx) => ReturnForm(c: h), title: 'Sale return · ${c['no']}', wide: true);
-                if (r == true) store.up();
-              }),
-            if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
-            // round 160: the party's summary (sales / purchases month-wise, what it bought) beside its ledger
-            if (truthy(c['party'])) Btn('Party Summary', icon: 'PieChart', onTap: () => openPartySummary(c['party'], name: str(c['partyName']))),
             // round 135: Edit opens the challan / sale form with this one loaded (as on the Challans / Sales list)
             if (_canEditDoc(c)) Btn('Edit', icon: 'Pencil', onTap: () => _editDoc(c)),
             if (!q) Btn('Activity', icon: 'History', onTap: () => openChallanActivity(c)), // round 131
@@ -1074,6 +1078,17 @@ class _DetailPageState extends State<DetailPage> with Refetch {
               : truthy(c['direct'])
               ? 'IndianRupee'
               : 'Receipt',
+          // round 164: no Return button on the page, but Ctrl + F8 (credit note) still makes the sale return here
+          keysOnly: [
+            if (!q && isAdmin(ctl.me) && live(c) && !truthy(c['ret']) && !truthy(c['deleted']) && c['id'] != null)
+              ('return', () async {
+                if (!await store.need(parties: [c['party']])) return;
+                if (!mounted) return;
+                final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull ?? c;
+                final r = await openModal<bool>((ctx) => ReturnForm(c: h), title: 'Sale return · ${c['no']}', wide: true);
+                if (r == true) store.up();
+              }),
+          ],
         ),
         _kv('Details', [
           [
@@ -2213,3 +2228,17 @@ bool convertOpenMoneyVoucher(String fkey) => _DetailPageState.convertKey(fkey);
 
 /// round 148: Alt + P / W / D / E on a details page – see [_DetailPageState.actKey]
 bool detailActKey(String what) => _DetailPageState.actKey(what);
+
+
+/// round 164: buttons kept side by side on one row in a details page's button area (Party Ledger + Party Summary)
+class _BtnPair extends StatelessWidget {
+  final List<Btn> btns;
+  const _BtnPair(this.btns);
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < btns.length; i++) ...[if (i > 0) const SizedBox(width: 8), btns[i]],
+        ],
+      );
+}

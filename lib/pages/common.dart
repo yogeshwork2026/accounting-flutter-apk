@@ -527,3 +527,79 @@ Widget dueName(M db, dynamic id, String name, {M? row, TextStyle? style, int max
 
 /// the colour of a party's name as plain text (orange / red by its due step), or [def]
 Color? dueColor(M db, dynamic id, [Color? def]) => id == null ? def : (dueTone(dueLevelOf(db, id)) ?? def); // round 137: the whole book, or the Dashboard's Due / Locked Debtors
+
+/// round 164: a page's own back steps (a tab, a drill-down, a picked party / product, the dates): the phone's Back and
+/// the desktop's Esc / Backspace undo them one at a time, newest first – each step brings back the tab, the selection,
+/// the filters and the scroll position as they were – before the page itself is left. The Back arrow in the page's
+/// header leaves the page at once.
+///
+/// A page changes its view through [stepTo]; [stepSnap] / [stepRestore] say what a step holds. A page shown in the
+/// shell registers [stepBack] with `innerBack` (ui/desk_keys.dart); a page opened on top (Party / Product Summary)
+/// wraps its body in [stepScope] so the route's Back is caught.
+mixin StepBack<W extends StatefulWidget> on State<W> {
+  final List<(String, M, double?)> _stepList = [];
+  M stepSnap();
+  void stepRestore(M s);
+  bool get hasSteps => _stepList.isNotEmpty;
+
+  ScrollPosition? get _stepPos {
+    final s = Scrollable.maybeOf(context);
+    return s != null && s.position.hasContentDimensions ? s.position : null;
+  }
+
+  /// changes the view with [f]; a real change becomes one back step
+  void stepTo(VoidCallback f) {
+    final b = stepSnap(), k = jsonEncode(b), off = _stepPos?.pixels;
+    setState(f);
+    if (jsonEncode(stepSnap()) != k) {
+      _stepList.add((k, b, off));
+      if (_stepList.length > 60) _stepList.removeAt(0);
+    }
+  }
+
+  /// one step back; false when there is none (or the page is not in front)
+  bool stepBack() {
+    if (!mounted || _stepList.isEmpty) return false;
+    if (!TickerMode.valuesOf(context).enabled) return false;
+    final r = ModalRoute.of(context);
+    if (r != null && !r.isCurrent) return false;
+    final (_, s, off) = _stepList.removeLast();
+    setState(() => stepRestore(s));
+    if (off != null) {
+      // the list may come from the server again: keep trying for a moment until it is long enough
+      var tries = 0;
+      void jump(Duration _) {
+        if (!mounted) return;
+        final p = _stepPos;
+        if (p != null && (p.maxScrollExtent >= off || tries > 20)) {
+          p.jumpTo(off.clamp(p.minScrollExtent, p.maxScrollExtent));
+          return;
+        }
+        tries++;
+        Future.delayed(const Duration(milliseconds: 60), () => WidgetsBinding.instance.addPostFrameCallback(jump));
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback(jump);
+    }
+    return true;
+  }
+
+  /// catches the route's Back (phone Back, Esc) while there are steps to undo
+  Widget stepScope(Widget child) => PopScope(
+        canPop: _stepList.isEmpty,
+        onPopInvokedWithResult: (did, _) {
+          if (did) return;
+          if (headerLeaving) {
+            // the header's Back: leave the page now, whatever steps were taken in it
+            _stepList.clear();
+            final nav = Navigator.of(context);
+            Future.microtask(() {
+              if (nav.mounted && mounted) nav.pop();
+            });
+            return;
+          }
+          stepBack();
+        },
+        child: child,
+      );
+}

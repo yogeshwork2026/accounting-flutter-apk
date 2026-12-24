@@ -13,13 +13,14 @@ import '../ui/widgets.dart';
 import 'common.dart';
 import 'details.dart' show openChallanNo, openDetail;
 import 'party_summary.dart' show Paged, openPartySummary;
+import 'stock.dart' show productMenu;
 
 /// opens the Product Summary page of product [id] ([name] for the title when the app does not have the product yet)
-Future<void> openProductSummary(dynamic id, {String? name}) {
+Future<void> openProductSummary(dynamic id, {String? name, M? row}) {
   final db = store.db;
   final n = (name ?? '').trim().isNotEmpty ? name!.trim() : (db == null ? '' : str(prod(db, id)['name']));
   return openModal(
-    (ctx) => ProductSummary(id: id, name: n),
+    (ctx) => ProductSummary(id: id, name: n, row: row),
     title: n.isEmpty ? 'Product Summary' : 'Product Summary: $n',
     maxWidth: 1000,
     page: true,
@@ -35,12 +36,27 @@ const _tabs = [
 class ProductSummary extends StatefulWidget {
   final dynamic id;
   final String name;
-  const ProductSummary({super.key, required this.id, this.name = ''});
+  /// round 164: the product as the list showed it (its stock / cost), for the ⋮ menu
+  final M? row;
+  const ProductSummary({super.key, required this.id, this.name = '', this.row});
   @override
   State<ProductSummary> createState() => ProductSummaryState();
 }
 
-class ProductSummaryState extends State<ProductSummary> with Refetch {
+class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
+  // round 164: the tab, the dates and the customer / supplier picked are back steps (phone Back, Esc)
+  @override
+  M stepSnap() => {'tab': tab, 'f': {...f}, 'c': party['customers'], 's': party['suppliers']};
+  @override
+  void stepRestore(M s) {
+    tab = str(s['tab']);
+    f = Map<String, dynamic>.from(asMap(s['f']));
+    party['customers'] = s['c'] == null ? null : asMap(s['c']);
+    party['suppliers'] = s['s'] == null ? null : asMap(s['s']);
+  }
+
+  int _v = 0; // a save from the ⋮ menu loads the summary again
+
   M f = {'from': '', 'to': ''};
   String tab = 'sum';
   // Overview open, Sales and Purchases closed at first; a tap on a heading opens / closes it
@@ -96,7 +112,7 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
 
   @override
   Widget build(BuildContext context) {
-    want('sum', 'sum|$pid|${f['from']}|${f['to']}', () async {
+    want('sum', 'sum|$pid|${f['from']}|${f['to']}|$_v', () async {
       setS(() {
         busy = true;
         err = '';
@@ -113,7 +129,7 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
     if (tab != 'sum') want('list-$tab', _listKey(tab), () => _load(tab, 1));
     final p = _prod;
     final phone = isPhone(context);
-    return Column(
+    return stepScope(Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // the product's name at the top, its code and category under it
@@ -133,9 +149,8 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // round 164: the name only – the code, category … are in the Overview (each detail once)
                     Text(str(p['name']).ifEmpty(widget.name).ifEmpty('Product'), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 16, w: FontWeight.w700)),
-                    if ([p['code'], p['cat']].any(truthy))
-                      Text([str(p['code']), str(p['cat'])].where((x) => x.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: Z.fsSm, color: C.mu)),
                   ],
                 ),
               ),
@@ -144,14 +159,63 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
         ),
         FilterBar(
           v: f,
-          c: (v) => setState(() => f = {'from': str(v['from']), 'to': str(v['to'])}),
+          c: (v) => stepTo(() => f = {'from': str(v['from']), 'to': str(v['to'])}),
           compactDates: true,
           defaults: const {'from': '', 'to': ''},
+          children: [_menu()],
         ),
-        TabsBar(v: tab, c: (t) => setState(() => tab = t), o: _tabs),
+        TabsBar(v: tab, c: (t) => stepTo(() => tab = t), o: _tabs),
         SizedBox(height: phone ? 8 : 12),
         if (tab == 'sum') _summary() else _side(tab),
       ],
+    ));
+  }
+
+  /// round 164: ⋮ beside the dates – Edit, Adjust Stock, Price, Share Stock, Delete
+  Widget _menu() {
+    final row = {...?widget.row, 'id': widget.id, 'name': str(_prod['name']).ifEmpty(widget.name)};
+    if (sum['overview'] is Map && widget.row?['stock'] == null) row['stock'] = asMap(sum['overview'])['stock'];
+    final items = productMenu(
+      row,
+      changed: () => setS(() => _v++),
+      deleted: () {
+        if (mounted) Navigator.of(context).maybePop();
+      },
+    );
+    return Tooltip(
+      message: 'More',
+      child: Material(
+        color: C.card,
+        borderRadius: BorderRadius.circular(10),
+        child: PopupMenuButton<int>(
+          key: const ValueKey('psMore'),
+          tooltip: '',
+          position: PopupMenuPosition.under,
+          constraints: const BoxConstraints(minWidth: 200),
+          onSelected: (i) => items[i].onTap?.call(),
+          itemBuilder: (_) => [
+            for (var i = 0; i < items.length; i++)
+              PopupMenuItem<int>(
+                value: i,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Ic(items[i].icon ?? 'Circle', size: 16, color: items[i].label == 'Delete' ? C.bad : C.tx2),
+                    const SizedBox(width: 10),
+                    Text(items[i].label ?? '', style: ts(color: items[i].label == 'Delete' ? C.bad : null)),
+                  ],
+                ),
+              ),
+          ],
+          child: Container(
+            width: Z.hIn,
+            height: Z.hIn,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(border: Border.all(color: C.bdIn), borderRadius: BorderRadius.circular(10)),
+            child: Ic('MoreVertical', size: 18, color: C.tx2),
+          ),
+        ),
+      ),
     );
   }
 
@@ -193,88 +257,32 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
     String d(dynamic x) => truthy(x) ? fmtD(x) : '–';
     String m(dynamic x) => n0(x) > 0 ? money(x) : '–';
     final st = n0(o['stock']), cp = n0(o['avgCost']);
-    final cards = CardGrid(
-      cols: 4,
-      children: [
-        Stat(ic: 'Package', k: 'In stock', v: _q(st), tone: st <= 0 ? 'bad' : null),
-        Stat(ic: 'IndianRupee', k: 'Selling price (SP)', v: m(p['sell'])),
-        Stat(ic: 'Scale', k: 'Cost price (CP)', v: m(cp)),
-        Stat(ic: 'Wallet', k: 'Stock value', v: money(r2(st * cp))),
-      ],
-    );
-    final details = <List<String>>[
+    // round 164: one plain list, line by line – every detail once (the name is the page's heading)
+    final lines = <List<String>>[
       ['Product Code', str(p['code']).ifEmpty('–')],
-      ['Product Name', str(p['name']).ifEmpty(widget.name)],
       ['Category', str(p['cat']).ifEmpty('–')],
       ['Unit', u.ifEmpty('–')],
       ['HSN', str(p['hsn']).ifEmpty('–')],
       ['GST', '${numStr(n0(p['gst'] ?? 18))}%'],
+      ['In Stock', _q(st)],
+      ['Selling Price (SP)', m(p['sell'])],
+      ['Cost Price (CP)', m(cp)],
+      ['Stock Value', money(r2(st * cp))],
       if (n0(p['obQty']) > 0) ['Opening Stock', '${_q(p['obQty'])} @ ${money(p['obRate'])}'],
-    ];
-    final figures = <List<String>>[
       ['Total Net Sales', money(o['netSales'])],
-      ['Last Sale Date', d(o['lastSale'])],
       ['Total Sale Qty', _q(o['salesQty'])],
       if (n0(o['returnQty']) > 0) ['Sale Returns', '${_q(o['returnQty'])} · ${money(o['returnAmt'])}'],
+      ['No of Invoices', numStr(o['invoices'])],
+      ['Last Sale Date', d(o['lastSale'])],
       ['Last Rate', m(o['lastRate'])],
       ['Min Rate', m(o['minRate'])],
       ['Max Rate', m(o['maxRate'])],
-      ['No of Invoices', numStr(o['invoices'])],
       ['Total Purchases', money(o['purchaseAmt'])],
       ['Total Purchase Qty', _q(o['purchaseQty'])],
       ['Last Purchase Date', d(o['lastPurchase'])],
       ['Last Purchase Rate', m(o['lastPurchaseRate'])],
     ];
-    final overview = _section(
-      'ov',
-      'Overview',
-      'Info',
-      null,
-      Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // the product photo (the product's icon – products carry no photo yet)
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(14)),
-                  alignment: Alignment.center,
-                  child: Ic('Package', size: 28, color: C.acIc),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(str(p['name']).ifEmpty(widget.name), style: ts(size: 15, w: FontWeight.w700))),
-              ],
-            ),
-            const SizedBox(height: 12),
-            cards,
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (ctx, bc) {
-                Widget box(String t, List<List<String>> r) => Container(
-                  decoration: BoxDecoration(border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(padding: const EdgeInsets.fromLTRB(14, 10, 14, 4), child: Text(t.toUpperCase(), style: ts(size: Z.fsSm, w: FontWeight.w700, color: C.mu))),
-                      _rows(r),
-                    ],
-                  ),
-                );
-                final a = box('Details', details), b = box('Sales & purchase summary', figures);
-                if (bc.maxWidth < 700) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [a, const SizedBox(height: 12), b]);
-                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: a), const SizedBox(width: 12), Expanded(child: b)]);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+    final overview = _section('ov', 'Overview', 'Info', null, _rows(lines));
     Widget months(String k, String title, String ic, List<M> l, bool sales) => _section(
       k,
       title,
@@ -374,7 +382,7 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
     final head = level == 'docs'
         ? Row(
             children: [
-              IconBtn('ArrowLeft', tip: 'Back', onTap: () => setState(() => party[side] = null)),
+              IconBtn('ArrowLeft', tip: 'Back', onTap: () => stepTo(() => party[side] = null)),
               const SizedBox(width: 8),
               Expanded(child: Text(str(who?['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w700))),
               if (truthy(who?['id']))
@@ -415,7 +423,7 @@ class ProductSummaryState extends State<ProductSummary> with Refetch {
                     sub: [if (truthy(r['date'])) 'Last ${cust ? 'sold' : 'purchased'}: ${fmtD(r['date'])}', if (n0(r['rate']) > 0) 'Rate: ${money(r['rate'])}$u'].join(' · '),
                     right: _q(r['qty']),
                     rightSub: 'Total Qty',
-                    onTap: () => setState(() => party[side] = {'id': r['id'], 'name': r['name']}),
+                    onTap: () => stepTo(() => party[side] = {'id': r['id'], 'name': r['name']}),
                   ),
           MoreOnScroll(page: l.page, pages: l.pages, total: l.total, onPage: (pg) => _load(side, pg)),
         ],

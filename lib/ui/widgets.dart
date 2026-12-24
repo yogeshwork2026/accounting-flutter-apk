@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerSignalEvent, GestureBinding;
+import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerSignalEvent, GestureBinding, DeviceGestureSettings, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox, RenderTable, TableCellParentData;
 import 'package:flutter/services.dart';
@@ -1229,7 +1229,7 @@ class _StatStripState extends State<StatStrip> {
             }
             return false;
           },
-          child: ListView.separated(
+          child: VFirst(child: ListView.separated(
             controller: sc,
             scrollDirection: Axis.horizontal,
             clipBehavior: Clip.none,
@@ -1237,7 +1237,7 @@ class _StatStripState extends State<StatStrip> {
             itemCount: n * 3,
             separatorBuilder: (_, _) => const SizedBox(width: gap),
             itemBuilder: (_, i) => SizedBox(width: widget.cardW, child: widget.stats[i % n].compact(ctx)),
-          ),
+          )),
         ),
       );
     },
@@ -2906,6 +2906,20 @@ class _BigTableState extends State<_BigTable> {
   }
 }
 
+/// round 164: a sideways scroll takes a finger's move only when it is clearly sideways – a page scrolled up or down
+/// with a slightly slanted finger no longer moves a card strip / tab row / table left or right. The page's own
+/// up-down scroll keeps the normal start distance, the sideways one inside needs twice as much sideways movement.
+class VFirst extends StatelessWidget {
+  final Widget child;
+  const VFirst({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.maybeOf(context);
+    if (mq == null) return child;
+    return MediaQuery(data: mq.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: kTouchSlop * 2)), child: child);
+  }
+}
+
 /// round 65: a sideways scroll. In the Windows / Linux app its scrollbar is always shown while the content is wider
 /// than the space (it was hidden before, so wide tables looked cut off); a little room is kept under the content so the
 /// bar never covers the last row. Elsewhere (Android) it is the plain sideways scroll as before.
@@ -2935,7 +2949,7 @@ class _HScrollState extends State<HScroll> {
 
   @override
   Widget build(BuildContext context) {
-    if (!desktopApp) return SingleChildScrollView(scrollDirection: Axis.horizontal, child: widget.child);
+    if (!desktopApp) return VFirst(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: widget.child));
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
     final room = widget.thin ? 8.0 : 12.0;
     return NotificationListener<ScrollMetricsNotification>(
@@ -2950,10 +2964,12 @@ class _HScrollState extends State<HScroll> {
         thickness: widget.thin ? 5 : 9,
         radius: const Radius.circular(8),
         notificationPredicate: (n) => n.depth == 0 && n.metrics.axis == Axis.horizontal,
-        child: SingleChildScrollView(
-          controller: sc,
-          scrollDirection: Axis.horizontal,
-          child: Padding(padding: EdgeInsets.only(bottom: over ? room : 0), child: widget.child),
+        child: VFirst(
+          child: SingleChildScrollView(
+            controller: sc,
+            scrollDirection: Axis.horizontal,
+            child: Padding(padding: EdgeInsets.only(bottom: over ? room : 0), child: widget.child),
+          ),
         ),
       ),
     );
@@ -2983,7 +2999,7 @@ class Seg extends StatelessWidget {
       c(x);
     },
     opts: [for (final x in o) if (!off.contains(x[0])) x[0]],
-    child: fill ? _seg() : (isPhone(context) ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg()) : _seg()),
+    child: fill ? _seg() : (isPhone(context) ? VFirst(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _seg())) : _seg()),
   );
 
   Widget _seg() => Container(
@@ -5822,6 +5838,9 @@ class _SearchInState extends State<SearchIn> {
 
 // ───────── modal & full-page form ─────────
 /// round 22: [foot] = a bar fixed at the bottom (it stays in view while the content scrolls), e.g. Cancel / Add
+/// round 164: true while the Back arrow in a page's header is closing it (see StepBack in pages/common.dart)
+bool headerLeaving = false;
+
 Future<R?> openModal<R>(
   Widget Function(BuildContext ctx) build, {
   String? title,
@@ -6027,7 +6046,12 @@ class ModalPage extends StatelessWidget {
           leading: IconButton(
             tooltip: 'Back',
             icon: Ic('ArrowLeft', size: 22, color: C.tx),
-            onPressed: () => Navigator.of(context).maybePop(),
+            // round 164: the header's Back leaves the page at once (a page's own back steps are for the phone's Back /
+            // Esc); a form's "keep your typing?" guard still asks
+            onPressed: () {
+              headerLeaving = true;
+              Navigator.of(context).maybePop().whenComplete(() => headerLeaving = false);
+            },
           ),
           titleSpacing: 0,
           title: Text(
@@ -7050,7 +7074,7 @@ class _FilterBarView extends StatelessWidget {
           children: [
             if (filterFirst) ...[sqBtn('Filter', 'Filters', open, badge: n), const SizedBox(width: 8)],
             if (lead != null)
-              Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: lead!))
+              Expanded(child: VFirst(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: lead!)))
             else
             Expanded(
               child: Material(

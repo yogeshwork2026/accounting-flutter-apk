@@ -11,7 +11,6 @@ import '../core/store.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'details.dart';
 import 'product_summary.dart' show openProductSummary;
 import 'common.dart';
 import 'registry.dart' show createForm;
@@ -694,10 +693,9 @@ class _StockPageState extends State<StockPage> with Refetch {
                 // round 7: no category name or sq.ft line on the card; only the stock warning
                 below: n <= 5 ? Text(n <= 0 ? 'Out of stock' : 'Low stock', style: ts(size: 12, w: FontWeight.w600, color: n <= 0 ? C.bad : C.warn)) : null,
                 menuTitle: str(p['name']),
-                onTap: () => openDetail('product', fullP(p)), // round 18: tap the card for its Details page
+                // round 164: a tap opens the Product Summary (the Product Details page is gone)
+                onTap: () => openProductSummary(p['id'], name: str(p['name']), row: fullP(p)),
                 actions: [
-                  Btn('Details', icon: 'Eye', onTap: () => openDetail('product', fullP(p))), // round 14
-                  Btn('Product Summary', icon: 'PieChart', onTap: () => openProductSummary(p['id'], name: str(p['name']))), // round 163
                   if (pe) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(fullP(p))),
                   if (pe)
                     Btn('Adjust stock / price',
@@ -785,7 +783,7 @@ class _StockPageState extends State<StockPage> with Refetch {
             loading: skel,
             empty: 'No products found',
             // round 38: tap a product to open its details
-            onRow: (i) => openDetail('product', list[i]),
+            onRow: (i) => openProductSummary(list[i]['id'], name: str(list[i]['name']), row: list[i]), // round 164
             h: h,
             rows: [
               for (var i = 0; i < list.length; i++)
@@ -826,7 +824,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                               Btn('Cancel', icon: 'X', sm: true, onTap: adjBusy ? null : () => setState(() => adj = null)),
                             ])
                           : Row(mainAxisSize: MainAxisSize.min, children: [
-                              detailBtn('product', {...p, 'stock': n}), // round 14
+                              Btn('Summary', icon: 'PieChart', sm: true, tip: 'Open the Product Summary', onTap: () => openProductSummary(p['id'], name: str(p['name']), row: {...p, 'stock': n})), // round 164
                               if (pe) ...[
                                 const SizedBox(width: 4),
                                 Btn('Edit', icon: 'Pencil', sm: true, onTap: () {
@@ -951,12 +949,150 @@ class _TransferFormState extends State<_TransferForm> {
 }
 
 
+// ───────── round 164: the Product Summary's ⋮ menu (Edit, Adjust Stock, Price, Share Stock, Delete) ─────────
+/// the product as the book has it, with the stock / cost the list showed
+M _bookP(M p) {
+  final db = store.db;
+  final b = db == null ? null : productsOf(db).where((x) => eqId(x['id'], p['id'])).firstOrNull;
+  return b == null ? p : {...b, if (p['stock'] != null) 'stock': p['stock'], if (p['avgCost'] != null) 'avgCost': p['avgCost']};
+}
+
+/// the stock of [p] now (the server's figure when the list had it, else the book's)
+double _stockNow(M p) => p['stock'] != null ? n0(p['stock']) : (store.db == null ? 0 : stockQtyFast(store.db!, p['id']));
+
+/// round 164: save a new stock qty and / or selling price of [p] (as Adjust on the Products & Stock page). True when saved.
+Future<bool> saveProductAdj(M p, String qty, String sell) async {
+  final target = qty.trim().isEmpty ? 0.0 : double.tryParse(qty.trim());
+  if (target == null || target < 0) {
+    notify('Quantity must be 0 or more');
+    return false;
+  }
+  final newSell = sell.trim().isEmpty ? '' : r2(num0(sell).toDouble());
+  if (newSell is double && newSell < 0) {
+    notify('Enter a valid selling price');
+    return false;
+  }
+  if (!await stockReady()) return false;
+  final db = store.db!;
+  final id = p['id'];
+  final adjusted = r2(target - _txnNet(db, id));
+  final inDb = productsOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? p;
+  final rate = p['avgCost'] != null && n0(p['avgCost']) > 0 ? n0(p['avgCost']) : (n0(inDb['obRate']) != 0 ? n0(inDb['obRate']) : avg(db, id));
+  final t = deepCopy(db) as M;
+  setObStock(t, id, adjusted, rate);
+  if (stockQty(t, id) < 0) {
+    notify('Stock cannot be negative: more has already been sold');
+    return false;
+  }
+  try {
+    await store.upSlice((d) {
+      final r = productsOf(d).where((x) => eqId(x['id'], id)).firstOrNull;
+      if (r != null) {
+        r['sell'] = newSell;
+        r['obQty'] = adjusted;
+        r['obRate'] = rate;
+      }
+      setObStock(d, id, adjusted, rate);
+    });
+    notify('Saved changes for ${p['name']}');
+    return true;
+  } catch (e) {
+    notify(e is ApiError ? e.message : 'Error saving changes');
+    return false;
+  }
+}
+
+/// round 164: delete [p] (refused when it has transactions). True when deleted.
+Future<bool> deleteProduct(M p) async {
+  if (!await stockReady()) return false;
+  final db = store.db!;
+  final used = purchasesOf(db).any((x) => eqId(x['pid'], p['id']) && !truthy(x['ob'])) ||
+      challansOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id']))) ||
+      quotesOf(db).any((c) => maps(c['items']).any((i) => eqId(i['pid'], p['id'])));
+  if (used) {
+    notify('Product has transactions; cannot delete');
+    return false;
+  }
+  var binNote = '';
+  try {
+    final u = asMap(await Api.api('/products/${str(p['id'])}/usage'));
+    if (truthy(u['used'])) {
+      notify(str(u['message']).ifEmpty('Product has transactions and cannot be deleted'));
+      return false;
+    }
+    final bin = (u['deleted'] is List ? u['deleted'] as List : const []).map(str).where((x) => x.isNotEmpty).toList();
+    if (bin.isNotEmpty) binNote = '\n\nIt is also on deleted challan${bin.length == 1 ? '' : 's'} ${bin.take(3).join(', ')}${bin.length > 3 ? ' …' : ''} (Deleted tab); that line is removed there.';
+  } catch (_) {}
+  if (!await askConfirm('Delete product ${p['name']}?$binNote')) return false;
+  try {
+    await Api.products.remove(str(p['id']));
+    store.upSlice((d) {
+      d['products'] = productsOf(d).where((x) => !eqId(x['id'], p['id'])).toList();
+      d['purchases'] = purchasesOf(d).where((x) => !eqId(x['pid'], p['id'])).toList();
+      d['vouchers'] = vouchersOf(d).where((v) => v['ob'] != 'S:${p['id']}').toList();
+    });
+    notify('Deleted ${p['name']}');
+    return true;
+  } catch (e) {
+    notify(e is ApiError ? e.message : 'Error deleting product');
+    return false;
+  }
+}
+
+/// round 164: the ⋮ menu of the Product Summary – each item follows its Product tick (Edit / Delete).
+/// [changed] runs after a save; [deleted] after the product was deleted.
+List<Btn> productMenu(M p0, {VoidCallback? changed, VoidCallback? deleted}) {
+  final me = ctl.me;
+  if (me == null) return const [];
+  final pe = can(me, 'product', 'e'), pd = can(me, 'product', 'd');
+  final p = _bookP(p0);
+  String sellOf(M x) => x['sell'] != null && x['sell'] != '' ? str(x['sell']) : '';
+  void adjust(String only) {
+    final x = _bookP(p0);
+    openModal(
+      (ctx) => _PhoneAdjust(
+        p: x,
+        qty: numStr(_stockNow(x)),
+        sell: sellOf(x),
+        only: only,
+        save: (q, s) async {
+          final ok = await saveProductAdj(x, q, s);
+          if (ok) changed?.call();
+          return ok;
+        },
+      ),
+      title: only == 'sell' ? 'Price: ${x['name']}' : 'Adjust stock: ${x['name']}',
+    );
+  }
+
+  return [
+    if (pe)
+      Btn('Edit', icon: 'Pencil', onTap: () async {
+        if (!await stockReady()) return;
+        openModal((ctx) => ProductForm(init: _bookP(p0), done: () => changed?.call()), title: 'Edit product: ${p['name']}', page: true, wide: true);
+      }),
+    if (pe) Btn('Adjust Stock', icon: 'Sliders', onTap: () => adjust('qty')),
+    if (pe) Btn('Price', icon: 'IndianRupee', onTap: () => adjust('sell')),
+    Btn('Share Stock', icon: 'Share2', onTap: () {
+      final x = _bookP(p0), db = store.db;
+      if (db == null) return;
+      shareStockPdf(db, str(x['name']), [x], (_) => _stockNow(x));
+    }),
+    if (pd)
+      Btn.bad('Delete', icon: 'Trash', onTap: () async {
+        if (await deleteProduct(_bookP(p0))) deleted?.call();
+      }),
+  ];
+}
+
 /// round 5: Adjust (stock and selling price) in a bottom sheet on the phone
 class _PhoneAdjust extends StatefulWidget {
   final M p;
   final String qty, sell;
   final Future<bool> Function(String qty, String sell) save;
-  const _PhoneAdjust({required this.p, required this.qty, required this.sell, required this.save});
+  /// round 164: 'qty' (Adjust Stock) or 'sell' (Price) shows that box only; '' both
+  final String only;
+  const _PhoneAdjust({required this.p, required this.qty, required this.sell, required this.save, this.only = ''});
   @override
   State<_PhoneAdjust> createState() => _PhoneAdjustState();
 }
@@ -966,9 +1102,9 @@ class _PhoneAdjustState extends State<_PhoneAdjust> {
   bool busy = false;
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Grid(cols: 2, children: [
-          Fld(l: 'Stock qty (${str(widget.p['unit'])})', t: 'number', v: q, c: (v) => setState(() => q = v)),
-          Fld(l: 'Selling price (₹)', t: 'number', v: s, c: (v) => setState(() => s = v), ph: '0.00'),
+        Grid(cols: widget.only.isEmpty ? 2 : 1, children: [
+          if (widget.only != 'sell') Fld(l: 'Stock qty (${str(widget.p['unit'])})', t: 'number', v: q, c: (v) => setState(() => q = v)),
+          if (widget.only != 'qty') Fld(l: 'Selling price (₹)', t: 'number', v: s, c: (v) => setState(() => s = v), ph: '0.00'),
         ]),
         const SizedBox(height: 8),
         Btn.primary(busy ? 'Saving…' : 'Save changes', icon: 'Check', full: true, onTap: busy

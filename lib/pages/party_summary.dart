@@ -48,7 +48,21 @@ class PartySummary extends StatefulWidget {
   State<PartySummary> createState() => PartySummaryState();
 }
 
-class PartySummaryState extends State<PartySummary> with Refetch {
+class PartySummaryState extends State<PartySummary> with Refetch, StepBack {
+  // round 164: the tab, the dates and the category / product picked on Sold and Purchased are back steps
+  @override
+  M stepSnap() => {'tab': tab, 'f': {...f}, 'cs': cat['sold'], 'cb': cat['bought'], 'ps': prod['sold'], 'pb': prod['bought']};
+  @override
+  void stepRestore(M s) {
+    M? m(dynamic x) => x == null ? null : asMap(x);
+    tab = str(s['tab']);
+    f = Map<String, dynamic>.from(asMap(s['f']));
+    cat['sold'] = m(s['cs']);
+    cat['bought'] = m(s['cb']);
+    prod['sold'] = m(s['ps']);
+    prod['bought'] = m(s['pb']);
+  }
+
   M f = {'from': '', 'to': ''};
   String tab = 'sum';
   // round 162: Overview open, Sales and Purchases closed at first; a tap on a heading opens / closes it
@@ -105,7 +119,7 @@ class PartySummaryState extends State<PartySummary> with Refetch {
   }
 
   void _go(String side, {M? c, M? p, bool clearCat = false, bool clearProd = false}) {
-    setState(() {
+    stepTo(() {
       if (clearCat) cat[side] = null;
       if (clearProd || clearCat) prod[side] = null;
       if (c != null) cat[side] = c;
@@ -134,7 +148,7 @@ class PartySummaryState extends State<PartySummary> with Refetch {
     final name = str(p['name']).ifEmpty(widget.name);
     final kind = str(p['type']);
     final phone = isPhone(context);
-    return Column(
+    return stepScope(Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // the party's name with the date range and the Party Ledger button beside it
@@ -171,16 +185,16 @@ class PartySummaryState extends State<PartySummary> with Refetch {
         ),
         FilterBar(
           v: f,
-          c: (v) => setState(() => f = {'from': str(v['from']), 'to': str(v['to'])}),
+          c: (v) => stepTo(() => f = {'from': str(v['from']), 'to': str(v['to'])}),
           compactDates: true,
           defaults: const {'from': '', 'to': ''},
           children: [Btn('Party Ledger', icon: 'BookMarked', sm: true, tip: 'Open the party ledger', onTap: () => openPartyLedger(widget.id))],
         ),
-        TabsBar(v: tab, c: (t) => setState(() => tab = t), o: _tabs),
+        TabsBar(v: tab, c: (t) => stepTo(() => tab = t), o: _tabs),
         SizedBox(height: phone ? 8 : 12),
         if (tab == 'sum') _summary() else _side(tab),
       ],
-    );
+    ));
   }
 
   // ───────── Summary ─────────

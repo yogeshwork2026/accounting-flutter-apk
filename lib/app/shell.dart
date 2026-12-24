@@ -272,9 +272,10 @@ class _ShellState extends State<Shell> {
   }
 
   /// phone back: from a bottom-bar page → the Dashboard; from any other page → the previous page, else home
-  void _back() {
+  void _back({bool header = false}) {
     // round 153: the page's own steps first (Debtors & Creditors: Payable → Receivable → … → the page as it opened)
-    if (popInnerBack()) return;
+    // round 164: not for the Back arrow in the header – it goes straight to the previous page
+    if (!header && popInnerBack()) return;
     _goingBack = true;
     try {
       final home = ctl.home();
@@ -296,9 +297,9 @@ class _ShellState extends State<Shell> {
 
   /// round 138 (desktop): Backspace – the page seen before (with its filters), else the page this one came from, else
   /// the Dashboard. False on the Dashboard with nothing before it.
-  bool _deskBack() {
+  bool _deskBack({bool header = false}) {
     if (ctl.me == null || store.db == null) return false;
-    if (popInnerBack()) return true; // round 153: the page's own steps first
+    if (!header && popInnerBack()) return true; // round 153: the page's own steps first (round 164: not the header's Back)
     _goingBack = true;
     try {
       if (_histBack()) return true;
@@ -1214,7 +1215,7 @@ class _ShellState extends State<Shell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (nav?['back'] != null && nav!['back'] != cur) ...[
-                Btn('Back', icon: 'ArrowLeft', tip: 'Back to the previous page', onTap: _deskBack, focusable: false), // round 162: the page seen before
+                Btn('Back', icon: 'ArrowLeft', tip: 'Back to the previous page', onTap: () => _deskBack(header: true), focusable: false), // round 162: the page seen before
                 const SizedBox(width: 14),
               ],
               Tile(ICONS[cur] ?? 'FileText', c: TINTS[cur] ?? 'blue', box: 44, icon: 20, radius: 12),
@@ -1728,7 +1729,7 @@ class _ShellState extends State<Shell> {
                     )
                   : IconButton(
                       tooltip: 'Back',
-                      onPressed: _back,
+                      onPressed: () => _back(header: true),
                       icon: Ic('ArrowLeft', size: 23, color: C.tx),
                     ),
               const SizedBox(width: 4),

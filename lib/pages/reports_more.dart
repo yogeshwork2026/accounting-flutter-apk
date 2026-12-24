@@ -1169,12 +1169,18 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   // ───────── round 153: the page's own back steps ─────────
   // Dashboard → Debtors & Creditors → Receivable → Payable: Back → Receivable → Back → the page as it opened → Back →
   // Dashboard. Every change of the view (tab, category, category rows / party list) is a step.
-  final List<(String, String, String, String)> _steps = [];
+  final List<(String, String, String, String, double?)> _steps = [];
+  ScrollPosition? get _pos {
+    final s = Scrollable.maybeOf(context);
+    return s != null && s.position.hasContentDimensions ? s.position : null;
+  }
+
   void _go(VoidCallback f) {
     final b = (vw, gf, tab, _acct0);
+    final off = _pos?.pixels; // round 164: the scroll position comes back too
     setState(f);
     if ((vw, gf, tab, _acct0) != b) {
-      _steps.add(b);
+      _steps.add((b.$1, b.$2, b.$3, b.$4, off));
       if (_steps.length > 60) _steps.removeAt(0);
       page = 1;
     }
@@ -1182,7 +1188,11 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
 
   bool _innerBack() {
     if (!mounted || _steps.isEmpty) return false;
-    final (v, g, t, a) = _steps.removeLast();
+    // round 164: only the page in front (a page kept behind for Back has its steps kept, not undone)
+    if (!TickerMode.valuesOf(context).enabled) return false;
+    final r = ModalRoute.of(context);
+    if (r != null && !r.isCurrent) return false;
+    final (v, g, t, a, off) = _steps.removeLast();
     setState(() {
       vw = v;
       gf = g;
@@ -1190,18 +1200,32 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
       _acct0 = a;
       page = 1;
     });
+    if (off != null) {
+      var tries = 0;
+      void jump(Duration _) {
+        if (!mounted) return;
+        final p = _pos;
+        if (p != null && (p.maxScrollExtent >= off || tries > 20)) {
+          p.jumpTo(off.clamp(p.minScrollExtent, p.maxScrollExtent));
+          return;
+        }
+        tries++;
+        Future.delayed(const Duration(milliseconds: 60), () => WidgetsBinding.instance.addPostFrameCallback(jump));
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback(jump);
+    }
     return true;
   }
 
   @override
   void initState() {
     super.initState();
-    // round 162: Back leaves the page (to the page seen before, which comes back as it was) – the tabs / categories
-    // picked here are no longer undone one at a time first (users expected Back to go to the previous page)
-    if (_stepBack) innerBack.add(_innerBack);
+    // round 164: the phone's Back and Esc / Backspace undo the tabs / categories picked here one at a time again
+    // (Outstanding receivable / payable open this page too), then go to the page seen before. The Back arrow in the
+    // header leaves the page at once.
+    innerBack.add(_innerBack);
   }
-
-  static const _stepBack = false;
 
   @override
   void dispose() {
