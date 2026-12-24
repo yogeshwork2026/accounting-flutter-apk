@@ -1661,6 +1661,9 @@ List<M> _purchaseInvoices(M db) {
         // round 55: Claim discount (as on a challan) – a ₹ amount or a % off the products; the lines are saved after it
         'disc': n0(p['disc']),
         'discPct': n0(p['discPct']),
+        'frt': n0(p['frt']), // round 159: the Freight amount (its part of dlv; the rest is Other expenses)
+        'claim': truthy(p['claim']), // round 159: Claim (added) instead of Discount
+        'bilty': truthy(p['bilty']), // round 159: a Bilty photo is saved
         'part': n0(p['part']),
         'partMode': truthy(p['partMode']) ? str(p['partMode']) : 'Cash',
         'part2': n0(p['part2']),

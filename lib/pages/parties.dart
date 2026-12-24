@@ -19,6 +19,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/desk_keys.dart' show backPages;
 import 'details.dart';
+import 'party_summary.dart' show openPartySummary;
 import 'common.dart';
 import 'print.dart';
 import 'kanakku.dart';
@@ -968,9 +969,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
         loading: busy,
         empty: 'No parties',
         cardKeys: const ['Mobile', 'Balance', 'GST due', 'STP due', 'Area / category', 'GST'],
-        onRow: (i) => openPartyLedger(
-          list[i]['id'],
-        ), // round 21: tapping a debtor / creditor opens its ledger (Details has its own button)
+        onRow: (i) => openPartySummary(list[i]['id'], name: str(list[i]['name'])), // round 160: tapping a debtor / creditor opens its Party Summary (Party Ledger is there and in ⋮)
         h: ord<dynamic>([
           'S No',
           'Code',
@@ -1045,7 +1044,8 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                 () {
                   final acts = <Widget>[
                     detailBtn(p['type'] == 'Supplier' ? 'creditor' : 'debtor', p), // round 14
-                    Btn('Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
+                    Btn('Party Ledger', icon: 'BookMarked', sm: true, tip: 'View party ledger', onTap: () => openPartyLedger(p['id'])),
+                    Btn('Party Summary', icon: 'PieChart', sm: true, tip: 'Sales, purchases and products of this party', onTap: () => openPartySummary(p['id'], name: str(p['name']))), // round 160
                     Btn('Print / PDF', icon: 'Printer', sm: true, tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(p['id'])),
                     Btn('Share', icon: 'Share2', sm: true, tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(p['id'], share: true)),
                     partyStatementBtn(p, sm: true), // round 133 (update): this party's statement on WhatsApp
@@ -1060,7 +1060,7 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
                     children: [
                       acts[1],
                       const SizedBox(width: 4),
-                      acts[3],
+                      acts[4],
                       moreBtn(str(p['name']), acts),
                     ],
                   );

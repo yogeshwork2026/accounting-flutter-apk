@@ -15,6 +15,7 @@ import '../ui/desk_keys.dart' show backPages, entryPages;
 import 'common.dart';
 import 'doc.dart' show docTotals, openDoc;
 import 'parties.dart' show openPartyLedger;
+import 'party_summary.dart' show openPartySummary;
 import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
 import 'challans.dart' show ReturnForm;
@@ -657,6 +658,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   bool busy = true;
   String from = '', to = ''; // round 17: date filter of a party's challans / purchases
   int n2 = 0;
+  int _hp = 0, _hps = 1; // round 160: the page of the party's challans / purchases loaded so far, and how many pages
+  bool _hMore = false; // round 160: a next page is loading
+  double _hSum = 0; // round 160: the total of every challan / purchase in the dates (from the server's summary)
+  static const _hPer = 20;
   int _sp = 1, _bp = 1; // round 135: page of the product's sales / purchases
 
   M get doc {
@@ -679,12 +684,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       try {
         if (kind == 'debtor' || kind == 'creditor') {
           // round 17: no recent entries; the party's challans (debtor) / purchases (creditor), filtered by date
-          final f = {if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to, 'page': 1, 'pageSize': 100};
-          final b = kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'direct': 'false', ...f}) : await Api.purchases.list({'supplier': d['id'], ...f});
-          setS(() {
-            hist2 = maps(asMap(b)['rows'] ?? asMap(b)['data'] ?? b);
-            n2 = n0(asMap(b)['total']).toInt();
-          });
+          // round 160: 20 at a time – the next 20 come as you scroll down (never every challan at once)
+          await _histPage(d, 1);
         }
       } catch (_) {
         /* the page still shows what the app has */
@@ -868,6 +869,11 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             if (truthy(v['sup'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(v['sup'])),
             // round 135: Edit opens the purchase form with this invoice loaded (as Purchases › Edit)
             if (_canEditPurchase(v)) Btn('Edit', icon: 'Pencil', onTap: () => _editPurchase(v, ls)),
+            // round 159: the purchase's Bilty photo, as on a challan
+            if (truthy(v['bilty']))
+              Btn('View Bilty', icon: 'Camera', onTap: () => viewBilty({'id': str(v['key']), 'no': str(v['no']), 'bilty': true, '_purchase': true}))
+            else if (canBilty({'_purchase': true}))
+              Btn('Add Bilty', icon: 'Camera', onTap: () => openBiltyEditor({'id': str(v['key']), 'no': str(v['no']), '_purchase': true})),
           ],
           ic: 'ShoppingCart',
         ),
@@ -881,9 +887,11 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Made by', str(v['by'])],
           if (truthy(v['okBy'])) [st == 'Rejected' ? 'Rejected by' : 'Accepted by', str(v['okBy'])],
           ['Payment', payLabel(db, v)],
-          if (n0(v['dlv']) > 0) ['Other expenses', '${money(v['dlv'])}${gst && n0(v['dlvGst']) > 0 ? ' + ${numStr(n0(v['dlvGst']))}% GST' : ''}'],
+          // round 159: the Freight amount and the Other expenses apart (dlv holds both, frt is the Freight)
+          if (n0(v['frt']) > 0) ['Freight amount', '${money(v['frt'])}${gst && n0(v['dlvGst']) > 0 ? ' + ${numStr(n0(v['dlvGst']))}% GST' : ''}'],
+          if (r2(n0(v['dlv']) - n0(v['frt'])) > 0) ['Other expenses', '${money(r2(n0(v['dlv']) - n0(v['frt'])))}${gst && n0(v['dlvGst']) > 0 ? ' + ${numStr(n0(v['dlvGst']))}% GST' : ''}'],
           if (n0(v['disc']) > 0 || n0(v['discPct']) > 0)
-            ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : money(v['disc'])],
+            [truthy(v['claim']) ? 'Claim' : 'Discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : money(v['disc'])],
           if (n0(v['stp']) > 0) ['STP for party', '${money(v['stp'])} (STP account, not part of bill)'],
           if (truthy(v['nar'])) ['Narration', str(v['nar'])],
         ]),
@@ -918,8 +926,11 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                   child: Totals([
                     if (totalQtyText(db, ls).isNotEmpty) totalQtyRow(totalQtyText(db, ls)), // round 44 / 45: bold, first
                     if (n0(v['discPct']) > 0 || n0(v['disc']) > 0)
-                      ['Claim discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : '− ${money(v['disc'])}'],
-                    if (n0(v['dlv']) > 0) ['Other expenses', money(v['dlv'])],
+                      truthy(v['claim'])
+                          ? ['Claim', n0(v['discPct']) > 0 ? '+ ${numStr(n0(v['discPct']))}%' : '+ ${money(v['disc'])}']
+                          : ['Discount', n0(v['discPct']) > 0 ? '${numStr(n0(v['discPct']))}%' : '− ${money(v['disc'])}'],
+                    if (n0(v['frt']) > 0) ['Freight', money(v['frt'])], // round 159
+                    if (r2(n0(v['dlv']) - n0(v['frt'])) > 0) ['Other expenses', money(r2(n0(v['dlv']) - n0(v['frt'])))],
                     [gst ? 'Taxable value' : 'Sub total', money(taxable)],
                     // round 101: CGST + SGST (same state) or IGST (other state), freight GST included
                     if (gst) ...() {
@@ -1047,6 +1058,8 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                 if (r == true) store.up();
               }),
             if (truthy(c['party'])) Btn('Party ledger', icon: 'BookMarked', onTap: () => openPartyLedger(c['party'])),
+            // round 160: the party's summary (sales / purchases month-wise, what it bought) beside its ledger
+            if (truthy(c['party'])) Btn('Party Summary', icon: 'PieChart', onTap: () => openPartySummary(c['party'], name: str(c['partyName']))),
             // round 135: Edit opens the challan / sale form with this one loaded (as on the Challans / Sales list)
             if (_canEditDoc(c)) Btn('Edit', icon: 'Pencil', onTap: () => _editDoc(c)),
             if (!q) Btn('Activity', icon: 'History', onTap: () => openChallanActivity(c)), // round 131
@@ -1207,7 +1220,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             else if (dueLevel(db, id) == 'orange')
               toneTag('${cust ? 'Payment due' : 'Bill unpaid'} ${dueAge(db, id)} days', 'warn', icon: 'Clock'),
           ],
-          [Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id))],
+          [Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)), Btn('Party Summary', icon: 'PieChart', onTap: () => openPartySummary(id, name: str(p['name'])))], // round 160
           ic: cust ? 'Users' : 'Truck',
           tc: dueTone(dueLevel(db, id)),
         ),
@@ -1288,25 +1301,54 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     }
   }
 
+  /// round 160: one page (20) of the party's challans / purchases in the dates; page 1 starts the list again
+  Future<void> _histPage(M d, int page) async {
+    final key = '$kind|${d['id']}|$from|$to';
+    final f = {if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to, 'page': page, 'pageSize': _hPer};
+    final b = asMap(kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'direct': 'false', ...f}) : await Api.purchases.list({'supplier': d['id'], ...f}));
+    if (key != '$kind|${doc['id']}|$from|$to') return; // the dates changed meanwhile
+    final rows = maps(b['rows'] ?? b['data'] ?? b);
+    setS(() {
+      hist2 = page <= 1 ? rows : [...hist2, ...rows];
+      n2 = n0(b['total'] ?? rows.length).toInt();
+      _hp = n0(b['page'] ?? page).toInt();
+      _hps = n0(b['pages'] ?? 1).toInt();
+      final sm = asMap(b['summary']);
+      if (page <= 1) _hSum = n0(sm['total'] ?? sm['amount'] ?? -1).toDouble();
+    });
+  }
+
+  Future<void> _histMore(int page) async {
+    if (_hMore) return;
+    _hMore = true;
+    try {
+      await _histPage(doc, page);
+    } catch (_) {
+      notify('Could not load more');
+    } finally {
+      _hMore = false;
+    }
+  }
+
   /// round 17: the party's challans (debtor) or purchases (creditor) with a From / To date filter
+  /// round 160: From and To on ONE row (also on a phone), 20 at a time with more as you scroll
   Widget _partyDocs(bool cust) {
     final shown = hist2;
-    Widget dateF(String l, String v, void Function(String) c) => SizedBox(
-      width: 170,
-      child: Fld(l: l, t: 'date', v: v, c: (x) => setState(() => c(x)), noCheck: true),
-    );
-    final filter = Wrap(
-      spacing: 10,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.end,
+    Widget dateF(String l, String v, void Function(String) c) => Fld(l: l, t: 'date', v: v, c: (x) => setState(() => c(x)), noCheck: true);
+    final filter = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        dateF('From', from, (x) => from = x),
-        dateF('To', to, (x) => to = x),
-        if (from.isNotEmpty || to.isNotEmpty)
+        Expanded(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 200), child: dateF('From', from, (x) => from = x))),
+        const SizedBox(width: 8),
+        Expanded(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 200), child: dateF('To', to, (x) => to = x))),
+        if (from.isNotEmpty || to.isNotEmpty) ...[
+          const SizedBox(width: 6),
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Btn('Clear', icon: 'X', sm: true, onTap: () => setState(() => from = to = '')),
+            child: IconBtn('X', tip: 'Clear the dates', onTap: () => setState(() => from = to = '')),
           ),
+        ],
+        if (!isPhone(context)) const Spacer(),
       ],
     );
     final range = from.isEmpty && to.isEmpty ? 'All dates' : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
@@ -1347,7 +1389,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             ],
             onRow: (i) => _openPurchaseRow(shown[i]),
           );
-    final tot = sum(shown, (c) => n0(c['total'] ?? (cust ? total(c) : 0)));
+    final tot = _hSum >= 0 && n2 > shown.length ? _hSum : sum(shown, (c) => n0(c['total'] ?? (cust ? total(c) : 0)));
     return _sec(
       cust ? 'Challans' : 'Purchases',
       Column(
@@ -1359,11 +1401,14 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                '${n2 > shown.length ? '${shown.length} of $n2' : '${shown.length}'} ${cust ? 'challan' : 'purchase'}${shown.length == 1 ? '' : 's'} · ${money(tot)}',
+                n2 > shown.length
+                    ? '${shown.length} of $n2 ${cust ? 'challan' : 'purchase'}s shown${_hSum >= 0 ? ' · ${money(tot)}' : ''}'
+                    : '${shown.length} ${cust ? 'challan' : 'purchase'}${shown.length == 1 ? '' : 's'} · ${money(tot)}',
                 style: ts(size: Z.fsSm, color: C.tx2, w: FontWeight.w600),
               ),
             ),
           list,
+          if (!busy && n2 > 0) MoreOnScroll(page: _hp, pages: _hps, total: n2, onPage: _histMore),
         ],
       ),
       ic: cust ? 'Receipt' : 'ShoppingCart',

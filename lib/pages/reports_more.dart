@@ -13,6 +13,7 @@ import '../ui/widgets.dart';
 import '../app/ctl.dart';
 import 'common.dart';
 import 'parties.dart' show openPartyLedger, partyLedgerPdf, openPartyEdit;
+import 'party_summary.dart' show openPartySummary;
 import 'details.dart';
 import 'print.dart';
 import 'share_statement.dart'; // round 133
@@ -1003,7 +1004,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
           Tbl(
             loading: busy,
             empty: 'No ${_DC[tab]![0].toLowerCase()}${gf.isEmpty ? '' : ' in $gf'}',
-            onRow: (i) => openPartyLedger(_p(list[i])['id'] ?? list[i]['id']), // round 21: tap a debtor / creditor → its ledger
+            // round 160: tap a debtor / creditor → its Party Summary (the ledger is one tap away there and in the ⋮ menu)
+            onRow: (i) => openPartySummary(_p(list[i])['id'] ?? list[i]['id'], name: str(_p(list[i])['name'])),
             // round 155: the GST account / STP account columns only on Both Party; GST Party / STP Party show one amount
             cardKeys: split ? const ['Total', 'GST account', 'STP account', 'Area / category'] : [amtH, 'Area / category'],
             h: ['S No', 'Code', 'Party', 'Type', if (all) 'Receive / pay', 'City / Outer', 'Area / category', 'Mobile', if (split) ...['GST account', 'STP account'], amtH, ''],
@@ -1377,7 +1379,8 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     // round 134: edit the party right here (the same Edit page as Debtors / Creditors) – for a user who may edit it
     if (ctl.me != null && can(ctl.me!, str(full['type']) == 'Supplier' || (pay && str(full['type']).isEmpty) ? 'supplier' : 'customer', 'e'))
       Btn('Edit Party', icon: 'Pencil', tip: 'Edit the party details', onTap: () => openPartyEdit(partiesOf(db).where((x) => eqId(x['id'], id)).firstOrNull ?? full, done: () { if (mounted) setState(() {}); })),
-    Btn('Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
+    Btn('Party Summary', icon: 'PieChart', tip: 'Sales, purchases and products of this party', onTap: () => openPartySummary(id, name: str(full['name']))), // round 160
+    Btn('Party Ledger', icon: 'BookMarked', onTap: () => openPartyLedger(id)),
     Btn('Print / PDF', icon: 'Printer', tip: 'Print the party details and full ledger', onTap: () => partyLedgerPdf(id)),
     Btn('Share', icon: 'Share2', tip: 'Share the party details and full ledger as a PDF', onTap: () => partyLedgerPdf(id, share: true)),
     // round 133 (update): this party's statement on WhatsApp (GST / STP / GST + STP, period)
@@ -1413,7 +1416,7 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(mouseCursor: kClick, 
-          onTap: () => openPartyLedger(id),
+          onTap: () => openPartySummary(id, name: str(p['name'])), // round 160: the Party Summary (was the ledger)
           child: SizedBox(
             height: _cardH,
             child: Padding(

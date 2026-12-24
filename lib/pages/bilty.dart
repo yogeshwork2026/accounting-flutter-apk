@@ -32,7 +32,7 @@ class BiltyPick {
   /// round 154: '/challans' (a challan or sale) or '/quotations' (a quotation's bilty)
   final String base;
   BiltyPick({this.base = '/challans'});
-  String get word => base == '/quotations' ? 'quotation' : 'challan';
+  String get word => base == '/quotations' ? 'quotation' : base == '/purchases' ? 'purchase' : 'challan'; // round 159: + purchase
   Uint8List? bytes;
   String type = 'image/jpeg';
   bool remove = false;
@@ -50,6 +50,7 @@ class BiltyPick {
       return 'Bilty photo removed';
     } catch (e) {
       // round 154: a Manager's new quotation may wait for the Admin's approval – it is not on the server yet
+      if (base == '/purchases' && e is ApiError && e.status == 404) return 'The purchase is saved, but the bilty photo was not: the purchase is waiting for the Admin\'s approval. Add the photo with Edit once it is approved.'; // round 159
       if (base == '/quotations' && e is ApiError && e.status == 404) return 'The quotation is saved, but the bilty photo was not: the quotation is waiting for the Admin\'s approval. Add the photo with Edit once it is approved.';
       return 'The $word is saved, but the bilty photo was not: ${e is ApiError ? e.message : e}. Open the $word with Edit to try again.';
     }
@@ -85,7 +86,7 @@ bool canBilty(M? c) {
   final me = ctl.me;
   if (me == null) return false;
   if (isAdminRole(me)) return true;
-  final mod = isQuoteDoc(c) ? 'quote' : c != null && (truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-')) ? 'sales' : 'challan';
+  final mod = c != null && c['_purchase'] == true ? 'purchase' : isQuoteDoc(c) ? 'quote' : c != null && (truthy(c['direct']) || str(c['no']).toUpperCase().startsWith('SALE-')) ? 'sales' : 'challan';
   return (can(me, mod, 'a') || can(me, mod, 'e')) && !truthy(c?['bilty']);
 }
 
@@ -124,7 +125,7 @@ bool isQuoteDoc(M? c) {
   return d != null && quotesOf(d).any((q) => str(q['id']) == str(c['id']));
 }
 
-String biltyBase(M? c) => isQuoteDoc(c) ? '/quotations' : '/challans';
+String biltyBase(M? c) => c != null && c['_purchase'] == true ? '/purchases' : isQuoteDoc(c) ? '/quotations' : '/challans'; // round 159: + purchase
 
 /// round 56: open the saved bilty of challan [c] (View Bilty); round 154: or of a quotation
 Future<void> viewBilty(M c, {VoidCallback? changed}) async {
@@ -174,8 +175,15 @@ Future<void> openBiltyEditor(M c, {VoidCallback? changed}) {
                   final note = await pick.apply(str(c['id']));
                   if (note == 'Bilty photo saved' || note == 'Bilty photo removed') {
                     store.upSlice((d) {
+                      if (pick.base == '/purchases') {
+                        // round 159: a purchase is one row per product line in the book
+                        for (final x in maps(d['purchases'])) {
+                          if (str(x['inv']) == str(c['id'])) x['bilty'] = note == 'Bilty photo saved' ? true : null;
+                        }
+                      } else {
                       for (final x in maps(d[pick.base == '/quotations' ? 'quotes' : 'challans'])) {
                         if (x['id'] == c['id']) x['bilty'] = note == 'Bilty photo saved' ? (truthy(x['bilty']) ? x['bilty'] : true) : null;
+                      }
                       }
                     });
                     // round 58: the open View Challan knows at once (a Manager then sees View Bilty only, no Edit)

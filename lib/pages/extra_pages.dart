@@ -18,7 +18,7 @@ import '../app/ctl.dart';
 import 'common.dart';
 import 'print.dart' show shareTablePdf, ledgerPdfHead, ledgerPdfCols, PrintSetup;
 import 'details.dart';
-import 'parties.dart' show openPartyLedger;
+import 'party_summary.dart' show openPartySummary;
 import 'statement.dart' show StatementView, StatementViewState;
 import 'ledger_tail.dart';
 
@@ -744,7 +744,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> with Refetch {
               pageRows: true, // round 66: page numbers on the desktop app
               loading: busy,
               empty: 'Nothing unpaid',
-              onRow: (i) => openPartyLedger(asMap(rows[i]['p'])['id']), // round 21: tap a party to open its ledger
+              onRow: (i) => openPartySummary(asMap(rows[i]['p'])['id'], name: str(asMap(rows[i]['p'])['name'])), // round 160: tap a party → its Party Summary
               h: const ['S No', 'Party', 'City / Outstation', 'Bills due', 'GST', 'STP', '0–30 days', '31–60 days', '60+ days', 'Total due', ''],
               rows: [
                 for (var i = 0; i < rows.length; i++)

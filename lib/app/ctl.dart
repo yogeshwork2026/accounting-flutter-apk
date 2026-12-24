@@ -203,6 +203,7 @@ class AppCtl extends ChangeNotifier {
     }
     denied = null;
     _autoCollapse(t);
+    if (t.isNotEmpty && t != tab) logView(t); // round 159: the Activity Log keeps every page opened
     tab = t;
     nav = o;
     pageKey++;
@@ -292,6 +293,8 @@ class AppCtl extends ChangeNotifier {
     Api.resetClient(abort: true);
     // round 81: no more pushes for this login (the call takes the token with it when it starts, below it is dropped)
     final pushOff = hadToken ? Push.stop().timeout(const Duration(seconds: 5)).catchError((_) {}) : Future<void>.value();
+    // round 159: the Activity Log keeps the logout (sent with the token, before it is dropped below)
+    final logOff = hadToken && me != null ? Api.api('/auth/logout', method: 'POST', body: {}).timeout(const Duration(seconds: 5)).then((_) {}).catchError((_) {}) : Future<void>.value();
     // round 116: the old token is dropped AT ONCE (before anything is awaited). It used to be dropped at the end of the
     // logout – a sign-in made meanwhile then lost its new token and the app sat on "Loading your data…"
     final cleared = Api.logout().catchError((_) {});
@@ -312,6 +315,7 @@ class AppCtl extends ChangeNotifier {
     try {
       await cleared;
       await pushOff;
+      await logOff;
     } catch (_) {}
     notifyListeners();
   }
@@ -427,10 +431,25 @@ class AppCtl extends ChangeNotifier {
   }
 
   /// activity log: every green "Saved / Done / Received" message is stored with the user and the time
+  /// round 159: a create / edit / delete is now logged by the server itself, with the record's values before and after –
+  /// those messages are not sent again here (they would show twice). Other actions (shared, printed, sent …) still are.
   void log(String msg) {
     final u = me;
+    if (u == null || isSaveToast(msg)) return;
+    Api.api('/logs', method: 'POST', body: {'at': now(), 'uid': u['id'], 'by': u['name'], 'role': u['role'], 'msg': msg, 'action': 'other', if (tab.isNotEmpty) 'page': tab}).catchError((_) => null);
+  }
+
+  /// round 159: a page opened (the Activity Log's Page views) – once per page change, the same page again within a
+  /// minute is not sent twice
+  String _lastView = '';
+  DateTime _lastViewAt = DateTime(2000);
+  void logView(String page) {
+    final u = me;
     if (u == null) return;
-    Api.api('/logs', method: 'POST', body: {'at': now(), 'uid': u['id'], 'by': u['name'], 'role': u['role'], 'msg': msg}).catchError((_) => null);
+    if (page == _lastView && DateTime.now().difference(_lastViewAt) < const Duration(minutes: 1)) return;
+    _lastView = page;
+    _lastViewAt = DateTime.now();
+    Api.api('/logs', method: 'POST', body: {'action': 'view', 'page': page, 'msg': 'Opened $page'}).catchError((_) => null);
   }
 }
 
@@ -452,3 +471,6 @@ const FONTS = <String, (String, String)>{
   'lato': ('Lato', 'Lato'),
   'opensans': ('Open Sans', 'OpenSans'),
 };
+
+/// round 159: a green message about a save (the server's Activity Log already has it, with the values)
+bool isSaveToast(String m) => RegExp(r'^(saved|deleted|updated|added|created|removed|restored|approved|rejected|received|paid|sent (to the admin|for approval)|moved|merged|cancelled|edited|changed|imported)\b', caseSensitive: false).hasMatch(m.trim());

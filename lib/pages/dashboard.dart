@@ -13,7 +13,7 @@ import '../ui/widgets.dart';
 import '../ui/key_nav.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
-import 'parties.dart' show openPartyLedger;
+import 'party_summary.dart' show openPartySummary;
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
 /// manager, a godown user with the Stock right); Products & Stocks only for a login without it
@@ -444,7 +444,7 @@ void openDueDebtors(String title, List<M> rows) {
             numCols: const {2, 4},
             // round 158: the ledger opens ON TOP of the Due Debtors list (it stays open), so Back goes
             // Party Ledger → Due Debtors → Dashboard, one step at a time
-            onRow: (i) => openPartyLedger(shown[i]['id']),
+            onRow: (i) => openPartySummary(shown[i]['id'], name: str(shown[i]['name'])), // round 160: the Party Summary (its Party Ledger button is there)
             rows: [
               for (final r in shown)
                 [

@@ -11,11 +11,13 @@ import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/logic.dart' show stpHidden;
 import 'package:plywood_accounts/pages/dashboard.dart' show openDueDebtors;
 import 'package:plywood_accounts/pages/parties.dart' show PartyLedger;
+import 'package:plywood_accounts/pages/party_summary.dart' show PartySummary;
 
 import 'package:plywood_accounts/ui/theme.dart';
 import 'round156_test.dart' as r156;
 
-bool ledgerOpen() => find.byType(PartyLedger).evaluate().isNotEmpty || find.textContaining('Ledger: Sharma Traders').evaluate().isNotEmpty;
+// round 160: a Due Debtor opens its Party Summary (the Party Ledger is one tap away there) – the same Back steps
+bool ledgerOpen() => find.byType(PartySummary).evaluate().isNotEmpty || find.byType(PartyLedger).evaluate().isNotEmpty;
 
 void main() {
   setUp(() async {
@@ -47,7 +49,8 @@ void main() {
         await t.pump(const Duration(milliseconds: 50));
         if (!ledgerOpen()) await t.sendKeyEvent(LogicalKeyboardKey.enter);
         await r156.settle(t);
-        expect(ledgerOpen(), isTrue, reason: 'the ledger is open');
+        expect(ledgerOpen(), isTrue, reason: 'the Party Summary is open');
+        expect(find.byType(PartySummary), findsOneWidget);
         // Back 1: the ledger closes, the Due Debtors list is still there
         await navKey.currentState!.maybePop();
         await r156.settle(t);

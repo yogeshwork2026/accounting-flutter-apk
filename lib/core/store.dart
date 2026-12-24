@@ -391,6 +391,8 @@ class DataLayer {
                 'dlvGst': n0(p['dlvGst']),
                 'disc': n0(p['disc']), // round 55: claim discount (lines are saved after it)
                 'discPct': n0(p['discPct']),
+                'frt': n0(p['frt']), // round 159: the Freight amount (its part of dlv)
+                'claim': truthy(p['claim']), // round 159
                 'roundOff': n0(p['round']),
                 'partPaid': n0(p['part']),
                 'partMode': truthy(p['partMode']) ? p['partMode'] : null,
