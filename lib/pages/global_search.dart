@@ -19,7 +19,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../ui/desk_keys.dart' show justWentBack;
 import 'details.dart' show openDetail, needEntry;
-import 'parties.dart' show openPartyLedger;
+import 'party_summary.dart' show openPartySummary;
 import 'payments.dart' show rcptRow;
 import 'statement.dart' show openAccountStatement;
 
@@ -254,9 +254,10 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
 Future<void> openHit(SearchHit h) async {
   if (store.db == null) return; // round 120: each page loads the rows it needs
   final current = ctl.tab;
-  // round 106: a party → its ledger (over the page that is open)
+  // round 106: a party → its ledger (over the page that is open); round 162: its Party Summary (the ledger is one tap
+  // away there)
   if (h.module == 'Party') {
-    return openPartyLedger(h.row['id']);
+    return openPartySummary(h.row['id'], name: str(h.row['name']));
   }
   if (h.module == 'Bank' && h.row['bankId'] != null) {
     // a bank account: Bank Details with its statement open

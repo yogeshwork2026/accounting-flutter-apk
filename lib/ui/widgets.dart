@@ -6631,6 +6631,7 @@ class _MoreOnScrollState extends State<MoreOnScroll> {
 
   void _check() {
     if (!mounted || !hasMore || asked > widget.page || tabSkel) return;
+    if (!TickerMode.valuesOf(context).enabled) return; // round 162: a page kept for Back (not shown) loads nothing more
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return;
     final y = box.localToGlobal(Offset.zero).dy;

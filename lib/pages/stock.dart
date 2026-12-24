@@ -12,6 +12,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'details.dart';
+import 'product_summary.dart' show openProductSummary;
 import 'common.dart';
 import 'registry.dart' show createForm;
 import 'print.dart' show shareTablePdf;
@@ -696,6 +697,7 @@ class _StockPageState extends State<StockPage> with Refetch {
                 onTap: () => openDetail('product', fullP(p)), // round 18: tap the card for its Details page
                 actions: [
                   Btn('Details', icon: 'Eye', onTap: () => openDetail('product', fullP(p))), // round 14
+                  Btn('Product Summary', icon: 'PieChart', onTap: () => openProductSummary(p['id'], name: str(p['name']))), // round 163
                   if (pe) Btn('Edit', icon: 'Pencil', onTap: () => editProduct(fullP(p))),
                   if (pe)
                     Btn('Adjust stock / price',

@@ -187,7 +187,7 @@ void main() {
     expect(saved, isNull);
   });
 
-  testWidgets('Debtors & Creditors: tabs fit the phone row, ⋮ has Share Statement / Print / Share; Back goes one step at a time', (t) async {
+  testWidgets('Debtors & Creditors: tabs fit the phone row, ⋮ has Share Statement / Print / Share; Back leaves the page', (t) async {
     await http.runWithClient(() async {
       await show(t, SingleChildScrollView(child: DebtorsCreditorsPage(const PageArgs(nav: {'group': ''}))), phone: true);
       await settle(t);
@@ -212,15 +212,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('dcSide-pay')));
       await settle(t, 3);
       expect(find.text('TO PAY'), findsWidgets);
-      expect(popInnerBack(), isTrue);
-      await settle(t, 3);
-      expect(find.text('TO RECEIVE'), findsWidgets);
-      expect(find.text('TO PAY'), findsNothing);
-      expect(popInnerBack(), isTrue);
-      await settle(t, 3);
-      expect(find.text('TO PAY'), findsWidgets);
-      expect(find.text('TO RECEIVE'), findsWidgets, reason: 'back on Both');
-      expect(popInnerBack(), isFalse, reason: 'the page is as it opened – the next Back leaves it');
+      // round 162: Back leaves the page at once (to the page seen before) – the tabs are not undone one by one
+      expect(popInnerBack(), isFalse, reason: 'Back goes to the previous page');
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

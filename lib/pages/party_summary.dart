@@ -51,6 +51,8 @@ class PartySummary extends StatefulWidget {
 class PartySummaryState extends State<PartySummary> with Refetch {
   M f = {'from': '', 'to': ''};
   String tab = 'sum';
+  // round 162: Overview open, Sales and Purchases closed at first; a tap on a heading opens / closes it
+  final Map<String, bool> open = {'ov': true, 'sales': false, 'buys': false};
   M sum = {};
   bool busy = true;
   String err = '';
@@ -153,9 +155,10 @@ class PartySummaryState extends State<PartySummary> with Refetch {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(name.ifEmpty('Party'), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 16, w: FontWeight.w700)),
-                    if ([p['code'], kind, p['mobile'], p['group']].any(truthy))
+                    // round 162: code and Debtor / Creditor only – no mobile number or category
+                    if ([p['code'], kind].any(truthy))
                       Text(
-                        [str(p['code']), kind == 'Supplier' ? 'Creditor (supplier)' : kind.isEmpty ? '' : 'Debtor (customer)', str(p['mobile']), str(p['group'])].where((x) => x.isNotEmpty).join(' · '),
+                        [str(p['code']), kind == 'Supplier' ? 'Creditor (supplier)' : kind.isEmpty ? '' : 'Debtor (customer)'].where((x) => x.isNotEmpty).join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: ts(size: Z.fsSm, color: C.mu),
@@ -199,12 +202,12 @@ class PartySummaryState extends State<PartySummary> with Refetch {
       ['Total Received', money(o['received'])],
       ['Total Paid', money(o['paid'])],
     ];
-    final overview = AppCard(
-      title: 'Overview',
-      ic: 'Info',
-      box: true,
-      oneLine: true,
-      child: Column(
+    final overview = _section(
+      'ov',
+      'Overview',
+      'Info',
+      null,
+      Column(
         children: [
           for (var i = 0; i < rows.length; i++)
             Container(
@@ -221,48 +224,40 @@ class PartySummaryState extends State<PartySummary> with Refetch {
         ],
       ),
     );
-    Widget months(String title, String ic, List<M> l, String what) => AppCard(
-      title: title,
-      ic: ic,
-      box: true,
-      oneLine: true,
-      child: l.isEmpty
+    // round 162: no "(month-wise)" in the heading; the total on the heading line (not a line of its own under the list)
+    Widget months(String k, String title, String ic, List<M> l, String what) => _section(
+      k,
+      title,
+      ic,
+      money(l.fold<double>(0, (a, m) => a + n0(m['amount']))),
+      l.isEmpty
           ? Padding(padding: const EdgeInsets.all(14), child: Text('No $what in these dates.', style: ts(color: C.mu)))
           : Column(
               children: [
-                for (final m in l)
+                for (var i = 0; i < l.length; i++)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bdCard))),
+                    decoration: BoxDecoration(border: i == l.length - 1 ? null : Border(bottom: BorderSide(color: C.bdCard))),
                     child: Row(
                       children: [
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(str(m['label']), style: ts(w: FontWeight.w600)),
-                              Text('${numStr(m['count'])} ${what == 'sales' ? 'invoice' : 'purchase'}${n0(m['count']) == 1 ? '' : 's'}', style: ts(size: Z.fsSm, color: C.mu)),
+                              Text(str(l[i]['label']), style: ts(w: FontWeight.w600)),
+                              Text('${numStr(l[i]['count'])} ${what == 'sales' ? 'invoice' : 'purchase'}${n0(l[i]['count']) == 1 ? '' : 's'}', style: ts(size: Z.fsSm, color: C.mu)),
                             ],
                           ),
                         ),
-                        Text(money(m['amount']), style: ts(w: FontWeight.w700)),
+                        Text(money(l[i]['amount']), style: ts(w: FontWeight.w700)),
                       ],
                     ),
                   ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text('Total', style: ts(w: FontWeight.w700))),
-                      Text(money(l.fold<double>(0, (a, m) => a + n0(m['amount']))), style: ts(w: FontWeight.w800, color: C.acTx)),
-                    ],
-                  ),
-                ),
               ],
             ),
     );
-    final sales = months('Sales (month-wise)', 'IndianRupee', maps(sum['salesMonths']), 'sales');
-    final buys = months('Purchases (month-wise)', 'ShoppingCart', maps(sum['purchaseMonths']), 'purchases');
+    final sales = months('sales', 'Sales', 'IndianRupee', maps(sum['salesMonths']), 'sales');
+    final buys = months('buys', 'Purchases', 'ShoppingCart', maps(sum['purchaseMonths']), 'purchases');
     return LayoutBuilder(
       builder: (ctx, bc) {
         if (bc.maxWidth < 760) {
@@ -280,6 +275,48 @@ class PartySummaryState extends State<PartySummary> with Refetch {
           ],
         );
       },
+    );
+  }
+
+  /// round 162: a card whose heading (with its total on the same line) opens and closes it
+  Widget _section(String k, String title, String ic, String? total, Widget child) {
+    final on = open[k] ?? false;
+    return Container(
+      decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(14), boxShadow: C.sh),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: ValueKey('ps-$k'),
+            mouseCursor: kClick,
+            onTap: () => setState(() => open[k] = !on),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(color: C.acSoft, borderRadius: BorderRadius.circular(8)),
+                    alignment: Alignment.center,
+                    child: Ic(ic, size: 14, color: C.acIc),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: Z.fs + 1.5, w: FontWeight.w600))),
+                  if (total != null) ...[
+                    const SizedBox(width: 8),
+                    Text(total, style: ts(size: Z.fs + 1, w: FontWeight.w800, color: C.acTx)),
+                  ],
+                  const SizedBox(width: 6),
+                  Ic(on ? 'ChevronUp' : 'ChevronDown', size: 16, color: C.mu),
+                ],
+              ),
+            ),
+          ),
+          if (on) ...[Container(height: 1, color: C.bdCard), child],
+        ],
+      ),
     );
   }
 

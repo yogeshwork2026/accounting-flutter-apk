@@ -176,6 +176,15 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
+/// round 162: one page in the Back history: the page, what it was opened with, its widget key and scroll position
+class PageEntry {
+  final String page;
+  final M? nav;
+  final GlobalKey key = GlobalKey();
+  double offset = 0;
+  PageEntry(this.page, this.nav);
+}
+
 class _ShellState extends State<Shell> {
   bool menuOpen = false; // mobile drawer
   bool payOpen = true;
@@ -207,26 +216,60 @@ class _ShellState extends State<Shell> {
   }
 
   String? _lastCur;
-  M? _lastNav;
+  int _lastKey = -1;
   bool _goingBack = false;
-  final List<(String, M?)> _hist = []; // pages visited, for the phone back button
+  // round 162: the pages visited, newest last – Back goes through them one at a time (phone and desktop). The last few
+  // stay alive off screen (their tab, filters, loaded rows), and each keeps its scroll position, so Back shows the page
+  // exactly as it was left.
+  final List<PageEntry> _hist = [];
+  PageEntry? _curE;
+  PageEntry? _restore; // the page Back is going to
+  static const _alive = 4;
+  final ScrollController _sc = ScrollController();
   void _r() {
-    // moving to another page closes any full-page form open inside the shell
-    final c = ctl.cur();
-    if (_lastCur != null && c != _lastCur) {
-      shellNavKey.currentState?.popUntil((r) => r.isFirst);
-      if (!_goingBack && _lastCur!.isNotEmpty) {
-        _hist.add((_lastCur!, _lastNav));
-        if (_hist.length > 40) _hist.removeAt(0);
+    final c = ctl.cur(), k = ctl.pageKey;
+    if (_curE == null) {
+      _curE = PageEntry(c, ctl.nav);
+    } else if (c != _curE!.page || k != _lastKey) {
+      // moving to another page closes any full-page form open inside the shell
+      if (c != _lastCur) shellNavKey.currentState?.popUntil((r) => r.isFirst);
+      final r = _restore;
+      _restore = null;
+      if (r != null && r.page == c) {
+        _curE = r;
+      } else {
+        if (!_goingBack && c != _curE!.page && _curE!.page.isNotEmpty) {
+          _curE!.offset = _sc.hasClients ? _sc.offset : 0;
+          _hist.add(_curE!);
+          if (_hist.length > 40) _hist.removeAt(0);
+        }
+        _curE = PageEntry(c, ctl.nav);
       }
+      final off = _curE!.offset;
+      void jump() {
+        if (_sc.hasClients) _sc.jumpTo(off.clamp(0.0, _sc.position.maxScrollExtent));
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        jump();
+        if (off > 0) Future.delayed(const Duration(milliseconds: 250), () => mounted ? jump() : null); // after the rows are laid out
+      });
     }
     _lastCur = c;
-    _lastNav = ctl.nav;
+    _lastKey = k;
     if (mounted) setState(() {});
   }
 
-  /// round 39: the pages on the phone's bottom bar (back from any of them goes to the Dashboard)
-  static const barPages = ['Dashboard', 'Challans', 'Customer Payments', 'Supplier Payments', 'Transfer'];
+  /// round 162: one step back through the pages really visited; false when there is none
+  bool _histBack() {
+    while (_hist.isNotEmpty && _hist.last.page == ctl.cur()) {
+      _hist.removeLast();
+    }
+    if (_hist.isEmpty) return false;
+    final h = _hist.removeLast();
+    _restore = h;
+    ctl.go(h.page, h.nav);
+    return true;
+  }
 
   /// phone back: from a bottom-bar page → the Dashboard; from any other page → the previous page, else home
   void _back() {
@@ -236,20 +279,10 @@ class _ShellState extends State<Shell> {
     try {
       final home = ctl.home();
       final nav = ctl.nav;
-      // round 39: back on a bottom-bar page always lands on the Dashboard (not on the tab picked before it)
-      if (barPages.contains(ctl.cur())) {
-        _hist.clear();
-        ctl.go(home);
-        return;
-      }
+      // round 162: also from a bottom-bar page, Back goes to the page really seen before (was: always the Dashboard)
       // round 11: back goes to the page really seen before (with its filters), so Categories → Products → back lands
       // on Categories once, and the next back on the Dashboard (it used to show Categories twice / jump around)
-      while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {
-        _hist.removeLast();
-      }
-      if (_hist.isNotEmpty) {
-        final h = _hist.removeLast();
-        ctl.go(h.$1, h.$2);
+      if (_histBack()) {
       } else if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
         ctl.go(str(nav['back']));
       } else {
@@ -268,14 +301,7 @@ class _ShellState extends State<Shell> {
     if (popInnerBack()) return true; // round 153: the page's own steps first
     _goingBack = true;
     try {
-      while (_hist.isNotEmpty && _hist.last.$1 == ctl.cur()) {
-        _hist.removeLast();
-      }
-      if (_hist.isNotEmpty) {
-        final h = _hist.removeLast();
-        ctl.go(h.$1, h.$2);
-        return true;
-      }
+      if (_histBack()) return true;
       final nav = ctl.nav, home = ctl.home();
       if (nav?['back'] != null && nav!['back'] != ctl.cur()) {
         ctl.go(str(nav['back']));
@@ -1188,7 +1214,7 @@ class _ShellState extends State<Shell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (nav?['back'] != null && nav!['back'] != cur) ...[
-                Btn('Back to ${nav['back']}', icon: 'ArrowLeft', tip: 'Back to ${nav['back']}', onTap: () => ctl.go(str(nav['back'])), focusable: false),
+                Btn('Back', icon: 'ArrowLeft', tip: 'Back to the previous page', onTap: _deskBack, focusable: false), // round 162: the page seen before
                 const SizedBox(width: 14),
               ],
               Tile(ICONS[cur] ?? 'FileText', c: TINTS[cur] ?? 'blue', box: 44, icon: 20, radius: 12),
@@ -1250,10 +1276,9 @@ class _ShellState extends State<Shell> {
     } else if (view == null) {
       content = cur.isEmpty ? _Welcome(name: str(ctl.me!['name'])) : PendingPage(page: cur);
     } else {
-      content = KeyedSubtree(
-        key: ValueKey('$cur|${jsonOf(nav)}|${ctl.pageKey}'),
-        child: view(PageArgs(nav: nav)),
-      );
+      // round 162: the page's own key – kept while the page is in the Back history, so its state comes back
+      final e = _curE != null && _curE!.page == cur ? _curE! : (_curE = PageEntry(cur, nav));
+      content = KeyedSubtree(key: e.key, child: view(PageArgs(nav: e.nav)));
     }
     // round 25: the AI Assistant fills the page (its own scrolling chat + the message box at the bottom)
     // round 81: so do the Pending Orders / SPH Orders group chats
@@ -1264,6 +1289,7 @@ class _ShellState extends State<Shell> {
       );
     }
     final scroll = SingleChildScrollView(
+      controller: _sc, // round 162: its position is kept for Back
       // phone: pull down to load the latest data (filters on the page stay as they are)
       physics: mob ? const AlwaysScrollableScrollPhysics() : null,
       padding: EdgeInsets.fromLTRB(padH, mob ? 12 : 18, padH, mob ? 96 : 88),
@@ -1273,6 +1299,8 @@ class _ShellState extends State<Shell> {
       color: C.bg,
       // round 36: pull down from the top refreshes quietly in the background – no spinner over the page
       child: Stack(children: [
+        // round 162: the last pages of the Back history, alive but not shown (nothing runs on them: no animations)
+        if (denied == null) Positioned.fill(child: _keptPages()),
         Positioned.fill(child: mob ? SilentPull(onPull: _silentRefresh, child: scroll) : scroll),
       ]),
     );
@@ -1282,6 +1310,28 @@ class _ShellState extends State<Shell> {
         key: shellNavKey,
         pages: [MaterialPage(key: const ValueKey('shell-page'), child: pageBody)],
         onDidRemovePage: (_) {},
+      ),
+    );
+  }
+
+  static const _notKept = {'AI Assistant', 'Pending Orders', 'SPH Orders'};
+  Widget _keptPages() {
+    final cur = _curE;
+    final kept = <PageEntry>[];
+    for (final e in _hist.reversed) {
+      if (kept.length >= _alive) break;
+      if (identical(e, cur) || _notKept.contains(e.page) || pageView(e.page) == null || kept.any((x) => identical(x, e))) continue;
+      kept.add(e);
+    }
+    if (kept.isEmpty) return const SizedBox.shrink();
+    return Offstage(
+      child: TickerMode(
+        enabled: false,
+        // no keyboard focus on a page that is not shown (a key never acts on it)
+        child: ExcludeFocus(child: Stack(children: [
+          for (final e in kept.reversed)
+            Positioned.fill(child: SingleChildScrollView(child: KeyedSubtree(key: e.key, child: pageView(e.page)!(PageArgs(nav: e.nav))))),
+        ])),
       ),
     );
   }

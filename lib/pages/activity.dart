@@ -424,8 +424,8 @@ class ActivityLog extends StatefulWidget {
 }
 
 class _ActivityLogState extends State<ActivityLog> with Refetch {
-  // round 159: uid – one user (a Manager) or '' for All users; act – the kind of action ('' = all)
-  String uid = '', act = '', q = '';
+  // round 162: who – '' All users / 'admin' / 'manager' (the old filter again); uid – one Manager ('' = every Manager)
+  String who = '', uid = '', q = '';
   int page = 1;
   M data = {'rows': [], 'total': 0, 'page': 1, 'pages': 1};
   bool busy = true /* skeleton until the first load */;
@@ -449,16 +449,6 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
   // round 41: date and time in IST (before: the date was the UTC date and the time the device's own time zone)
   String _time(dynamic at) => istTime(at);
 
-  static const _acts = [
-    ['', 'All actions'],
-    ['login,logout', 'Login / Logout'],
-    ['view', 'Page views'],
-    ['create', 'Create'],
-    ['edit', 'Edit'],
-    ['delete', 'Delete'],
-    ['restore,other', 'Other actions'],
-  ];
-
   /// the activity text with the page / module under it
   Widget _what(M l, {double size = 13}) {
     final sub = [
@@ -473,7 +463,7 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
 
   @override
   Widget build(BuildContext context) {
-    final fk = jsonOf([uid, act, q, widget.from, widget.to]);
+    final fk = jsonOf([who, uid, q, widget.from, widget.to]);
     if (fk != _fk) {
       _fk = fk;
       page = 1;
@@ -487,14 +477,14 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       setS(() => busy = true);
       try {
         // round 159: one page at a time from the server (20 rows), never the whole log
-        final d = await Api.api('/logs', params: {'page': page, 'pageSize': 20, if (uid.isNotEmpty) 'uid': uid, if (act.isNotEmpty) 'action': act, 'search': q, 'from': widget.from, 'to': widget.to});
+        final d = await Api.api('/logs', params: {'page': page, 'pageSize': 20, if (who.isNotEmpty) 'user': who, if (who == 'manager' && uid.isNotEmpty) 'uid': uid, 'search': q, 'from': widget.from, 'to': widget.to});
         if (still('logs', key)) setS(() => data = more(data, listOf(d)));
       } finally {
         setS(() => busy = false);
       }
     });
     final rows = maps(data['rows']);
-    final mgr = users.where((u) => str(u['role']) == 'manager').toList(), oth = users.where((u) => str(u['role']) != 'manager').toList();
+    final mgr = users.where((u) => str(u['role']) == 'manager').toList();
     // round 132: no "Activity log" heading inside the page – the page header already has the title
     return AppCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -502,18 +492,27 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
           padding: const EdgeInsets.only(bottom: 10),
           child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SearchIn(v: q, c: (v) => setState(() => q = v), ph: 'Search activity', maxWidth: 280),
-            // round 159: one Manager's activity, or All users (the default); the list can be searched
-            Select(
-              v: uid,
-              c: (v) => setState(() => uid = v),
-              o: [
-                for (final u in mgr) [str(u['id']), '${str(u['name'])} · Manager'],
-                for (final u in oth) [str(u['id']), '${str(u['name'])} · ${roleName(u['role'])}'],
+            // round 162: All Users (the default) / Admin / Manager; with Manager, a list of the Managers to pick one
+            Seg(
+              v: who,
+              c: (v) => setState(() {
+                who = v;
+                uid = '';
+              }),
+              o: const [
+                ['', 'All Users'],
+                ['admin', 'Admin'],
+                ['manager', 'Manager'],
               ],
-              blank: 'All users',
-              width: phoneLayout ? 230 : 250,
             ),
-            Select(v: act, c: (v) => setState(() => act = v), o: [for (final a in _acts.skip(1)) a], blank: 'All actions', width: phoneLayout ? 170 : 180),
+            if (who == 'manager')
+              Select(
+                v: uid,
+                c: (v) => setState(() => uid = v),
+                o: [for (final u in mgr) [str(u['id']), str(u['name'])]],
+                blank: 'All Managers',
+                width: phoneLayout ? 230 : 250,
+              ),
           ]),
         ),
         // round 6 (phone): one tidy card per entry – user with the role on the right, date and time, then the activity in normal size

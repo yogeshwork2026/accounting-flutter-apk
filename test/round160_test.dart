@@ -25,7 +25,7 @@ MockClient server() => MockClient((req) async {
       final p = req.url.path, q = req.url.queryParameters;
       if (p.endsWith('/reports/party-summary')) {
         return js({'status': true, 'data': {
-          'party': {'id': 'a', 'name': 'Sharma Traders', 'type': 'Customer', 'code': 'DEB-001'},
+          'party': {'id': 'a', 'name': 'Sharma Traders', 'type': 'Customer', 'code': 'DEB-001', 'mobile': '9111274464', 'group': 'Bikaner'},
           'overview': {'lastSale': '2026-12-03', 'lastPurchase': '', 'lastReceipt': '2026-11-30', 'lastPayment': '', 'sales': 12, 'salesAmount': 45000, 'returns': 0, 'purchases': 0, 'purchaseAmount': 0, 'received': 3000, 'paid': 0},
           'salesMonths': [
             {'month': '2026-11', 'label': 'Nov 2026', 'count': 5, 'amount': 20000},
@@ -76,8 +76,19 @@ void main() {
         expect(find.text('Last Receipt Date'), findsOneWidget);
         expect(find.text('Number of Sales Invoices'), findsOneWidget);
         expect(find.text('12'), findsWidgets);
+        // round 162: Sales / Purchases closed at first, the total on the heading line; tap to open
+        expect(find.text('Nov 2026'), findsNothing);
+        expect(find.text('Sales'), findsOneWidget);
+        expect(find.text('₹45,000.00'), findsWidgets);
+        expect(find.textContaining('month-wise'), findsNothing);
+        expect(find.textContaining('9111'), findsNothing);
+        await t.tap(find.byKey(const ValueKey('ps-sales')));
+        await r156.settle(t);
         expect(find.text('Nov 2026'), findsOneWidget);
         expect(find.text('Dec 2026'), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('ps-ov')));
+        await r156.settle(t);
+        expect(find.text('Last Sales Date'), findsNothing, reason: 'Overview closes too');
         expect(find.textContaining('Party Ledger'), phone ? findsNothing : findsWidgets, reason: 'beside the dates (an icon on a phone)');
         // Sold → category → product → its challans
         await t.tap(find.text('Sold'));

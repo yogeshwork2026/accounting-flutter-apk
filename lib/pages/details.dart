@@ -15,6 +15,7 @@ import '../ui/desk_keys.dart' show backPages, entryPages;
 import 'common.dart';
 import 'doc.dart' show docTotals, openDoc;
 import 'parties.dart' show openPartyLedger;
+import 'product_summary.dart' show openProductSummary;
 import 'party_summary.dart' show openPartySummary;
 import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
@@ -662,7 +663,6 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   bool _hMore = false; // round 160: a next page is loading
   double _hSum = 0; // round 160: the total of every challan / purchase in the dates (from the server's summary)
   static const _hPer = 20;
-  int _sp = 1, _bp = 1; // round 135: page of the product's sales / purchases
 
   M get doc {
     final id = widget.row['id'];
@@ -1432,58 +1432,10 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     openDetail('purchase', inv);
   }
 
-  /// round 135: page numbers under the product's sales / purchases (10 a page)
-  static const _per = 10;
-  Widget _pageBar(int page, int pages, int total, void Function(int) go) {
-    if (pages <= 1) return const SizedBox();
-    final from = (page - 1) * _per + 1, to = (page * _per).clamp(0, total);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          Text('$from–$to of $total · page $page / $pages', style: ts(size: Z.fsSm, color: C.mu)),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Btn('Previous', icon: 'ArrowLeft', sm: true, onTap: page > 1 ? () => go(page - 1) : null),
-              const SizedBox(width: 6),
-              Btn('Next', icon: 'ChevronRight', sm: true, onTap: page < pages ? () => go(page + 1) : null),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   // ───────── product ─────────
   Widget _product(M p) {
     final id = p['id'], G = godowns(db), unit = str(p['unit']).ifEmpty('unit');
     final st = p['stock'] != null ? n0(p['stock']) : stockQtyFast(db, id), a = p['avgCost'] != null ? n0(p['avgCost']) : avg(db, id);
-    // round 135: the whole history, newest first, 10 rows a page (from the server when the book is not on the phone)
-    final rc = p['_recent'] is Map ? asMap(p['_recent']) : null;
-    final sales = <(M, M)>[];
-    if (rc != null && rc['sales'] is List) {
-      for (final r in maps(rc['sales'])) sales.add((r, r));
-    } else {
-      for (final c in rc != null ? maps(rc['challans']) : challansOf(db)) {
-        if (c['status'] != 'Approved' || truthy(c['ret']) || truthy(c['deleted'])) continue;
-        for (final i in maps(c['items'])) {
-          if (eqId(i['pid'], id)) sales.add((c, i));
-        }
-      }
-      sales.sort((a, b) => str(b.$1['date']).compareTo(str(a.$1['date'])));
-    }
-    final buys = rc != null && rc['buys'] is List
-        ? maps(rc['buys'])
-        : ((rc != null ? maps(rc['purchases']) : purchasesOf(db)).where((x) => eqId(x['pid'], id) && !truthy(x['adj'])).toList()..sort((a, b) => str(b['date']).compareTo(str(a['date']))));
-    double rateOf(M x) => x['rate'] != null ? n0(x['rate']) : (n0(x['qty']) != 0 ? r2(n0(x['amt']) / n0(x['qty'])) : 0);
-    final sPages = (sales.length / _per).ceil(), bPages = (buys.length / _per).ceil();
-    final sp = _sp.clamp(1, sPages < 1 ? 1 : sPages), bp = _bp.clamp(1, bPages < 1 ? 1 : bPages);
-    final salesPg = sales.skip((sp - 1) * _per).take(_per).toList(), buysPg = buys.skip((bp - 1) * _per).take(_per).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1491,13 +1443,15 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           str(p['name']),
           [str(p['code']), catName(db, p['cid'])].where((x) => x.isNotEmpty).join(' · '),
           [if (st <= 0) toneTag('Out of stock', 'bad') else if (st <= 5) toneTag('Low stock', 'warn')],
-          [],
+          // round 163: the Product Summary (sales / purchases month-wise, customers, suppliers) – Recent sales and
+          // Recent purchases are no longer on this page
+          [Btn('Product Summary', icon: 'PieChart', onTap: () => openProductSummary(id, name: str(p['name'])))],
           ic: 'Package',
         ),
         _stats([
           Stat(ic: 'Package', k: 'In stock', v: '${numStr(st)} $unit', tone: st <= 0 ? 'bad' : null, on: () => _stockByGodown(p, unit, a)),
-          Stat(ic: 'IndianRupee', k: 'Selling price', v: n0(p['sell']) > 0 ? money(p['sell']) : '–', on: () => _salesOf(p)),
-          Stat(ic: 'Scale', k: 'Average cost', v: a > 0 ? money(a) : '–', on: () => _buysOf(p)),
+          Stat(ic: 'IndianRupee', k: 'Selling price', v: n0(p['sell']) > 0 ? money(p['sell']) : '–', on: () => openProductSummary(id, name: str(p['name']))), // round 163
+          Stat(ic: 'Scale', k: 'Average cost', v: a > 0 ? money(a) : '–', on: () => openProductSummary(id, name: str(p['name']))),
           Stat(ic: 'Wallet', k: 'Stock value', v: money(r2(st * a)), on: () => _stockByGodown(p, unit, a)),
         ]),
         _kv('Details', [
@@ -1522,46 +1476,6 @@ class _DetailPageState extends State<DetailPage> with Refetch {
             ),
             ic: 'Layers',
           ),
-        _sec(
-          'Recent sales',
-          sales.isEmpty
-              ? Text('No approved sales of this product yet.', style: ts(color: C.mu))
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Tbl(
-                      h: const ['Date', 'No', 'Customer', 'Qty', 'Rate'],
-                      rows: [
-                        for (final (c, i) in salesPg) [fmtD(c['date']), str(c['no']), pname(db, c['party']), '${numStr(n0(i['qty']))} $unit', money(i['rate'])],
-                      ],
-                      onRow: (k) => openDetail(truthy(salesPg[k].$1['direct']) ? 'sale' : 'challan', salesPg[k].$1),
-                    ),
-                    _pageBar(sp, sPages, sales.length, (n) => setState(() => _sp = n)),
-                  ],
-                ),
-          ic: 'TrendingUp',
-          sub: '${sales.length} sale${sales.length == 1 ? '' : 's'}',
-        ),
-        _sec(
-          'Recent purchases',
-          buys.isEmpty
-              ? Text('No purchases of this product yet.', style: ts(color: C.mu))
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Tbl(
-                      h: const ['Date', 'Invoice', 'Supplier', 'Qty', 'Rate'],
-                      rows: [
-                        for (final x in buysPg) [fmtD(x['date']), str(x['invNo'] ?? x['inv']).ifEmpty('–'), pname(db, x['sup']), '${numStr(n0(x['qty']))} $unit', money(rateOf(x))],
-                      ],
-                      onRow: (k) => _openPurchaseRow(buysPg[k]),
-                    ),
-                    _pageBar(bp, bPages, buys.length, (n) => setState(() => _bp = n)),
-                  ],
-                ),
-          ic: 'ShoppingCart',
-          sub: '${buys.length} purchase${buys.length == 1 ? '' : 's'}',
-        ),
       ],
     );
   }
@@ -1571,36 +1485,6 @@ class _DetailPageState extends State<DetailPage> with Refetch {
     final G = godowns(db);
     final rows = G.isEmpty ? [['All', '${numStr(stockQtyFast(db, p['id']))} $unit', money(r2(stockQtyFast(db, p['id']) * a))]] : [for (final g in G) [str(g['name']), '${numStr(stockQtyFast(db, p['id'], str(g['id'])))} $unit', money(r2(stockQtyFast(db, p['id'], str(g['id'])) * a))]];
     openListPage('${str(p['name'])} · stock', sub: 'Stock and value at average cost ${money(a)}', h: const ['Godown', 'Stock', 'Value'], rows: rows, empty: 'No godown');
-  }
-
-  void _salesOf(M p) {
-    final cs = challansOf(db).where((c) => c['status'] == 'Approved' && !truthy(c['ret']) && maps(c['items']).any((i) => eqId(i['pid'], p['id']))).toList().reversed.toList();
-    openListPage(
-      '${str(p['name'])} · sales',
-      sub: '${cs.length} approved bill${cs.length == 1 ? '' : 's'} · selling price ${n0(p['sell']) > 0 ? money(p['sell']) : '–'}',
-      h: const ['Date', 'No', 'Customer', 'Qty', 'Rate'],
-      rows: [
-        for (final c in cs)
-          for (final i in maps(c['items']).where((i) => eqId(i['pid'], p['id']))) [fmtD(c['date']), str(c['no']), pname(db, c['party']), numStr(n0(i['qty'])), money(i['rate'])],
-      ],
-      taps: [
-        for (final c in cs)
-          for (final _ in maps(c['items']).where((i) => eqId(i['pid'], p['id']))) () => openDetail(truthy(c['direct']) ? 'sale' : 'challan', c),
-      ],
-      empty: 'No approved sales of this product yet',
-    );
-  }
-
-  void _buysOf(M p) {
-    final bs = purchasesOf(db).where((x) => eqId(x['pid'], p['id']) && !truthy(x['adj'])).toList().reversed.toList();
-    openListPage(
-      '${str(p['name'])} · purchases',
-      sub: '${bs.length} purchase${bs.length == 1 ? '' : 's'} · average cost ${avg(db, p['id']) > 0 ? money(avg(db, p['id'])) : '–'}',
-      h: const ['Date', 'Invoice', 'Supplier', 'Qty', 'Rate'],
-      rows: [for (final x in bs) [fmtD(x['date']), str(x['invNo'] ?? x['inv']).ifEmpty('–'), pname(db, x['sup']), numStr(n0(x['qty'])), money(x['rate'])]],
-      taps: [for (final x in bs) () => _openPurchaseRow(x)],
-      empty: 'No purchases of this product yet',
-    );
   }
 
   // ───────── round 38: expense / income / transfer (contra) / general entry / journal ─────────

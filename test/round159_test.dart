@@ -83,16 +83,26 @@ void main() {
         expect(list, isNotEmpty);
         expect(list.last.queryParameters['page'], '1');
         expect(asked.any((u) => u.path.endsWith('/logs/users')), isTrue, reason: 'the Managers are loaded for the filter');
-        expect(find.text('All users'), findsWidgets);
+        // round 162: All Users / Admin / Manager (as before round 159); Manager → a list to pick one Manager
+        expect(find.text('All Users'), findsWidgets);
+        expect(find.text('All actions'), findsNothing, reason: 'no Action filter');
         expect(find.text('Edit'), findsWidgets, reason: 'the action tag');
         expect(find.text('Page: Challans'), findsOneWidget);
-        // the user filter: pick a Manager → only that user's activity is asked for
-        await t.tap(find.text('All users').first);
-        await r156.settle(t, 4);
-        expect(find.text('Ravi · Manager'), findsWidgets);
-        await t.tap(find.text('Ravi · Manager').last);
+        await t.tap(find.text('Manager').first);
         await r156.settle(t);
-        expect(asked.where((u) => u.path.endsWith('/logs')).last.queryParameters['uid'], 'm1');
+        expect(asked.where((u) => u.path.endsWith('/logs')).last.queryParameters['user'], 'manager');
+        expect(find.text('All Managers'), findsWidgets);
+        await t.tap(find.text('All Managers').first);
+        await r156.settle(t, 4);
+        await t.tap(find.text('Sunil').last);
+        await r156.settle(t);
+        final last = asked.where((u) => u.path.endsWith('/logs')).last.queryParameters;
+        expect(last['uid'], 'm2');
+        expect(last['user'], 'manager');
+        await t.tap(find.text('Admin').first);
+        await r156.settle(t);
+        expect(asked.where((u) => u.path.endsWith('/logs')).last.queryParameters['user'], 'admin');
+        expect(asked.where((u) => u.path.endsWith('/logs')).last.queryParameters['uid'], isNull);
         debugDefaultTargetPlatformOverride = null;
       }, server);
     });

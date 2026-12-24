@@ -400,6 +400,11 @@ class _SelectAllState extends State<SelectAll> {
     if (!identical(old.child, widget.child)) _e.markNeedsBuild();
   }
 
+  // round 162: on a phone (Android / iOS) the app is NOT one selection area – a long press on a card, a total or a list
+  // brought up "Select all" (and the phone's own menu, e.g. "Create a study guide"). Text boxes still select and edit
+  // as usual, and the few texts meant to be copied (chat messages, AI answers) are SelectableText of their own.
+  static bool get mobileOs => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
   @override
-  Widget build(BuildContext context) => Overlay(initialEntries: [_e]);
+  Widget build(BuildContext context) => mobileOs ? widget.child : Overlay(initialEntries: [_e]);
 }

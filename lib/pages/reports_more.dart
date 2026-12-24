@@ -1196,8 +1196,12 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
   @override
   void initState() {
     super.initState();
-    innerBack.add(_innerBack);
+    // round 162: Back leaves the page (to the page seen before, which comes back as it was) – the tabs / categories
+    // picked here are no longer undone one at a time first (users expected Back to go to the previous page)
+    if (_stepBack) innerBack.add(_innerBack);
   }
+
+  static const _stepBack = false;
 
   @override
   void dispose() {

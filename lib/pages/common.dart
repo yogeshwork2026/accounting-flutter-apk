@@ -142,6 +142,12 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
   /// edited row on an earlier page is not left on screen
   dynamic keepPage(dynamic page) {
     final v = store.dataVersion;
+    // round 162: a page that is not in front (a page opened over it, e.g. Party Summary or a ledger, or a page kept for
+    // Back) keeps the rows it has loaded – only the page it is on is read again – so Back finds it as it was left
+    if (_pv != -1 && v != _pv && !_inFront()) {
+      _pv = v;
+      return page;
+    }
     // round 65: desktop page numbers – an edit or delete keeps you on the page you were on
     if (!scrollPaging) {
       _pv = v;
@@ -153,6 +159,12 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
     }
     _pv = v;
     return 1;
+  }
+
+  bool _inFront() {
+    if (!TickerMode.valuesOf(context).enabled) return false;
+    final r = ModalRoute.of(context);
+    return r == null || r.isCurrent;
   }
 
   /// runs [f] once for every new [key] (and again after any save anywhere in the app)
