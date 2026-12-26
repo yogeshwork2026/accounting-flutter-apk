@@ -1012,7 +1012,11 @@ class _DocFormState extends State<DocForm> {
   }
 
   /// round 156: Party-Wise Product Rates – on a challan, the party's own rate of the product (else null)
-  double? partyRateOf(dynamic pid) => kind == 'challan' && party.isNotEmpty ? PartyRates.rateOf(party, pid) : null;
+  /// round 165: an Exclusive GST challan takes the party's Excluding-GST rate first, otherwise the Including-GST rate
+  double? partyRateOf(dynamic pid) => kind == 'challan' && party.isNotEmpty ? PartyRates.rateOf(party, pid, inc: bill == 'GST' ? inc : null) : null;
+
+  /// round 165: Inclusive / Exclusive picked by hand (or an existing challan opened) – the party's rates no longer pick it
+  late bool _incTouched = init != null;
 
   double? rateOf(M d, dynamic pid) {
     final p = prod(d, pid);
@@ -1111,11 +1115,19 @@ class _DocFormState extends State<DocForm> {
   /// is filled again – the new party's own rate, else the selling price. Called at the start of build.
   String _rpParty = '';
   int _rpGen = -1;
+  bool? _rpInc;
   void _syncPartyRates() {
     if (kind != 'challan') return;
-    if (_rpParty == party && _rpGen == PartyRates.changed.value) return;
+    // round 165: the GST type follows the party's rates of the products on the challan – only Excluding-GST rates →
+    // Exclusive, Including or both → Inclusive – until Inclusive / Exclusive is picked by hand
+    if (bill == 'GST' && !_incTouched && party.isNotEmpty) {
+      final want = PartyRates.incFor(party, items.where((l) => truthy(l['pid'])).map((l) => l['pid']));
+      if (want != null && want != inc) inc = want;
+    }
+    if (_rpParty == party && _rpGen == PartyRates.changed.value && _rpInc == inc) return;
     _rpParty = party;
     _rpGen = PartyRates.changed.value;
+    _rpInc = inc;
     final d = db;
     var any = false;
     final n = [
@@ -1591,6 +1603,7 @@ class _DocFormState extends State<DocForm> {
                             (v) => setState(() {
                               switchMode(bill, v); // round 29: ₹100 Inclusive ⇄ ₹84.75 Exclusive
                               inc = v;
+                              _incTouched = true; // round 165
                             }),
                             lockInc: lockInc,
                           ),

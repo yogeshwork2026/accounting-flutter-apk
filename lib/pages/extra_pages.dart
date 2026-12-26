@@ -12,6 +12,7 @@ import '../core/insert_vch.dart';
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../app/ctl.dart';
@@ -1035,6 +1036,12 @@ const STATES = [
   'Lakshadweep', 'Puducherry',
 ];
 // round 110: bank details and terms are saved on Settings › Printing Setup (not with the profile, so neither overwrites the other)
+const _settingsTabs = [
+  ['profile', 'Company profile', 'Building'],
+  ['banks', 'Bank, OD & UPI accounts', 'Landmark'],
+  ['godowns', 'Godowns', 'Package'],
+  ['printing', 'Settings', 'Printer'], // round 111: renamed from Printing Setup › Printing, WhatsApp messages, GST data API
+];
 const _CO_FIELDS = ['name', 'phone', 'phone2', 'email', 'website', 'gst', 'pan', 'address', 'city', 'state', 'pincode'];
 
 class SettingsPage extends StatefulWidget {
@@ -1050,19 +1057,32 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      HScroll(
-        thin: true,
-        child: TabsBar(
-          v: tab,
-          c: (v) => setState(() => tab = v),
-          o: const [
-            ['profile', 'Company profile', 'Building'],
-            ['banks', 'Bank, OD & UPI accounts', 'Landmark'],
-            ['godowns', 'Godowns', 'Package'],
-            ['printing', 'Settings', 'Printer'], // round 111: renamed from Printing Setup › Printing, WhatsApp messages, GST data API
-          ],
-        ),
-      ),
+      // round 167: every section is always in view – on a phone the four tabs sit in two rows (the sideways-scrolling tab
+      // row hid Godowns and Settings), on a wide screen one row as before
+      if (isPhone(context) || MediaQuery.sizeOf(context).width < 900) // a narrow desktop window too
+        LayoutBuilder(builder: (_, cons) => Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final o in _settingsTabs)
+            SizedBox(width: (cons.maxWidth - 8) / 2, child: Material(
+              key: ValueKey('setTab-${o[0]}'),
+              color: tab == o[0] ? C.acSoft : C.card,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: tab == o[0] ? C.ac : C.bdCard)),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                mouseCursor: kClick,
+                onTap: () => setState(() => tab = o[0]),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  child: Row(children: [
+                    Ic(o[2], size: 16, color: tab == o[0] ? C.acIc : C.tx2),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(o[1], maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: FontWeight.w600, color: tab == o[0] ? C.acTx : C.tx))),
+                  ]),
+                ),
+              ),
+            )),
+        ]))
+      else
+        HScroll(thin: true, child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: _settingsTabs)),
       const SizedBox(height: 12),
       if (tab == 'profile') const CompanyProfile(),
       if (tab == 'banks') const BankAccounts(),

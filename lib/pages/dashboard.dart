@@ -440,7 +440,7 @@ void openDueDebtors(String title, List<M> rows) {
           Empty(t: 'No party found', s: 'No debtor here matches "${q.trim()}".')
         else
           Tbl(
-            h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount due'],
+            h: const ['Debtor', 'Area', 'Days due', 'Oldest unpaid', 'Amount'],
             numCols: const {2, 4},
             // round 158: the ledger opens ON TOP of the Due Debtors list (it stays open), so Back goes
             // Party Ledger → Due Debtors → Dashboard, one step at a time

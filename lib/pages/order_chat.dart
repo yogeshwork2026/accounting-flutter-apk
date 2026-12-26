@@ -482,6 +482,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
   }
 
   // ── actions on a message ──
+  /// round 167: Copy – the message text exactly as written (line breaks, spaces); a photo / file message: its caption
+  Future<void> copyMessage(M m) async {
+    final t = copyTextOf(m);
+    if (t.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: t));
+    notify('Message copied', 'ok');
+  }
+
   Future<void> _delete(M m) async {
     final yes = await confirmBox('Delete this message?', 'It is removed from $title for everyone.');
     if (!yes) return;
@@ -814,6 +822,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
       const SizedBox(height: 8),
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         dispatchBtn,
+        // round 167: Copy – the whole message text, line breaks and spacing as written
+        if (copyTextOf(m).isNotEmpty)
+          _SmallBtn(key: ValueKey('ocCopy-$id'), focusable: false, icon: 'Copy', label: phone ? '' : 'Copy', onTap: () => copyMessage(m), tip: 'Copy this message'),
         if (canDelete) _SmallBtn(focusable: false, icon: 'Pencil', label: phone ? '' : 'Edit', onTap: () => _edit(m), tip: 'Edit this message'),
         if (canDelete) _SmallBtn(focusable: false, icon: 'Trash', label: phone ? '' : 'Delete', onTap: () => _delete(m), tip: 'Delete this message'),
       ]),
@@ -1766,4 +1777,14 @@ class _DispatchThreadState extends State<_DispatchThread> {
           );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, banner, list, actions, bar]);
   }
+}
+
+/// round 167: the text the Copy button of an order message copies – the message as typed (never trimmed inside, so
+/// line breaks and spacing stay), else the caption(s) of its photo / file
+String copyTextOf(M m) {
+  final t = str(m['text']);
+  if (t.trim().isNotEmpty) return t;
+  final f = m['file'] is Map ? asMap(m['file']) : const <String, dynamic>{};
+  final caps = [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])].where((c) => c.trim().isNotEmpty).toList();
+  return caps.join('\n');
 }

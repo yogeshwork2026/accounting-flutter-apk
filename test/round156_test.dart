@@ -128,42 +128,82 @@ void main() {
   });
 
   for (final phone in [false, true]) {
-    testWidgets('Party-Wise Product Rates page: default rate filled, saved rate shown, Edit and Save (${phone ? 'phone' : 'computer'})', (t) async {
+    testWidgets('Party-Wise Product Rates (round 167): party → its own page (category, All products, ticked rows, Back / Save at the bottom); saved list → party page with ⋮ (${phone ? 'phone' : 'computer'})', (t) async {
       await http.runWithClient(() async {
-        await show(t, const PartyRatesPage(PageArgs()), phone: phone);
+        await show(t, const PartyRatesPage(PageArgs()), phone: phone, h: 1400);
         await settle(t);
-        for (final l in ['Party', 'Product Category', 'Product', 'Rate (₹)']) {
-          expect(find.textContaining(l, findRichText: true), findsWidgets, reason: l);
-        }
+        expect(find.textContaining('Select Party', findRichText: true), findsWidgets);
         expect(find.textContaining('Saved party rates · 1'), findsOneWidget);
-        final st = t.state<PartyRatesPageState>(find.byType(PartyRatesPage));
-        // Shah Plywood + Gurjan Ply (no party rate) → the product's default rate ₹100
-        st.setParty('b');
-        st.setProduct('x1');
-        await t.pump();
-        expect(st.rate, '100');
-        expect(st.editId, '');
-        // Sharma Traders + Gurjan Ply → its saved rate ₹92 (Save changes that row)
-        st.setParty('a');
-        await t.pump();
-        expect(st.rate, '92');
-        expect(st.editId, 'r1');
-        // the category filter: Hardware leaves only Hinges in the list, so Gurjan Ply is cleared
+        // picking a party opens its own page
+        t.state<PartyRatesPageState>(find.byType(PartyRatesPage)).pickParty('a');
+        await settle(t);
+        expect(find.byType(PartyRateEditor), findsOneWidget);
+        expect(find.byKey(const ValueKey('preParty')), findsOneWidget);
+        expect(find.text('Sharma Traders'), findsWidgets);
+        expect(find.byKey(const ValueKey('preSave')), findsOneWidget);
+        expect(find.byKey(const ValueKey('preBack')), findsOneWidget);
+        expect(find.text('Rate set'), findsOneWidget, reason: 'Gurjan Ply already has a rate for Sharma Traders');
+        expect(find.textContaining('PROD'), findsNothing, reason: 'no product code under the name');
+        final st = t.state<PartyRateEditorState>(find.byType(PartyRateEditor));
+        // Back / Save stay at the bottom of the screen
+        final h = t.view.physicalSize.height;
+        expect(t.getBottomLeft(find.byKey(const ValueKey('preSave'))).dy, greaterThan(h - 120));
+        // category + "All products of this category"
         st.setCat('c2');
         await t.pump();
-        expect(st.productOpts.map((o) => o[0]).toList(), ['x2']);
-        expect(st.product, '');
-        st.setCat('');
-        // Edit from the list loads the row into the form
-        st.edit(st.shown.first);
+        expect(st.productList.map((p) => p['id']).toList(), ['x2']);
+        expect(find.byKey(const ValueKey('preAll')), findsOneWidget);
+        await t.tap(find.textContaining('All products of'));
         await t.pump();
-        expect([st.party, st.product, st.rate, st.editId], ['a', 'x1', '92', 'r1']);
-        expect(find.text('Edit party rate'), findsOneWidget);
-        st.rate = '95';
-        await st.save();
+        st.setState(() => st.allExc = '35');
+        expect(st.changedRows.map((r) => '${r['product']}::${r['rateExc']}').toList(), ['x2::35']);
+        st.setState(() => st.allCat = false);
+        st.setCat('');
+        await t.pump();
+        // a configured product is prefilled; left as it is, it is not sent again
+        st.tick('x1', true);
+        expect(st.sel['x1'], {'inc': '92', 'exc': ''});
+        expect(st.changedRows, isEmpty);
+        st.tick('x2', true);
+        st.setRate('x2', 'exc', '35');
+        st.setRate('x1', 'exc', '80');
+        await t.pump();
+        expect(find.byKey(const ValueKey('preInc-x2')), findsOneWidget);
+        expect(find.byKey(const ValueKey('preExc-x2')), findsOneWidget);
+        expect(t.takeException(), isNull, reason: 'ticked');
+        await st.saveAll();
+        await settle(t);
+        expect(sent.single, startsWith('POST '));
+        final body = jsonDecode(sent.single.substring(5)) as Map;
+        expect(body['party'], 'a');
+        expect((body['rows'] as List).map((r) => '${r['product']}:${r['rateInc']}:${r['rateExc']}').toSet(), {'x1:92:80', 'x2::35'});
+        expect(st.sel, isEmpty);
+        // round 168: a successful save goes to the party's saved list; Back from there → the first page
+        expect(find.byType(PartyRateEditor), findsNothing);
+        expect(find.byType(PartyRatesOfParty), findsOneWidget);
+        await t.binding.handlePopRoute();
+        await settle(t);
+        expect(find.byType(PartyRatesOfParty), findsNothing);
+        expect(find.byType(PartyRatesPage), findsOneWidget);
+        // the saved list: a party opens its products page, each with a ⋮ menu (Edit / Delete)
+        sent.clear();
+        await t.tap(find.byKey(const ValueKey('prParty-a')));
+        await settle(t);
+        expect(find.byType(PartyRatesOfParty), findsOneWidget);
+        expect(find.byKey(const ValueKey('prMenu-r1')), findsOneWidget);
+        expect(find.textContaining('Incl. GST'), findsWidgets);
+        final ps = t.state<PartyRatesOfPartyState>(find.byType(PartyRatesOfParty));
+        await ps.saveEdit(ps.rowsOf('').single, '95', '81');
         await settle(t);
         expect(sent.single, startsWith('PUT '));
-        expect(sent.single, contains('"rate":"95"'));
+        expect(sent.single, contains('"rateInc":"95"'));
+        expect(sent.single, contains('"rateExc":"81"'));
+        expect(ps.rowsOf('c2'), isEmpty, reason: 'category dropdown');
+        // Back goes one page back (to the first page), not further
+        await t.binding.handlePopRoute();
+        await settle(t);
+        expect(find.byType(PartyRatesOfParty), findsNothing);
+        expect(find.byType(PartyRatesPage), findsOneWidget);
         expect(t.takeException(), isNull);
         await t.pump(const Duration(seconds: 5));
       }, server);
@@ -242,7 +282,7 @@ void main() {
     }, server);
   });
 
-  testWidgets('Party ledger: All = complete balance; Till Yesterday = GST / STP / Total as on that date; another page → back to All', (t) async {
+  testWidgets('Party ledger: All = complete balance; All · Custom only; another page → back to All', (t) async {
     Api.bookView.value = 'all';
     await http.runWithClient(() async {
       await show(t, const PartyLedger(id: 'a'), h: 1200);
@@ -251,12 +291,24 @@ void main() {
       expect(shows('₹1,500.00 Dr'), isTrue, reason: 'All: complete Total balance');
       expect(shows('₹500.00 Dr'), isTrue, reason: 'All: complete STP balance');
       expect(find.byKey(const ValueKey('plAsOn-ALL')), findsNothing);
-      await t.tap(find.descendant(of: find.byKey(const ValueKey('plPer')), matching: find.text('Till Yesterday')));
+      // round 168: Till Today / Till Yesterday are gone (All · Custom); ⋮ on the same row
+      expect(find.text('Till Yesterday'), findsNothing);
+      expect(find.text('Till Today'), findsNothing);
+      expect(find.byKey(const ValueKey('plMenu')), findsOneWidget);
+      // round 167: Custom – a calendar (a pop-up) over the ledger keeps the dates; another page on top resets them
+      await t.tap(find.descendant(of: find.byKey(const ValueKey('plPer')), matching: find.text('Custom')));
       await settle(t);
-      expect(shows('₹900.00 Dr'), isTrue, reason: 'Total as on yesterday');
-      expect(shows('₹700.00 Dr'), isTrue, reason: 'GST as on yesterday');
-      expect(shows('₹200.00 Dr'), isTrue, reason: 'STP as on yesterday');
-      expect(find.byKey(const ValueKey('plAsOn-ALL')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plFrom')), findsOneWidget);
+      showDialog(context: navKey.currentContext!, builder: (_) => const AlertDialog(content: Text('calendar')));
+      await settle(t);
+      navKey.currentState!.pop();
+      await settle(t);
+      expect(find.byKey(const ValueKey('plFrom')), findsOneWidget, reason: 'still Custom after the calendar closed');
+      navKey.currentState!.push(MaterialPageRoute(builder: (_) => const Scaffold(body: Text('entry'))));
+      await settle(t);
+      navKey.currentState!.pop();
+      await settle(t);
+      expect(find.byKey(const ValueKey('plFrom')), findsNothing, reason: 'back from another page: All again');
       // another page opens (the menu) → the ledger is back to All
       ctl.pageKey++;
       ctl.notifyListeners();

@@ -14,6 +14,7 @@ import 'common.dart';
 import 'details.dart' show openChallanNo, openDetail;
 import 'party_summary.dart' show Paged, openPartySummary;
 import 'stock.dart' show productMenu;
+import 'product_ledger.dart' show openProductLedger;
 
 /// opens the Product Summary page of product [id] ([name] for the title when the app does not have the product yet)
 Future<void> openProductSummary(dynamic id, {String? name, M? row}) {
@@ -162,7 +163,8 @@ class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
           c: (v) => stepTo(() => f = {'from': str(v['from']), 'to': str(v['to'])}),
           compactDates: true,
           defaults: const {'from': '', 'to': ''},
-          children: [_menu()],
+          // round 165: the Product Ledger (every stock movement) beside the dates, and in the ⋮ menu
+          children: [IconBtn('BookMarked', key: const ValueKey('psLedger'), tip: 'Product Ledger', box: Z.hIn, border: true, onTap: () => openProductLedger(widget.id, name: str(_prod['name']).ifEmpty(widget.name))), _menu()],
         ),
         TabsBar(v: tab, c: (t) => stepTo(() => tab = t), o: _tabs),
         SizedBox(height: phone ? 8 : 12),
@@ -174,14 +176,23 @@ class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
   /// round 164: ⋮ beside the dates – Edit, Adjust Stock, Price, Share Stock, Delete
   Widget _menu() {
     final row = {...?widget.row, 'id': widget.id, 'name': str(_prod['name']).ifEmpty(widget.name)};
-    if (sum['overview'] is Map && widget.row?['stock'] == null) row['stock'] = asMap(sum['overview'])['stock'];
-    final items = productMenu(
+    // round 167: the stock / cost as the server has them NOW (the summary is loaded again after each save) – the row the
+    // list opened this page with is old after an edit, and Edit must open with the saved values
+    if (sum['overview'] is Map && str(f['to']).isEmpty) {
+      final o = asMap(sum['overview']);
+      if (o['stock'] != null) row['stock'] = o['stock'];
+      if (o['avgCost'] != null) row['avgCost'] = o['avgCost'];
+    }
+    final items = [
+      Btn('Product Ledger', icon: 'BookMarked', onTap: () => openProductLedger(widget.id, name: str(row['name']))),
+      ...productMenu(
       row,
       changed: () => setS(() => _v++),
       deleted: () {
         if (mounted) Navigator.of(context).maybePop();
       },
-    );
+    ),
+    ];
     return Tooltip(
       message: 'More',
       child: Material(
@@ -265,7 +276,9 @@ class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
       ['HSN', str(p['hsn']).ifEmpty('–')],
       ['GST', '${numStr(n0(p['gst'] ?? 18))}%'],
       ['In Stock', _q(st)],
-      ['Selling Price (SP)', m(p['sell'])],
+      // round 165: the selling price as saved (it includes GST), and without the GST
+      ['Selling Price (SP) incl. GST', m(p['sell'])],
+      ['Selling Price (SP) excl. GST', n0(p['sell']) > 0 ? money(r2(n0(p['sell']) / (1 + n0(p['gst'] ?? 18) / 100))) : '–'],
       ['Cost Price (CP)', m(cp)],
       ['Stock Value', money(r2(st * cp))],
       if (n0(p['obQty']) > 0) ['Opening Stock', '${_q(p['obQty'])} @ ${money(p['obRate'])}'],

@@ -812,9 +812,12 @@ class AppCard extends StatelessWidget {
                         child: Ic(icon, size: 14, color: C.acIc),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        title!,
-                        style: ts(size: Z.fs + 1.5, w: FontWeight.w600),
+                      // round 167: a long title wraps on a narrow screen (it ran past the edge)
+                      Flexible(
+                        child: Text(
+                          title!,
+                          style: ts(size: Z.fs + 1.5, w: FontWeight.w600),
+                        ),
                       ),
                     ],
                   ),
@@ -5850,6 +5853,7 @@ Future<R?> openModal<R>(
   bool barrier = true,
   Widget Function(BuildContext ctx)? foot,
   Widget Function(Widget title)? titleWrap, // round 95: e.g. the Dashboard "Filters" title opens the GST / GST + STP choice
+  bool ownScroll = false, // round 165: a page whose content scrolls by itself (see ModalPage.ownScroll)
 }) {
   if (page) {
     // round 21: when a pop-up (dialog / sheet) is already open on top, the new page opens above it, not inside the
@@ -5864,6 +5868,7 @@ Future<R?> openModal<R>(
           wide: wide,
           maxWidth: maxWidth,
           foot: foot == null ? null : Builder(builder: foot),
+          ownScroll: ownScroll,
           child: Builder(builder: build),
         ),
         transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
@@ -6029,7 +6034,10 @@ class ModalPage extends StatelessWidget {
   final double? maxWidth;
   final Widget child;
   final Widget? foot;
-  const ModalPage({super.key, required this.title, this.wide = false, this.maxWidth, required this.child, this.foot});
+  /// round 165: the child scrolls by itself (a list under a fixed header, e.g. the Product Ledger) – the page gives it
+  /// the height that is left instead of wrapping it in a scroll
+  final bool ownScroll;
+  const ModalPage({super.key, required this.title, this.wide = false, this.maxWidth, required this.child, this.foot, this.ownScroll = false});
   @override
   Widget build(BuildContext context) {
     final ic = iconFor(title)[0];
@@ -6062,10 +6070,12 @@ class ModalPage extends StatelessWidget {
         ),
         body: FormScope(
           id: context,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(8, 10, 8, foot != null ? 16 : 40 + MediaQuery.viewPaddingOf(context).bottom),
-            child: child,
-          ),
+          child: ownScroll
+              ? Padding(padding: const EdgeInsets.fromLTRB(8, 10, 8, 0), child: child)
+              : SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(8, 10, 8, foot != null ? 16 : 40 + MediaQuery.viewPaddingOf(context).bottom),
+                  child: child,
+                ),
         ),
         bottomNavigationBar: foot == null ? bar : _FootBar(child: foot!),
       ));
@@ -6108,15 +6118,25 @@ class ModalPage extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 40),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)),
-                        child: child,
-                      ),
-                    ),
-                  ),
+                  child: ownScroll
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)),
+                              child: child,
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 40),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: maxWidth ?? (wide ? 1260 : 880)),
+                              child: child,
+                            ),
+                          ),
+                        ),
                 ),
                 if (foot != null)
                   _FootBar(

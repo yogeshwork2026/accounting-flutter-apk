@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../core/api.dart';
 import '../core/js.dart';
+import '../core/logic.dart' show autoCatalogModules;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'superadmin_storage.dart' show superApi;
@@ -92,7 +93,10 @@ class ModuleAccessEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mods = maps(catalog['modules']), cards = maps(catalog['cards']), tpls = maps(catalog['templates']);
+    final mods0 = maps(catalog['modules']), cards = maps(catalog['cards']), tpls = maps(catalog['templates']);
+    // round 167: every page of the app that no listed module covers is listed too, by itself (a new page needs no
+    // change here or on the server)
+    final mods = [...mods0, ...autoCatalogModules(mods0)];
     final groups = <String, List<M>>{};
     for (final m in mods) {
       groups.putIfAbsent(str(m['group']).ifEmpty('Other'), () => []).add(m);

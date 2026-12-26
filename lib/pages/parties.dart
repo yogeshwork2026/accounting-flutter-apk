@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'share_statement.dart'; // round 133
 import 'party_areas.dart'; // round 153
+import 'pending_summary.dart' show openPendingSummary; // round 168
 
 import '../app/ctl.dart';
 import '../core/insert_vch.dart';
@@ -313,7 +314,12 @@ class _PartyFormState extends State<PartyForm> {
     for (final x in ['creditLimit', 'creditDays', 'dob', 'anniversary', 'altMobile', 'altMobile2']) {
       f[x] = f[x] == null ? '' : str(f[x]);
     }
+    // round 165: the URP (Unregistered Person) box – ticked for a party with no GST number
+    f['urp'] = truthy(init?['urp']) || str(f['gst']).trim().isEmpty;
   }
+
+  /// round 165: URP not ticked = a registered party: the GST number must be filled in
+  M urpErr(bool show) => show && f['urp'] != true && str(f['gst']).trim().isEmpty ? {'gst': 'Enter the GST number, or tick URP (Unregistered Person)'} : {};
 
   void s(String key, String v) {
     setState(
@@ -325,6 +331,8 @@ class _PartyFormState extends State<PartyForm> {
     );
     // round 106: a full, valid GSTIN → fetch its registered company details; cleared → URP again
     if (key == 'gst') {
+      // round 165: a GST number typed → registered (URP off); cleared → URP again
+      setState(() => f['urp'] = str(f['gst']).trim().isEmpty);
       if (str(f['gst']).length == 15) {
         _fetchGst();
       } else if (_gstMsg.isNotEmpty || _gstBusy) {
@@ -369,7 +377,7 @@ class _PartyFormState extends State<PartyForm> {
   void onSave() {
     if (_saved) return;
     setState(() => sh = true);
-    final errs = {...partyErr(f, db, true), ...obErrs(true)};
+    final errs = {...partyErr(f, db, true), ...urpErr(true), ...obErrs(true)};
     if (errs.isNotEmpty) {
       final ob = errs.keys.where((x) => x.startsWith('ob')).firstOrNull;
       return notify(
@@ -400,7 +408,7 @@ class _PartyFormState extends State<PartyForm> {
       'altMobile2': str(f['altMobile2']).trim(),
       'email': str(f['email']).trim(),
       'gst': str(f['gst']).trim().toUpperCase(),
-      'urp': str(f['gst']).trim().isEmpty, // round 106: no GST number → URP (Unregistered Person)
+      'urp': f['urp'] == true || str(f['gst']).trim().isEmpty, // round 106: no GST number → URP; round 165: or URP ticked
       'address': str(f['address']).trim(),
       'city': str(f['city']).trim(), // round 111
       'state': str(f['state']).trim(),
@@ -418,7 +426,7 @@ class _PartyFormState extends State<PartyForm> {
   @override
   Widget build(BuildContext context) {
     final type = str(f['type']).ifEmpty(defaultType);
-    final e = {...partyErr(f, db, sh), ...obErrs(sh)};
+    final e = {...partyErr(f, db, sh), ...urpErr(sh), ...obErrs(sh)};
     String? er(String k) => e[k] == null ? null : str(e[k]);
     final okG = truthy(f['gst']) && e['gst'] == null ? 'Valid GSTIN · state code ${stateOf(f['gst'])}' : '';
     final okM = truthy(f['mobile']) && e['mobile'] == null ? 'Valid 10-digit mobile number' : '';
@@ -436,13 +444,48 @@ class _PartyFormState extends State<PartyForm> {
           FormSec(
             ic: 'FileText',
             t: 'GST registration',
-            d: 'Optional · a GSTIN fills the company name; without one the party is URP (Unregistered Person)',
+            d: 'A GSTIN fills the company name',
             cols: 2, // round 107: GST number and Company name on one line
+            fullRow: const [0],
+            // round 167: only the status beside the title; the URP box has its own row below (box on the left)
             action: KeyedSubtree(
               key: const ValueKey('partyUrpTag'),
-              child: truthy(f['gst']) ? toneTag('GST registered', 'ok') : toneTag('URP · Unregistered', 'warn'),
+              child: f['urp'] == true ? toneTag('URP', 'warn') : toneTag('GST registered', 'ok'),
             ),
             children: [
+              // round 165: a URP box – ticked: the GST number is optional; not ticked: a registered party, GST number needed.
+              // round 167: the box on the left, its label beside it and a short note under the label
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InkWell(
+                  key: const ValueKey('partyUrp'),
+                  mouseCursor: kClick,
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => f['urp'] = f['urp'] != true),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(
+                      width: 32,
+                      height: 28,
+                      child: Checkbox(value: f['urp'] == true, onChanged: (v) => setState(() => f['urp'] = v == true), activeColor: C.ac, mouseCursor: kClick, visualDensity: VisualDensity.compact),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('URP (Unregistered Person)', style: ts(w: FontWeight.w600)),
+                          Text(
+                            'Tick when the party has no GST number. Not ticked: the GST number is required.',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: ts(size: 12, color: C.mu),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               Fld(
                 l: 'GST number',
@@ -454,7 +497,9 @@ class _PartyFormState extends State<PartyForm> {
                 ph: 'e.g. 22ABCDE1234F1Z5',
                 hint: _gstMsg.isNotEmpty && !_gstBad && !_gstBusy
                     ? _gstMsg
-                    : 'Optional · 15 characters; the first 2 digits are the state code. Leave empty for URP',
+                    : f['urp'] == true
+                    ? 'Optional for a URP party · 15 characters; the first 2 digits are the state code'
+                    : 'Required for a registered party · 15 characters; the first 2 digits are the state code',
                 autoFocus: true,
               ),
               if (_gstBusy || (_gstBad && _gstMsg.isNotEmpty))
@@ -1341,25 +1386,25 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   String _pk = '';
   int lp = 1; // round 66: the desktop page shown
   M? get data => t.loaded ? t.meta : null;
-  // round 131: the period – All, Till Today, Till Yesterday or a Custom From / To range
+  // round 131: the period – All or a Custom From / To range
   String per = 'all', cFrom = '', cTo = '';
   bool _perPicked = false; // round 146: Custom was just picked – the From date takes the keyboard
   (String, String) get _range => switch (per) {
-        'today' => ('', today()),
-        'yday' => ('', ymd(DateTime.parse(today()).subtract(const Duration(days: 1)))),
-        'custom' => (cFrom, cTo),
+        'custom' => (cFrom, cTo), // round 168: Till Today / Till Yesterday are gone – All or Custom
         _ => ('', ''),
       };
   M get _params => {'account': 'P:${widget.id}', 'bill': f == 'ALL' ? '' : f, 'order': 'asc', if (_range.$1.isNotEmpty) 'from': _range.$1, if (_range.$2.isNotEmpty) 'to': _range.$2};
 
-  /// round 131: the period bar – All · Till Today · Till Yesterday · Custom (From / To), with the balance brought
+  /// round 131: the period bar – All · Custom (From / To), with the balance brought
   /// forward and the closing balance of the period
   Widget _periodBar(String Function(double) crdr) {
     final (a, b) = _range;
     final phone = isPhone(context);
+    // round 168: ⋮ on the right of the same row – Pending Summary
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         // round 146 (desktop app): Tab reaches each choice (Enter / Space picks it); picking Custom puts the keyboard
         // in the From date, where the date is typed (5, 5/3, 05/03/2026) or picked (Space / F4); Tab goes on to To
         FocusTraversalGroup(
@@ -1368,8 +1413,6 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                 per = v;
               }), o: const [
             ['all', 'All'],
-            ['today', 'Till Today'],
-            ['yday', 'Till Yesterday'],
             ['custom', 'Custom'],
           ]),
         ),
@@ -1388,6 +1431,18 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
             ].join(' · '),
             style: ts(size: 12.5, w: FontWeight.w600, color: C.tx2),
           ),
+        ])),
+        PopupMenuButton<String>(
+          key: const ValueKey('plMenu'),
+          tooltip: 'More',
+          icon: Ic('MoreVertical', size: 20, color: C.tx2),
+          onSelected: (v) {
+            if (v == 'pending') openPendingSummary(widget.id, name: str((store.db == null ? null : partyById(store.db!, widget.id))?['name']));
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(key: const ValueKey('plPending'), value: 'pending', child: Row(children: [Ic('FileText', size: 15, color: C.tx2), const SizedBox(width: 10), Text('Pending Summary', style: ts())])),
+          ],
+        ),
       ]),
     );
   }
@@ -1396,8 +1451,33 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     setS(() {});
   }
 
+  bool _wasFront = true, _coverPopup = false;
   @override
   Widget build(BuildContext context) {
+    // round 165: back on the ledger after another page was opened on top of it (an entry, a summary …) → the dates go
+    // back to the default (All) and the ledger loads again, as when it opens
+    final front = ModalRoute.of(context)?.isCurrent ?? true;
+    // round 167: a pop-up over the ledger (the From / To calendar, a menu, a dialog) is not "another page" – the custom
+    // dates stay (before, closing the calendar reset them to All, so a custom range could not be picked)
+    if (!front && _wasFront) {
+      Route<dynamic>? top;
+      Navigator.maybeOf(context)?.popUntil((r) {
+        top = r;
+        return true;
+      });
+      _coverPopup = top is PopupRoute || (top is ModalRoute && !(top as ModalRoute).opaque);
+    }
+    if (front && !_wasFront && !_coverPopup && (per != 'all' || cFrom.isNotEmpty || cTo.isNotEmpty)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          per = 'all';
+          cFrom = cTo = '';
+          lp = 1;
+        });
+      });
+    }
+    _wasFront = front;
     return ListenableBuilder(listenable: store, builder: (_, __) => _build());
   }
 
@@ -1407,7 +1487,9 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
   Widget _balCards(double gstB, double cashB, double totB, String Function(double) crdr) {
     final phone = isPhone(context);
     // round 156: a period with an end date – the cards are the balances as on that date (said under each amount)
-    final end = _range.$2, asOn = end.isEmpty ? '' : 'as on ${fmtD(end)}';
+    // round 165: with a From date the cards are the balance of the period – said under each amount
+    final st = _range.$1, end = _range.$2;
+    final asOn = st.isNotEmpty ? '${fmtD(st)} – ${end.isEmpty ? 'today' : fmtD(end)}' : end.isEmpty ? '' : 'as on ${fmtD(end)}';
     Widget card(String k, String label, String ic, double b) {
       final on = f == k;
       return Expanded(
@@ -1534,7 +1616,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
                         .trim(),
                 debit: n0(row['debit']),
                 credit: n0(row['credit']),
-                balance: n0(row['balance']),
+                // round 165: no running "Bal …" line under each entry's amount (the cards and Opening / Closing say it)
+                balance: null,
                 billTag: truthy(row['bill']) ? billTag(str(row['bill'])) : null,
                 onTap: () => openTxn({...row, 'partyId': widget.id}), // round 21 (127: with this ledger's party)
                 onEdit: _canEdit(row) ? () => editLedgerTxn({...row, 'partyId': widget.id}) : null, // round 87: Admin – the edit waits on Approvals
@@ -1608,7 +1691,8 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     // round 156: All → the complete outstanding balance; Till Today / Till Yesterday / Custom → the GST, STP and Total
     // balance as on the period's end date (worked out on the server: rangeBalances)
     final rb = asMap(data?['rangeBalances']);
-    final pb = _range.$2.isNotEmpty && rb.isNotEmpty && str(rb['to']) == _range.$2 ? rb : asMap(data?['partyBalances']);
+    // round 165: a Custom range with a From date → the balance of that period only (the cards change with the dates)
+    final pb = (_range.$1.isNotEmpty || _range.$2.isNotEmpty) && rb.isNotEmpty && str(rb['to']) == _range.$2 && str(rb['from']) == _range.$1 ? rb : asMap(data?['partyBalances']);
     final gstB = pb['gst'] != null ? n0(pb['gst']) : bal(db, a, 'GST');
     final totB = pb['total'] != null ? n0(pb['total']) : bal(db, a);
     final cashB = pb['cash'] != null ? n0(pb['cash']) : r2(totB - gstB);

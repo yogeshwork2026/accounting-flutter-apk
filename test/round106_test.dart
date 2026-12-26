@@ -143,7 +143,7 @@ void main() {
     expect(t.getTopLeft(gst).dy, t.getTopLeft(co).dy);
     expect(t.getTopLeft(gst).dx, lessThan(t.getTopLeft(co).dx));
     expect(t.getTopLeft(co).dy, lessThan(t.getTopLeft(name).dy));
-    expect(find.text('URP · Unregistered'), findsOneWidget);
+    expect(find.text('URP'), findsOneWidget);
     await t.enterText(name, 'Ramesh Hardware');
     await t.enterText(find.widgetWithText(TextField, '10-digit mobile number'), '9876543210');
     await t.enterText(find.widgetWithText(TextField, 'Full street address, shop / office / warehouse location'), 'Station Road');
@@ -199,7 +199,7 @@ void main() {
       // cleared → URP again
       await t.enterText(gst, '');
       await t.pump();
-      expect(find.text('URP · Unregistered'), findsOneWidget);
+      expect(find.text('URP'), findsOneWidget);
     }, server);
   });
 

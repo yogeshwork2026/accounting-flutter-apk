@@ -3,6 +3,7 @@ import 'package:hugeicons/hugeicons.dart';
 
 const Map<String, List<List<dynamic>>> kHuge = {
   'LayoutDashboard': HugeIcons.strokeRoundedDashboardSquare01,
+  'Copy': HugeIcons.strokeRoundedCopy01, // round 167: Copy on the order chat messages
   'MessageCircle': HugeIcons.strokeRoundedBubbleChat, // round 81: Pending Orders / SPH Orders
   // round 131: challan Activity / WhatsApp Activity
   'History': HugeIcons.strokeRoundedWorkHistory,

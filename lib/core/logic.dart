@@ -123,6 +123,37 @@ List<String> r45Default() => [
     for (final a in e.value.split('')) '$a.${e.key}',
 ];
 
+/// round 167: a page of the menu that no module above covers gets a module of its own, BY ITSELF – a "View" row on
+/// Users › Permissions and a row on the Super Admin's Module access – so a page added to the software later never needs
+/// its permission added by hand. Key: 'pg_' + the page name (e.g. 'pg_party_wise_product_rates').
+/// Not listed: the pages every user has, and the Admin's own pages (the server lets only the Admin use them).
+const ALWAYS_PAGES = {'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', 'Pending Orders', 'SPH Orders'};
+const ADMIN_ONLY_PAGES = {'Users', 'Settings', 'WhatsApp Activity'};
+String pageModKey(String page) => 'pg_${page.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '')}';
+bool isPageMod(String key) => key.startsWith('pg_');
+
+/// the pages of the menu that no module covers (each becomes its own module)
+List<String> autoPages() {
+  final covered = {for (final m in R45_MODULES) ...(m[2] as List).cast<String>()};
+  return [for (final p in TABS['admin']!) if (!covered.contains(p) && !ALWAYS_PAGES.contains(p) && !ADMIN_ONLY_PAGES.contains(p)) p];
+}
+
+/// Users › Permissions rows: the modules above and, after them, one per uncovered page ([key, label, pages])
+List<List<dynamic>> get permModules => [
+      ...R45_MODULES,
+      for (final p in autoPages()) [pageModKey(p), p, [p]],
+    ];
+
+/// the Super Admin's Module access rows for the uncovered pages – [catalog] is the server's list; a page it already
+/// lists (by its pages) is not added again
+List<M> autoCatalogModules(List<M> catalog) {
+  final listed = {for (final m in catalog) ...asList(m['pages']).map(str)};
+  return [
+    for (final p in TABS['admin']!)
+      if (!listed.contains(p) && !ALWAYS_PAGES.contains(p) && p != 'Settings') {'key': pageModKey(p), 'label': p, 'group': 'Other pages', 'pages': [p], 'auto': true, 'note': 'Added by itself (a page with no module of its own)'},
+  ];
+}
+
 /// round 56: every module – a Manager's add, edit or delete of any entry waits for the Admin's approval
 final APPROVAL_MODULES = {for (final m in R45_MODULES) m[0] as String};
 
@@ -152,10 +183,10 @@ M _shopMods(M? u) => asMap(u?['modules']);
 const NO_MODULE = 'This module is not enabled for your shop. Please contact the Super Admin.';
 bool _offIn(M? u, String list, String key) => asList(_shopMods(u)[list]).map(str).contains(key);
 bool shopModOn(M? u, String key) => !_offIn(u, 'off', key);
-bool shopPageOn(M? u, String page) => !_offIn(u, 'pagesOff', page);
+bool shopPageOn(M? u, String page) => !_offIn(u, 'pagesOff', page) && !_offIn(u, 'off', pageModKey(page)); // round 167: + a page's own module
 bool shopCardOn(M? u, String card) => !_offIn(u, 'cardsOff', card);
 bool shopTplOn(M? u, String kind) => !_offIn(u, 'waTplOff', kind);
-bool shopPermOn(M? u, String mod) => !_offIn(u, 'permsOff', mod);
+bool shopPermOn(M? u, String mod) => !_offIn(u, 'permsOff', mod) && !(isPageMod(mod) && _offIn(u, 'off', mod));
 bool shopCustom(M? u) => str(_shopMods(u)['mode']) == 'custom';
 
 bool canOrder(M? u, String grp) {
@@ -197,7 +228,7 @@ List<String> pagesOf(M u, [M? db]) {
   // round 140: a page of a module the Super Admin turned off for the shop is nobody's (not even the Admin's)
   if (isAdmin(u)) return TABS['admin']!.where((p) => shopPageOn(u, p)).toList();
   final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', if (canOrder(u, 'pending')) 'Pending Orders', if (canOrder(u, 'sph')) 'SPH Orders'}; // round 81/84: the order chats (Dashboard card ticks)
-  for (final m in R45_MODULES) {
+  for (final m in permModules) {
     if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
   }
   return TABS['admin']!.where((p) => set.contains(p) && shopPageOn(u, p)).toList();

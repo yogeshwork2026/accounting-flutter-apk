@@ -196,10 +196,10 @@ void main() {
     await http.runWithClient(() async {
       await desk(t, const SingleChildScrollView(child: PartyLedger(id: 'a')));
       await settle(t);
-      // the keyboard on "All", then Tab, Tab, Tab
+      // the keyboard on "All", then Tab (round 168: All · Custom only)
       Focus.of(t.element(find.descendant(of: find.byKey(const ValueKey('plPer')), matching: find.text('All')))).requestFocus();
       await t.pump();
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 1; i++) {
         await t.sendKeyEvent(LogicalKeyboardKey.tab);
         await t.pump();
       }

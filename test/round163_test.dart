@@ -59,7 +59,7 @@ void main() {
         await r156.settle(t);
         expect(find.text('1025 Sf'), findsWidgets);
         // round 164: one line-by-line list, each detail once
-        for (final k in ['In Stock', 'Selling Price (SP)', 'Cost Price (CP)', 'Stock Value', 'Product Code', 'Category', 'Unit', 'HSN', 'GST', 'Total Net Sales', 'Min Rate', 'Max Rate', 'No of Invoices']) {
+        for (final k in ['In Stock', 'Selling Price (SP) incl. GST', 'Selling Price (SP) excl. GST', 'Cost Price (CP)', 'Stock Value', 'Product Code', 'Category', 'Unit', 'HSN', 'GST', 'Total Net Sales', 'Min Rate', 'Max Rate', 'No of Invoices']) {
           expect(find.text(k), findsOneWidget, reason: k);
         }
         expect(find.text('PROD-003'), findsOneWidget);
@@ -67,7 +67,7 @@ void main() {
         // ⋮ beside the dates: Edit, Adjust Stock, Price, Share Stock, Delete
         await t.tap(find.byKey(const ValueKey('psMore')));
         await r156.settle(t);
-        for (final k in ['Edit', 'Adjust Stock', 'Price', 'Share Stock', 'Delete']) {
+        for (final k in ['Edit', 'Product Ledger', 'Adjust Stock', 'Share Stock', 'Delete']) {
           expect(find.text(k), findsOneWidget, reason: k);
         }
         await t.tapAt(const Offset(5, 5));

@@ -232,7 +232,8 @@ class _ProductFormState extends State<ProductForm> {
     if (init != null) {
       final t = deepCopy(db) as M;
       setObStock(t, init!['id'], adjustedObQty, targetRate);
-      if (stockQty(t, init!['id']) < 0) return notify('Stock cannot be negative: more has already been sold');
+      // round 165: the Admin may set any stock, also below zero (e.g. -2 when more was sold than entered)
+      if (!isAdmin(ctl.me) && stockQty(t, init!['id']) < 0) return notify('Stock cannot be negative: more has already been sold');
     }
     void apply(M d) {
       if (init != null) {
@@ -265,10 +266,12 @@ class _ProductFormState extends State<ProductForm> {
       });
       return;
     }
-    store.upSlice(apply);
+    // round 167: the page behind (Product Summary, Products list) loads again only once the server has the change, so
+    // the next Edit opens with the saved values (before: it loaded at once and kept the old stock / rate)
+    final done = widget.done;
+    store.upSlice(apply).then((_) => done(), onError: (_) => done());
     notify('Saved product ${rec['name']}');
     Navigator.of(context).pop();
-    widget.done();
   }
 
   @override
@@ -505,7 +508,8 @@ class _StockPageState extends State<StockPage> with Refetch {
       final a = adj;
       if (a == null) return;
       final target = str(a['qty']).isEmpty ? 0.0 : double.tryParse(str(a['qty']));
-      if (target == null || target < 0) return notify('Quantity must be 0 or more');
+      if (target == null) return notify('Enter a valid quantity');
+      if (target < 0 && !isAdmin(ctl.me)) return notify('Quantity must be 0 or more'); // round 165: the Admin may go below 0
       final newSell = str(a['sell']).isEmpty ? '' : r2(num0(a['sell']).toDouble());
       if (newSell is double && newSell < 0) return notify('Enter a valid selling price');
       if (!await stockReady()) return; // round 120: the new stock is worked out from the server's totals
@@ -516,7 +520,7 @@ class _StockPageState extends State<StockPage> with Refetch {
       final rate = p['avgCost'] != null && n0(p['avgCost']) > 0 ? n0(p['avgCost']) : (n0(inDb['obRate']) != 0 ? n0(inDb['obRate']) : avg(db, id));
       final t = deepCopy(db) as M;
       setObStock(t, id, adjusted, rate);
-      if (stockQty(t, id) < 0) return notify('Stock cannot be negative: more has already been sold');
+      if (!isAdmin(ctl.me) && stockQty(t, id) < 0) return notify('Stock cannot be negative: more has already been sold');
       setState(() => adjBusy = true);
       try {
         await store.upSlice((d) {
@@ -963,8 +967,9 @@ double _stockNow(M p) => p['stock'] != null ? n0(p['stock']) : (store.db == null
 /// round 164: save a new stock qty and / or selling price of [p] (as Adjust on the Products & Stock page). True when saved.
 Future<bool> saveProductAdj(M p, String qty, String sell) async {
   final target = qty.trim().isEmpty ? 0.0 : double.tryParse(qty.trim());
-  if (target == null || target < 0) {
-    notify('Quantity must be 0 or more');
+  // round 165: the Admin may set any stock, also below zero
+  if (target == null || (target < 0 && !isAdmin(ctl.me))) {
+    notify(target == null ? 'Enter a valid quantity' : 'Quantity must be 0 or more');
     return false;
   }
   final newSell = sell.trim().isEmpty ? '' : r2(num0(sell).toDouble());
@@ -980,7 +985,7 @@ Future<bool> saveProductAdj(M p, String qty, String sell) async {
   final rate = p['avgCost'] != null && n0(p['avgCost']) > 0 ? n0(p['avgCost']) : (n0(inDb['obRate']) != 0 ? n0(inDb['obRate']) : avg(db, id));
   final t = deepCopy(db) as M;
   setObStock(t, id, adjusted, rate);
-  if (stockQty(t, id) < 0) {
+  if (!isAdmin(ctl.me) && stockQty(t, id) < 0) {
     notify('Stock cannot be negative: more has already been sold');
     return false;
   }
@@ -1072,7 +1077,7 @@ List<Btn> productMenu(M p0, {VoidCallback? changed, VoidCallback? deleted}) {
         openModal((ctx) => ProductForm(init: _bookP(p0), done: () => changed?.call()), title: 'Edit product: ${p['name']}', page: true, wide: true);
       }),
     if (pe) Btn('Adjust Stock', icon: 'Sliders', onTap: () => adjust('qty')),
-    if (pe) Btn('Price', icon: 'IndianRupee', onTap: () => adjust('sell')),
+    // round 165: no Price item (the selling price is changed in Edit)
     Btn('Share Stock', icon: 'Share2', onTap: () {
       final x = _bookP(p0), db = store.db;
       if (db == null) return;

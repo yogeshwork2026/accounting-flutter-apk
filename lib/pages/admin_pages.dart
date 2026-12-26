@@ -321,7 +321,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
     final on = <String>{...(saved.contains(R45) ? saved : r45Default()).where((p) => p != R45 && p != R84)};
     // round 84: Dashboard cards – ticked until the Admin saves them once (as before)
     if (!saved.contains(R84)) on.addAll([for (final c in ORDER_CARDS) 'v.${c[0]}']);
-    final keys = [for (final m in R45_MODULES) m[0] as String];
+    final keys = [for (final m in permModules) m[0] as String]; // round 167: + a module per uncovered page
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               Text('Tick what ${u['name']} may do in each module. Add = make a new entry, View = see the page, Edit = change an entry, Delete = remove an entry. Each tick works on its own. '
@@ -337,7 +337,9 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Select all', onTap: () => ss(() {
                       for (final k in keys) {
-                        for (final a in R45_ACTS) on.add('${a[0]}.$k');
+                        for (final a in R45_ACTS) {
+                          if (!isPageMod(k) || a[0] == 'v') on.add('${a[0]}.$k');
+                        }
                       }
                       for (final c in ORDER_CARDS) {
                         on.add('v.${c[0]}');
@@ -349,11 +351,16 @@ class _UsersPageState extends State<UsersPage> with Refetch {
               // round 92: STP is a row of the table, just below Bank Details, with View only (v.stp = STP_PERM)
               PermTable(
                 // round 140: only the modules the Super Admin allows this shop
-                rows: [for (final m in R45_MODULES) if (shopPermOn(ctl.me, m[0] as String)) [m[0] as String, m[1] as String], if (shopPermOn(ctl.me, 'stp')) const ['stp', 'STP']],
+                // round 167: after them, a View row for each page that has no module of its own (added by itself)
+                rows: [
+                  for (final m in R45_MODULES) if (shopPermOn(ctl.me, m[0] as String)) [m[0] as String, m[1] as String],
+                  if (shopPermOn(ctl.me, 'stp')) const ['stp', 'STP'],
+                  for (final p in autoPages()) if (shopPermOn(ctl.me, pageModKey(p)) && shopPageOn(ctl.me, p)) [pageModKey(p), p],
+                ],
                 on: on,
                 approval: APPROVAL_MODULES,
-                only: const {'stp': {'v'}},
-                notes: const {'stp': 'View = may open GST + STP (asks the login password)'},
+                only: {'stp': const {'v'}, for (final p in autoPages()) pageModKey(p): const {'v'}},
+                notes: {'stp': 'View = may open GST + STP (asks the login password)', for (final p in autoPages()) pageModKey(p): 'View = may open this page'},
                 onChange: (k, act, v) => ss(() => v ? on.add('$act.$k') : on.remove('$act.$k')),
               ),
               const SizedBox(height: 14),
