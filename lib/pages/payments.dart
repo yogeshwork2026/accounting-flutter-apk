@@ -55,12 +55,23 @@ String _alName(M x) => x['adjOf'] != null
     ? 'General entry'
     : '${str(asMap(x['c'])['no'])}${x['adj'] != null ? ' (adjusted by ${x['adj']})' : ''}';
 
+/// round 169: a challan's whole amount (GST part + STP part) – the Total its page shows
+double billTotalOf(M c) {
+  final k = calc(c);
+  return r2(k.total + k.stp);
+}
+
 /// round 38: an "Advance adjustment" entry (dr = cr = the party) moves no money: it only uses an advance on dues
 bool isAdvAdj(M v) => v['type'] == 'Receipt' && v['dr'] == v['cr'] && str(v['dr']).startsWith('P:');
 
 String clearedText(M r) {
   final al = maps(r['al']);
-  final t = al.map((x) => '${_alName(x)} ${money(x['amt'])}').toList();
+  // round 169: a challan part-paid by this receipt shows "of <its whole amount>", so the figure matches the bill it opens
+  final t = al.map((x) {
+    final c = x['adjOf'] == null ? asMap(x['c']) : const <String, dynamic>{};
+    final whole = c.isNotEmpty ? billTotalOf(c) : 0.0;
+    return '${_alName(x)} ${money(x['amt'])}${c.isNotEmpty && (whole - n0(x['amt'])).abs() > 0.005 ? ' of ${money(whole)}' : ''}';
+  }).toList();
   final left = r2(n0(r['amt']) - sum(al, (x) => n0(x['amt'])));
   final memo = isAdvAdj(asMap(r['v']));
   return [...t, if (left > 0.005) memo ? 'Not used ${money(left)}' : 'Advance ${money(left)}'].join(' · ').ifEmpty('–');
@@ -99,11 +110,14 @@ String modeText(M db, M? v) {
   return m + (truthy(v['chq']) ? ' · chq ${v['chq']}' : '');
 }
 
-/// round 153: a party's default account for its Payments / Receipts – its Account Name (STP → the STP account), else GST
+/// round 153: a party's default account for its Payments / Receipts – its Account Name (STP → the STP account)
+/// round 169: a party with no Account Name gets no account picked by itself ('' – the user picks one). The GST-only
+/// view has only the GST account, so it is still GST there.
 String partyDefaultAcct(M db, String party) {
-  if (party.isEmpty) return 'GST';
-  final p = partyById(db, party);
-  return str(p?['account']).toUpperCase() == 'STP' && !Api.gstOnly ? 'CASH' : 'GST';
+  if (Api.gstOnly) return 'GST';
+  if (party.isEmpty) return '';
+  final a = str(partyById(db, party)?['account']).toUpperCase();
+  return a == 'STP' ? 'CASH' : a == 'GST' ? 'GST' : '';
 }
 
 /// round 153: the warning under the Account of a Payment / Receipt when the account picked has a ₹0.00 balance and the
@@ -141,10 +155,54 @@ String receiptAutoAmount(M db, String party, String bill) {
   return o > 0.005 ? numStr(o) : '';
 }
 
+/// round 169: what is still due on challan [c] in account [bill] (GST / CASH = STP), after every receipt and adjustment
+double challanDueOn(M db, M c, String bill) {
+  final amt = billAmt(c, bill);
+  if (!(amt > 0.005)) return 0;
+  var paid = 0.0;
+  partyAlloc(db, str(c['party']), bill).out.forEach((_, l) {
+    for (final x in l) {
+      if (x['c'] is Map && eqId((x['c'] as Map)['id'], c['id'])) paid += n0(x['amt']);
+    }
+  });
+  return math.max(0, r2(amt - paid));
+}
+
+/// round 169: Challans › Approved › ⋮ › Collect Payment – the Receipt form filled with the challan, its party, the
+/// account with money due and the amount still due on it. The receipt saved is linked to the challan (forCh): it clears
+/// that challan first, and what is over goes to the oldest dues as usual.
+Future<void> openCollectPayment(M c0) async {
+  final party = str(c0['party']);
+  if (party.isEmpty) return notify('This challan has no party');
+  if (!await store.need(parties: [party])) return;
+  final db = store.db!;
+  final c = challansOf(db).where((h) => eqId(h['id'], c0['id'])).firstOrNull ?? c0;
+  final own = billOf(c) == 'GST' || Api.gstOnly ? 'GST' : 'CASH';
+  // the challan's own account, or its STP part when only that is still due
+  final bill = challanDueOn(db, c, own) <= 0.005 && own == 'GST' && !Api.gstOnly && challanDueOn(db, c, 'CASH') > 0.005 ? 'CASH' : own;
+  final due = challanDueOn(db, c, bill);
+  await openModal(
+    (ctx) => ReceiptForm(
+      init: {
+        'party': party,
+        'bill': bill,
+        'amt': due > 0.005 ? numStr(due) : '',
+        'note': 'Received for ${str(c['no'])}',
+        'forCh': str(c['id']),
+        'chNo': str(c['no']),
+      },
+      done: () => Navigator.of(ctx).pop(),
+    ),
+    title: 'Collect payment · ${str(c['no'])}',
+    maxWidth: 760,
+  );
+}
+
 /// New receipt form: on the Receipt page and from the Create menu
 class ReceiptForm extends StatefulWidget {
   final VoidCallback? done;
   final M? init; // round 46: the form filled from a request on the Pending tab (party, bill, date, amt, mode, chq, note)
+  // round 169: + forCh / chNo – Collect Payment on a challan (the receipt is linked to that challan)
   final VoidCallback? saved; // round 148: called only after a save (done is also called by Cancel)
   final bool startOnSave; // round 149: a converted entry opens with the keyboard on Save (Enter saves)
   const ReceiptForm({super.key, this.done, this.init, this.saved, this.startOnSave = false});
@@ -172,15 +230,29 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
     return x;
   }
   bool sh = false;
+  /// round 169: the challan this receipt is for (Collect Payment), while its party is still the one picked
+  M? get _forCh {
+    final id = str(f['forCh']);
+    if (id.isEmpty) return null;
+    final c = challansOf(db).where((h) => eqId(h['id'], id)).firstOrNull;
+    return c != null && eqId(c['party'], f['party']) ? c : null;
+  }
+  String _autoAmt() {
+    final c = _forCh;
+    if (c == null) return receiptAutoAmount(db, str(f['party']), str(f['bill']));
+    final d = challanDueOn(db, c, str(f['bill']));
+    return d > 0.005 ? numStr(d) : '';
+  }
   // round 105: the Amount follows the party's outstanding of the account picked until the user types an amount
   late bool _amtAuto = str(f['amt']).trim().isEmpty;
   void set(String k, String v) => setState(() {
         f[k] = v;
-        // round 153: a party picked → its default account (Account Name; GST when not set). It can still be changed.
+        // round 153: a party picked → its default account (Account Name). It can still be changed.
+        // round 169: no Account Name → no account picked; the user picks GST or STP
         if (k == 'party' && v.isNotEmpty) f['bill'] = partyDefaultAcct(db, v);
         if (k == 'amt') _amtAuto = false;
         if ((k == 'party' || k == 'bill') && (_amtAuto || str(f['amt']).trim().isEmpty)) {
-          f['amt'] = receiptAutoAmount(db, str(f['party']), str(f['bill']));
+          f['amt'] = _autoAmt();
           _amtAuto = true;
         }
       });
@@ -190,9 +262,9 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
     final party = str(f['party']), bill = str(f['bill']), mode = str(f['mode']);
     // round 119: the customer's own rows (dues, advance, what the receipt clears)
     needParty([party], () {
-      if (_amtAuto && str(f['party']) == party) f['amt'] = receiptAutoAmount(db, party, str(f['bill']));
+      if (_amtAuto && str(f['party']) == party) f['amt'] = _autoAmt();
     });
-    final out = party.isNotEmpty ? outstanding(db, party, bill) : 0.0, ob = party.isNotEmpty ? obDue(db, party, bill) : 0.0;
+    final out = party.isNotEmpty && bill.isNotEmpty ? outstanding(db, party, bill) : 0.0, ob = party.isNotEmpty && bill.isNotEmpty ? obDue(db, party, bill) : 0.0; // round 169: no account picked yet → 0
     final amtE = vAmt(f['amt'], req: sh);
     final advInfo = party.isNotEmpty ? partyAdvanceBreakdown(db, party) : {'gst': 0, 'cash': 0, 'total': 0};
     final isAdv = mode.startsWith('Advance');
@@ -207,12 +279,14 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
           ...V('Receipt', mode, 'P:$party', a, str(f['note']).trim().ifEmpty(mode == 'Cheque' ? 'Cheque received' : 'Received'), rno([]), bill),
           'date': f['date'],
           if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+          if (_forCh != null) 'forCh': str(_forCh!['id']), // round 169: linked to the challan of Collect Payment
         };
     final pv = party.isNotEmpty && a > 0 && !isAdv ? _preview(db, mk()) : null;
+    final forCh = _forCh, chDue = forCh != null ? challanDueOn(db, forCh, bill) : 0.0;
 
     void reset() {
       setState(() {
-        f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? (Api.gstOnly ? '' : 'Cash') : mode};
+        f = {..._blank(), 'party': party, 'bill': bill, 'date': f['date'], 'mode': mode == 'Cheque' || isAdv ? (Api.gstOnly ? '' : 'Cash') : mode}; // round 169: no challan link any more
         sh = false;
         _amtAuto = true; // round 105: the next receipt starts with what is still due
         f['amt'] = receiptAutoAmount(db, party, bill);
@@ -252,6 +326,7 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
             ...V('Receipt', remMode, 'P:$party', remBal, '${note.ifEmpty('Received')} (${money(advUsed)} from advance)', rno(advVs), bill),
             'date': f['date'],
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+            if (_forCh != null) 'forCh': str(_forCh!['id']), // round 169
           };
           store.upSlice((d) => (d['vouchers'] as List).addAll([...advVs, remV]));
           notify('Received ${money(remBal)} in ${acc(db, remMode)} + ${money(advUsed)} from advance · ${pname(db, party)}');
@@ -280,6 +355,20 @@ class _ReceiptFormState extends State<ReceiptForm> with NeedParty {
         });
 
     return EntryKeys(onSave: save, onCancel: cancel, startOnSave: widget.startOnSave, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      // round 169: Collect Payment – the challan this receipt is for
+      if (str(f['forCh']).isNotEmpty)
+        Container(
+          key: const ValueKey('rcptForChallan'),
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(color: forCh != null ? C.okBg : C.warnBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: (forCh != null ? C.ok : C.warn).withValues(alpha: .35))),
+          child: Text(
+            forCh != null
+                ? 'Challan ${str(forCh['no'])} · Amount ${money(calc(forCh).total + calc(forCh).stp)} · Due on this account ${money(chDue)}'
+                : 'Another customer is picked – this receipt will not be linked to challan ${str(f['chNo'])}',
+            style: ts(size: 13, w: FontWeight.w600, color: forCh != null ? C.ok : C.warn),
+          ),
+        ),
       Grid(cols: 3, children: [
         // round 32: a selection page with Debtors and Creditors (type shown) instead of the dropdown
         PartyBox(l: 'Customer', req: true, v: party, c: (v) => set('party', v), title: 'Select customer', prefer: 'Customer'),
@@ -1054,6 +1143,7 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
         return;
       }
       if (against.isEmpty) return notify('Select against');
+      if (against == 'ACC' && str(f['bill']).isEmpty) return notify('Select the account'); // round 169: none picked by itself
       if (str(f['date']).isEmpty) return notify('Select the date');
       for (var i = 0; i < rows.length; i++) {
         final r = rows[i], n = rows.length > 1 ? ' (payment ${i + 1})' : '';
@@ -1181,8 +1271,9 @@ class _PaymentFormState extends State<PaymentForm> with NeedParty {
                   (against.startsWith('OB:') && (ob2[against.substring(3)] ?? 0) > 0.005) ||
                   (against.startsWith('I:') && open2.any((i) => 'I:${i['no']}' == against));
               setState(() {
-                // round 153: the supplier's default account (Account Name; GST when not set) – it can still be changed
-                final defBill = v.isNotEmpty ? partyDefaultAcct(db, v) : str(f['bill']).ifEmpty('GST');
+                // round 153: the supplier's default account (Account Name) – it can still be changed
+                // round 169: no Account Name → no account picked; the user picks one
+                final defBill = v.isNotEmpty ? partyDefaultAcct(db, v) : str(f['bill']);
                 if (editing) {
                   f = {...f, 'party': v, 'against': agOk ? against : defAgainst, 'bill': defBill};
                 } else {

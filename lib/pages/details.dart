@@ -20,7 +20,7 @@ import 'party_summary.dart' show openPartySummary;
 import 'bilty.dart' show viewBilty, openBiltyEditor, canBilty;
 import 'entry_tabs.dart' show printEntry;
 import 'challans.dart' show ReturnForm;
-import 'payments.dart' show duplicateMoneyVoucher, modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment, convertMoneyVoucher;
+import 'payments.dart' show billTotalOf, duplicateMoneyVoucher, modeText, openRcptView, openPayView, supAgainst, rcptRow, openEditRcpt, openEditPay, openDeposit, deleteReceipt, deletePayment, convertMoneyVoucher;
 import 'books.dart' show HeadEntryForm;
 import 'statement.dart' show openBottomForm;
 import 'transfers.dart' show TransferForm, GeneralEntryForm;
@@ -1224,7 +1224,12 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           [
             toneTag(cust ? 'Debtor (customer)' : 'Creditor (supplier)', cust ? 'ok' : 'warn'),
             // round 106: GST registered (its GSTIN) or URP – Unregistered Person
-            partyUrp(p) ? toneTag('URP · Unregistered', 'warn') : toneTag('GST registered', 'ok', icon: 'CheckCircle'),
+            // round 169: no GST number and URP not ticked → "GST number missing"
+            partyUrp(p)
+                ? toneTag('URP · Unregistered', 'warn')
+                : str(p['gst']).trim().isEmpty
+                ? toneTag('GST number missing', 'bad')
+                : toneTag('GST registered', 'ok', icon: 'CheckCircle'),
             // round 131: 30 days orange, more than 40 red, more than 50 blinking, 60 locked (Debtors and Creditors)
             if (dueStop(db, id).isNotEmpty)
               Blink(child: toneTag('Due ${dueAge(db, id)} days · account locked', 'bad', icon: 'Lock'))
@@ -1277,7 +1282,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           ['Name', str(p['name'])],
           // round 106: GST number, company name and URP status
           ['GST number', str(p['gst']).toUpperCase().ifEmpty('Not entered')],
-          ['GST status', partyUrp(p) ? 'URP – Unregistered Person' : 'Registered · state code ${str(p['gst']).substring(0, 2)}'],
+          ['GST status', partyUrp(p) ? 'URP – Unregistered Person' : str(p['gst']).trim().isEmpty ? 'GST number missing (URP not ticked)' : 'Registered · state code ${str(p['gst']).substring(0, 2)}'], // round 169
           ['Company', str(p['company'])],
           ['Mobile', str(p['mobile'])],
           ['Alternative mobile', [str(p['altMobile']), str(p['altMobile2'])].where((x) => x.isNotEmpty).join(', ')], // round 98
@@ -1879,7 +1884,9 @@ class _DetailPageState extends State<DetailPage> with Refetch {
           _sec(
             'Bills cleared by this receipt',
             Tbl(
-              h: const ['Bill', 'Date', 'Amount'],
+              // round 169: the bill's own amount (what opens on a tap) and the part of it this receipt cleared – shown apart,
+              // so a bill paid by several receipts no longer looks like a bill of the cleared amount
+              h: const ['Bill', 'Date', 'Bill amount', 'Cleared by this receipt'],
               rows: [
                 for (final a in al)
                   [
@@ -1891,6 +1898,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
                         ? 'Opening balance'
                         : '${str(asMap(a['c'])['no'])}${a['adj'] != null ? ' (adjusted by ${a['adj']})' : ''}',
                     truthy(a['ob']) || truthy(a['ge']) || a['adjOf'] != null ? '–' : fmtD(asMap(a['c'])['date']),
+                    a['adjOf'] == null && asMap(a['c']).isNotEmpty ? money(billTotalOf(asMap(a['c']))) : '–',
                     money(a['amt']),
                   ],
               ],

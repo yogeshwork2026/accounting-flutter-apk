@@ -66,10 +66,7 @@ M partyErr(M f, M? db, bool sh) {
     if (g.isNotEmpty) {
       e['gst'] = g;
     } else {
-      // round 36: compared without spaces and case (22abc… = 22ABC…); the server checks again against every party
-      String gk(dynamic x) => str(x).replaceAll(RegExp(r'\s+'), '').toUpperCase();
-      final o = same.where((p) => gk(p['gst']).isNotEmpty && gk(p['gst']) == gk(f['gst'])).firstOrNull;
-      if (o != null) e['gst'] = 'This GSTIN is already used by ${o['name']}';
+      // round 169: the same GSTIN may be saved on several parties (no "already used" check)
     }
   }
   if (t('address').isEmpty && (sh || str(f['address']).isNotEmpty)) e['address'] = 'Address is required';
@@ -81,7 +78,8 @@ M partyErr(M f, M? db, bool sh) {
     final w = AreaList.problem(t('group'));
     if (w.isNotEmpty) e['group'] = w;
   }
-  // round 153: Account Name – GST or STP (optional; empty = GST)
+  // round 153: Account Name – GST or STP (optional); round 169: empty = not set – nothing is picked by itself and the
+  // party is listed under Incomplete Dealers
   if (t('account').isNotEmpty && !const ['GST', 'STP'].contains(t('account'))) e['account'] = 'Pick GST or STP';
   for (final k in ['obG', 'obC']) {
     final v = str(f[k]);
@@ -314,8 +312,9 @@ class _PartyFormState extends State<PartyForm> {
     for (final x in ['creditLimit', 'creditDays', 'dob', 'anniversary', 'altMobile', 'altMobile2']) {
       f[x] = f[x] == null ? '' : str(f[x]);
     }
-    // round 165: the URP (Unregistered Person) box – ticked for a party with no GST number
-    f['urp'] = truthy(init?['urp']) || str(f['gst']).trim().isEmpty;
+    // round 165: the URP (Unregistered Person) box; round 169: only ticked when the party was saved with URP ticked
+    // (a party with no GST number is no longer URP by itself)
+    f['urp'] = truthy(init?['urp']) && str(f['gst']).trim().isEmpty;
   }
 
   /// round 165: URP not ticked = a registered party: the GST number must be filled in
@@ -331,8 +330,8 @@ class _PartyFormState extends State<PartyForm> {
     );
     // round 106: a full, valid GSTIN → fetch its registered company details; cleared → URP again
     if (key == 'gst') {
-      // round 165: a GST number typed → registered (URP off); cleared → URP again
-      setState(() => f['urp'] = str(f['gst']).trim().isEmpty);
+      // round 165: a GST number typed → registered (URP off); round 169: cleared → URP stays off (tick it by hand)
+      if (str(f['gst']).trim().isNotEmpty) setState(() => f['urp'] = false);
       if (str(f['gst']).length == 15) {
         _fetchGst();
       } else if (_gstMsg.isNotEmpty || _gstBusy) {
@@ -408,7 +407,7 @@ class _PartyFormState extends State<PartyForm> {
       'altMobile2': str(f['altMobile2']).trim(),
       'email': str(f['email']).trim(),
       'gst': str(f['gst']).trim().toUpperCase(),
-      'urp': f['urp'] == true || str(f['gst']).trim().isEmpty, // round 106: no GST number → URP; round 165: or URP ticked
+      'urp': f['urp'] == true && str(f['gst']).trim().isEmpty, // round 165: URP ticked; round 169: only when ticked
       'address': str(f['address']).trim(),
       'city': str(f['city']).trim(), // round 111
       'state': str(f['state']).trim(),
@@ -625,13 +624,15 @@ class _PartyFormState extends State<PartyForm> {
                 v: str(f['account']),
                 c: (v) => s('account', v),
                 o: [
-                  const ['', 'Not set (GST by default)'],
+                  const ['', 'Not set – select an account'], // round 169: no GST by default
                   const ['GST', 'GST'],
                   if (!Api.gstOnly || str(f['account']) == 'STP') const ['STP', 'STP'],
                 ],
                 hint: str(f['account']) == 'STP'
                     ? 'Payments and Receipts of this party start on the STP account'
-                    : 'Optional · the default account of its Payments and Receipts (GST when not set)',
+                    : str(f['account']) == 'GST'
+                    ? 'Payments and Receipts of this party start on the GST account'
+                    : 'The default account of its Payments and Receipts · not set: none is picked and the party shows under Incomplete Dealers',
               ),
               Fld(
                 l: 'Address',

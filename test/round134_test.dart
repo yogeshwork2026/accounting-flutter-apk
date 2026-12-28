@@ -82,7 +82,7 @@ void main() {
       await t.pumpWidget(MaterialApp(navigatorKey: navKey, theme: buildTheme(), home: const Scaffold(body: SingleChildScrollView(child: PrintingSetupTab()))));
       await t.pump(const Duration(milliseconds: 300));
       await t.pump(const Duration(milliseconds: 300));
-      expect(find.text('Payment Due Reminder – Mon, Wed, Fri 9:00 AM'), findsOneWidget);
+      expect(find.text('Payment Due Reminder – Tue, Thu, Sat 10:30 AM'), findsOneWidget);
       expect(find.text('payment_due_reminder'), findsOneWidget);
       expect(find.byKey(const ValueKey('waOn-due')), findsOneWidget);
       // round 153: the updated template has no body_5 – no Warm Regards box; it sends the statement PDF

@@ -4,6 +4,7 @@
 //                         date of birth or anniversary date (round 82); round 98: the company name no longer counts
 //   round 165: a missing name, valid mobile number, City / Outside, Area / Category or address (email, birthday and
 //   anniversary no longer count; parties without a GST number are checked too)
+//   round 169: also no GST number with URP not ticked, no Account Name, and every Personal-category Debtor
 //   Incomplete Products – round 98: products without an HSN code, name, selling price; round 111: sq.ft per piece for Sq.Ft products only
 // The lists come from GET /api/reports/pending-actions and are worked out from the same book as the Stock page.
 import 'package:flutter/material.dart';
@@ -116,7 +117,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     } else {
       await csv(
         'incomplete-dealers',
-        ['Code', 'Name', 'Type', 'Mobile', 'City / Outside', 'Area / Category', 'Address', 'Missing'], // round 165
+        ['Code', 'Name', 'Type', 'Mobile', 'City / Outside', 'Area / Category', 'Address', 'GST number', 'Account Name', 'Missing'], // round 165; round 169: + GST, Account Name
         [
           for (final r in l)
             [
@@ -127,6 +128,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
               str(r['loc']),
               str(r['area']),
               str(r['address']),
+              str(r['gst']).ifEmpty(truthy(r['urp']) ? 'URP' : ''),
+              str(r['account']),
               asList(r['missing']).map(str).join(', '),
             ],
         ],
@@ -208,7 +211,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         ? 'Products whose stock has gone below zero. Check the challans and purchases of these products, or adjust the stock.'
         : tab == 'products'
         ? 'Products with a missing HSN code, product name, selling price, or (Sq.Ft products only) sq.ft per piece. Tap one to open it and fill in the details.'
-        : 'Customers and suppliers with a missing name, valid mobile number, City / Outside, Area / Category or address. Tap one to open it and fill in the details.'; // round 165
+        : 'Customers and suppliers with a missing name, valid mobile number, City / Outside, Area / Category, address, GST number (URP not ticked) or Account Name (Personal-category debtors are not listed). Tap one to open it and fill in the details.'; // round 165; round 169
     final loading = busy && lists[tab] == null;
     String sellTx(M r) => r['sell'] == null || n0(r['sell']) <= 0 ? '–' : money(r['sell']);
     // round 111: the sq.ft column is only for Sq.Ft products (their sq.ft per piece); Pcs products show –

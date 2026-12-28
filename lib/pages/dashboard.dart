@@ -9,6 +9,7 @@ import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/store.dart';
 import '../ui/theme.dart';
+import '../ui/icons.dart' show Ic;
 import '../ui/widgets.dart';
 import '../ui/key_nav.dart';
 import 'common.dart';
@@ -21,6 +22,9 @@ String stockTilePage() {
   final a = ctl.allowed();
   return a.contains('Categories') ? 'Categories' : a.contains('Products & Stocks') ? 'Products & Stocks' : 'Dashboard';
 }
+
+/// round 169: the First entry date on the Dashboard (fixed; the server sends the same date)
+const FIRST_ENTRY_DATE = '2026-11-07';
 
 M? _kept; // the filter is kept while the app is open, so coming back shows the same view
 
@@ -203,6 +207,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       FilterBar(v: fl, c: setFl, parties: partiesOf(db), children: const [], compactDates: true, trail: const GlobalSearchButton(), modeMenu: true), // round 89: Search at the right of the filter (desktop and phone) // round 66: From / To on one line (desktop app)
       // round 81: the two order group chats, for every user (Admins and Managers)
       // round 87: the two cards redraw on every count change (live), not only when the Dashboard itself redraws
+      // round 169: First entry date (fixed, 7 Nov) and Last entry date (latest approved Challan / Purchase / Receipt /
+      // Payment / General Entry) on one line under the filters
+      ValueListenableBuilder<String>(valueListenable: Api.bookView, builder: (_, _, _) => _entryDates(context, d)), // round 169: recoloured with the view
       ListenableBuilder(listenable: ctl, builder: (ctx, _) => _orderCards(ctx)),
       const SizedBox(height: 14),
       Sec('Overview${party.isNotEmpty ? ' · ${pname(db, party)}' : ''}'),
@@ -341,7 +348,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
                 ic: 'AlertTriangle', tone: n0(pa['negativeStock']) > 0 ? 'bad' : 'ok', sub: n0(pa['negativeStock']) > 0 ? 'Products with stock below zero' : 'No product below zero', page: 'Pending Actions', on: () => pendingEdit('stock', n0(pa['negativeStock']).toInt())),
             if (shopCardOn(ctl.me, 'incompleteDealers'))
             tile('Incomplete dealers', '${n0(pa['incompleteDealers']).toInt()}',
-                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'GST parties missing phone, email, birthday or anniversary', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
+                ic: 'Users', tone: n0(pa['incompleteDealers']) > 0 ? 'bad' : 'ok', sub: 'Missing mobile, address, GST / URP or Account Name', page: 'Pending Actions', on: () => pendingEdit('dealers', n0(pa['incompleteDealers']).toInt())),
             // round 98: Incomplete products (left) and Waiting for your approval (right), on the next row on a phone
             if (pa.containsKey('incompleteProducts') && shopCardOn(ctl.me, 'incompleteProducts'))
               tile('Incomplete products', '${n0(pa['incompleteProducts']).toInt()}',
@@ -355,6 +362,53 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     // round 40: no challan list at the bottom of the Dashboard (Challans has its own page)
     // round 138 (desktop app): the Challans card has the cursor when the Dashboard opens; ← → ↑ ↓ / Tab move, Enter opens
     return KeyNavScope(initial: 'Challans', quick: DASH_QUICK, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
+  }
+
+  /// round 169: "First entry 07 Nov 2026 · Last entry 28 Dec 2026" under the Dashboard filters. The server works the
+  /// last date out from the whole book (whatever the date / party filter), from approved entries only, so it moves as
+  /// soon as the admin approves a newer entry (the Dashboard reloads on every change).
+  Widget _entryDates(BuildContext context, M? dd) {
+    final phone = isPhone(context);
+    final e = dd == null ? const <String, dynamic>{} : asMap(dd['entryDates']);
+    final first = str(e['first']).ifEmpty(FIRST_ENTRY_DATE);
+    final last = str(e['last']);
+    final lastType = str(e['lastType']);
+    // the last date: "…" while the figures load, "—" when nothing is approved yet (or the server is older than round 169)
+    final lastTxt = dd == null ? '…' : last.isEmpty ? '—' : fmtDate(last);
+    // round 169: the dates take the colour of the AI Assistant button – green in GST, orange in GST + STP (as AiModeButton)
+    final fg = Api.bookView.value == 'all' ? C.warn : C.ok;
+    Widget part(String k, String v, {String? tip}) {
+      final w = Row(mainAxisSize: MainAxisSize.min, children: [
+        Ic('Calendar', size: phone ? 13 : 14, color: fg),
+        SizedBox(width: phone ? 5 : 6),
+        Flexible(
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '$k ', style: ts(size: phone ? 11.5 : 12.5, color: fg, w: FontWeight.w500)),
+              TextSpan(text: v, style: ts(size: phone ? 12 : 13, color: fg, w: FontWeight.w700)),
+            ]),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ]);
+      return tip == null ? w : Tooltip(message: tip, child: w);
+    }
+
+    return Padding(
+      key: const ValueKey('dashEntryDates'),
+      padding: EdgeInsets.only(bottom: phone ? 10 : 12, left: 2, right: 2),
+      child: Row(children: [
+        Expanded(child: Align(alignment: Alignment.centerLeft, child: part('First Entry', fmtDate(first)))),
+        SizedBox(width: phone ? 8 : 14),
+        Expanded(
+          child: Align(
+            alignment: phone ? Alignment.centerRight : Alignment.centerLeft,
+            child: part('Last Entry', lastTxt, tip: lastType.isEmpty ? null : 'Latest approved entry: $lastType'),
+          ),
+        ),
+      ]),
+    );
   }
 
   /// round 81: Pending Orders / SPH Orders – how many orders wait in each group and how many are new for this user

@@ -34,8 +34,11 @@ const CREATE = [
   ['payment', 'Payment'],
   ['general', 'Expense / income / transfer'],
   ['party', 'General entry'],
+  ['fixed', 'Fixed asset'], // round 169: Create fixed asset (the admin; it adds to Capital)
+  ['stockjournal', 'Stock Journal'], // round 169 (Alt + F7)
 ];
 const _CREATE_IC = {
+  'stockjournal': 'Layers',
   'sale': 'Receipt',
   'purchase': 'ShoppingCart',
   'receipt': 'ArrowDownLeft',
@@ -44,6 +47,7 @@ const _CREATE_IC = {
   'party': 'Users',
   'challan': 'FileText',
   'quote': 'FileText',
+  'fixed': 'Building', // round 169
 };
 const _FKEY = {'payment': 'F5', 'receipt': 'F6', 'party': 'F7', 'sale': 'F8', 'purchase': 'F9'};
 
@@ -94,6 +98,8 @@ bool _canCreateKeyOf(M? u, String k) {
     'general' => c('expense') || c('income') || c('transfer'),
     'sale' => c('sales'),
     'quote' => c('quote'),
+    'fixed' => u['role'] == 'admin', // round 169: fixed assets change Capital, so only the admin creates them
+    'stockjournal' => c('product'), // round 169: the Product module's Add tick
     _ => false,
   };
 }
@@ -150,6 +156,7 @@ List<List<String>> createList(M? u) {
     if (c('payment')) ['payment', 'Payment'],
     if (c('expense') || c('income') || c('transfer')) ['general', 'Expense / income / transfer'],
     if (c('general')) ['party', 'General entry'],
+    if (c('product')) ['stockjournal', 'Stock Journal'], // round 169
   ];
 }
 
@@ -438,6 +445,16 @@ class _ShellState extends State<Shell> {
         openCreateKey('transfer');
         return true;
       }
+    }
+    // round 169 (Tally): Alt + F7 – Stock Journal (stock from one product into another, manufacturing, adjustment)
+    if (e.logicalKey == LogicalKeyboardKey.f7 && hw.isAltPressed && !ctrlDown && !hw.isShiftPressed) {
+      if (!canCreateKey('stockjournal')) {
+        notify(NO_ACCESS);
+        return true;
+      }
+      closeOpen();
+      openCreateKey('stockjournal');
+      return true;
     }
     if (e.logicalKey == LogicalKeyboardKey.f1) {
       if (!_keyHelpOpen) _keyHelp();
@@ -2336,6 +2353,7 @@ final KEY_GROUPS = <(String, List<List<String>>)>[
     ['F5', 'Payment. On an open receipt: turn it into a payment (filled in, the keyboard on Save: Enter saves)'],
     ['F6', 'Receipt. On an open payment: turn it into a receipt (filled in, the keyboard on Save: Enter saves)'],
     ['F7', 'Journal: a new General Entry (party to party)'],
+    ['Alt + F7', 'Stock Journal: move stock from one product into another, manufacturing, consumption, stock adjustment'],
     ['F8', 'Sales: a new Sale (without challan)'],
     ['F9', 'Purchase: a new Purchase invoice'],
     ['Ctrl + F8', 'Credit note: the Sale return of the challan that is open'],

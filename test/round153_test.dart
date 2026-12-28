@@ -123,8 +123,9 @@ void main() {
     final db = book();
     expect(partyDefaultAcct(db, 'a'), 'CASH');
     expect(partyDefaultAcct(db, 'b'), 'GST');
-    expect(partyDefaultAcct(db, 'c'), 'GST', reason: 'no Account Name → GST');
-    expect(partyDefaultAcct(db, ''), 'GST');
+    // round 169: no Account Name → no account picked by itself
+    expect(partyDefaultAcct(db, 'c'), '', reason: 'no Account Name → none');
+    expect(partyDefaultAcct(db, ''), '');
   });
 
   testWidgets('₹0.00 warning: only when the account picked is 0 and the other has a balance; it names both', (t) async {

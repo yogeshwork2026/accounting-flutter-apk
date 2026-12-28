@@ -156,7 +156,7 @@ Map<String, List<SearchHit>> searchBook(M db, String q, {int per = 25, Set<Strin
       date: '',
       amount: double.nan,
       row: p,
-      sub: [sup ? 'Creditor' : 'Debtor', if (str(p['mobile']).isNotEmpty) str(p['mobile']), str(p['gst']).isNotEmpty ? str(p['gst']).toUpperCase() : 'URP', if (str(p['company']).isNotEmpty && str(p['company']) != name) str(p['company'])].join(' · '),
+      sub: [sup ? 'Creditor' : 'Debtor', if (str(p['mobile']).isNotEmpty) str(p['mobile']), str(p['gst']).isNotEmpty ? str(p['gst']).toUpperCase() : partyUrp(p) ? 'URP' : 'No GST number' /* round 169 */, if (str(p['company']).isNotEmpty && str(p['company']) != name) str(p['company'])].join(' · '),
     ));
   }
   // Challans (and sales without challan)

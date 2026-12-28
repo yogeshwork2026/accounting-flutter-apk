@@ -543,7 +543,7 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
               ['birthday', 'Birthday'],
               ['anniversary', 'Anniversary'],
               ['statement', 'Statement'], // round 133: Share Statement
-              ['weekly', 'Weekly Statement'], // round 133: every Monday 8:30 AM
+              ['weekly', 'Weekly Statement'], // round 133: every Monday (round 169: 10:00 AM)
             ])),
             if (status.isNotEmpty) Btn('Show all ($status ×)', sm: true, onTap: () => setState(() => status = '')),
             Row(mainAxisSize: MainAxisSize.min, children: [

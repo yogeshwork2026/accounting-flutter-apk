@@ -22,6 +22,7 @@ import 'entry_tabs.dart' show PendingRequests;
 import 'print.dart';
 import 'list_tools.dart';
 import 'challan_activity.dart' show openChallanActivity;
+import 'payments.dart' show openCollectPayment; // round 169
 
 String timeOf(M c) {
   if (!truthy(c['at'])) return '';
@@ -484,10 +485,12 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           if (admin && c['status'] == 'Approved' && !truthy(c['ret'])) ...[
             Btn('Edit', icon: 'Pencil', sm: true, tip: 'Edit this approved challan', onTap: () => _edit(c, true)),
             Btn(
-              'Payments',
+              // round 169: not the same as Collect Payment – this one changes or deletes the receipts already applied to
+              // this challan (amount, mode, cheque no); the name now says so
+              'Edit Payments',
               icon: 'IndianRupee',
               sm: true,
-              tip: 'Change the money received on this challan',
+              tip: 'Change or delete the money already received on this challan',
               onTap: () async {
                 if (!await store.need(parties: [c['party']])) return; // round 119: this party's rows only
                 final h = challansOf(store.db!).where((z) => eqId(z['id'], c['id'])).firstOrNull;
@@ -501,6 +504,13 @@ class _ChallanListState extends State<ChallanList> with Refetch {
               },
             ),
           ],
+          // round 169: Collect Payment – the Receipt form filled with this challan, its party and the amount due; the
+          // receipt is linked to the challan (it clears this challan first)
+          if (c['status'] == 'Approved' && !truthy(c['ret']) && canCreate(ctl.me, store.db, 'receipt'))
+            Btn('Collect Payment', icon: 'Wallet', sm: true, tip: 'Receive money for this challan', onTap: () async {
+              await openCollectPayment(c);
+              _refetch();
+            }),
           if (admin && live(c) && !truthy(c['ret']))
             Btn(
               'Return',
@@ -954,6 +964,7 @@ class _ApproveFormState extends State<ApproveForm> {
             ),
             'date': payOn,
             if (str(f['chq']).trim().isNotEmpty) 'chq': str(f['chq']).trim(),
+            'forCh': cid, // round 169: money received on approval clears this challan (not the oldest one)
           });
         }
         // round 38: an "Advance adjustment" entry (no money moves) uses that much of the party's advance on this challan
@@ -963,6 +974,7 @@ class _ApproveFormState extends State<ApproveForm> {
           (d['vouchers'] as List).add({
             ...V('Receipt', 'P:${c['party']}', 'P:${c['party']}', adjAmt, 'Advance adjusted on ${c['no']}', ano, b),
             'date': dt,
+            'forCh': cid, // round 169: the advance is used on this challan
           });
         }
       }).then((_) {
@@ -1449,6 +1461,7 @@ class _ChallanPayEditState extends State<ChallanPayEdit> {
         ),
         'date': str(a['date']).ifEmpty(today()),
         if (a['mode'] == 'Cheque' && str(a['chq']).trim().isNotEmpty) 'chq': str(a['chq']).trim(),
+        'forCh': str(c['id']), // round 169: money added on this challan's Payments clears this challan
       });
     }
   }

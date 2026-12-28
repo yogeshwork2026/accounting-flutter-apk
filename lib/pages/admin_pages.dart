@@ -64,7 +64,9 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
 
     double got(String b, String md) => n0(asMap(asMap(r['collections'])[b])[md == 'Cash' ? 'cash' : 'bank']);
     final by = asList(r['expByCat']).map(asList).toList(), tot = sum(by, (x) => n0(x.length > 1 ? x[1] : 0));
-    final cash = n0(r['cash']), bank = n0(r['bank']), cap = n0(r['cap']), gstPay = n0(r['gstPay']), D = n0(r['D']), Cc = n0(r['C']);
+    // round 169: the fixed assets created on the Capital page (Dr Fixed assets, Cr Capital)
+    final fa = n0(r['fixedAssets']);
+    final cash = n0(r['cash']), bank = n0(r['bank']), cap = n0(r['cap']) + fa, gstPay = n0(r['gstPay']), D = n0(r['D']), Cc = n0(r['C']);
     final tb = maps(r['tb']);
     final profit = n0(P['profit']);
     // each section: title, header, rows, foot, note
@@ -133,12 +135,13 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           't': 'Assets',
           'h': ['Item', 'Amount'],
           'rows': [
+            if (fa > 0.005) ['Fixed assets', m(fa)], // round 169
             ['STP', m(cash)],
             ['Bank account', m(bank)],
             ['Stock', m(F['stock'])],
             ['Sundry debtors', m(D)]
           ],
-          'foot': ['Total assets', m(cash + bank + n0(F['stock']) + D)],
+          'foot': ['Total assets', m(fa + cash + bank + n0(F['stock']) + D)],
           'note': asOn
         },
         {
@@ -147,12 +150,12 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
           'rows': [
             // round 72: the profit of the earlier financial years is carried to capital; only this year's profit is "Profit"
             if (r['profitPrev'] != null) ...[
-              ['Capital (incl. profit of earlier years ${m(r['profitPrev'])})', m(cap + n0(r['profitPrev']))],
+              ['Capital (incl. profit of earlier years ${m(r['profitPrev'])}${fa > 0.005 ? ' and fixed assets ${m(fa)}' : ''})', m(cap + n0(r['profitPrev']))],
               ['Sundry creditors', m(Cc)],
               ['GST payable', m(gstPay)],
               ['Profit – this financial year', m(r['profitYear'])],
             ] else ...[
-              ['Capital', m(cap)],
+              [fa > 0.005 ? 'Capital (incl. fixed assets ${m(fa)})' : 'Capital', m(cap)],
               ['Sundry creditors', m(Cc)],
               ['GST payable', m(gstPay)],
               ['Profit (retained)', m(F['profit'])],

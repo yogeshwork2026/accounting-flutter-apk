@@ -98,7 +98,7 @@ void main() {
   testWidgets('desktop: saving a Debtor closes only its form – the app stays (no black screen), even on a double click', (t) async {
     await http.runWithClient(() async {
       await desktopShell(t);
-      openPartyEdit(maps(store.db!['parties']).first);
+      openPartyEdit({...maps(store.db!['parties']).first, 'urp': true}); // round 169: no GSTIN → URP must be ticked to save
       await t.pumpAndSettle();
       expect(find.byType(PartyForm), findsOneWidget);
       expect(shellNavKey.currentState!.canPop(), isTrue, reason: 'the form opened inside the shell, under the header');
@@ -123,7 +123,7 @@ void main() {
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(navigatorKey: navKey, home: const Scaffold(body: Text('PHONE HOME'))));
       await t.pump();
-      openPartyEdit(maps(store.db!['parties']).first);
+      openPartyEdit({...maps(store.db!['parties']).first, 'urp': true}); // round 169: no GSTIN → URP must be ticked to save
       await t.pumpAndSettle();
       final st = t.state(find.byType(PartyForm)) as dynamic;
       st.onSave();

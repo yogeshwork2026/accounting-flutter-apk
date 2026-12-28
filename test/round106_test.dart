@@ -123,11 +123,13 @@ void main() {
     expect(find.text('Bank'), findsOneWidget);
   });
 
-  test('URP: a party with no GST number', () {
-    expect(partyUrp({'gst': ''}), isTrue);
-    expect(partyUrp({'gst': '  '}), isTrue);
-    expect(partyUrp({}), isTrue);
-    expect(partyUrp({'gst': '27AAPFU0939F1ZV'}), isFalse);
+  // round 169: URP only when the URP box is ticked (no GST number alone no longer makes a party URP)
+  test('URP: a party with no GST number and URP ticked', () {
+    expect(partyUrp({'gst': '', 'urp': true}), isTrue);
+    expect(partyUrp({'gst': '  ', 'urp': true}), isTrue);
+    expect(partyUrp({}), isFalse);
+    expect(partyUrp({'gst': ''}), isFalse);
+    expect(partyUrp({'gst': '27AAPFU0939F1ZV', 'urp': true}), isFalse);
   });
 
   testWidgets('Debtor form: GST number first, Company name under it, URP when empty, saved without a GST number', (t) async {
@@ -143,6 +145,10 @@ void main() {
     expect(t.getTopLeft(gst).dy, t.getTopLeft(co).dy);
     expect(t.getTopLeft(gst).dx, lessThan(t.getTopLeft(co).dx));
     expect(t.getTopLeft(co).dy, lessThan(t.getTopLeft(name).dy));
+    // round 169: a new party starts with URP not ticked – it is ticked by hand
+    expect(find.text('GST registered'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('partyUrp')));
+    await t.pump();
     expect(find.text('URP'), findsOneWidget);
     await t.enterText(name, 'Ramesh Hardware');
     await t.enterText(find.widgetWithText(TextField, '10-digit mobile number'), '9876543210');
@@ -196,10 +202,10 @@ void main() {
       await t.pump();
       expect(find.textContaining('No GST registration found'), findsOneWidget);
       expect(find.text('Anand Ply (Raipur)'), findsOneWidget);
-      // cleared → URP again
+      // round 169: cleared → URP stays off (it is ticked by hand)
       await t.enterText(gst, '');
       await t.pump();
-      expect(find.text('URP'), findsOneWidget);
+      expect(find.text('URP'), findsNothing);
     }, server);
   });
 
@@ -285,7 +291,7 @@ void main() {
     final r = searchBook(db, 'sharma');
     expect(r['Party']!.single.name, 'Sharma Traders');
     expect(r['Party']!.single.sub, contains('Debtor'));
-    expect(r['Party']!.single.sub, contains('URP'));
+    expect(r['Party']!.single.sub, contains('No GST number')); // round 169: URP only when ticked
     expect(searchBook(db, '98765')['Party']!.single.row['id'], 'a');
     expect(searchBook(db, 'DEB-007')['Party']!.single.row['id'], 'a');
     expect(searchBook(db, '27aapfu')['Party']!.single.row['id'], 'b');

@@ -48,7 +48,8 @@ M mapBook(M full) {
     'settings': maps(full['settings']),
     'logs': maps(full['logs']),
     // round 119: the server's totals of the rows that are not sent (stock, numbers) – read once by the store
-    if (full['stock'] != null) '_tot': {'stock': full['stock'], 'nos': full['nos'], 'bals': full['bals']},
+    // round 169: the whole book carries 'nos' too (the GST-only view leaves the STP entries out, numbers are shared)
+    if (full['stock'] != null || full['nos'] != null) '_tot': {'stock': full['stock'], 'nos': full['nos'], 'bals': full['bals']},
   };
 }
 
@@ -206,9 +207,10 @@ class DataLayer {
               'altMobile2': str(p['altMobile2']),
               'address': str(p['address']),
               'gst': str(p['gst']),
-              'urp': str(p['gst']).trim().isEmpty, // round 106: no GSTIN → URP (the server keeps it too)
+              'urp': truthy(p['urp']) && str(p['gst']).trim().isEmpty, // round 106; round 169: only when ticked (from the server)
               'group': str(p['area'] ?? p['group']),
               'loc': truthy(p['loc']) ? p['loc'] : 'City',
+              if (p['account'] != null) 'account': str(p['account']), // round 169: Account Name kept (empty = not set)
               'code': str(p['code']),
               'creditLimit': p['creditLimit'] == null ? '' : n0(p['creditLimit']),
               'creditDays': p['creditDays'] ?? '',
@@ -291,7 +293,7 @@ class DataLayer {
         if (p['altMobile2'] != null) 'altMobile2': str(p['altMobile2']),
         'address': p['address'],
         'gst': p['gst'],
-        'urp': str(p['gst']).trim().isEmpty, // round 106
+        'urp': p['urp'] == true && str(p['gst']).trim().isEmpty, // round 106; round 169: only when ticked
         'area': truthy(p['group']) ? p['group'] : p['area'],
         'loc': p['loc'],
         if (p['account'] != null) 'account': str(p['account']), // round 153: Account Name (GST | STP | '')
@@ -336,6 +338,8 @@ class DataLayer {
   static List<M> _godownsOf(M? d) => maps(firstSettings(d)?['godowns']);
   static List<M> _catsSorted(dynamic cats) => [...maps(cats).where((c) => !truthy(c['parent'])), ...maps(cats).where((c) => truthy(c['parent']))];
 
+  /// round 169: what an entry sends to the server (a test checks that the Collect Payment link goes with it)
+  static M voucherBody(M v) => _voucherBody(v);
   static M _voucherBody(M v) => {
         'id': v['id'],
         'date': v['date'],
@@ -351,6 +355,7 @@ class DataLayer {
         'vno': v['vno'],
         'against': v['against'],
         'ch': v['ch'],
+        if (v['forCh'] != null) 'forCh': v['forCh'], // round 169: Collect Payment – the challan this receipt is for
         'depBank': normKey(v['depBank']),
         'depOn': v['depOn'],
         'dep': v['dep'],
@@ -561,6 +566,12 @@ class DataLayer {
       // round 38: a receipt / payment number just used on another device: the server gives the next free one
       await _syncUpserts(Api.vouchers, cv, pv, _voucherBody, noKeys: const ['ref', 'vno'], onNoChange: (v, oldNo, newNo) {
         if (v['type'] == 'Receipt' || v['type'] == 'Payment') onNote?.call('${v['type']} number $oldNo was just used on another device – this entry is saved as $newNo');
+        // round 169: the next number goes on from the one the server gave, so the same note does not come again
+        final m = RegExp(r'^(.*?)(\d+)$').firstMatch(newNo);
+        if (m != null) {
+          final n = int.parse(m.group(2)!);
+          if ((noFloor[m.group(1)!] ?? 0) < n) noFloor[m.group(1)!] = n;
+        }
       });
     }
     if (!same(data['quotes'], prev['quotes'])) {
@@ -887,6 +898,7 @@ class AppStore extends ChangeNotifier {
       // round 119: the rest of the book is NOT downloaded any more. Each action loads the rows of the parties it works
       // on (need); the stock and the numbers of everything else come as totals.
       if (!isFull) _rebase(asMap(d['_tot']));
+      if (isFull) _floor(asMap(asMap(d['_tot'])['nos'])); // round 169
     } on ApiError catch (e) {
       if (my != _loadGen) return;
       if (e.auth) {
@@ -1103,6 +1115,14 @@ class AppStore extends ChangeNotifier {
   }
 
   /// the stock and purchase totals of the rows NOT on the phone = server totals − what the phone's rows add up to
+  /// round 169: the highest number used of each prefix on the server, in the whole book (STP entries included)
+  void _floor(M nos) {
+    if (nos.isEmpty) return;
+    noFloor
+      ..clear()
+      ..addAll({for (final e in nos.entries) e.key: n0(e.value).toInt()});
+  }
+
   void _rebase(M tot) {
     if (db == null) return;
     final stock = asMap(tot['stock']), nos = asMap(tot['nos']), bals = asMap(tot['bals']);
@@ -1190,6 +1210,7 @@ class AppStore extends ChangeNotifier {
       if (isFull) {
         full = true;
         _sliced.clear();
+        _floor(asMap(asMap(d['_tot'])['nos'])); // round 169
       } else {
         _rebase(asMap(d['_tot']));
         // round 120: single rows and the opening entries too (they were kept as loaded but no longer on the phone)

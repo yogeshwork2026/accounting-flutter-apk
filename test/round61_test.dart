@@ -109,7 +109,7 @@ void main() {
     t.view.physicalSize = const Size(1200, 2600);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final init = {...partiesOf(d).firstWhere((p) => p['id'] == id), 'obC': '3000'};
+    final init = {...partiesOf(d).firstWhere((p) => p['id'] == id), 'obC': '3000', 'urp': true}; // round 169: no GSTIN → URP ticked
     await t.pumpWidget(MaterialApp(
       home: Scaffold(body: SingleChildScrollView(child: PartyForm(init: init, kind: 'Debtor', save: (f) => saved = f))),
     ));

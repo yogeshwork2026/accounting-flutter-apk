@@ -11,6 +11,7 @@ import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'details.dart' show openChallanNo, openDetail;
+import 'stock_journal.dart' show openStockJournal;
 
 /// opens the Product Ledger of product [id]
 Future<void> openProductLedger(dynamic id, {String? name}) {
@@ -266,6 +267,13 @@ class ProductLedgerState extends State<ProductLedger> {
   }
 
   void _open(M doc, M r) {
+    if (str(doc['kind']) == 'journal') {
+      // round 169: a Stock Journal line – the journal itself
+      Api.api('/stock-journals/${Uri.encodeComponent(str(doc['id']))}').then((j) {
+        if (j is Map) openStockJournal(init: asMap(j));
+      }).catchError((e) => notify(e is ApiError ? e.message : 'Could not open the stock journal', 'bad'));
+      return;
+    }
     if (str(doc['kind']) == 'purchase') {
       openDetail('purchase', {'key': doc['key'] ?? doc['id'], 'no': doc['no'], 'sup': doc['sup']});
     } else {

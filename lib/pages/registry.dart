@@ -28,6 +28,7 @@ import 'entry_tabs.dart';
 import 'capital.dart';
 import 'order_chat.dart';
 import 'party_rates.dart';
+import 'stock_journal.dart';
 import '../ui/widgets.dart';
 export 'common.dart' show PageArgs;
 
@@ -51,6 +52,7 @@ final Map<String, PageBuilder> _views = {
   'Products': (a) => StockPage(a),
   'Stock': (a) => StockPage(a),
   'Party-Wise Product Rates': (a) => PartyRatesPage(a), // round 156
+  'Stock Journal': (a) => StockJournalPage(a), // round 169: Alt + F7
   'Customers': (a) => PartiesPage(a, kind: 'Debtor'),
   'Suppliers': (a) => PartiesPage(a, kind: 'Creditor'),
   'Activity Log': (a) => ActivityPage(a),
@@ -95,6 +97,7 @@ const bookFree = {
   'Ledger', 'Receivables', 'Reports', 'Net Profit', 'Categories', 'Pending Actions', 'Approvals',
   // round 120: balances of Cash and banks come with the masters; Opening Balance loads its opening entries itself
   'Opening Balance', 'Bank Details', 'Settings', 'AI Assistant',
+  'Stock Journal', // round 169: its rows come from /api/stock-journals, the stock from the server's totals
 };
 
 PageBuilder? pageView(String page) {
@@ -119,5 +122,8 @@ void Function()? _createForm(String k) => switch (k) {
       'party' => () => openModal((ctx) => AppCard(title: 'New general entry', ic: 'Repeat', child: GeneralEntryForm(onSaved: (_) => Navigator.of(ctx).pop())), title: 'General entry (party to party)', page: true, wide: true),
       // round 100: Ctrl + T – the bank / cash transfer form on its own (also inside Expense / income / transfer)
       'transfer' => () => openModal((ctx) => AppCard(title: 'New transfer', ic: 'Repeat', child: TransferForm(onSaved: () => Navigator.of(ctx).pop(), onCancel: () => Navigator.of(ctx).pop())), title: 'New transfer', page: true, wide: true),
+      'fixed' => () => openFixedAssetForm(), // round 169: Create › Fixed asset
+      // round 169: Alt + F7 – Stock Journal
+      'stockjournal' => () => openStockJournal(),
       _ => null,
     };

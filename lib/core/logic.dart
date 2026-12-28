@@ -33,6 +33,7 @@ const TABS = {
     'Categories',
     'Products & Stocks',
     'Party-Wise Product Rates', // round 156: Admin – a party's own rate for a product
+    'Stock Journal', // round 169: Alt + F7 – stock from one product into another, manufacturing, adjustment
     'Customers',
     'Suppliers',
     'Debtors & Creditors',
@@ -92,7 +93,7 @@ const R45_MODULES = [
   ['income', 'Income', ['Incomes']],
   ['transfer', 'Transfer', ['Transfer']],
   ['general', 'General Entry', ['General Entry']],
-  ['product', 'Product', ['Products & Stocks']],
+  ['product', 'Product', ['Products & Stocks', 'Stock Journal']], // round 169: + Stock Journal (Add / Edit / Delete = the Product ticks)
   ['customer', 'Customer', ['Customers']],
   ['supplier', 'Supplier', ['Suppliers']],
   ['quote', 'Quotations', ['Quotations']],
@@ -1184,7 +1185,7 @@ PartyAlloc allocCore(dynamic party, String bill, M o, List<M> rcpts, List<M> ret
       _ts(v['createdAt']).ifEmpty('~'),
       memo ? 2 : 1,
       str(v['ref']),
-      {'id': str(v['id']), 'ref': str(v['ref']), 'date': v['date'], 'left': n0(v['amt']), 'memo': memo},
+      {'id': str(v['id']), 'ref': str(v['ref']), 'date': v['date'], 'left': n0(v['amt']), 'memo': memo, if (str(v['forCh']).isNotEmpty) 'forCh': str(v['forCh'])},
     ]);
   }
   for (final c in rets) {
@@ -1230,6 +1231,24 @@ PartyAlloc allocCore(dynamic party, String bill, M o, List<M> rcpts, List<M> ret
       if ((x['left'] as double) > 0.005) open.add(x);
     } else if (x['memo'] == true) {
       var want = x['left'] as double;
+      // round 169: "Advance adjusted on <challan>" uses the advance on that challan first, the rest oldest first
+      final fc = x['forCh'];
+      final ti = fc is String ? open.indexWhere((d) => (d['t'] as M)['c'] is Map && str(((d['t'] as M)['c'] as Map)['id']) == fc) : -1;
+      if (ti >= 0) {
+        final td = open.removeAt(ti);
+        open.insert(0, td);
+        var w2 = math.min(want, td['left'] as double);
+        for (final p in pool) {
+          if (w2 <= 0.005 || open.isEmpty || !identical(open.first, td)) break;
+          final got = pay(p, w2, x);
+          w2 = r2(w2 - got);
+          want = r2(want - got);
+        }
+        if ((td['left'] as double) > 0.005 && open.isNotEmpty && identical(open.first, td)) {
+          open.removeAt(0);
+          open.insert(ti, td);
+        }
+      }
       for (final p in pool) {
         if (want <= 0.005 || open.isEmpty) break;
         want = r2(want - pay(p, want, x));
@@ -1237,6 +1256,21 @@ PartyAlloc allocCore(dynamic party, String bill, M o, List<M> rcpts, List<M> ret
       pool.removeWhere((p) => (p['left'] as double) <= 0.005);
     } else {
       if (!((x['left'] as double) > 0.005)) continue;
+      // round 169: a receipt from Challans › Collect Payment clears its own challan first (when it is due by then),
+      // the rest goes oldest first as usual. A part-paid challan keeps its place in the oldest-first order.
+      final fc = x['forCh'];
+      if (fc is String) {
+        final i = open.indexWhere((d) => (d['t'] as M)['c'] is Map && str(((d['t'] as M)['c'] as Map)['id']) == fc);
+        if (i >= 0) {
+          final d = open.removeAt(i);
+          open.insert(0, d);
+          pay(x, d['left'] as double);
+          if ((d['left'] as double) > 0.005) {
+            open.removeAt(0);
+            open.insert(i, d);
+          }
+        }
+      }
       pay(x, double.infinity);
       if ((x['left'] as double) > 0.005) pool.add(x);
     }
@@ -2296,7 +2330,8 @@ final _gstParts = [
   [14, 15, RegExp(r'^[0-9A-Z]$'), 'Character 15 must be a digit or letter'],
 ];
 /// round 106: a party with no GST number is URP (Unregistered Person)
-bool partyUrp(M? p) => str(p?['gst']).trim().isEmpty;
+/// round 169: only when its URP box is ticked – no GST number and no tick = the GST number is missing
+bool partyUrp(M? p) => str(p?['gst']).trim().isEmpty && truthy(p?['urp']);
 
 String vGst(String? s0) {
   final s = (s0 ?? '').toUpperCase();
@@ -2410,7 +2445,8 @@ double txnNet(M db, dynamic id) => txnNetRows(db, id) + n0(asMap(asMap(db['_stkO
 
 double txnNetRows(M db, dynamic id) {
   // round 108: in GST mode the stock moved by STP entries comes as one hidden line (stpStk) – it is not opening stock
-  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])), (x) => n0(x['qty']));
+  // round 169: + the Stock Journal lines (sj) – a new target quantity keeps what a journal moved
+  final buy = sum(purchasesOf(db).where((x) => eqId(x['pid'], id) && !truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk']) || truthy(x['sj'])) && !truthy(x['pend'])), (x) => n0(x['qty']));
   final sold = sum(challansOf(db).where(live), (c) => sum(maps(c['items']).where((i) => eqId(i['pid'], id)), (i) => n0(i['qty'])));
   return buy - sold;
 }
@@ -2419,7 +2455,7 @@ double txnNetRows(M db, dynamic id) {
 Map<String, double> txnNetIndex(M db) {
   final o = <String, double>{};
   for (final x in purchasesOf(db)) {
-    if (!truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk'])) && !truthy(x['pend'])) o[str(x['pid'])] = (o[str(x['pid'])] ?? 0) + n0(x['qty']);
+    if (!truthy(x['ob']) && (!truthy(x['adj']) || truthy(x['stpStk']) || truthy(x['sj'])) && !truthy(x['pend'])) o[str(x['pid'])] = (o[str(x['pid'])] ?? 0) + n0(x['qty']);
   }
   for (final c in challansOf(db).where(live)) {
     for (final i in maps(c['items'])) o[str(i['pid'])] = (o[str(i['pid'])] ?? 0) - n0(i['qty']);

@@ -1233,11 +1233,11 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     ('birthday', 'Birthday Wishes', 'birthday_wishes'),
     ('anniversary', 'Marriage Anniversary Wishes', 'marriage_anniversary_wishes_template'),
     // round 133: party statements – Share Statement (Debtors & Creditors / Debtors / Creditors ⋮) and the automatic
-    // statement of the previous week, every Monday at 8:30 AM
+    // statement of the previous week, every Monday at 10:00 AM (round 169: only Debtors with money to receive)
     ('statement', 'Share Statement (Debtors & Creditors)', 'party_statement_template'),
-    ('weekly', 'Weekly Statement – every Monday 8:30 AM', 'party_statement_template'),
-    // round 134: payment reminders to Due Debtors (40 days until locked at 60), Mon / Wed / Fri 9:00 AM
-    ('due', 'Payment Due Reminder – Mon, Wed, Fri 9:00 AM', 'payment_due_reminder'),
+    ('weekly', 'Weekly Statement – every Monday 10:00 AM', 'party_statement_template'),
+    // round 134: payment reminders to Due Debtors (40 days until locked at 60); round 169: Tue / Thu / Sat 10:30 AM
+    ('due', 'Payment Due Reminder – Tue, Thu, Sat 10:30 AM', 'payment_due_reminder'),
   ];
   static const _stKinds = {'statement', 'weekly', 'due'};
 
@@ -1280,12 +1280,28 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
   }
 
   void _dueList() {
-    final l = maps(asMap(_due)['parties']);
+    final all = maps(asMap(_due)['parties']);
+    var q = '';
     openModal(
-      (ctx) => ConstrainedBox(
+      // round 169: a Search box finds a party by name (or mobile) in the list
+      (ctx) => StatefulBuilder(builder: (ctx, setS) {
+        final words = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+        final l = words.isEmpty ? all : all.where((p) {
+          final t = '${str(p['name'])} ${str(p['mobile'])}'.toLowerCase();
+          return words.every(t.contains);
+        }).toList();
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (all.isNotEmpty) ...[
+            SearchIn(key: const ValueKey('dueSearch'), v: q, c: (v) => setS(() => q = v), ph: 'Search party', maxWidth: 560, ms: 150),
+            if (words.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${l.length} of ${all.length}', style: ts(size: Z.fsXs, color: C.mu))),
+            const SizedBox(height: 6),
+          ],
+          ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 520),
-        child: l.isEmpty
+        child: all.isEmpty
             ? Text('No Debtor is due 40 to 59 days now.', style: ts(size: 13, color: C.mu))
+            : l.isEmpty
+            ? Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text('No party matches "${q.trim()}".', style: ts(size: 13, color: C.mu)))
             : ListView.separated(
                 shrinkWrap: true,
                 itemCount: l.length,
@@ -1308,7 +1324,9 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
                 },
               ),
       ),
-      title: 'Due Debtors being reminded (${l.length})',
+        ]);
+      }),
+      title: 'Due Debtors being reminded (${all.length})',
       maxWidth: 560,
     );
   }
@@ -1326,10 +1344,10 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(34, 0, 0, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Sent to Debtors whose payment is pending 40 days or more, every Monday, Wednesday and Friday at 9:00 AM, until the account is locked at 60 days (the lock rule is not changed). The message gives the outstanding amount, the days pending and the date the account will be locked.', style: ts(size: Z.fsXs, color: C.mu)),
+        Text('Sent with the party statement PDF to Debtors you have money to receive from, whose payment is pending 40 days or more, every Tuesday, Thursday and Saturday at 10:30 AM, until the account is locked at 60 days (the lock rule is not changed). Creditors (Suppliers), Personal parties and parties with a zero or settled balance get no reminder. The message gives the outstanding amount, the days pending and the date the account will be locked.', style: ts(size: Z.fsXs, color: C.mu)),
         const SizedBox(height: 6),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${n == 1 ? '1 party' : '$n parties'} due 40–59 days now${str(d['next']).isNotEmpty ? ' · next run ${fmtD(d['next'])}, 9:00 AM' : ''}', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+          Text('${n == 1 ? '1 party' : '$n parties'} due 40–59 days now${str(d['next']).isNotEmpty ? ' · next run ${fmtD(d['next'])}, 10:30 AM' : ''}', style: ts(size: Z.fsXs, w: FontWeight.w600)),
           Btn('View parties', icon: 'Users', sm: true, onTap: _dueList),
           if (admin) Btn(_dueBusy ? 'Sending…' : 'Send now', icon: 'Send', sm: true, onTap: _dueBusy || !_waOn('due') ? null : _dueRun),
         ]),
