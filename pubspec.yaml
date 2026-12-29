@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.169+174
+version: 1.0.171+176
 
 environment:
   sdk: ^3.13.7
@@ -109,9 +109,18 @@ flutter:
     - family: OpenSans
       fonts:
         - asset: assets/fonts/OpenSans-Variable.ttf
+    # round 171: Hindi party names on Hindi printouts (drawn by Flutter, which shapes Hindi correctly, then put in the PDF)
+    - family: NotoSansDevanagari
+      fonts:
+        - asset: assets/fonts/NotoSansDevanagari-Regular.ttf
+        - asset: assets/fonts/NotoSansDevanagari-Bold.ttf
+          weight: 700
   # round 15: the Timber & Plywood logo (app icon; the Linux window icon is read from here)
   assets:
     - assets/icon/app_icon.png
+    # round 170: the Hindi PDF fonts (tool/hindi_pdf_font.py) – Hindi printouts only
+    - assets/fonts/HindiPdf-Regular.ttf
+    - assets/fonts/HindiPdf-Bold.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

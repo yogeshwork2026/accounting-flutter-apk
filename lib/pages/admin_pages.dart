@@ -221,7 +221,7 @@ class _ReportsPageState extends State<ReportsPage> with Refetch {
         Btn('Export PDF', icon: 'Download', onTap: exp),
         Btn.primary('Print', icon: 'Printer', onTap: pdf),
       ]),
-      HScroll(thin: true, child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: tabs)),
+      TabsBar(v: tab, c: (v) => setState(() => tab = v), o: tabs), // round 170: the tab row scrolls itself (no second sideways scroll around it)
       const SizedBox(height: 10),
       Text('$co · $name · Period: $period', style: ts(size: 12, color: C.mu)),
       for (final x in secs)

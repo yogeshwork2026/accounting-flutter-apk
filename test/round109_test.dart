@@ -135,7 +135,7 @@ void main() {
     }, server);
   });
 
-  test('GST lookup: the same GSTIN within 5 minutes → no second request; "not found" kept too; later → asked again', () async {
+  test('GST lookup: the same GSTIN within 5 minutes → no second request; "not found" not kept (round 170); later → asked again', () async {
     await http.runWithClient(() async {
       final a = asMap(await Api.gstLookup('08BBQPK1402G1ZU'));
       final b = asMap(await Api.gstLookup('08bbqpk1402g1zu'));
@@ -150,7 +150,7 @@ void main() {
           expect(e.status, 404);
         }
       }
-      expect(calls['/api/parties/gst-lookup/27AAPFU0939F1ZV'], 1);
+      expect(calls['/api/parties/gst-lookup/27AAPFU0939F1ZV'], 2); // round 170: asked again each time
       // 5 minutes later
       final old = Api.gstCache['08BBQPK1402G1ZU']!;
       Api.gstCache['08BBQPK1402G1ZU'] = (at: old.at.subtract(const Duration(minutes: 5, seconds: 1)), data: old.data, err: null);

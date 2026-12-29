@@ -94,6 +94,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
   StreamSubscription<LiveEvent>? sub;
   Timer? _readT;
   List<M> staged = []; // {name, mime, bytes} – round 96: up to 10 photos together (one message), or one document
+  // round 170: "Convert to Text" – how many photos the AI is reading now (0 = none), and which reading is current
+  // (Cancel starts a new one, so a late answer is dropped)
+  int reading = 0, _readGen = 0;
   bool _atBottom = true, _newBelow = false;
   // round 138 (desktop app): the order the arrow keys are on, and the focus of the message list
   String? sel;
@@ -450,14 +453,126 @@ class _OrderChatPageState extends State<OrderChatPage> {
         g['bytes'] = bytes;
         g['name'] = name;
       }
-      if (got.any((g) => (g['bytes'] as Uint8List).length > 10 * 1024 * 1024)) return notify('A file is larger than 10 MB');
-      final next = mergeStaged(staged, got, max: maxPhotos);
-      if (next.note.isNotEmpty) notify(next.note, 'info');
-      if (mounted) setState(() => staged = next.files);
+      await takeFiles(got);
     } catch (e) {
       notify(camera ? 'Could not open the camera: $e' : 'Could not read the file');
     }
   }
+
+  /// round 170: the picked / taken files (already made smaller) → the choice for photos, then staged or converted.
+  /// Public so a test can hand files in without the camera / file picker.
+  Future<void> takeFiles(List<M> got) async {
+    if (got.any((g) => (g['bytes'] as Uint8List).length > 10 * 1024 * 1024)) return notify('A file is larger than 10 MB');
+    // round 170: photos (camera or gallery) → Convert to Text (the AI writes out what is on them, in the message box,
+    // to be edited before sending) or Keep Photo (sent as a photo, as before). A PDF / document is always kept.
+    final photos = got.where((g) => str(g['mime']).startsWith('image/')).toList();
+    if (photos.isNotEmpty && mounted && await _askConvert(photos.length) == 'text') {
+      got.removeWhere(photos.contains);
+      _convert(photos); // runs on; the text comes into the box when it is read
+      if (got.isEmpty) return;
+    }
+    final next = mergeStaged(staged, got, max: maxPhotos);
+    if (next.note.isNotEmpty) notify(next.note, 'info');
+    if (mounted) setState(() => staged = next.files);
+  }
+
+  /// round 170: the choice after a photo is picked or taken – 'text' (Convert to Text) or 'photo' (Keep Photo).
+  /// Closing the sheet keeps the photo, as before (nothing is lost).
+  Future<String> _askConvert(int n) async {
+    final many = n > 1;
+    Widget opt(BuildContext ctx, String key, String icon, String title, String sub, {bool main = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: main ? C.acSoft : C.bg,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: main ? C.ac.withValues(alpha: .35) : C.bd)),
+            child: InkWell(
+              mouseCursor: kClick,
+              key: ValueKey('photoChoice_$key'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => Navigator.of(ctx).pop(key),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(children: [
+                  Container(width: 40, height: 40, decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(10)), alignment: Alignment.center, child: Ic(icon, size: 20, color: C.acTx)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(title, style: ts(size: 15, w: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(sub, style: ts(size: 12.5, color: C.mu)),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        );
+    final r = await openModal<String>(
+      (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        opt(ctx, 'text', 'Type', 'Convert to Text', 'The AI reads everything written on the ${many ? '$n photos' : 'photo'} and puts it in the message box. Check it, edit, add or delete, then send.', main: true),
+        opt(ctx, 'photo', 'Image', 'Keep Photo', 'Send the ${many ? 'photos' : 'photo'} as ${many ? 'they are' : 'it is'} – the AI reads ${many ? 'them' : 'it'} at Dispatch, as before.'),
+      ]),
+      title: many ? '$n photos' : 'Photo',
+      maxWidth: 420,
+    );
+    return r ?? 'photo';
+  }
+
+  /// round 170: the photos are read by the AI (/ai/photo-text) and their text goes into the message box – after
+  /// what is already typed there, the photos one after the other (a blank line between them). A photo that could not
+  /// be read is kept as a photo, so nothing is lost.
+  Future<void> _convert(List<M> photos) async {
+    final gen = ++_readGen;
+    setState(() => reading = photos.length);
+    List<M> failed = [];
+    var note = '';
+    try {
+      final body = {
+        'images': [for (final p in photos) 'data:${p['mime']};base64,${base64Encode(p['bytes'] as Uint8List)}'],
+      };
+      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: body, timeout: Duration(seconds: 240 + 30 * photos.length)));
+      if (!mounted || gen != _readGen) return;
+      final texts = maps(r['texts']);
+      final parts = <String>[], warns = <String>[];
+      for (var i = 0; i < photos.length; i++) {
+        final t = i < texts.length ? texts[i] : const <String, dynamic>{};
+        final txt = str(t['text']).trim();
+        final w = str(t['warn']);
+        final tag = photos.length > 1 ? 'Photo ${i + 1}: ' : '';
+        if (t['ok'] == true && txt.isNotEmpty) {
+          parts.add(txt);
+          if (w.isNotEmpty) warns.add('$tag$w');
+        } else {
+          failed.add(photos[i]);
+          warns.add('$tag${str(t['error']).ifEmpty(w.ifEmpty('No writing could be read'))} – kept as a photo.');
+        }
+      }
+      if (parts.isNotEmpty) {
+        final add = parts.join('\n\n');
+        final cur = input.text.trimRight();
+        input.value = TextEditingValue(text: cur.isEmpty ? add : '$cur\n$add', selection: TextSelection.collapsed(offset: (cur.isEmpty ? add : '$cur\n$add').length));
+      }
+      note = warns.isNotEmpty
+          ? warns.join('\n')
+          : '${photos.length > 1 ? 'Text of ${photos.length} photos' : 'Text of the photo'} is in the message box – check it, edit if needed, then press Send';
+    } catch (e) {
+      if (!mounted || gen != _readGen) return;
+      failed = photos;
+      note = '${e is ApiError ? e.message : 'Could not read the text: $e'}\nThe ${photos.length > 1 ? 'photos are' : 'photo is'} kept – you can send ${photos.length > 1 ? 'them' : 'it'} as ${photos.length > 1 ? 'they are' : 'it is'}.';
+    }
+    if (!mounted || gen != _readGen) return;
+    setState(() {
+      reading = 0;
+      if (failed.isNotEmpty) staged = mergeStaged(staged, failed, max: maxPhotos).files;
+    });
+    notify(note, 'info'); // never 'ok': that would also go into the activity log
+    focus.requestFocus();
+  }
+
+  void _cancelRead() => setState(() {
+        _readGen++;
+        reading = 0;
+      });
 
   void _attachMenu() {
     final phone = isPhone(context);
@@ -921,6 +1036,18 @@ class _OrderChatPageState extends State<OrderChatPage> {
     // round 96: the photos waiting to be sent (several = one message); tap × on one to take it out
     // round 139: several photos → a small box under each photo for its own text ("2 Pcs"); the big box below is the
     // common text for all of them (party name, Cash or STP …)
+    // round 170: Convert to Text is reading the photo(s) – the text comes into the box below; Cancel drops it
+    final readRow = Container(
+      key: const ValueKey('photoTextReading'),
+      padding: EdgeInsets.fromLTRB(phone ? 14 : 18, 10, phone ? 8 : 12, 2),
+      color: C.card,
+      child: Row(children: [
+        const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        const SizedBox(width: 10),
+        Expanded(child: Text(reading > 1 ? 'Reading the text of $reading photos…' : 'Reading the text of the photo…', style: ts(size: 13, w: FontWeight.w600, color: C.acTx))),
+        LinkBtn('Cancel', onTap: _cancelRead),
+      ]),
+    );
     final capsOn = staged.length > 1 && staged.every((x) => str(x['mime']).startsWith('image/'));
     final stagedRow = staged.isEmpty
         ? null
@@ -1052,7 +1179,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                   controller: input,
                   focusNode: focus,
                   minLines: 1,
-                  maxLines: 5,
+                  maxLines: 8, // round 170: a converted photo is often a long list
                   enabled: !sending,
                   keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.newline, // round 106: Enter = new line
@@ -1075,10 +1202,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
         ListenableBuilder(
           listenable: input,
           builder: (_, __) {
-            final can = !sending && (input.text.trim().isNotEmpty || staged.isNotEmpty);
+            final can = !sending && reading == 0 && (input.text.trim().isNotEmpty || staged.isNotEmpty); // round 170: not while a photo is read
             Widget micB() => DictationMic(dict, disabled: sending, box: 40, icon: 18, filled: true, btnKey: const ValueKey('orderMic'), idleTip: 'Speak the order (the words are typed in the box)');
             // round 83: empty box (and no file) → the Mic button; as soon as there is text → the Send button
-            if (!sending && input.text.trim().isEmpty && staged.isEmpty && !listening && Dictation.available) return micB();
+            if (!sending && reading == 0 && input.text.trim().isEmpty && staged.isEmpty && !listening && Dictation.available) return micB();
             final send = Tooltip(
               message: 'Send',
               child: InkWell(mouseCursor: kClick, 
@@ -1192,6 +1319,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
                 ]),
               ),
               ?stagedRow,
+              if (reading > 0) readRow,
               bar,
             ]),
           ),

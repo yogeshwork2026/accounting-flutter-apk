@@ -107,7 +107,7 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await t.pump(const Duration(milliseconds: 200));
     }
-    const names = ['Challans', 'Day Book', 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST'];
+    const names = ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST'];
     final at = <String, Offset>{};
     for (final n in names) {
       final f = find.text(n);
@@ -117,11 +117,11 @@ void main() {
     return l;
   }
 
-  testWidgets('Dashboard (wide screen): rows 5 / 4 / 4 in the order asked; no Net profit / Capital card', (t) async {
+  testWidgets('Dashboard (wide screen): rows 6 / 4 / 4 in the order asked (round 170: + Today\'s Sales); no Net profit / Capital card', (t) async {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       final o = await cardOrder(t, const Size(1600, 2400));
-      expect(o, ['Challans', 'Day Book', 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
+      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
       expect(find.text('Net profit'), findsNothing);
       expect(find.textContaining('Capital'), findsNothing);
       await t.pump(const Duration(seconds: 5));
@@ -132,7 +132,7 @@ void main() {
     await http.runWithClient(() async {
       Api.bookView.value = 'all';
       final o = await cardOrder(t, const Size(1600, 2400));
-      expect(o.sublist(9), ['Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST']);
+      expect(o.sublist(10), ['Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST']);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });
@@ -141,9 +141,9 @@ void main() {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       final o = await cardOrder(t, const Size(400, 3000));
-      expect(o, ['Challans', 'Day Book', 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
-      // two to a row with no gap: Locked Debtors sits next to Outstanding receivable
-      expect((t.getTopLeft(find.text('Locked Debtors (50 to 60 Days)')).dy - t.getTopLeft(find.text('Outstanding receivable')).dy).abs() < 30, isTrue);
+      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
+      // two to a row with no gap (round 170: Today's Sales after Day Book, so Due and Locked Debtors share a row)
+      expect((t.getTopLeft(find.text('Locked Debtors (50 to 60 Days)')).dy - t.getTopLeft(find.text('Due Debtors (30 & 40 Days)')).dy).abs() < 30, isTrue);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

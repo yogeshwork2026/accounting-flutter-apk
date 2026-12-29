@@ -9,7 +9,9 @@ import "package:flutter/material.dart";
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
+// round 170: Text, TextSpan and TableHelper come from pdf_hi.dart (the same classes, with Hindi printing)
+import 'package:pdf/widgets.dart' as pw hide Text, TextSpan, TableHelper;
+import 'pdf_hi.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../app/ctl.dart';
@@ -17,6 +19,7 @@ import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
 import '../core/paper.dart';
+import '../core/print_hi.dart';
 
 import '../ui/icons.dart';
 import '../ui/theme.dart';
@@ -31,6 +34,7 @@ String _phones(M co) => [co['phone'], co['phone2']].map(str).map((x) => x.trim()
 const _KIND = {'quote': 'QUOTATION', 'GST': 'TAX CHALLAN', 'CASH': 'CASH CHALLAN'};
 pw.ThemeData? _theme;
 Future<pw.ThemeData> _pdfTheme() async {
+  await pw.HindiPdfFonts.load(); // round 170: used only by a Hindi print
   if (_theme != null) return _theme!;
   final r = pw.Font.ttf(await rootBundle.load('assets/fonts/Inter-Regular.ttf'));
   final b = pw.Font.ttf(await rootBundle.load('assets/fonts/Inter-Bold.ttf'));
@@ -196,6 +200,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
   final logo = await _logo(co);
   final company = str(co['name']).ifEmpty('Accounting');
   final party = partyById(db, doc['party']) ?? {};
+  await pw.HindiNames.prepare(str(party['name']), 9.5, bold: true); // round 171: the Bill To name in Hindi letters (Hindi print only)
   final b = billOf(doc), gst = b == 'GST', k0 = calc(doc), ret = truthy(doc['ret']);
   // the cash part adds up to exactly the STP amount (the paise left over show as round off)
   final cpRo = cashPart ? r2(n0(doc['_stpTotal']) - k0.total) : 0.0;
@@ -399,7 +404,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
         _rollKv(grand, s(1.25, true)),
         for (final r in payRows) _rollKv(r, s(1, r[0] == 'Balance due')),
         pw.SizedBox(height: 3),
-        pw.Text(inWords(cp > 0.004 ? gTotal : k.total.abs()), style: s(.85)),
+        pw.Text(printWords(cp > 0.004 ? gTotal : k.total.abs(), inWords), style: s(.85)),
         if (truthy(co['terms'])) ...[pw.SizedBox(height: 4), pw.Text(str(co['terms']), style: s(.8))],
         pw.SizedBox(height: 6),
         pw.Center(child: pw.Text(showCo.isNotEmpty ? 'Thank you · $company' : 'Thank you', style: s(.85))),
@@ -700,7 +705,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     lbl('Bill to'),
-                    pw.Text(str(party['name']), style: s(9.5, true)),
+                    pw.HindiNames.widget(str(party['name']), 9.5, bold: true), // round 171: in Hindi letters in a Hindi print
                     if ((gst && !mixedShare) || kind == 'quote') ...[
                       if (truthy(party['company'])) pw.Text(str(party['company']), style: s(8)),
                       if (truthy(party['address'])) pw.Text(str(party['address']), style: s(8)),
@@ -747,7 +752,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   lbl('Amount in words'),
-                  pw.Text(inWords(cp > 0.004 ? gTotal : k.total.abs()), style: s(8, true)),
+                  pw.Text(printWords(cp > 0.004 ? gTotal : k.total.abs(), inWords), style: s(8, true)),
                   if (gst && !mixedShare && showCo2.isNotEmpty && truthy(co['bank'])) ...[
                     pw.SizedBox(height: 5),
                     lbl('Bank details'),
@@ -784,7 +789,7 @@ Future<Uint8List> buildDocPdf(M db, M doc0, String kind, M co0, {String part = '
             pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.end,
               children: [
-                if (showCo2.isNotEmpty) ...[pw.Text('For $company', style: s(8, true)), pw.SizedBox(height: 16)],
+                if (showCo2.isNotEmpty) ...[pw.Text(forCo(company), style: s(8, true)), pw.SizedBox(height: 16)],
                 pw.Text('Authorised signatory', style: s(7.5, false, grey)),
               ],
             ),
@@ -849,7 +854,28 @@ Future<void> openVoucherPrint({
 }) => _pdfModal(
   _PdfView(
     name: name,
-    build: (co0, pp) async {
+    build: (co0, pp) => buildVoucherPdf(co0, pp, name: name, title: title, tag: tag, meta: meta, partyLbl: partyLbl, partyLines: partyLines, sideLbl: sideLbl, sideLines: sideLines, head: head, rows: rows, boldRows: boldRows, amount: amount, sign: sign),
+  ),
+);
+
+/// round 170: the voucher paper on its own (for the preview above and the tests)
+Future<Uint8List> buildVoucherPdf(
+  M co0,
+  Paper pp, {
+  required String name,
+  required String title,
+  required String tag,
+  required List<List<String>> meta,
+  required String partyLbl,
+  required List<String> partyLines,
+  required String sideLbl,
+  required List<String> sideLines,
+  List<String>? head,
+  List<List<String>> rows = const [],
+  Set<int> boldRows = const {},
+  required double amount,
+  required String sign,
+}) async {
       final co = coForBill(co0, 'GST');
       final theme = await _pdfTheme();
       final logo = await _logo(co);
@@ -896,9 +922,9 @@ Future<void> openVoucherPrint({
             ],
             _rollRule(),
             _rollKv(['Amount', money(amount)], s(1.25, true)),
-            pw.Text(inWords(amount), style: s(.85)),
+            pw.Text(printWords(amount, inWords), style: s(.85)),
             pw.SizedBox(height: 18),
-            _rollKv([sign, 'For $company'], s(.85)),
+            _rollKv([sign, forCo(company)], s(.85)),
           ],
         );
       }
@@ -1034,7 +1060,7 @@ Future<void> openVoucherPrint({
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       lbl('Amount in words'),
-                      pw.Text(inWords(amount), style: s(9, true)),
+                      pw.Text(printWords(amount, inWords), style: s(9, true)),
                     ],
                   ),
                 ),
@@ -1050,7 +1076,7 @@ Future<void> openVoucherPrint({
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
-                    pw.Text('For $company', style: s(9, true)),
+                    pw.Text(forCo(company), style: s(9, true)),
                     pw.SizedBox(height: 26),
                     pw.Text('Authorised signatory', style: s(8.5, false, grey)),
                   ],
@@ -1061,9 +1087,7 @@ Future<void> openVoucherPrint({
         ),
       );
       return pdf.save();
-    },
-  ),
-);
+}
 
 /// round 21: the ledger PDF columns – Date (DD-MM-YYYY), Type / No, GST Debit, GST Credit, Cash Debit, Cash Credit, Balance
 const LEDGER_PDF_HEAD = ['Date', 'Type / No', 'GST Debit', 'GST Credit', 'STP Debit', 'STP Credit', 'Balance'];
@@ -1153,7 +1177,14 @@ Future<Uint8List> tablePdfBytes(
   String cut(String t) => t.length > 400 ? '${t.substring(0, 400)}…' : t;
   final rs = [for (final r in rows) [for (final c in r) cut(c)]];
   final fmt = pp.fmt, margin = pp.margin;
-  return Isolate.run(() => _tablePdfBuild(name, lines, head, rs, fr, fb, fmt, margin, foot: foot, right: right, flex: flex, infoTitle: infoTitle, info: info)).timeout(const Duration(seconds: 90));
+  // round 170: the print language and the Hindi PDF fonts go with it to the other isolate
+  final lang = PrintLang.current;
+  await pw.HindiPdfFonts.load();
+  final hr = pw.HindiPdfFonts.regularBytes!, hb = pw.HindiPdfFonts.boldBytes!;
+  return Isolate.run(() {
+    pw.HindiPdfFonts.use(hr, hb);
+    return PrintLang.run(lang, () => _tablePdfBuild(name, lines, head, rs, fr, fb, fmt, margin, foot: foot, right: right, flex: flex, infoTitle: infoTitle, info: info));
+  }).timeout(const Duration(seconds: 90));
 }
 
 Future<Uint8List> _tablePdfBuild(
@@ -1932,6 +1963,8 @@ Future<void> shareDoc(Future<void> Function() open) async {
 
 class _PrintFrameState extends State<PrintFrame> {
   late Paper pp = widget.report ? Paper.saved.forReport : Paper.saved;
+  /// round 170: English / Hindi – starts at this device's last choice and is kept for the next print
+  String lang = PrintLang.saved;
   bool busy = false;
   bool share = false;
   late int copies = widget.copies > 0 ? widget.copies.clamp(1, 5) : 1;
@@ -1956,7 +1989,7 @@ class _PrintFrameState extends State<PrintFrame> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final bytes = await (widget.shareBuild ?? widget.build)(pp);
+      final bytes = await PrintLang.run(lang, () => (widget.shareBuild ?? widget.build)(pp));
       // round 65 / 148 (Windows / Linux app): Share opens WhatsApp with the PDF ready to attach
       if (gmailShareOn) {
         await gmailSharePdf(file, bytes);
@@ -1985,7 +2018,7 @@ class _PrintFrameState extends State<PrintFrame> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final bytes = await widget.build(pp, copies);
+      final bytes = await PrintLang.run(lang, () => widget.build(pp, copies));
       // a roll has no fixed length: the printer gets the roll width and the PDF's own page length
       final f = pp.fmt.height == double.infinity ? PdfPageFormat(pp.fmt.width, 297 * PdfPageFormat.mm) : pp.fmt;
       await Printing.layoutPdf(onLayout: (_) async => bytes, name: file, format: f, dynamicLayout: false);
@@ -2003,34 +2036,74 @@ class _PrintFrameState extends State<PrintFrame> {
       for (final i in ids) [i, i == 'custom' && pp.id == 'custom' ? pp.name : Paper.labels[i]!],
     ];
     final phone = isPhone(context);
-    final bar = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (!phone)
-          Text(
-            'Paper size',
-            style: ts(w: FontWeight.w600, color: C.mu),
-          ),
-        Select(v: pp.id, c: _pick, o: opts, ns: true, width: phone ? 190 : 230),
-        if (pp.id == 'custom') Btn('Change size', icon: 'Pencil', sm: true, onTap: () => _pick('custom')),
-        // round 133: copies (Create + Print starts at 2)
-        if (widget.copies > 0)
-          Select(key: const ValueKey('printCopies'), v: '$copies', c: (v) => setState(() => copies = int.tryParse(v) ?? 1), o: [for (var i = 1; i <= 5; i++) ['$i', '$i ${i == 1 ? 'copy' : 'copies'}']], ns: true, width: 130),
-        Btn.primary(
-          busy ? 'Opening…' : 'Print',
-          icon: 'Printer',
-          onTap: busy ? null : _print,
-          tip: 'Opens the print dialog with a preview of the paper',
+    final printBtn = Btn.primary(
+      busy ? 'Opening…' : 'Print',
+      icon: 'Printer',
+      onTap: busy ? null : _print,
+      tip: 'Opens the print dialog with a preview of the paper',
+    );
+    // round 170: the print language (English / Hindi); the choice is kept for the next print
+    final langBox = Select(
+      key: const ValueKey('printLang'),
+      v: lang,
+      c: (v) {
+        setState(() => lang = v);
+        PrintLang.save(v);
+      },
+      o: [
+        for (final i in PrintLang.ids) [i, PrintLang.labels[i]!],
+      ],
+      ns: true,
+      width: phone ? 112 : 150,
+    );
+    // round 170: Size, Language and Print in one row (on a phone too); custom size, copies and Share under it
+    final row = LayoutBuilder(
+      builder: (context, bc) {
+        final sizeW = phone ? (bc.maxWidth - 112 - 104 - 16).clamp(120.0, 230.0) : 230.0; // the paper box takes the rest
+        final named = !phone && bc.maxWidth >= 720; // the words "Paper size" / "Language" when there is room
+        return Row(
+          children: [
+            if (named) ...[Text('Paper size', style: ts(w: FontWeight.w600, color: C.mu)), const SizedBox(width: 8)],
+            Select(v: pp.id, c: _pick, o: opts, ns: true, width: sizeW),
+            const SizedBox(width: 8),
+            if (named) ...[Text('Language', style: ts(w: FontWeight.w600, color: C.mu)), const SizedBox(width: 8)],
+            langBox,
+            const SizedBox(width: 8),
+            Flexible(child: printBtn),
+          ],
+        );
+      },
+    );
+    final extra = <Widget>[
+      if (pp.id == 'custom') Btn('Change size', icon: 'Pencil', sm: true, onTap: () => _pick('custom')),
+      // round 133: copies (Create + Print starts at 2)
+      if (widget.copies > 0)
+        Select(
+          key: const ValueKey('printCopies'),
+          v: '$copies',
+          c: (v) => setState(() => copies = int.tryParse(v) ?? 1),
+          o: [
+            for (var i = 1; i <= 5; i++) ['$i', '$i ${i == 1 ? 'copy' : 'copies'}'],
+          ],
+          ns: true,
+          width: 130,
         ),
-        // round 44: no Share button on the print preview (Print only); round 47: only when opened from Share
-        if (share) Btn(busy ? 'Opening…' : 'Share', icon: 'Share2', onTap: busy ? null : _share, tip: 'Share this as a PDF'),
-        if (widget.report && Paper.saved.roll)
-          Text(
-            'Reports print on A4 – their columns do not fit a roll',
-            style: ts(size: Z.fsXs, color: C.mu),
-          ),
+      // round 44: no Share button on the print preview (Print only); round 47: only when opened from Share
+      if (share) Btn(busy ? 'Opening…' : 'Share', icon: 'Share2', onTap: busy ? null : _share, tip: 'Share this as a PDF'),
+      if (widget.report && Paper.saved.roll)
+        Text(
+          'Reports print on A4 – their columns do not fit a roll',
+          style: ts(size: Z.fsXs, color: C.mu),
+        ),
+    ];
+    final bar = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        if (extra.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: extra),
+        ],
       ],
     );
     return SizedBox(
@@ -2049,8 +2122,8 @@ class _PrintFrameState extends State<PrintFrame> {
                 child: PdfPreview.builder(
                   pagesBuilder: zoomPages,
                   dpi: 220, // sharp enough to read when zoomed in
-                  key: ValueKey((pp, copies)),
-                  build: (_) => widget.build(pp, copies),
+                  key: ValueKey((pp, copies, lang)),
+                  build: (_) => PrintLang.run(lang, () => widget.build(pp, copies)),
                   pdfFileName: '$file.pdf',
                   useActions: false, // Print and Share are the toolbar above
                   canChangePageFormat: false,
@@ -2123,6 +2196,7 @@ class PrintSetup extends StatefulWidget {
 
 class _PrintSetupState extends State<PrintSetup> {
   Paper p = Paper.saved;
+  String lang = PrintLang.saved; // round 170
 
   Future<void> _set(Paper n) async {
     await Paper.save(n);
@@ -2194,6 +2268,28 @@ class _PrintSetupState extends State<PrintSetup> {
         opt('80', 'Thermal printer – a compact receipt; reports print on A4'),
         opt('58', 'Small thermal printer – a compact receipt; reports print on A4'),
         opt('custom', 'Your own width × height in mm'),
+        // round 170: the print language (also in every print preview)
+        const SizedBox(height: 14),
+        Text('Print language', style: ts(w: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final l in PrintLang.ids)
+              ChoiceChip(
+                label: Text(PrintLang.labels[l]!),
+                selected: lang == l,
+                onSelected: (_) async {
+                  await PrintLang.save(l);
+                  if (mounted) setState(() => lang = l);
+                },
+              ),
+          ],
+        ),
+        Text(
+          'Hindi prints the labels, totals and amount in words in Hindi; names, products, numbers and terms such as GSTIN, HSN and CGST stay as they are.',
+          style: ts(size: Z.fsXs, color: C.mu),
+        ),
       ],
     );
   }
@@ -2243,6 +2339,7 @@ Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async 
   final co = coForBill(co0, 'GST');
   final theme = await _pdfTheme();
   final logo = await _logo(co);
+  if (sp.partyLines.isNotEmpty) await pw.HindiNames.prepare(sp.partyLines.first, 10, bold: true); // round 171
   final company = str(co['name']).ifEmpty('Accounting');
   const grey = PdfColor.fromInt(0xFF64748B), line = PdfColor.fromInt(0xFFCBD5E1), head = PdfColor.fromInt(0xFFF1F5F9);
   pw.TextStyle s([double sz = 9, bool bold = false, PdfColor? c]) => pw.TextStyle(fontSize: sz, fontWeight: bold ? pw.FontWeight.bold : null, color: c);
@@ -2276,9 +2373,9 @@ Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async 
       _rollKv(sp.grand, s(1.25, true)),
       for (final r in sp.payRows) _rollKv(r, s(1, boldPay(r[0]))),
       pw.SizedBox(height: 3),
-      pw.Text(inWords(sp.amount), style: s(.85)),
+      pw.Text(printWords(sp.amount, inWords), style: s(.85)),
       pw.SizedBox(height: 14),
-      _rollKv([sp.sign, 'For $company'], s(.85)),
+      _rollKv([sp.sign, forCo(company)], s(.85)),
     ]);
   }
   final pdf = pw.Document(theme: theme, title: sp.name);
@@ -2374,7 +2471,7 @@ Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async 
                   children: [
                     lbl('Supplier'),
                     for (var i = 0; i < sp.partyLines.length; i++)
-                      if (sp.partyLines[i].isNotEmpty) pw.Text(sp.partyLines[i], style: i == 0 ? s(10, true) : s()),
+                      if (sp.partyLines[i].isNotEmpty) i == 0 ? pw.HindiNames.widget(sp.partyLines[i], 10, bold: true) : pw.Text(sp.partyLines[i], style: s()), // round 171: the supplier's name in Hindi letters
                   ],
                 ),
               ),
@@ -2408,7 +2505,7 @@ Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async 
             pw.Expanded(
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [lbl('Amount in words'), pw.Text(inWords(sp.amount), style: s(9, true))],
+                children: [lbl('Amount in words'), pw.Text(printWords(sp.amount, inWords), style: s(9, true))],
               ),
             ),
             pw.SizedBox(width: 16),
@@ -2447,7 +2544,7 @@ Future<Uint8List> buildPurchasePdf(PurchasePrintSpec sp, M co0, Paper pp) async 
             pw.Text(sp.sign, style: s(8.5, false, grey)),
             pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.end,
-              children: [pw.Text('For $company', style: s(9, true)), pw.SizedBox(height: 26), pw.Text('Authorised signatory', style: s(8.5, false, grey))],
+              children: [pw.Text(forCo(company), style: s(9, true)), pw.SizedBox(height: 26), pw.Text('Authorised signatory', style: s(8.5, false, grey))],
             ),
           ],
         ),

@@ -762,8 +762,10 @@ class Api {
   static Future<dynamic> appLogs({String only = '', String q = '', int limit = 300}) => api('/api-logs', params: {'api': 'app', 'limit': limit, 'only': only, 'q': q});
   static Future<dynamic> appLogSummary() => api('/api-logs/summary');
   /// round 109: the GST details of a complete GSTIN. The same GSTIN typed again within 5 minutes is answered from the
-  /// answer kept here – no new request (the server keeps one for 5 minutes too, for the other devices). A "no
-  /// registration found" answer is kept as well; a network / server error is not, so it may be tried again.
+  /// answer kept here – no new request (the server keeps one for 5 minutes too, for the other devices). A network /
+  /// server error is not kept, so it may be tried again.
+  /// round 170: a "no registration found" answer is not kept any more either: removing the GSTIN and typing it again
+  /// asks the server again (before, the old "not found" came back for 5 minutes, with no new request).
   static Future<dynamic> gstLookup(String gstin) async {
     final g = gstin.replaceAll(RegExp(r'\s'), '').toUpperCase();
     final now = DateTime.now();
@@ -779,7 +781,7 @@ class Api {
       gstCache[g] = (at: DateTime.now(), data: r, err: null);
       return r;
     } on ApiError catch (e) {
-      if (e.status == 404 || e.status == 400) gstCache[g] = (at: DateTime.now(), data: null, err: e);
+      if (e.status == 400) gstCache[g] = (at: DateTime.now(), data: null, err: e); // a GSTIN the server calls invalid
       rethrow;
     }
   }

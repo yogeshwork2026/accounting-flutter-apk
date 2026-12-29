@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerSignalEvent, GestureBinding, DeviceGestureSettings, kTouchSlop;
+import 'package:flutter/gestures.dart' show PointerScrollEvent, PointerSignalEvent, PointerEvent, GestureBinding, DeviceGestureSettings, HorizontalDragGestureRecognizer, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox, RenderTable, TableCellParentData;
 import 'package:flutter/services.dart';
@@ -2912,14 +2912,37 @@ class _BigTableState extends State<_BigTable> {
 /// round 164: a sideways scroll takes a finger's move only when it is clearly sideways – a page scrolled up or down
 /// with a slightly slanted finger no longer moves a card strip / tab row / table left or right. The page's own
 /// up-down scroll keeps the normal start distance, the sideways one inside needs twice as much sideways movement.
-class VFirst extends StatelessWidget {
+///
+/// round 170 (tab bars did not scroll): two fixes here.
+///  1. The sideways start distance is 1.5 × the phone's own (it was a fixed 2 × 18 px while the page's up-down scroll
+///     uses the phone's own, about 8 px on Android, so a sideways drag had to be almost perfectly flat to move a strip).
+///  2. A finger that comes down on a strip that can scroll sideways belongs to that strip: the app-wide swipe that
+///     changes tabs ([SwipeTabs]) no longer takes it. Before, that swipe started sooner than the strip's own scroll,
+///     so a tab row could not be scrolled – the swipe changed the tab instead (Day Book: All, Payment, Receipt …).
+class VFirst extends StatefulWidget {
   final Widget child;
   const VFirst({super.key, required this.child});
   @override
+  State<VFirst> createState() => _VFirstState();
+}
+
+class _VFirstState extends State<VFirst> {
+  bool can = false; // the sideways scroll inside has more to show than its width
+
+  @override
   Widget build(BuildContext context) {
+    Widget c = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) {
+        if (n.depth == 0 && n.metrics.axis == Axis.horizontal) can = n.metrics.maxScrollExtent > 0.5;
+        return false;
+      },
+      child: widget.child,
+    );
+    c = Listener(behavior: HitTestBehavior.deferToChild, onPointerDown: (e) => can ? SwipeTabs.hold(e.pointer) : null, child: c);
     final mq = MediaQuery.maybeOf(context);
-    if (mq == null) return child;
-    return MediaQuery(data: mq.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: kTouchSlop * 2)), child: child);
+    if (mq == null) return c;
+    final base = mq.gestureSettings.touchSlop ?? kTouchSlop;
+    return MediaQuery(data: mq.copyWith(gestureSettings: DeviceGestureSettings(touchSlop: base * 1.5)), child: c);
   }
 }
 
@@ -3115,8 +3138,10 @@ class TabsBar extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: C.bd)),
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          // round 170: HScroll (was a bare sideways scroll) – a scrollbar in the desktop app when the tabs do not fit,
+          // and on a tablet the same finger rules as the phone's tab rows
+          child: HScroll(
+            thin: true,
             child: Row(
               children: [
                 for (var i = 0; i < o.length; i++)
@@ -3171,6 +3196,17 @@ class SwipeTabs extends StatefulWidget {
   const SwipeTabs({super.key, required this.child});
   @override
   State<SwipeTabs> createState() => _SwipeTabsState();
+
+  /// round 170: fingers that came down on a strip that scrolls sideways ([VFirst]) – the swipe leaves them to the strip
+  static final _held = <int>{};
+  static void hold(int pointer) => _held.add(pointer);
+}
+
+/// round 170: the tab swipe's drag, which never takes a finger that came down on a sideways strip
+class _SwipeDrag extends HorizontalDragGestureRecognizer {
+  _SwipeDrag({super.debugOwner});
+  @override
+  bool isPointerAllowed(PointerEvent event) => !SwipeTabs._held.contains(event.pointer) && super.isPointerAllowed(event);
 }
 
 class _SwipeTabsState extends State<SwipeTabs> {
@@ -3200,23 +3236,40 @@ class _SwipeTabsState extends State<SwipeTabs> {
   @override
   Widget build(BuildContext context) {
     if (!isPhone(context)) return widget.child;
-    return GestureDetector(
+    final gs = MediaQuery.maybeGestureSettingsOf(context);
+    // round 170: a RawGestureDetector with [_SwipeDrag] (was a GestureDetector), so a finger on a sideways strip is the
+    // strip's; the Listener forgets each finger when it is lifted
+    return Listener(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: (_) => dx = dy = 0,
-      onHorizontalDragUpdate: (d) {
-        dx += d.delta.dx;
-        dy += d.delta.dy;
-      },
-      onHorizontalDragEnd: (d) {
-        final v = d.primaryVelocity ?? 0;
-        // a clear sideways swipe: far enough or fast enough, and more sideways than up / down
-        if (dx.abs() < dy.abs() * 1.5) return;
-        if (dx.abs() < 70 && v.abs() < 400) return;
-        final t = _front;
-        if (t == null) return;
-        if (t.step(dx < 0 ? 1 : -1)) HapticFeedback.selectionClick();
-      },
-      child: widget.child,
+      onPointerUp: (e) => SwipeTabs._held.remove(e.pointer),
+      onPointerCancel: (e) => SwipeTabs._held.remove(e.pointer),
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          _SwipeDrag: GestureRecognizerFactoryWithHandlers<_SwipeDrag>(
+            () => _SwipeDrag(debugOwner: this),
+            (r) => r
+              ..gestureSettings = gs
+              ..onStart = (_) {
+                dx = dy = 0;
+              }
+              ..onUpdate = (d) {
+                dx += d.delta.dx;
+                dy += d.delta.dy;
+              }
+              ..onEnd = (d) {
+                final v = d.primaryVelocity ?? 0;
+                // a clear sideways swipe: far enough or fast enough, and more sideways than up / down
+                if (dx.abs() < dy.abs() * 1.5) return;
+                if (dx.abs() < 70 && v.abs() < 400) return;
+                final t = _front;
+                if (t == null) return;
+                if (t.step(dx < 0 ? 1 : -1)) HapticFeedback.selectionClick();
+              },
+          ),
+        },
+        child: widget.child,
+      ),
     );
   }
 }
@@ -3237,7 +3290,19 @@ class _PhoneTabsState extends State<_PhoneTabs> {
     final c = on.currentContext;
     // only the tab strip scrolls, never the page around it
     final ro = c != null && c.mounted ? c.findRenderObject() : null;
-    final sp = c != null && c.mounted ? Scrollable.maybeOf(c)?.position : null;
+    // round 170: the nearest SIDEWAYS scroll that can move (a tab row inside another sideways scroll used to ask its
+    // own one, which had nothing to scroll, so the open tab could stay out of sight)
+    ScrollPosition? sp;
+    var s = c != null && c.mounted ? Scrollable.maybeOf(c) : null;
+    for (var n = 0; s != null && n < 4; n++) {
+      final p = s.position;
+      if (p.axis == Axis.vertical) break;
+      if (p.hasContentDimensions && p.maxScrollExtent > 0.5) {
+        sp = p;
+        break;
+      }
+      s = Scrollable.maybeOf(s.context);
+    }
     if (ro != null && sp != null) sp.ensureVisible(ro, alignment: .5, duration: const Duration(milliseconds: 200));
   });
   @override

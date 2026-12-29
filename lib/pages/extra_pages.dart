@@ -1082,7 +1082,7 @@ class _SettingsPageState extends State<SettingsPage> {
             )),
         ]))
       else
-        HScroll(thin: true, child: TabsBar(v: tab, c: (v) => setState(() => tab = v), o: _settingsTabs)),
+        TabsBar(v: tab, c: (v) => setState(() => tab = v), o: _settingsTabs), // round 170: the tab row scrolls itself
       const SizedBox(height: 12),
       if (tab == 'profile') const CompanyProfile(),
       if (tab == 'banks') const BankAccounts(),

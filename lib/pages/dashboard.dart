@@ -15,6 +15,7 @@ import '../ui/key_nav.dart';
 import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
 import 'party_summary.dart' show openPartySummary;
+import 'today_sales.dart' show salesQtyText;
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
 /// manager, a godown user with the Stock right); Products & Stocks only for a login without it
@@ -43,6 +44,7 @@ const DASH_QUICK = <(String, List<String>)>[
   ('Net GST', ['gst', 'netgst']),
   ('Stock in godown', ['godown', 'stock', 'stockingodown']),
   ('Day Book', ['daybook', 'db']),
+  ("Today's Sales", ['todayssales', 'todaysales', 'tsales']), // round 170
   ('Due Debtors (30 & 40 Days)', ['due', 'duedebtors']),
   ('Locked Debtors (50 to 60 Days)', ['locked', 'lockeddebtors']),
   ('Outstanding receivable', ['receivable', 'outstandingreceivable', 'oreceivable']),
@@ -63,6 +65,7 @@ const DASH_QUICK_HELP = [
   ['God  or  Sto', 'Stock in godown'],
   ['P  or  Pending', 'Pending Challan (orders group)'],
   ['D  /  Du', 'Day Book  /  Due Debtors'],
+  ['Tod', "Today's Sales"],
   ['R  /  Recei  /  Receip', 'Outstanding receivable  /  Receipt'],
   ['Pa  /  Paym  /  Pu', 'Outstanding payable  /  Payment  /  Total purchase'],
   ['T  /  B  /  L  /  Sp', 'Total sale  /  Bank balance  /  Locked Debtors  /  SPH Orders'],
@@ -109,6 +112,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
   int _retry = 0;
   static final Map<String, M> _lastDash = {};
   int? todayCount;
+  M? todaySales; // round 170: the Today's Sales card (amount, qty, products of today)
   bool refreshing = false;
 
   /// reload everything on the dashboard from the server, keeping the dates and party as they are
@@ -138,6 +142,15 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       if (!shopCardOn(ctl.me, 'daybook')) return; // round 140: no Day Book card for this shop
       final x = await Api.report('day-book', {'tab': 'all', 'from': today(), 'to': today(), 'pageSize': 1});
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());
+    });
+    // round 170: Today's Sales card – today's approved sales (challans and sales without challan), qty and products
+    want('todaySales', today(), () async {
+      if (!shopCardOn(ctl.me, 'todaySales') || !ctl.allowed().contains("Today's Sales")) return;
+      try {
+        await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {});
+      } catch (_) {}
+      final x = await Api.report('today-sales', {'from': today(), 'to': today()});
+      if (x is Map) setS(() => todaySales = Map<String, dynamic>.from(x));
     });
     final key = jsonOf([from, to, party, _retry]);
     // round 84: the Dashboard never waits on a loader forever – the last figures show at once, a slow or failed call
@@ -233,7 +246,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
         // round 133 (update): desktop 5 / 5 / 5 (GST only) or 5 / 5 / 6 (GST + STP)
-        for (final n in (isPhone(context) ? const [4, 4, 4] : [5, 4, Api.gstOnly ? 4 : 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
+        for (final n in (isPhone(context) ? const [4, 4, 4] : [6, 4, Api.gstOnly ? 4 : 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -279,6 +292,15 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final saleT = tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register');
       final purchaseT = tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'});
       final dayBookT = tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()});
+      final ts0 = todaySales;
+      final todaySalesT = tile("Today's Sales", ts0 == null ? '…' : money(ts0['amount'] ?? 0),
+          ic: 'IndianRupee',
+          tone: ts0 != null && n0(ts0['bills']) > 0 ? 'ok' : null,
+          sub: ts0 == null
+              ? "Today's sales · products and parties"
+              : 'Qty ${salesQtyText(ts0)}\n${numStr(n0(ts0['products']))} products · ${numStr(n0(ts0['bills']))} bills',
+          page: "Today's Sales",
+          extra: {'date': today()});
       final challanT = tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'});
       final dueT = dueTile('Due Debtors (30 & 40 Days)', 'due', 'payment due 30 to 50 days');
       final lockedT = dueTile('Locked Debtors (50 to 60 Days)', 'locked', 'more than 50 days · locked at 60');
@@ -304,7 +326,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       }(), page: stockTilePage());
       children.addAll([
         // round 134: ONE order on desktop, web and phone (Net profit and Capital are in the menu › Reports):
-        //   Row 1: Challan, Day Book, Stock in Godown, Due Debtors, Locked Debtors
+        //   Row 1: Challan, Day Book, Today's Sales (round 170), Stock in Godown, Due Debtors, Locked Debtors
         //   Row 2: Outstanding Receivable, Outstanding Payable, Receipt, Payment
         //   Row 3: Total Sale, Total Purchase, Bank Balance, (GST + STP view: STP,) GST
         // Phone: the same cards two to a row, one after the other with no gap (no half-empty row in the middle).
@@ -312,7 +334,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           // round 140: only the cards the Super Admin allows this shop (Super Admin › Module access › Dashboard cards)
           bool on(String k) => shopCardOn(ctl.me, k);
           final rows = [
-            [if (on('challans')) challanT, if (on('daybook')) dayBookT, if (on('stock')) stockT, if (on('due')) dueT, if (on('locked')) lockedT],
+            [if (on('challans')) challanT, if (on('daybook')) dayBookT, if (on('todaySales') && ctl.allowed().contains("Today's Sales")) todaySalesT, if (on('stock')) stockT, if (on('due')) dueT, if (on('locked')) lockedT],
             [if (on('receivable')) recvT, if (on('payable')) payT, if (on('receipt')) receiptT, if (on('payment')) paymentT],
             [if (on('sale')) saleT, if (on('purchase')) purchaseT, if (on('bank')) bankT, if (!Api.gstOnly && on('stp')) stpT, if (on('gst')) gstT],
           ].where((r) => r.isNotEmpty).toList();

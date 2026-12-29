@@ -12,6 +12,7 @@ import 'challan_activity.dart';
 import 'doc.dart';
 import 'challans.dart';
 import 'daybook.dart';
+import 'today_sales.dart';
 import 'purchases.dart';
 import 'payments.dart';
 import 'expenses.dart';
@@ -63,6 +64,7 @@ final Map<String, PageBuilder> _views = {
   // round 14: Sale without challan entries, kept apart from challans; the admin approves them here
   'Sales': (a) => Builder(builder: (ctx) => isPhone(ctx) ? ChallanList(nav: a.nav, sales: true) : AppCard(title: 'Sales (without challan)', ic: 'IndianRupee', child: ChallanList(nav: a.nav, sales: true))),
   'Day Book': (a) => DayBookPage(a),
+  "Today's Sales": (a) => TodaySalesPage(a), // round 170: Dashboard › Today's Sales card
   'Purchases': (a) => PurchasesPage(a),
   'Customer Payments': (a) => EntryTabs(module: 'receipt', nav: a.nav, approved: CustomerPaymentsPage(a)),
   'Supplier Payments': (a) => EntryTabs(module: 'payment', nav: a.nav, approved: SupplierPaymentsPage(a)),
@@ -89,7 +91,7 @@ final Map<String, PageBuilder> _views = {
 /// round 116: pages that work without the whole book (their figures come from their own server APIs; names and
 /// dropdowns from the masters). Every other page shows its own small loader until the whole book is in.
 const bookFree = {
-  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', 'Activity Log', 'WhatsApp Activity', 'Pending Orders', 'SPH Orders',
+  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', "Today's Sales", 'Activity Log', 'WhatsApp Activity', 'Pending Orders', 'SPH Orders',
   'Capital', 'GST Summary', 'Challan Report', 'Users',
   // round 117: the server sends each row with the figures the phone used to work out from the whole book
   'Challans', 'Sales', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Expenses', 'Incomes', 'Transfer',

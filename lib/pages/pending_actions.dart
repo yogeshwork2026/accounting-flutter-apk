@@ -5,6 +5,7 @@
 //   round 165: a missing name, valid mobile number, City / Outside, Area / Category or address (email, birthday and
 //   anniversary no longer count; parties without a GST number are checked too)
 //   round 169: also no GST number with URP not ticked, no Account Name, and every Personal-category Debtor
+//   round 170: no Personal-category party is listed at all (Debtors and Creditors alike)
 //   Incomplete Products – round 98: products without an HSN code, name, selling price; round 111: sq.ft per piece for Sq.Ft products only
 // The lists come from GET /api/reports/pending-actions and are worked out from the same book as the Stock page.
 import 'package:flutter/material.dart';
@@ -211,7 +212,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         ? 'Products whose stock has gone below zero. Check the challans and purchases of these products, or adjust the stock.'
         : tab == 'products'
         ? 'Products with a missing HSN code, product name, selling price, or (Sq.Ft products only) sq.ft per piece. Tap one to open it and fill in the details.'
-        : 'Customers and suppliers with a missing name, valid mobile number, City / Outside, Area / Category, address, GST number (URP not ticked) or Account Name (Personal-category debtors are not listed). Tap one to open it and fill in the details.'; // round 165; round 169
+        : 'Customers and suppliers with a missing name, valid mobile number, City / Outside, Area / Category, address, GST number (URP not ticked) or Account Name (Personal-category parties are not listed). Tap one to open it and fill in the details.'; // round 165; round 169; round 170
     final loading = busy && lists[tab] == null;
     String sellTx(M r) => r['sell'] == null || n0(r['sell']) <= 0 ? '–' : money(r['sell']);
     // round 111: the sq.ft column is only for Sq.Ft products (their sq.ft per piece); Pcs products show –

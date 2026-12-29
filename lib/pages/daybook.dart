@@ -522,21 +522,20 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              HScroll(
-                thin: true,
-                child: TabsBar(
-                  v: tab,
-                  c: (v) => setState(() => tab = v),
-                  o: _TABS
-                      .map(
-                        (t) => [
-                          t[0],
-                          '${t[1]} (${n0(counts[t[0]]).toInt()})',
-                          t[2],
-                        ],
-                      )
-                      .toList(),
-                ),
+              // round 170: the tab row scrolls itself – it was inside a second sideways scroll, so on the phone it had
+              // no width to fit in, never scrolled its open tab into view, and a swipe on it changed the tab instead
+              TabsBar(
+                v: tab,
+                c: (v) => setState(() => tab = v),
+                o: _TABS
+                    .map(
+                      (t) => [
+                        t[0],
+                        '${t[1]} (${n0(counts[t[0]]).toInt()})',
+                        t[2],
+                      ],
+                    )
+                    .toList(),
               ),
               const SizedBox(height: 12),
               Wrap(

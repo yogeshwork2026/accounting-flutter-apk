@@ -24,6 +24,7 @@ const TABS = {
     'Capital', // round 72: opened from the Dashboard's Capital card; round 134: in the left menu
     'Net Profit', // round 134: left menu (was a Dashboard card) – Reports › Profit & Loss
     'Day Book',
+    "Today's Sales", // round 170: opened from the Dashboard's Today's Sales card (not in the menu)
     'AI Assistant',
     'Pending Orders', // round 81: Dashboard › Pending Orders group chat (every user)
     'SPH Orders', // round 81: Dashboard › SPH Orders group chat (every user)
@@ -87,7 +88,7 @@ const R45_MODULES = [
   ['challan', 'Challan', ['Challans']],
   ['payment', 'Payment', ['Supplier Payments']],
   ['purchase', 'Purchase', ['Purchases']],
-  ['sales', 'Sales', ['Sales', 'Sales Register']],
+  ['sales', 'Sales', ['Sales', 'Sales Register', "Today's Sales"]], // round 170: + Today's Sales (Dashboard card)
   ['receipt', 'Receipt', ['Customer Payments']],
   ['expense', 'Expense', ['Expenses']],
   ['income', 'Income', ['Incomes']],
