@@ -20,6 +20,7 @@ import 'package:plywood_accounts/ui/theme.dart';
 
 final asked = <Map<String, String>>[];
 int nCats = 2;
+int delayMs = 0; // round 174: a slow server (the answer comes while the page is still being scrolled)
 
 M0 pageOf(List<M0> rows, Map<String, String> q) {
   final ps = int.parse(q['pageSize'] ?? '10'), p = int.parse(q['page'] ?? '1');
@@ -32,6 +33,7 @@ typedef M0 = Map<String, dynamic>;
 MockClient server() => MockClient((req) async {
       dynamic data = {};
       final p = req.url.path, q = req.url.queryParameters;
+      if (delayMs > 0) await Future.delayed(Duration(milliseconds: delayMs));
       if (p.endsWith('/reports/today-sales')) {
         asked.add(q);
         final totals = {
@@ -101,6 +103,7 @@ void main() {
     Api.clearCache();
     asked.clear();
     nCats = 2;
+    delayMs = 0;
     ctl.me = {'role': 'admin', 'name': 'Admin', 'id': 'u1'};
     store.db = {'parties': [], 'challans': [], 'products': [], 'vouchers': [], 'purchases': [], 'settings': [{'id': 'co', 'name': 'Shop'}]};
   });
@@ -162,8 +165,9 @@ void main() {
         await settle(t);
         expect(asked.last['level'], 'bills');
         expect(asked.last['pid'], 'p1');
-        expect(find.text('GST-2026-27-0001'), findsOneWidget);
-        expect(find.textContaining('Amit Traders'), findsOneWidget);
+        // round 174: each challan shows its party, its date and the qty of this product
+        expect(find.text('Amit Traders'), findsOneWidget);
+        expect(find.textContaining('GST-2026-27-0001'), findsOneWidget);
         expect(find.text('3 Sheet'), findsOneWidget);
         expect(find.byKey(const ValueKey('tsBill-c2')), findsOneWidget);
         // fold the category again
@@ -197,6 +201,33 @@ void main() {
         expect((find.byKey(const ValueKey('tsQty')).evaluate().first.widget as Text).data, 'Qty 15 pcs · 40 sq.ft');
         debugDefaultTargetPlatformOverride = null; // Flutter 3.47 checks it before the tear-downs
         expect(t.takeException(), isNull);
+        await t.pump(const Duration(seconds: 5));
+      }, server);
+    });
+  }
+
+  for (final phone in [true, false]) {
+    testWidgets("round 174: a slow server and a lot of scrolling never show a category twice (${phone ? 'phone' : 'computer'})", (t) async {
+      nCats = 25;
+      delayMs = 400;
+      await http.runWithClient(() async {
+        view(t, phone: phone, h: 700);
+        await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: TodaySalesPage(PageArgs(nav: {'date': today()}))))));
+        for (var i = 0; i < 40; i++) {
+          await t.runAsync(() => Future.delayed(const Duration(milliseconds: 60)));
+          await t.pump(const Duration(milliseconds: 60));
+          // keep scrolling down (and a little up) while pages are on their way
+          if (find.byType(SingleChildScrollView).evaluate().isNotEmpty) await t.drag(find.byType(SingleChildScrollView).first, Offset(0, i.isEven ? -500 : 60));
+        }
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 900)));
+        await t.pump(const Duration(milliseconds: 300));
+        final ex = t.takeException();
+        expect(ex, isNull, reason: 'a category shown twice has the same key twice');
+        final names = find.textContaining('Category ').evaluate().map((e) => (e.widget as Text).data).toList();
+        expect(names.toSet().length, names.length, reason: 'each category once: $names');
+        final pages = asked.where((q) => q['level'] == null).map((q) => q['page']).toList();
+        expect(pages.toSet().length, pages.length, reason: 'no page asked twice: $pages');
+        debugDefaultTargetPlatformOverride = null;
         await t.pump(const Duration(seconds: 5));
       }, server);
     });

@@ -29,6 +29,11 @@ String _fmtLong(String d) {
   return t == null ? d : DateFormat('EEE, d MMM y').format(t);
 }
 
+String _fmtDate(String d) {
+  final t = DateTime.tryParse(d);
+  return t == null ? d : DateFormat('d MMM y').format(t);
+}
+
 /// "15 pcs · 40 sq.ft" – pieces (every unit that is not sq.ft) and sq.ft are not added together
 String salesQtyText(M d) {
   final pcs = n0(d['qtyPcs']), sqf = n0(d['qtySqft']);
@@ -36,14 +41,32 @@ String salesQtyText(M d) {
 }
 
 /// one list loaded 10 at a time (rows so far, the last page loaded, how many pages / rows there are)
+///
+/// round 174 (categories shown twice): the "load more" at the end of a list forgets that it has already asked for the
+/// next page whenever the page redraws while that page is on its way, so a scroll asked for the SAME page again. Both
+/// answers were added, so a whole page of categories (or products, or challans) came round a second time. Now:
+///  • only the page right after the last one loaded is asked for, and only once at a time ([want]);
+///  • a page is put in its own place (rows of the earlier pages, then this page), never added twice;
+///  • a row that is already in the list (same category / product / challan) is never shown again.
 class _Paged {
+  final String Function(M) id;
+  _Paged(this.id);
   List<M> rows = [];
   int page = 0, pages = 1, total = 0;
-  bool busy = false;
+  int? loading; // the page on its way
+  bool get busy => loading != null;
   bool get more => page < pages;
-  void take(M r) {
+
+  /// may [p] be asked for now? (the next page, none other on its way)
+  bool want(int p) => loading == null && (p <= 1 || (p == page + 1 && p <= pages));
+
+  void take(M r, int asked) {
     final p = n0(r['page']).toInt();
-    rows = p <= 1 ? maps(r['rows']) : [...rows, ...maps(r['rows'])];
+    if (p != asked) return; // the server answered another page (past the end): nothing new
+    final size = n0(r['pageSize']).toInt().clamp(1, 1000);
+    final keep = p <= 1 ? <M>[] : rows.take((p - 1) * size).toList();
+    final seen = {for (final x in keep) id(x)};
+    rows = [...keep, for (final x in maps(r['rows'])) if (seen.add(id(x))) x];
     page = p;
     pages = n0(r['pages']).toInt().clamp(1, 1 << 30);
     total = n0(r['total']).toInt();
@@ -69,7 +92,7 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
   String q = '';
   bool busy = true;
   M sum = {}; // the figures of the whole period (and the month totals in Month view)
-  final cats = _Paged();
+  final cats = _Paged((x) => str(x['id']));
   final prods = <String, _Paged>{}; // category id → its products
   final bills = <String, _Paged>{}; // 'category|product' → its bills
   final openCats = <String>{}, openProds = <String>{};
@@ -85,45 +108,35 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
         ...?more,
       };
 
-  Future<void> _loadCats(int page) async {
+  /// one page of a list: asked only when it is the next one and nothing else of that list is on its way
+  Future<void> _load(_Paged l, int page, M extra, [void Function(M)? first]) async {
+    if (!l.want(page)) return;
     final g = gen;
-    if (page > 1) setS(() => cats.busy = true);
+    setS(() => l.loading = page);
     try {
-      final r = await Api.report('today-sales', _args(page, {if (mode == 'month') 'year': year}));
+      final r = await Api.report('today-sales', _args(page, extra));
       if (g != gen || r is! Map) return;
       setS(() {
         final m = Map<String, dynamic>.from(r);
-        if (page <= 1) sum = m;
-        cats.take(m);
+        if (page <= 1) first?.call(m);
+        l.take(m, page);
       });
     } finally {
-      if (g == gen) setS(() => cats.busy = busy = false);
+      if (g == gen) setS(() => l.loading = null);
     }
   }
 
-  Future<void> _loadProds(String cat, int page) async {
-    final g = gen, l = prods.putIfAbsent(cat, _Paged.new);
-    if (l.busy) return;
-    setS(() => l.busy = true);
-    try {
-      final r = await Api.report('today-sales', _args(page, {'level': 'products', 'cat': cat}));
-      if (g == gen && r is Map) setS(() => l.take(Map<String, dynamic>.from(r)));
-    } finally {
-      if (g == gen) setS(() => l.busy = false);
-    }
+  Future<void> _loadCats(int page) async {
+    final g = gen;
+    await _load(cats, page, {if (mode == 'month') 'year': year}, (m) => sum = m);
+    if (g == gen) setS(() => busy = false);
   }
 
-  Future<void> _loadBills(String cat, String pid, int page) async {
-    final g = gen, k = '$cat|$pid', l = bills.putIfAbsent(k, _Paged.new);
-    if (l.busy) return;
-    setS(() => l.busy = true);
-    try {
-      final r = await Api.report('today-sales', _args(page, {'level': 'bills', 'cat': cat, 'pid': pid}));
-      if (g == gen && r is Map) setS(() => l.take(Map<String, dynamic>.from(r)));
-    } finally {
-      if (g == gen) setS(() => l.busy = false);
-    }
-  }
+  Future<void> _loadProds(String cat, int page) =>
+      _load(prods.putIfAbsent(cat, () => _Paged((x) => str(x['pid']))), page, {'level': 'products', 'cat': cat});
+
+  Future<void> _loadBills(String cat, String pid, int page) =>
+      _load(bills.putIfAbsent('$cat|$pid', () => _Paged((x) => str(x['id']))), page, {'level': 'bills', 'cat': cat, 'pid': pid});
 
   void _toggleCat(String cat) => setState(() {
         if (openCats.remove(cat)) return;
@@ -156,6 +169,7 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
         busy = true;
         cats.rows = [];
         cats.page = 0;
+        cats.loading = null;
         prods.clear();
         bills.clear();
         openCats.clear();
@@ -270,17 +284,15 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
             child: Row(children: [
               Ic('Receipt', size: 15, color: C.acTx),
               const SizedBox(width: 8),
+              // round 174: Challan date, Party name and the qty of this product in that challan
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(str(b['no']).ifEmpty('–'), style: ts(w: FontWeight.w600, color: C.acTx)),
-                  Text('${str(b['partyName'])} · ${str(b['date'])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
+                  Text(str(b['partyName']).ifEmpty('–'), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
+                  Text('${_fmtDate(str(b['date']))} · ${str(b['no']).ifEmpty('–')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
                 ]),
               ),
               const SizedBox(width: 8),
-              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text('${numStr(b['qty'])} ${str(b['unit'])}'.trim(), style: ts(w: FontWeight.w600)),
-                Text(money(b['amount']), style: ts(size: 12, color: C.mu)),
-              ]),
+              Text('${numStr(b['qty'])} ${str(b['unit'])}'.trim(), style: ts(w: FontWeight.w700, color: C.acTx)),
               const SizedBox(width: 2),
               Ic('ChevronRight', size: 15, color: C.mu),
             ]),
