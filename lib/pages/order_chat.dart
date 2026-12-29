@@ -527,10 +527,23 @@ class _OrderChatPageState extends State<OrderChatPage> {
     List<M> failed = [];
     var note = '';
     try {
-      final body = {
-        'images': [for (final p in photos) 'data:${p['mime']};base64,${base64Encode(p['bytes'] as Uint8List)}'],
-      };
-      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: body, timeout: Duration(seconds: 240 + 30 * photos.length)));
+      // round 172: a smaller upload (2000 px, the size the server reads at) – much faster on a phone network
+      final imgs = <String>[];
+      for (final p in photos) {
+        var b = p['bytes'] as Uint8List;
+        var mime = str(p['mime']);
+        if (b.length > 700 * 1024) {
+          final small = await AiChat.shrinkPhoto(b, max: 2000, quality: 85);
+          if (small != null && small.length < b.length) {
+            b = small;
+            mime = 'image/jpeg';
+          }
+        }
+        imgs.add('data:$mime;base64,${base64Encode(b)}');
+      }
+      if (!mounted || gen != _readGen) return;
+      // the server answers within its own limit (about a minute per photo, photos read side by side)
+      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: {'images': imgs}, timeout: Duration(seconds: 130 + 10 * photos.length)));
       if (!mounted || gen != _readGen) return;
       final texts = maps(r['texts']);
       final parts = <String>[], warns = <String>[];
@@ -1044,7 +1057,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       child: Row(children: [
         const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
         const SizedBox(width: 10),
-        Expanded(child: Text(reading > 1 ? 'Reading the text of $reading photos…' : 'Reading the text of the photo…', style: ts(size: 13, w: FontWeight.w600, color: C.acTx))),
+        Expanded(child: Text(reading > 1 ? 'Reading the text of $reading photos… (usually 10–30 s)' : 'Reading the text of the photo… (usually 10–30 s)', style: ts(size: 13, w: FontWeight.w600, color: C.acTx))),
         LinkBtn('Cancel', onTap: _cancelRead),
       ]),
     );

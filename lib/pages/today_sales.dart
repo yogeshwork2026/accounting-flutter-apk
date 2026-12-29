@@ -1,7 +1,13 @@
 // Round 170: Today's Sales – opened from the Dashboard card after Day Book.
-// Every product sold in the dates (approved challans and sales without challan), its quantity and amount, and the
-// parties that bought it with their bills (tap a bill to open it). Date filters as on the Day Book: Single date,
-// Date range, Month. Data comes from /api/reports/today-sales; sale returns are shown apart, not as sold.
+// Round 173 (redesign): Category → Products → Bills → the challan.
+//   • the categories sold in the dates, each with its total qty; collapsed at first
+//   • tap a category: its products with the qty sold; tap a product: the bills it was sold in (party, qty, amount);
+//     tap a bill: its challan opens
+//   • every list comes from the server 10 at a time and the next 10 load as you scroll down (a month used to hang the
+//     page: the server sent every product with every party and bill, and the app drew all of them at once)
+//   • the figures at the top (qty, products, parties, amount, bills) always cover the whole period, not only the rows
+//     loaded so far
+// Date filters as on the Day Book: Single date, Date range, Month. Data: /api/reports/today-sales.
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -15,6 +21,7 @@ import 'common.dart';
 import 'details.dart' show openChallanNo;
 
 const _MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const _PAGE = 10; // rows per load (categories, products of a category, bills of a product)
 String _p2(int n) => n.toString().padLeft(2, '0');
 int _lastDay(String y, String m) => DateTime(int.parse(y), int.parse(m) + 1, 0).day;
 String _fmtLong(String d) {
@@ -26,6 +33,21 @@ String _fmtLong(String d) {
 String salesQtyText(M d) {
   final pcs = n0(d['qtyPcs']), sqf = n0(d['qtySqft']);
   return [if (pcs != 0 || sqf == 0) '${numStr(r2(pcs))} pcs', if (sqf != 0) '${numStr(r2(sqf))} sq.ft'].join(' · ');
+}
+
+/// one list loaded 10 at a time (rows so far, the last page loaded, how many pages / rows there are)
+class _Paged {
+  List<M> rows = [];
+  int page = 0, pages = 1, total = 0;
+  bool busy = false;
+  bool get more => page < pages;
+  void take(M r) {
+    final p = n0(r['page']).toInt();
+    rows = p <= 1 ? maps(r['rows']) : [...rows, ...maps(r['rows'])];
+    page = p;
+    pages = n0(r['pages']).toInt().clamp(1, 1 << 30);
+    total = n0(r['total']).toInt();
+  }
 }
 
 class TodaySalesPage extends StatefulWidget {
@@ -46,8 +68,75 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
   bool _modePicked = false;
   String q = '';
   bool busy = true;
-  M data = {};
-  final shut = <String>{}; // products whose parties are folded away (all open at first)
+  M sum = {}; // the figures of the whole period (and the month totals in Month view)
+  final cats = _Paged();
+  final prods = <String, _Paged>{}; // category id → its products
+  final bills = <String, _Paged>{}; // 'category|product' → its bills
+  final openCats = <String>{}, openProds = <String>{};
+  int gen = 0; // a new filter: answers to the old one are dropped
+  String _from = '', _to = '';
+
+  M _args(int page, [M? more]) => {
+        if (_from.isNotEmpty) 'from': _from,
+        if (_to.isNotEmpty) 'to': _to,
+        if (q.isNotEmpty) 'search': q,
+        'page': page,
+        'pageSize': _PAGE,
+        ...?more,
+      };
+
+  Future<void> _loadCats(int page) async {
+    final g = gen;
+    if (page > 1) setS(() => cats.busy = true);
+    try {
+      final r = await Api.report('today-sales', _args(page, {if (mode == 'month') 'year': year}));
+      if (g != gen || r is! Map) return;
+      setS(() {
+        final m = Map<String, dynamic>.from(r);
+        if (page <= 1) sum = m;
+        cats.take(m);
+      });
+    } finally {
+      if (g == gen) setS(() => cats.busy = busy = false);
+    }
+  }
+
+  Future<void> _loadProds(String cat, int page) async {
+    final g = gen, l = prods.putIfAbsent(cat, _Paged.new);
+    if (l.busy) return;
+    setS(() => l.busy = true);
+    try {
+      final r = await Api.report('today-sales', _args(page, {'level': 'products', 'cat': cat}));
+      if (g == gen && r is Map) setS(() => l.take(Map<String, dynamic>.from(r)));
+    } finally {
+      if (g == gen) setS(() => l.busy = false);
+    }
+  }
+
+  Future<void> _loadBills(String cat, String pid, int page) async {
+    final g = gen, k = '$cat|$pid', l = bills.putIfAbsent(k, _Paged.new);
+    if (l.busy) return;
+    setS(() => l.busy = true);
+    try {
+      final r = await Api.report('today-sales', _args(page, {'level': 'bills', 'cat': cat, 'pid': pid}));
+      if (g == gen && r is Map) setS(() => l.take(Map<String, dynamic>.from(r)));
+    } finally {
+      if (g == gen) setS(() => l.busy = false);
+    }
+  }
+
+  void _toggleCat(String cat) => setState(() {
+        if (openCats.remove(cat)) return;
+        openCats.add(cat);
+        if (prods[cat] == null) _loadProds(cat, 1);
+      });
+
+  void _toggleProd(String cat, String pid) => setState(() {
+        final k = '$cat|$pid';
+        if (openProds.remove(k)) return;
+        openProds.add(k);
+        if (bills[k] == null) _loadBills(cat, pid, 1);
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -57,31 +146,31 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
         : mode == 'range'
             ? [str(rng['from']), str(rng['to'])]
             : ['$year-$month-01', '$year-$month-${_p2(_lastDay(year, month))}'];
-    final from = fr[0], to = fr[1];
-    final key = jsonOf([from, to, q, mode == 'month' ? year : '']);
+    final key = jsonOf([fr[0], fr[1], q, mode == 'month' ? year : '']);
+    // a new filter (or any change in the books): start again from the first 10 categories, everything folded
     want('sales', key, () async {
-      setS(() => busy = true);
-      try {
-        final r = await Api.report('today-sales', {
-          if (from.isNotEmpty) 'from': from,
-          if (to.isNotEmpty) 'to': to,
-          if (mode == 'month') 'year': year,
-          if (q.isNotEmpty) 'search': q,
-        });
-        if (still('sales', key) && r is Map) setS(() => data = Map<String, dynamic>.from(r));
-      } finally {
-        if (still('sales', key)) setS(() => busy = false);
-      }
+      gen++;
+      setS(() {
+        _from = fr[0];
+        _to = fr[1];
+        busy = true;
+        cats.rows = [];
+        cats.page = 0;
+        prods.clear();
+        bills.clear();
+        openCats.clear();
+        openProds.clear();
+      });
+      await _loadCats(1);
     });
     final label = mode == 'date'
         ? (one == t0 ? 'Today · ${_fmtLong(one)}' : _fmtLong(one))
         : mode == 'range'
             ? '${str(rng['from']).ifEmpty('…')} to ${str(rng['to']).ifEmpty('…')}'
             : '${_MON[int.parse(month) - 1]} $year';
-    final rows = maps(data['rows']);
-    final months = {for (final m in maps(data['months'])) str(m['month']): m};
-    final loading = busy && data.isEmpty;
-    final rets = asMap(data['returns']);
+    final months = {for (final m in maps(sum['months'])) str(m['month']): m};
+    final loading = busy && sum.isEmpty;
+    final rets = asMap(sum['returns']);
 
     Widget chip(String top, String bottom, {required bool on, required bool has, required VoidCallback tap, double w = 78}) => InkWell(
           mouseCursor: kClick,
@@ -155,82 +244,130 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
           ],
         ];
 
-    void exportX() => csv(
-          'sales-${from.ifEmpty('all')}-${to.ifEmpty('all')}',
-          ['Product', 'Category', 'Unit', 'Party', 'Bills', 'Qty', 'Amount'],
-          [
-            for (final r in rows)
-              for (final p in maps(r['parties']))
-                [r['name'], r['cat'], r['unit'], p['name'], maps(p['docs']).map((d) => d['no']).join(', '), p['qty'], p['amount']],
-          ],
+    // Export: every product of the period with its category (one call; the CSV is not drawn on the page)
+    Future<void> exportX() async {
+      final r = await Api.report('today-sales', {if (_from.isNotEmpty) 'from': _from, if (_to.isNotEmpty) 'to': _to, if (q.isNotEmpty) 'search': q, 'level': 'export'});
+      if (r is! Map) return;
+      await csv(
+        'sales-${_from.ifEmpty('all')}-${_to.ifEmpty('all')}',
+        ['Category', 'Product', 'Unit', 'Qty', 'Bills', 'Parties', 'Amount'],
+        [for (final p in maps(r['rows'])) [p['catName'], p['name'], p['unit'], p['qty'], p['bills'], p['parties'], p['amount']]],
+      );
+    }
+
+    // ── the three levels ──
+    Widget more(_Paged l, void Function(int) next) => l.more
+        ? MoreOnScroll(page: l.page, pages: l.pages, total: l.total, onPage: next)
+        : const SizedBox.shrink();
+
+    Widget billRow(M b) => InkWell(
+          key: ValueKey('tsBill-${b['id']}'),
+          mouseCursor: kClick,
+          onTap: () => openChallanNo(b['no'], id: b['id'], party: b['party']),
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+            child: Row(children: [
+              Ic('Receipt', size: 15, color: C.acTx),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(str(b['no']).ifEmpty('–'), style: ts(w: FontWeight.w600, color: C.acTx)),
+                  Text('${str(b['partyName'])} · ${str(b['date'])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text('${numStr(b['qty'])} ${str(b['unit'])}'.trim(), style: ts(w: FontWeight.w600)),
+                Text(money(b['amount']), style: ts(size: 12, color: C.mu)),
+              ]),
+              const SizedBox(width: 2),
+              Ic('ChevronRight', size: 15, color: C.mu),
+            ]),
+          ),
         );
 
-    Widget product(M r) {
-      final id = str(r['pid']).ifEmpty(str(r['name']));
-      final folded = shut.contains(id);
-      final unit = str(r['unit']);
-      final ps = maps(r['parties']);
+    Widget productRow(String cat, M p) {
+      final pid = str(p['pid']), k = '$cat|$pid', open = openProds.contains(k), l = bills[k];
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          key: ValueKey('tsProd-$pid'),
+          mouseCursor: kClick,
+          onTap: () => _toggleProd(cat, pid),
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(str(p['name']), style: ts(w: FontWeight.w600)),
+                  Text('${n0(p['bills']).toInt()} ${n0(p['bills']) == 1 ? 'bill' : 'bills'} · ${money(p['amount'])}', style: ts(size: 12, color: C.mu)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              Text('${numStr(p['qty'])} ${str(p['unit'])}'.trim(), style: ts(w: FontWeight.w700, color: C.acTx)),
+              const SizedBox(width: 4),
+              Ic(open ? 'ChevronUp' : 'ChevronDown', size: 15, color: C.mu),
+            ]),
+          ),
+        ),
+        if (open)
+          Container(
+            margin: const EdgeInsets.only(left: 10, bottom: 6),
+            padding: const EdgeInsets.only(left: 8),
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: C.ac.withValues(alpha: .35), width: 2))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (l == null || (l.busy && l.rows.isEmpty))
+                const Padding(padding: EdgeInsets.all(10), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))))
+              else ...[
+                for (final b in l.rows) billRow(b),
+                more(l, (n) => _loadBills(cat, pid, n)),
+              ],
+            ]),
+          ),
+      ]);
+    }
+
+    Widget catRow(M c) {
+      final id = str(c['id']), open = openCats.contains(id), l = prods[id];
+      final n = n0(c['products']).toInt();
       return Container(
+        key: ValueKey('tsCat-$id'),
         margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: C.card, border: Border.all(color: open ? C.ac : C.bdCard), borderRadius: BorderRadius.circular(12)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           InkWell(
             mouseCursor: kClick,
             borderRadius: BorderRadius.circular(12),
-            onTap: () => setState(() => folded ? shut.remove(id) : shut.add(id)),
+            onTap: () => _toggleCat(id),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+              padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(str(r['name']), style: ts(w: FontWeight.w700, size: 14)),
+                    Text(str(c['name']), style: ts(w: FontWeight.w700, size: 14)),
                     const SizedBox(height: 2),
-                    Text(
-                      [if (str(r['cat']).isNotEmpty) str(r['cat']), '${ps.length} ${ps.length == 1 ? 'party' : 'parties'}', '${n0(r['bills']).toInt()} ${n0(r['bills']) == 1 ? 'bill' : 'bills'}'].join(' · '),
-                      style: ts(size: 12, color: C.mu),
-                    ),
+                    Text('$n ${n == 1 ? 'product' : 'products'} · ${money(c['amount'])}', style: ts(size: 12, color: C.mu)),
                   ]),
                 ),
                 const SizedBox(width: 8),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text('${numStr(r['qty'])} $unit'.trim(), style: ts(w: FontWeight.w700, size: 14, color: C.acTx)),
-                  Text(money(r['amount']), style: ts(size: 12, color: C.mu)),
-                ]),
+                Text(salesQtyText(c), style: ts(w: FontWeight.w700, size: 14, color: C.acTx)),
                 const SizedBox(width: 4),
-                Ic(folded ? 'ChevronDown' : 'ChevronUp', size: 16, color: C.mu),
+                Ic(open ? 'ChevronUp' : 'ChevronDown', size: 16, color: C.mu),
               ]),
             ),
           ),
-          if (!folded)
+          if (open)
             Container(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: C.bd))),
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                for (final p in ps)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(str(p['name']), style: ts(w: FontWeight.w600)),
-                          const SizedBox(height: 3),
-                          Wrap(spacing: 6, runSpacing: 4, children: [
-                            for (final d in maps(p['docs']))
-                              InkWell(
-                                mouseCursor: kClick,
-                                onTap: () => openChallanNo(d['no'], id: d['id'], party: p['id']),
-                                child: Tag('${str(d['no']).ifEmpty('–')}${mode == 'date' ? '' : ' · ${str(d['date'])}'}${maps(p['docs']).length > 1 ? ' · ${numStr(d['qty'])}' : ''}', icon: 'Receipt'),
-                              ),
-                          ]),
-                        ]),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                        Text('${numStr(p['qty'])} $unit'.trim(), style: ts(w: FontWeight.w600)),
-                        Text(money(p['amount']), style: ts(size: 12, color: C.mu)),
-                      ]),
-                    ]),
-                  ),
+                if (l == null || (l.busy && l.rows.isEmpty))
+                  const Padding(padding: EdgeInsets.all(12), child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))))
+                else ...[
+                  for (final p in l.rows) productRow(id, p),
+                  more(l, (n) => _loadProds(id, n)),
+                ],
               ]),
             ),
         ]),
@@ -267,38 +404,44 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(color: C.card, border: Border.all(color: C.bdCard), borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: filters(setState))),
-              const SizedBox(width: 12),
-              Btn('Export', icon: 'Download', onTap: exportX),
-            ]),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: filters(setState))),
+            const SizedBox(width: 12),
+            Btn('Export', icon: 'Download', onTap: exportX),
           ]),
         ),
-      // the phone shows the period it is on (the filters are in a sheet)
-      if (phone) Padding(padding: const EdgeInsets.only(top: 2, bottom: 4), child: Text(label, style: ts(w: FontWeight.w700, size: 14))),
-      const SizedBox(height: 10),
+      // round 173: the date once, with the total qty sold on its right
+      Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 2),
+        child: Row(key: const ValueKey('tsDateRow'), children: [
+          Expanded(child: Text(label, style: ts(w: FontWeight.w700, size: 14))),
+          const SizedBox(width: 8),
+          Text(loading ? '…' : 'Qty ${salesQtyText(sum)}', key: const ValueKey('tsQty'), style: ts(w: FontWeight.w800, size: 15, color: C.acTx)),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      // round 173: Products before Parties
       StatStrip([
-        Stat(loading: loading, ic: 'IndianRupee', k: 'Sales amount', v: money(data['amount'] ?? 0), sub: '${n0(data['bills']).toInt()} bills · incl. GST'),
-        Stat(loading: loading, ic: 'Package', k: 'Quantity sold', v: salesQtyText(data), sub: '${n0(data['products']).toInt()} products'),
-        Stat(loading: loading, ic: 'Users', k: 'Parties', v: '${n0(data['parties']).toInt()}', sub: 'Customers who bought'),
+        Stat(loading: loading, ic: 'Package', k: 'Products', v: '${n0(sum['products']).toInt()}', sub: '${n0(sum['total']).toInt()} categories'),
+        Stat(loading: loading, ic: 'Users', k: 'Parties', v: '${n0(sum['parties']).toInt()}', sub: 'Customers who bought'),
+        Stat(loading: loading, ic: 'IndianRupee', k: 'Sales amount', v: money(sum['amount'] ?? 0), sub: '${n0(sum['bills']).toInt()} bills · incl. GST'),
         if (n0(rets['count']) > 0)
           Stat(loading: loading, ic: 'RotateCcw', k: 'Sale returns', v: money(rets['amount']), sub: '${n0(rets['count']).toInt()} returns · not in the figures above'),
       ]),
       const SizedBox(height: 14),
       AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(label, style: ts(w: FontWeight.w700, size: 14)),
-            Text('${rows.length} ${rows.length == 1 ? 'product' : 'products'} · tap a product to fold its parties, a bill to open it', style: ts(color: C.mu)),
-          ]),
+          Text('${cats.total} ${cats.total == 1 ? 'category' : 'categories'} · tap a category for its products, a product for its bills, a bill to open it',
+              style: ts(color: C.mu)),
           const SizedBox(height: 10),
-          if (busy && rows.isEmpty)
+          if (busy && cats.rows.isEmpty)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
-          else if (rows.isEmpty)
+          else if (cats.rows.isEmpty)
             Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(q.isEmpty ? 'No sale in this period' : 'No sale matches "$q"', style: ts(color: C.mu))))
-          else
-            for (final r in rows) product(r),
+          else ...[
+            for (final c in cats.rows) catRow(c),
+            if (cats.page > 0) MoreOnScroll(page: cats.page, pages: cats.pages, total: cats.total, onPage: _loadCats),
+          ],
         ]),
       ),
     ]);

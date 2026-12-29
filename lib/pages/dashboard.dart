@@ -149,7 +149,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       try {
         await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {});
       } catch (_) {}
-      final x = await Api.report('today-sales', {'from': today(), 'to': today()});
+      final x = await Api.report('today-sales', {'from': today(), 'to': today(), 'level': 'totals'}); // round 173: the figures only
       if (x is Map) setS(() => todaySales = Map<String, dynamic>.from(x));
     });
     final key = jsonOf([from, to, party, _retry]);
@@ -293,12 +293,13 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final purchaseT = tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'});
       final dayBookT = tile('Day Book', todayCount == null ? '…' : '$todayCount ${todayCount == 1 ? 'entry' : 'entries'}', ic: 'BookOpen', sub: "Today's entries · open the Day Book", page: 'Day Book', extra: {'date': today()});
       final ts0 = todaySales;
-      final todaySalesT = tile("Today's Sales", ts0 == null ? '…' : money(ts0['amount'] ?? 0),
+      // round 173: Qty (large), then Products, Amount, Bills
+      final todaySalesT = tile("Today's Sales", ts0 == null ? '…' : 'Qty ${salesQtyText(ts0)}',
           ic: 'IndianRupee',
           tone: ts0 != null && n0(ts0['bills']) > 0 ? 'ok' : null,
           sub: ts0 == null
               ? "Today's sales · products and parties"
-              : 'Qty ${salesQtyText(ts0)}\n${numStr(n0(ts0['products']))} products · ${numStr(n0(ts0['bills']))} bills',
+              : '${numStr(n0(ts0['products']))} ${n0(ts0['products']) == 1 ? 'product' : 'products'}\nAmount ${money(ts0['amount'] ?? 0)} · ${numStr(n0(ts0['bills']))} ${n0(ts0['bills']) == 1 ? 'bill' : 'bills'}',
           page: "Today's Sales",
           extra: {'date': today()});
       final challanT = tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'});

@@ -1,6 +1,7 @@
 // Round 170: (1) tab bars scroll sideways on the phone – a drag on the tab row scrolls it (the app-wide tab swipe no
 // longer takes it), also with a slightly slanted finger; a swipe elsewhere still changes the tab.
-// (2) Dashboard › Today's Sales card right after Day Book (amount, qty, products); (3) its page: products, qty, the
+// (Today's Sales: see round173_test.dart.)
+// was: (2) Dashboard › Today's Sales card; (3) its page: products, qty, the
 // parties that bought them, and the Single date / Date range / Month filters asking the server for the right dates.
 import 'dart:convert';
 
@@ -14,9 +15,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:plywood_accounts/app/ctl.dart';
 import 'package:plywood_accounts/core/api.dart' show Api;
 import 'package:plywood_accounts/core/logic.dart' show today;
-import 'package:plywood_accounts/pages/common.dart' show PageArgs;
-import 'package:plywood_accounts/pages/dashboard.dart' show DashboardPage;
-import 'package:plywood_accounts/pages/today_sales.dart' show TodaySalesPage;
 import 'package:plywood_accounts/ui/theme.dart';
 import 'package:plywood_accounts/ui/widgets.dart';
 
@@ -154,6 +152,7 @@ void main() {
     }
     expect(tab.value, 'general');
     expect(tabX(t, 'All entries (120)'), greaterThanOrEqualTo(0));
+    debugDefaultTargetPlatformOverride = null; // Flutter 3.47 checks it before the tear-downs
     expect(t.takeException(), isNull);
   });
 
@@ -170,6 +169,7 @@ void main() {
     final x = tabX(t, 'General Entry (10)');
     expect(x, greaterThanOrEqualTo(0));
     expect(x, lessThan(360), reason: 'the open tab is in view');
+    debugDefaultTargetPlatformOverride = null; // Flutter 3.47 checks it before the tear-downs
     expect(t.takeException(), isNull);
   });
 
@@ -190,71 +190,7 @@ void main() {
     await t.pumpAndSettle();
     expect(t.getTopLeft(find.text('Incomplete Products (40)')).dx, lessThan(x0 - 80));
     expect(v, 'a');
+    debugDefaultTargetPlatformOverride = null; // Flutter 3.47 checks it before the tear-downs
   });
-
-  for (final phone in [true, false]) {
-    testWidgets("Dashboard: Today's Sales card right after Day Book (${phone ? 'phone' : 'computer'})", (t) async {
-      await http.runWithClient(() async {
-        phoneView(t, phone: phone);
-        await t.pumpWidget(MaterialApp(theme: buildTheme(), home: const Scaffold(body: SingleChildScrollView(child: DashboardPage(PageArgs())))));
-        await settle(t);
-        final card = find.text("Today's Sales");
-        expect(card, findsOneWidget);
-        expect(find.text('₹7,900.00').evaluate().isNotEmpty || find.textContaining('7,900').evaluate().isNotEmpty, isTrue);
-        expect(find.textContaining('Qty 15 pcs · 40 sq.ft'), findsOneWidget);
-        expect(find.textContaining('3 products · 3 bills'), findsOneWidget);
-        // right after Day Book: on the same row to its right (computer) / the next card (phone, two to a row)
-        final db = t.getTopLeft(find.text('Day Book').first), ts = t.getTopLeft(card);
-        if (phone) {
-          expect(ts.dy >= db.dy - 2, isTrue);
-        } else {
-          expect((ts.dy - db.dy).abs(), lessThan(4));
-          expect(ts.dx, greaterThan(db.dx));
-          expect(ts.dx, lessThan(t.getTopLeft(find.text('Stock in godown')).dx));
-        }
-        expect(asked.any((q) => q['from'] == today() && q['to'] == today()), isTrue);
-        expect(t.takeException(), isNull);
-        await t.pump(const Duration(seconds: 5));
-      }, server);
-    });
-
-    testWidgets("Today's Sales page: products, qty, parties, filters (${phone ? 'phone' : 'computer'})", (t) async {
-      await http.runWithClient(() async {
-        phoneView(t, phone: phone);
-        await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SingleChildScrollView(child: TodaySalesPage(PageArgs(nav: {'date': today()}))))));
-        await settle(t);
-        expect(asked.last['from'], today());
-        expect(asked.last['to'], today());
-        expect(find.text('18mm BWP'), findsOneWidget);
-        expect(find.text('5 Sheet'), findsOneWidget);
-        expect(find.text('Laminate'), findsOneWidget);
-        expect(find.text('40 Sq.Ft'), findsWidgets);
-        expect(find.text('Amit Traders'), findsNWidgets(2));
-        expect(find.text('Bharat Ply'), findsOneWidget);
-        expect(find.textContaining('GST-1'), findsWidgets);
-        expect(find.text('15 pcs · 40 sq.ft'), findsOneWidget);
-        if (!phone) expect(find.text('Sale returns'), findsOneWidget); // the phone's card strip builds it when scrolled to
-        // tap a product: its parties fold away
-        await t.tap(find.text('Laminate'));
-        await t.pump();
-        expect(find.text('Amit Traders'), findsOneWidget);
-        if (!phone) {
-          // Month view: asks for the whole month and the year's month totals
-          await t.tap(find.text('Month view'));
-          await settle(t);
-          final q = asked.last;
-          expect(q['year'], today().substring(0, 4));
-          expect(q['from'], '${today().substring(0, 8)}01');
-          expect(q['to']!.substring(0, 8), today().substring(0, 8));
-          expect(find.text('Dec'), findsOneWidget);
-          await t.tap(find.text('Date range'));
-          await settle(t);
-          expect(asked.last['from'], '${today().substring(0, 8)}01');
-          expect(asked.last['to'], today());
-        }
-        expect(t.takeException(), isNull);
-        await t.pump(const Duration(seconds: 5));
-      }, server);
-    });
-  }
+  // round 173: the Today's Sales card and page tests moved to round173_test.dart (redesigned)
 }
