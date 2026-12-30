@@ -341,7 +341,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 LinkBtn('Select all', onTap: () => ss(() {
                       for (final k in keys) {
                         for (final a in R45_ACTS) {
-                          if (!isPageMod(k) || a[0] == 'v') on.add('${a[0]}.$k');
+                          if (!isPageMod(k) || a[0] == 'v' || k == PR_MOD) on.add('${a[0]}.$k');
                         }
                       }
                       for (final c in ORDER_CARDS) {
@@ -362,8 +362,9 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 ],
                 on: on,
                 approval: APPROVAL_MODULES,
-                only: {'stp': const {'v'}, for (final p in autoPages()) pageModKey(p): const {'v'}},
-                notes: {'stp': 'View = may open GST + STP (asks the login password)', for (final p in autoPages()) pageModKey(p): 'View = may open this page'},
+                // round 178: Party-Wise Product Rates has all four ticks (Add / View / Edit / Delete)
+                only: {'stp': const {'v'}, for (final p in autoPages()) if (pageModKey(p) != PR_MOD) pageModKey(p): const {'v'}},
+                notes: {'stp': 'View = may open GST + STP (asks the login password)', for (final p in autoPages()) pageModKey(p): pageModKey(p) == PR_MOD ? 'Add / Edit / Delete party rates – saved at once' : 'View = may open this page'},
                 onChange: (k, act, v) => ss(() => v ? on.add('$act.$k') : on.remove('$act.$k')),
               ),
               const SizedBox(height: 14),
@@ -596,8 +597,8 @@ class _VouchersPageState extends State<VouchersPage> with Refetch {
     want('v', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.vouchers.list({'page': page, 'pageSize': 10, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to});
-        if (still('v', key)) setS(() => data = more(data, listOf(d)));
+        final k = await pageKeeping(data, page, 10, (p, s) => Api.vouchers.list({'page': p, 'pageSize': s, 'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to})); // round 178
+        if (still('v', key)) setS(() => data = k.into(data));
       } finally {
         if (still('v', key)) setS(() => busy = false);
       }

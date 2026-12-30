@@ -1746,17 +1746,18 @@ class _PurchasesPageState extends State<PurchasesPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.purchases.list({
-          'page': page,
-          'pageSize': 10,
+        // round 178: after an edit the purchases already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(data, page, 10, (p, s) => Api.purchases.list({
+          'page': p,
+          'pageSize': s,
           if (tab != 'all' && tab != 'deleted') 'status': tab,
           if (bf.isNotEmpty) 'bill': bf,
           if (truthy(fl['party'])) 'supplier': fl['party'],
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
           if (q.isNotEmpty) 'search': q,
-        });
-        if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        }));
+        if (still('list', key)) setS(() => data = k.into(data));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }

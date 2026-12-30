@@ -477,14 +477,16 @@ Color? dueTone(String level) => switch (level) {
 /// round 131: a party more than 50 days due – its name blinks (fades in and out)
 class Blink extends StatefulWidget {
   final Widget child;
-  const Blink({super.key, required this.child});
+  /// round 178: how far it fades (a whole Dashboard card fades less than a name)
+  final double low;
+  const Blink({super.key, required this.child, this.low = .2});
   @override
   State<Blink> createState() => _BlinkState();
 }
 
 class _BlinkState extends State<Blink> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..repeat(reverse: true);
-  late final Animation<double> _a = Tween(begin: 1.0, end: .2).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
+  late final Animation<double> _a = Tween(begin: 1.0, end: widget.low).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
   @override
   void dispose() {
     _c.dispose();
@@ -840,6 +842,8 @@ class Stat extends StatelessWidget with TwoUp {
   final String k;
   final String v;
   final String? sub, ic, c, tone;
+  /// round 178: the whole card in a tone – 'warn' (orange) or 'bad' (red); null = the usual white card
+  final String? fill;
   final VoidCallback? on;
   final bool loading;
   /// round 46: a "Pending N · Completed N" line under the card's text (Sales, Purchase, Challan, Receipt, Payment)
@@ -859,7 +863,10 @@ class Stat extends StatelessWidget with TwoUp {
     this.loading = false,
     this.pc,
     this.desk = false,
+    this.fill,
   });
+  Color get _bg => fill == 'warn' ? C.warnBg : fill == 'bad' ? C.badBg : C.card;
+  Color get _bd => fill == 'warn' ? C.warnBd : fill == 'bad' ? C.badBd : C.bdCard;
 
   // [lines]: a small window (narrow cards) gives the title three lines, so the full name still shows
   Widget _deskCard(String icon, String col, int lines) => Hover(
@@ -870,8 +877,8 @@ class Stat extends StatelessWidget with TwoUp {
           constraints: const BoxConstraints(minHeight: 160),
           padding: const EdgeInsets.fromLTRB(14, 13, 12, 12),
           decoration: BoxDecoration(
-            color: C.card,
-            border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : C.bdCard)),
+            color: _bg,
+            border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : _bd)),
             borderRadius: BorderRadius.circular(12),
             boxShadow: h ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)] : C.sh,
           ),
@@ -966,7 +973,7 @@ class Stat extends StatelessWidget with TwoUp {
     final icon = ic ?? auto[0];
     final col = c ?? (tone == 'bad' ? 'rose' : tone == 'ok' ? 'green' : _tint[icon] ?? auto[1]);
     return Container(
-      decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
+      decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(12), boxShadow: C.sh),
       child: Material(
       type: MaterialType.transparency,
       child: InkWell(mouseCursor: kClick, 
@@ -975,7 +982,7 @@ class Stat extends StatelessWidget with TwoUp {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
-            border: Border.all(color: C.bdCard),
+            border: Border.all(color: _bd),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -1037,7 +1044,7 @@ class Stat extends StatelessWidget with TwoUp {
     if (phone) {
       // phone: a compact two-up card, icon on top, value can shrink to fit
       return Material(
-        color: C.card,
+        color: _bg,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(mouseCursor: kClick, 
           borderRadius: BorderRadius.circular(14),
@@ -1045,7 +1052,7 @@ class Stat extends StatelessWidget with TwoUp {
           child: Container(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
             decoration: BoxDecoration(
-              border: Border.all(color: C.bdCard),
+              border: Border.all(color: _bd),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
@@ -1105,8 +1112,8 @@ class Stat extends StatelessWidget with TwoUp {
         constraints: const BoxConstraints(minHeight: 96),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: C.card,
-          border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : C.bdCard)),
+          color: _bg,
+          border: Border.all(color: h && on != null ? C.ac : (h ? C.bdIn : _bd)),
           borderRadius: BorderRadius.circular(12),
           boxShadow: h
               ? const [BoxShadow(color: Color(0x2E101828), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -8)]

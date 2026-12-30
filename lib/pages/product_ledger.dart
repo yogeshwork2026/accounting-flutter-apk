@@ -10,6 +10,7 @@ import '../app/ctl.dart';
 import '../ui/icons.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'common.dart' show pageKeeping;
 import 'details.dart' show openChallanNo, openDetail;
 import 'stock_journal.dart' show openStockJournal;
 
@@ -49,12 +50,29 @@ class ProductLedgerState extends State<ProductLedger> {
   void initState() {
     super.initState();
     _load(1);
+    _dv = store.dataVersion;
+    store.addListener(_onStore);
   }
 
-  Future<void> _load(int pg) async {
+  @override
+  void dispose() {
+    store.removeListener(_onStore);
+    super.dispose();
+  }
+
+  /// round 178: an entry opened from the ledger and edited (or a save elsewhere) → the lines already shown load again in
+  /// place: the same dates, the same lines, the same scroll place, with the new quantities and stock after each line
+  int _dv = 0;
+  void _onStore() {
+    if (!mounted || store.dataVersion == _dv) return;
+    _dv = store.dataVersion;
+    if (rows.isNotEmpty && _k == _key) _load(1, again: true);
+  }
+
+  Future<void> _load(int pg, {bool again = false}) async {
     final key = _k;
     if (busy && key == _key && pg > 1) return;
-    if (pg <= 1) {
+    if (pg <= 1 && !again) {
       _key = key;
       rows = [];
       page = 0;
@@ -66,17 +84,18 @@ class ProductLedgerState extends State<ProductLedger> {
       err = '';
     });
     try {
-      final r = asMap(await Api.api('/reports/product-ledger', params: {
+      final k = await pageKeeping(again ? {'rows': rows, 'page': page} : const {}, again ? page : pg, _per, (p, s) => Api.api('/reports/product-ledger', params: {
         'pid': str(widget.id),
         if (per == 'custom' && from.isNotEmpty) 'from': from,
         if (per == 'custom' && to.isNotEmpty) 'to': to,
-        'page': pg,
-        'pageSize': _per,
+        'page': p,
+        'pageSize': s,
         'order': 'asc', // round 167: oldest first, between the Opening and Closing rows
-      }));
+      }), grows: true, order: false); // the stock after each line follows the server's order
+      final r = k.d;
       if (!mounted || key != _key) return;
       setState(() {
-        rows = [...(pg <= 1 ? const <M>[] : rows), ...maps(r['rows'])];
+        rows = [...(pg <= 1 || k.all ? const <M>[] : rows), ...maps(r['rows'])];
         meta = r;
         page = n0(r['page']).toInt();
         pages = n0(r['pages']).toInt();

@@ -165,10 +165,11 @@ class StatementViewState extends State<StatementView> with Refetch {
     want('st', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('statement', {..._params, 'page': page, 'pageSize': pageSize});
-        if (!still('st', key) || r is! Map) return;
-        final m = Map<String, dynamic>.from(r);
-        setS(() => d = more(d, m, pageSize));
+        // round 178: after an edit the entries already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(d, page, pageSize, (p, s) => Api.report('statement', {..._params, 'page': p, 'pageSize': s}), order: false); // running balances
+        if (!still('st', key)) return;
+        final m = k.d;
+        setS(() => d = k.into(d));
         widget.onData?.call(m);
       } catch (e) {
         if (still('st', key)) notify(e is ApiError ? e.message : 'Could not load the entries');

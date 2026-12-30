@@ -8,12 +8,15 @@
 //   • the figures at the top (qty, products, parties, amount, bills) always cover the whole period, not only the rows
 //     loaded so far
 // Date filters as on the Day Book: Single date, Date range, Month. Data: /api/reports/today-sales.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/api.dart';
 import '../core/js.dart';
 import '../core/logic.dart';
+import '../app/ctl.dart' show store;
 import '../ui/icons.dart' show Ic;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -138,6 +141,57 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
   Future<void> _loadBills(String cat, String pid, int page) =>
       _load(bills.putIfAbsent('$cat|$pid', () => _Paged((x) => str(x['id']))), page, {'level': 'bills', 'cat': cat, 'pid': pid});
 
+  String _fk = '', _sk = '';
+
+  /// the sales change number; an older server without it: any change of the book (as before round 175)
+  String _salesKey() => Api.salesRev.value ?? 'dv:${store.dataVersion}';
+  void _onSalesRev() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Api.salesRev.addListener(_onSalesRev);
+  }
+
+  @override
+  void dispose() {
+    Api.salesRev.removeListener(_onSalesRev);
+    super.dispose();
+  }
+
+  /// load again from the first 10 categories. A new filter folds everything; a sale changed keeps what is open and
+  /// loads those lists again (their first 10)
+  Future<void> _restart(String from, String to, {required bool keepOpen}) async {
+    gen++;
+    final oc = keepOpen ? {...openCats} : <String>{}, op = keepOpen ? {...openProds} : <String>{};
+    setS(() {
+      _from = from;
+      _to = to;
+      if (!keepOpen) busy = true;
+      if (!keepOpen) cats.rows = [];
+      cats.page = 0;
+      cats.loading = null;
+      prods.clear();
+      bills.clear();
+      openCats
+        ..clear()
+        ..addAll(oc);
+      openProds
+        ..clear()
+        ..addAll(op);
+    });
+    await _loadCats(1);
+    for (final c in oc) {
+      _loadProds(c, 1);
+    }
+    for (final k in op) {
+      final i = k.indexOf('|');
+      if (i > 0) _loadBills(k.substring(0, i), k.substring(i + 1), 1);
+    }
+  }
+
   void _toggleCat(String cat) => setState(() {
         if (openCats.remove(cat)) return;
         openCats.add(cat);
@@ -159,24 +213,23 @@ class _TodaySalesPageState extends State<TodaySalesPage> with Refetch {
         : mode == 'range'
             ? [str(rng['from']), str(rng['to'])]
             : ['$year-$month-01', '$year-$month-${_p2(_lastDay(year, month))}'];
-    final key = jsonOf([fr[0], fr[1], q, mode == 'month' ? year : '']);
-    // a new filter (or any change in the books): start again from the first 10 categories, everything folded
-    want('sales', key, () async {
-      gen++;
-      setS(() {
-        _from = fr[0];
-        _to = fr[1];
-        busy = true;
-        cats.rows = [];
-        cats.page = 0;
-        cats.loading = null;
-        prods.clear();
-        bills.clear();
-        openCats.clear();
-        openProds.clear();
-      });
-      await _loadCats(1);
-    });
+    // round 175: the server is asked only when (1) the page opens, (2) the dates / month / search change, or (3) a SALE
+    // changed (Api.salesRev – this phone's own save, or another phone's, heard live). Before, the page started again on
+    // every change anywhere in the app (a receipt, a payment, the 30-second check, the book loading in the background),
+    // folding everything and showing the loader again. Opening a category / product or scrolling to the next 10 asks
+    // once for those rows; they are kept until (2) or (3).
+    final fk = jsonOf([fr[0], fr[1], q, mode == 'month' ? year : '']);
+    final sk = _salesKey();
+    if (fk != _fk) {
+      _fk = fk;
+      _sk = sk;
+      scheduleMicrotask(() => _restart(fr[0], fr[1], keepOpen: false));
+    } else if (sk != _sk) {
+      final was = _sk;
+      _sk = sk;
+      // the first sales number heard (from this page's own answer) is not a change
+      if (!(was.startsWith('dv:') && !sk.startsWith('dv:'))) scheduleMicrotask(() => _restart(fr[0], fr[1], keepOpen: true));
+    }
     final label = mode == 'date'
         ? (one == t0 ? 'Today · ${_fmtLong(one)}' : _fmtLong(one))
         : mode == 'range'

@@ -1,5 +1,7 @@
 // Port of dash.jsx Dashboard (the Top debtors / creditors, Cash & bank and recent payments panels were removed on request).
 // Every tile opens the page behind the number with the same dates and party; that page shows "Back to Dashboard".
+import 'dart:async';
+import 'dart:typed_data' show Uint8List; // round 178: the debtor-card PDF
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../app/ctl.dart';
@@ -16,6 +18,8 @@ import 'common.dart';
 import 'pending_actions.dart' show openPendingEdit;
 import 'party_summary.dart' show openPartySummary;
 import 'today_sales.dart' show salesQtyText;
+import 'print.dart' show tablePdfBytes, sharePdfBytes, downloadPdfNow; // round 178
+import '../core/paper.dart' show Paper;
 
 /// round 23: where the "Stock in godown" card goes – Categories & Sub-Category for every role that may open it (admin,
 /// manager, a godown user with the Stock right); Products & Stocks only for a login without it
@@ -45,8 +49,9 @@ const DASH_QUICK = <(String, List<String>)>[
   ('Stock in godown', ['godown', 'stock', 'stockingodown']),
   ('Day Book', ['daybook', 'db']),
   ("Today's Sales", ['todayssales', 'todaysales', 'tsales']), // round 170
-  ('Due Debtors (30 & 40 Days)', ['due', 'duedebtors']),
-  ('Locked Debtors (50 to 60 Days)', ['locked', 'lockeddebtors']),
+  ('Due Debtors (30–45 Days)', ['due', 'duedebtors']), // round 178: three cards
+  ('High Due Debtors (46–59 Days)', ['high', 'highdue', 'highduedebtors']),
+  ('Locked Debtors (60+ Days)', ['locked', 'lockeddebtors']),
   ('Outstanding receivable', ['receivable', 'outstandingreceivable', 'oreceivable']),
   ('Receipt (received)', ['receipt', 'received']),
   ('Payment (paid)', ['payment', 'paid']),
@@ -66,6 +71,7 @@ const DASH_QUICK_HELP = [
   ['P  or  Pending', 'Pending Challan (orders group)'],
   ['D  /  Du', 'Day Book  /  Due Debtors'],
   ['Tod', "Today's Sales"],
+  ['H  or  High', 'High Due Debtors'], // round 178
   ['R  /  Recei  /  Receip', 'Outstanding receivable  /  Receipt'],
   ['Pa  /  Paym  /  Pu', 'Outstanding payable  /  Payment  /  Total purchase'],
   ['T  /  B  /  L  /  Sp', 'Total sale  /  Bank balance  /  Locked Debtors  /  SPH Orders'],
@@ -97,11 +103,17 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
   void initState() {
     super.initState();
     _dashOn = this; // round 150: Ctrl + 1 … 0
+    Api.salesRev.addListener(_onSalesRev); // round 175
+  }
+
+  void _onSalesRev() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     if (_dashOn == this) _dashOn = null;
+    Api.salesRev.removeListener(_onSalesRev);
     super.dispose();
   }
 
@@ -112,6 +124,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
   int _retry = 0;
   static final Map<String, M> _lastDash = {};
   int? todayCount;
+  String _tsKey = ''; // round 175: the day and the sales change number the card was loaded for
   M? todaySales; // round 170: the Today's Sales card (amount, qty, products of today)
   bool refreshing = false;
 
@@ -144,14 +157,26 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       setS(() => todayCount = n0(x is Map ? x['total'] : 0).toInt());
     });
     // round 170: Today's Sales card – today's approved sales (challans and sales without challan), qty and products
-    want('todaySales', today(), () async {
-      if (!shopCardOn(ctl.me, 'todaySales') || !ctl.allowed().contains("Today's Sales")) return;
-      try {
-        await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {});
-      } catch (_) {}
-      final x = await Api.report('today-sales', {'from': today(), 'to': today(), 'level': 'totals'}); // round 173: the figures only
-      if (x is Map) setS(() => todaySales = Map<String, dynamic>.from(x));
-    });
+    // round 175: asked again only when the day turns or a SALE changed (Api.salesRev), not on every change in the app
+    final tsKey = '${today()}|${Api.salesRev.value ?? 'dv:${store.dataVersion}'}';
+    if (tsKey != _tsKey) {
+      final was = _tsKey;
+      _tsKey = tsKey;
+      // the first sales number heard (from the card's own answer) is not a change
+      final adopt = was.startsWith('${today()}|dv:') && !tsKey.contains('|dv:');
+      if (!adopt) {
+        scheduleMicrotask(() async {
+          if (!shopCardOn(ctl.me, 'todaySales') || !ctl.allowed().contains("Today's Sales")) return;
+          try {
+            await DataLayer.whenSaved().timeout(const Duration(seconds: 8), onTimeout: () {});
+          } catch (_) {}
+          try {
+            final x = await Api.report('today-sales', {'from': today(), 'to': today(), 'level': 'totals'}); // round 173: the figures only
+            if (x is Map) setS(() => todaySales = Map<String, dynamic>.from(x));
+          } catch (_) {}
+        });
+      }
+    }
     final key = jsonOf([from, to, party, _retry]);
     // round 84: the Dashboard never waits on a loader forever – the last figures show at once, a slow or failed call
     // is given up after a while and tried again, and a failure shows a Retry instead of an endless skeleton
@@ -196,7 +221,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     // round 133: the desktop app's cards all use the same fixed layout (see Stat.desk)
     final deskCards = desktopApp && !kIsWeb && !isPhone(context);
     final made = <Widget, (String, VoidCallback)>{}; // round 150
-    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on}) {
+    Widget tile(String k, String v, {String? ic, String? sub, String? tone, String? page, M? extra, (int, int)? pc, VoidCallback? on, String? fill, bool blink = false}) {
       final open = on ?? (page == null ? null : () => ctl.go(page, {'back': 'Dashboard', 'from': from, 'to': to, 'party': party, ...?extra}));
       final w = Stat(
         desk: deskCards,
@@ -207,9 +232,12 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         tone: tone,
         pc: pc,
         on: open,
+        fill: fill, // round 178: the debtor cards in orange / red
       );
+      // round 178: High Due Debtors – the whole card blinks
+      final w0 = blink ? Blink(low: .45, child: w) : w;
       // round 138 (desktop app): every card can be reached and opened with the keyboard
-      final out = desktopApp ? KeyCell(id: k, onEnter: open, radius: 12, child: w) : w;
+      final out = desktopApp ? KeyCell(id: k, onEnter: open, radius: 12, child: w0) : w0;
       if (open != null) made[out] = (k, open);
       return out;
     }
@@ -230,6 +258,12 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     final dd = d;
     // round 137: the Due / Locked Debtors of the Dashboard colour the same names on Debtors & Creditors and Receivables
     if (dd != null && dd['dueDebtors'] is Map) noteDueDebtors(asMap(dd['dueDebtors']), all: party.isEmpty);
+    // round 178 (point 18): an open card list follows the Dashboard's new figures (a payment received → that party leaves)
+    if (dd != null && dd['dueDebtors'] is Map && party.isEmpty && !identical(dd['dueDebtors'], _dueRaw)) {
+      _dueRaw = dd['dueDebtors'];
+      final m = asMap(dd['dueDebtors']);
+      WidgetsBinding.instance.addPostFrameCallback((_) => dueCardsLive.value = m);
+    }
     if (dd == null && dashErr.isNotEmpty) {
       children.add(Container(
         padding: const EdgeInsets.all(16),
@@ -246,7 +280,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       children.add(Column(children: [
         // round 131: the desktop app's loading rows are 6 / 6 / 5 like its cards
         // round 133 (update): desktop 5 / 5 / 5 (GST only) or 5 / 5 / 6 (GST + STP)
-        for (final n in (isPhone(context) ? const [4, 4, 4] : [6, 4, Api.gstOnly ? 4 : 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
+        for (final n in (isPhone(context) ? const [4, 4, 4] : [7, 4, Api.gstOnly ? 4 : 5])) ...[CardGrid(cols: n, minW: deskCards ? 128 : 210, equal: true, children: [for (var i = 0; i < n; i++) Stat(k: '', v: '', loading: true, desk: deskCards)]), const SizedBox(height: 14)],
       ]));
     } else {
       final r = asMap(dd['receivable']), py = asMap(dd['payable']), bks = maps(dd['banks']);
@@ -280,14 +314,20 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final pa = asMap(dd['pendingActions']);
       // round 134: Net profit and Capital are in the left menu now (not Dashboard cards)
       // round 131: the desktop app's cards, made once and placed in its own order below
+      // round 178: three cards – Due (30–45 days, orange), High Due (46–59, orange, blinking) and Locked (60 days and
+      // more, red; the account lock starts on day 60). The server works the lists out from the whole book each time the
+      // Dashboard loads, so a party that has paid is no longer in its card.
       Widget dueTile(String k, String key, String sub) {
         final b = asMap(asMap(dd['dueDebtors'])[key]);
         final n = n0(b['count']).toInt();
+        final red = key == 'locked';
         return tile(k, '$n ${n == 1 ? 'debtor' : 'debtors'}',
-            ic: key == 'locked' ? 'Lock' : 'Clock',
-            tone: n > 0 ? (key == 'locked' ? 'bad' : 'warn') : 'ok',
+            ic: red ? 'Lock' : key == 'high' ? 'AlertTriangle' : 'Clock',
+            tone: n > 0 ? (red ? 'bad' : 'warn') : 'ok',
+            fill: n > 0 ? (red ? 'bad' : 'warn') : null,
+            blink: key == 'high' && n > 0,
             sub: n > 0 ? '${money(b['amount'])} due · $sub' : sub,
-            on: () => openDueDebtors(k, maps(b['parties'])));
+            on: () => openDueDebtors(k, maps(b['parties']), key: key));
       }
       final saleT = tile('Total sale', money(sale), ic: 'IndianRupee', sub: '${numStr(n0(dd['saleCount']))} bills · incl. GST', pc: pc('sale'), page: 'Sales Register');
       final purchaseT = tile('Total purchase', money(dd['purchase']), ic: 'ShoppingCart', sub: '${numStr(n0(dd['purchaseCount']))} purchase invoices', pc: pc('purchase'), page: 'Purchases', extra: {'tab': n0(asMap(cn['purchase'])['pending']) > 0 ? 'pend' : 'ok'});
@@ -303,8 +343,9 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           page: "Today's Sales",
           extra: {'date': today()});
       final challanT = tile('Challans', '${compC + pendC}', ic: 'Receipt', tone: pendC > 0 ? 'bad' : 'ok', sub: 'Challans in this period', pc: (pendC, compC), page: 'Challans', extra: {'tab': pendC > 0 ? 'pending' : 'all'});
-      final dueT = dueTile('Due Debtors (30 & 40 Days)', 'due', 'payment due 30 to 50 days');
-      final lockedT = dueTile('Locked Debtors (50 to 60 Days)', 'locked', 'more than 50 days · locked at 60');
+      final dueT = dueTile('Due Debtors (30–45 Days)', 'due', 'payment due 30 to 45 days');
+      final highT = dueTile('High Due Debtors (46–59 Days)', 'high', 'due 46 to 59 days · locks at 60');
+      final lockedT = dueTile('Locked Debtors (60+ Days)', 'locked', '60 days or more · account locked');
       final receiptT = tile('Receipt (received)', money(dd['receipts'] ?? 0), ic: 'ArrowDownLeft', tone: 'ok', sub: Api.gstOnly ? 'Bank ${money(rSplit['Bank'] ?? 0)}' : 'STP ${money(rSplit['Cash'] ?? 0)} · Bank ${money(rSplit['Bank'] ?? 0)}', pc: pc('receipt'), page: 'Customer Payments', extra: {'tab': n0(asMap(cn['receipt'])['pending']) > 0 ? 'pending' : 'approved'});
       final paymentT = tile('Payment (paid)', money(dd['payments'] ?? 0), ic: 'ArrowUpRight', sub: Api.gstOnly ? 'Bank ${money(pSplit['Bank'] ?? 0)}' : 'STP ${money(pSplit['Cash'] ?? 0)} · Bank ${money(pSplit['Bank'] ?? 0)}', pc: pc('payment'), page: 'Supplier Payments', extra: {'tab': n0(asMap(cn['payment'])['pending']) > 0 ? 'pending' : 'approved'});
       final recvT = tile('Outstanding receivable', money(totalRecv),
@@ -327,7 +368,8 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       }(), page: stockTilePage());
       children.addAll([
         // round 134: ONE order on desktop, web and phone (Net profit and Capital are in the menu › Reports):
-        //   Row 1: Challan, Day Book, Today's Sales (round 170), Stock in Godown, Due Debtors, Locked Debtors
+        //   Row 1: Challan, Day Book, Today's Sales (round 170), Stock in Godown, Due Debtors, High Due Debtors (round 178),
+        //          Locked Debtors
         //   Row 2: Outstanding Receivable, Outstanding Payable, Receipt, Payment
         //   Row 3: Total Sale, Total Purchase, Bank Balance, (GST + STP view: STP,) GST
         // Phone: the same cards two to a row, one after the other with no gap (no half-empty row in the middle).
@@ -335,7 +377,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
           // round 140: only the cards the Super Admin allows this shop (Super Admin › Module access › Dashboard cards)
           bool on(String k) => shopCardOn(ctl.me, k);
           final rows = [
-            [if (on('challans')) challanT, if (on('daybook')) dayBookT, if (on('todaySales') && ctl.allowed().contains("Today's Sales")) todaySalesT, if (on('stock')) stockT, if (on('due')) dueT, if (on('locked')) lockedT],
+            [if (on('challans')) challanT, if (on('daybook')) dayBookT, if (on('todaySales') && ctl.allowed().contains("Today's Sales")) todaySalesT, if (on('stock')) stockT, if (on('due')) dueT, if (on('high') && asMap(dd['dueDebtors']).containsKey('high')) highT, if (on('locked')) lockedT],
             [if (on('receivable')) recvT, if (on('payable')) payT, if (on('receipt')) receiptT, if (on('payment')) paymentT],
             [if (on('sale')) saleT, if (on('purchase')) purchaseT, if (on('bank')) bankT, if (!Api.gstOnly && on('stp')) stpT, if (on('gst')) gstT],
           ].where((r) => r.isNotEmpty).toList();
@@ -424,12 +466,16 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       child: Row(children: [
         Expanded(child: Align(alignment: Alignment.centerLeft, child: part('First Entry', fmtDate(first)))),
         SizedBox(width: phone ? 8 : 14),
-        Expanded(
-          child: Align(
-            alignment: phone ? Alignment.centerRight : Alignment.centerLeft,
-            child: part('Last Entry', lastTxt, tip: lastType.isEmpty ? null : 'Latest approved entry: $lastType'),
-          ),
-        ),
+        // round 177: no approved entry (or a server older than round 169) → no Last Entry at all, never a made-up date
+        if (dd == null || last.isNotEmpty)
+          Expanded(
+            child: Align(
+              alignment: phone ? Alignment.centerRight : Alignment.centerLeft,
+              child: part('Last Entry', lastTxt, tip: lastType.isEmpty ? null : 'Latest approved entry: $lastType'),
+            ),
+          )
+        else
+          const Expanded(child: SizedBox()),
       ]),
     );
   }
@@ -498,17 +544,38 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
 
 
 /// round 131 (desktop Dashboard): the debtors of the Due / Locked card – name, days, oldest unpaid challan and the
-/// amount due; tap a name for its ledger
-void openDueDebtors(String title, List<M> rows) {
+/// amount due; tap a name for its ledger. Round 178: Share and Download PDF next to the search box (All or Custom
+/// parties).
+/// round 178 (point 18): the Due / High Due / Locked lists of the Dashboard's last load
+final dueCardsLive = ValueNotifier<M>({});
+Object? _dueRaw;
+
+/// [key]: the card ('due', 'high', 'locked'). round 178 (point 18): while the list is open it follows the Dashboard's
+/// new figures – a party opened from it that pays (Party Summary › Receipt) leaves the list, the others keep their
+/// place, their order and the search typed; a party that comes into the card is added where the server puts it.
+void openDueDebtors(String title, List<M> rows0, {String? key}) {
   // round 137: a search box over the list – type part of the party name (or its area)
   var q = '';
+  var rows = rows0;
+  Object? seen = key == null ? null : dueCardsLive.value[key];
   openModal<void>(
-    (ctx) => StatefulBuilder(builder: (ctx, setS) {
+    (ctx) => ValueListenableBuilder<M>(valueListenable: dueCardsLive, builder: (ctx, live, _) => StatefulBuilder(builder: (ctx, setS) {
+      final fresh = key == null ? null : live[key];
+      if (fresh is Map && !identical(fresh, seen)) {
+        seen = fresh;
+        rows = keepRowOrder(rows, maps(fresh['parties']));
+      }
       final ws = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
       final shown = ws.isEmpty ? rows : rows.where((r) => ws.every((w) => '${r['name']} ${r['area']}'.toLowerCase().contains(w))).toList();
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         if (rows.isNotEmpty) ...[
-          SearchIn(key: const ValueKey('dueDebtorsSearch'), v: q, c: (v) => setS(() => q = v), ph: 'Search party name', maxWidth: 1000, ms: 150),
+          Row(children: [
+            Expanded(child: SearchIn(key: const ValueKey('dueDebtorsSearch'), v: q, c: (v) => setS(() => q = v), ph: 'Search party name', maxWidth: 1000, ms: 150)),
+            const SizedBox(width: 8),
+            IconBtn('Share2', key: const ValueKey('dueDebtorsShare'), tip: 'Share PDF', box: 40, size: 19, border: true, onTap: () => dueDebtorsPdf(title, rows, share: true)),
+            const SizedBox(width: 6),
+            IconBtn('Download', key: const ValueKey('dueDebtorsDownload'), tip: 'Download PDF', box: 40, size: 19, border: true, onTap: () => dueDebtorsPdf(title, rows, share: false)),
+          ]),
           const SizedBox(height: 10),
         ],
         if (rows.isEmpty)
@@ -534,8 +601,112 @@ void openDueDebtors(String title, List<M> rows) {
             ],
           ),
       ]);
-    }),
+    })),
     title: title,
     wide: true,
+  );
+}
+
+/// round 178: Share / Download PDF of a debtor card's list – first All parties or Custom parties (tick the ones wanted)
+Future<void> dueDebtorsPdf(String title, List<M> rows, {required bool share}) async {
+  if (rows.isEmpty) return notify('No debtors here');
+  final verb = share ? 'Share' : 'Download';
+  final how = await openModal<String>(
+    (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Which parties go in the PDF?', style: ts(size: 14)),
+      const SizedBox(height: 14),
+      Btn('All parties (${rows.length})', key: const ValueKey('duePdfAll'), icon: 'Users', kind: BtnKind.primary, onTap: () => Navigator.of(ctx).pop('all')),
+      const SizedBox(height: 8),
+      Btn('Custom parties', key: const ValueKey('duePdfCustom'), icon: 'CheckCircle', onTap: () => Navigator.of(ctx).pop('custom')),
+    ]),
+    title: '$verb PDF · $title',
+    maxWidth: 420,
+  );
+  if (how == null) return;
+  final pick = how == 'all' ? rows : await _duePickParties(title, rows, verb);
+  if (pick == null || pick.isEmpty) return;
+  final file = '${title.replaceAll(RegExp(r'\s*\(.*?\)'), '').trim().replaceAll(' ', '-')}-${dmy(today())}';
+  Future<Uint8List> build(M co, Paper pp) => dueDebtorsPdfBytes(co, title, pick, paper: pp);
+  if (share) return sharePdfBytes(file, build);
+  return downloadPdfNow(file, build);
+}
+
+/// round 178: Custom parties – tick the parties for the PDF (search, Select all)
+Future<List<M>?> _duePickParties(String title, List<M> rows, String verb) {
+  final on = <String>{};
+  var q = '';
+  return openModal<List<M>>(
+    (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      final ws = q.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+      final shown = ws.isEmpty ? rows : rows.where((r) => ws.every((w) => '${r['name']} ${r['area']}'.toLowerCase().contains(w))).toList();
+      final allOn = shown.isNotEmpty && shown.every((r) => on.contains(str(r['id'])));
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SearchIn(key: const ValueKey('duePickSearch'), v: q, c: (v) => setS(() => q = v), ph: 'Search party name', maxWidth: 1000, ms: 150),
+        CheckTile(
+          key: const ValueKey('duePickAll'),
+          value: allOn,
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(ws.isEmpty ? 'Select all (${rows.length})' : 'Select all shown (${shown.length})', style: ts(w: FontWeight.w600)),
+          onChanged: (v) => setS(() {
+            for (final r in shown) {
+              v == true ? on.add(str(r['id'])) : on.remove(str(r['id']));
+            }
+          }),
+        ),
+        Divider(height: 1, color: C.bd),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: shown.length,
+            itemBuilder: (_, i) {
+              final r = shown[i], id = str(r['id']);
+              return CheckTile(
+                key: ValueKey('duePick-$id'),
+                value: on.contains(id),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(str(r['name']), maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${n0(r['days']).toInt()} days · ${money(r['amount'])}${str(r['area']).isEmpty ? '' : ' · ${str(r['area'])}'}', style: ts(size: 12, color: C.mu)),
+                onChanged: (v) => setS(() => v == true ? on.add(id) : on.remove(id)),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Btn('Cancel', onTap: () => Navigator.of(ctx).pop()),
+          const SizedBox(width: 8),
+          Btn(on.isEmpty ? verb : '$verb (${on.length})', key: const ValueKey('duePickGo'), kind: BtnKind.primary, icon: verb == 'Share' ? 'Share2' : 'Download', onTap: on.isEmpty ? null : () => Navigator.of(ctx).pop([for (final r in rows) if (on.contains(str(r['id']))) r])),
+        ]),
+      ]);
+    }),
+    title: 'Custom parties · $title',
+    maxWidth: 520,
+  );
+}
+
+/// round 178: the PDF of a debtor card's parties – company, card, count, total; then # · Debtor · Area · Mobile ·
+/// Days due · Oldest unpaid · Amount, and the total
+Future<Uint8List> dueDebtorsPdfBytes(M co, String title, List<M> rows, {Paper? paper}) {
+  final total = r2(sum(rows, (r) => n0(r['amount'])));
+  final lines = [
+    str(co['name']).ifEmpty(str(firstSettings(store.db)?['name'])).ifEmpty('Accounting'),
+    title,
+    '${rows.length} ${rows.length == 1 ? 'party' : 'parties'} · total due ${money(total)} · as on ${dmy(today())}',
+  ];
+  return tablePdfBytes(
+    title,
+    lines,
+    const ['#', 'Debtor', 'Area', 'Mobile', 'Days due', 'Oldest unpaid', 'Amount'],
+    [
+      for (var i = 0; i < rows.length; i++)
+        ['${i + 1}', str(rows[i]['name']), str(rows[i]['area']).ifEmpty('—'), str(rows[i]['mobile']).ifEmpty('—'), '${n0(rows[i]['days']).toInt()}', dmy(rows[i]['since']), money(rows[i]['amount'])],
+    ],
+    foot: ['', 'Total (${rows.length})', '', '', '', '', money(total)],
+    right: const {0, 4, 6},
+    flex: const [4, 22, 14, 12, 8, 11, 13],
+    paper: paper,
   );
 }

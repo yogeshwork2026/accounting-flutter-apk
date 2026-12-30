@@ -101,7 +101,8 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('day-book', {
+        // round 178: after an edit the entries already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(data, page, size, (p, s) => Api.report('day-book', {
           'tab': tab,
           if (from.isNotEmpty) 'from': from,
           if (to.isNotEmpty) 'to': to,
@@ -109,11 +110,10 @@ class _DayBookPageState extends State<DayBookPage> with Refetch {
               ? year
               : (from.isNotEmpty ? from : t0).substring(0, 4),
           if (q.isNotEmpty) 'search': q,
-          'page': page,
-          'pageSize': size,
-        });
-        if (still('list', key) && r is Map)
-          setS(() => data = more(data, Map<String, dynamic>.from(r)));
+          'page': p,
+          'pageSize': s,
+        }), order: false); // the Day Book's date groups follow the server's order
+        if (still('list', key)) setS(() => data = k.into(data));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }

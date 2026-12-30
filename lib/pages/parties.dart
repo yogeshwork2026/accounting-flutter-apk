@@ -915,15 +915,17 @@ class _PartiesPageState extends State<PartiesPage> with Refetch {
     want('parties', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('parties', {
+        // round 36: 30 at a time (was 10); round 66: the desktop "Show N" limit; round 178: after an edit the parties
+        // already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(data, page, listSize(30), (p, s) => Api.report('parties', {
           'type': kind,
           'search': q,
           'group': gf,
           'loc': lf,
-          'page': page,
-          'pageSize': listSize(30), // round 36: 30 at a time (was 10); round 66: the desktop "Show N" limit
-        });
-        if (still('parties', key)) setS(() => data = more(data, listOf(r)));
+          'page': p,
+          'pageSize': s,
+        }));
+        if (still('parties', key)) setS(() => data = k.into(data));
       } finally {
         if (still('parties', key)) setS(() => busy = false);
       }
@@ -1452,33 +1454,13 @@ class _PartyLedgerState extends State<PartyLedger> with Refetch {
     setS(() {});
   }
 
-  bool _wasFront = true, _coverPopup = false;
+  // round 165 reset the dates to All when the ledger came back to the front after a page opened over it (an entry,
+  // its Edit, a summary). round 178: it does not any more – after an entry is opened, edited and saved, Back shows the
+  // ledger exactly as it was: the same dates, the GST / STP / Total card picked, the entries loaded and the scroll
+  // place. Only the changed entry (and the balances that depend on it) load again. Leaving the ledger itself (closing
+  // it, or another page from the menu – round 156) still opens it fresh next time.
   @override
   Widget build(BuildContext context) {
-    // round 165: back on the ledger after another page was opened on top of it (an entry, a summary …) → the dates go
-    // back to the default (All) and the ledger loads again, as when it opens
-    final front = ModalRoute.of(context)?.isCurrent ?? true;
-    // round 167: a pop-up over the ledger (the From / To calendar, a menu, a dialog) is not "another page" – the custom
-    // dates stay (before, closing the calendar reset them to All, so a custom range could not be picked)
-    if (!front && _wasFront) {
-      Route<dynamic>? top;
-      Navigator.maybeOf(context)?.popUntil((r) {
-        top = r;
-        return true;
-      });
-      _coverPopup = top is PopupRoute || (top is ModalRoute && !(top as ModalRoute).opaque);
-    }
-    if (front && !_wasFront && !_coverPopup && (per != 'all' || cFrom.isNotEmpty || cTo.isNotEmpty)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          per = 'all';
-          cFrom = cTo = '';
-          lp = 1;
-        });
-      });
-    }
-    _wasFront = front;
     return ListenableBuilder(listenable: store, builder: (_, __) => _build());
   }
 

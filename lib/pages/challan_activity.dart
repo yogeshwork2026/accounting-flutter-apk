@@ -487,8 +487,8 @@ class _WaActivityPageState extends State<WaActivityPage> with Refetch {
     want('wa', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.waActivity({'page': page, 'pageSize': 25, 'type': type, 'status': status, 'from': from, 'to': to, 'search': q});
-        if (still('wa', key)) setS(() => data = more(data, listOf(d)));
+        final k = await pageKeeping(data, page, 25, (p, s) => Api.waActivity({'page': p, 'pageSize': s, 'type': type, 'status': status, 'from': from, 'to': to, 'search': q})); // round 178
+        if (still('wa', key)) setS(() => data = k.into(data));
       } finally {
         setS(() => busy = false);
       }

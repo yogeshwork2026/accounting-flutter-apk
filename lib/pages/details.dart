@@ -1,6 +1,7 @@
 // Round 14: a Details page for Challans, Sales, Quotations, Debtors, Creditors, Products, Receipts and Payments.
 // Opens as a full page (phone and desktop) from the "Details" button of each list: everything about the record on one
 // screen, with its lines, totals, money received / paid and recent history, and buttons to print or open the ledger.
+import 'dart:math' as math;
 import 'challan_activity.dart' show openChallanActivity;
 import 'package:flutter/material.dart';
 
@@ -665,6 +666,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   bool _hMore = false; // round 160: a next page is loading
   double _hSum = 0; // round 160: the total of every challan / purchase in the dates (from the server's summary)
   static const _hPer = 20;
+  String _histShown = ''; // round 178: the party / dates whose challans or purchases are on screen
 
   M get doc {
     final id = widget.row['id'];
@@ -681,13 +683,19 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   Widget build(BuildContext context) {
     final d = doc;
     // recent history from the server (works even when the phone keeps only part of the book)
-    want('hist', '$kind|${d['id']}|$from|$to', () async {
-      setS(() => busy = true);
+    final hk = '$kind|${d['id']}|$from|$to';
+    want('hist', hk, () async {
+      // round 178: loaded again after an edit (a challan opened from this list and changed, a save elsewhere): the
+      // challans / purchases already shown stay on screen while they load again, every page that was loaded comes again
+      // (not only the first 20), so the list keeps its length and the scroll place
+      final again = hk == _histShown && hist2.isNotEmpty;
+      if (!again) setS(() => busy = true);
       try {
         if (kind == 'debtor' || kind == 'creditor') {
           // round 17: no recent entries; the party's challans (debtor) / purchases (creditor), filtered by date
           // round 160: 20 at a time – the next 20 come as you scroll down (never every challan at once)
-          await _histPage(d, 1);
+          await _histPage(d, again ? math.max(1, _hp) : 1, keep: again);
+          _histShown = hk;
         }
       } catch (_) {
         /* the page still shows what the app has */
@@ -1322,19 +1330,25 @@ class _DetailPageState extends State<DetailPage> with Refetch {
   }
 
   /// round 160: one page (20) of the party's challans / purchases in the dates; page 1 starts the list again
-  Future<void> _histPage(M d, int page) async {
+  /// round 178: [keep] – pages 1 … [page] again in place of the rows shown (after an edit)
+  Future<void> _histPage(M d, int page, {bool keep = false}) async {
     final key = '$kind|${d['id']}|$from|$to';
-    final f = {if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to, 'page': page, 'pageSize': _hPer};
-    final b = asMap(kind == 'debtor' ? await Api.challans.list({'party': d['id'], 'direct': 'false', ...f}) : await Api.purchases.list({'supplier': d['id'], ...f}));
+    Future<dynamic> ask(int p, int s) {
+      final f = {if (from.isNotEmpty) 'from': from, if (to.isNotEmpty) 'to': to, 'page': p, 'pageSize': s};
+      return kind == 'debtor' ? Api.challans.list({'party': d['id'], 'direct': 'false', ...f}) : Api.purchases.list({'supplier': d['id'], ...f});
+    }
+
+    final k = await pageKeeping(keep ? {'rows': hist2, 'page': _hp} : const {}, page, _hPer, ask, grows: true);
+    final b = k.d;
     if (key != '$kind|${doc['id']}|$from|$to') return; // the dates changed meanwhile
-    final rows = maps(b['rows'] ?? b['data'] ?? b);
+    final rows = maps(b['rows'] ?? b['data']);
     setS(() {
-      hist2 = page <= 1 ? rows : [...hist2, ...rows];
+      hist2 = page <= 1 || k.all ? rows : [...hist2, ...rows];
       n2 = n0(b['total'] ?? rows.length).toInt();
       _hp = n0(b['page'] ?? page).toInt();
       _hps = n0(b['pages'] ?? 1).toInt();
       final sm = asMap(b['summary']);
-      if (page <= 1) _hSum = n0(sm['total'] ?? sm['amount'] ?? -1).toDouble();
+      if (page <= 1 || k.all) _hSum = n0(sm['total'] ?? sm['amount'] ?? -1).toDouble();
     });
   }
 
@@ -1372,7 +1386,7 @@ class _DetailPageState extends State<DetailPage> with Refetch {
       ],
     );
     final range = from.isEmpty && to.isEmpty ? 'All dates' : '${from.isEmpty ? 'Start' : fmtD(from)} – ${to.isEmpty ? 'today' : fmtD(to)}';
-    final list = busy
+    final list = busy && shown.isEmpty // round 178: a reload keeps the rows on screen
         ? const Loader()
         : shown.isEmpty
         ? Padding(

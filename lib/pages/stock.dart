@@ -424,10 +424,11 @@ class _StockPageState extends State<StockPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final r = await Api.report('products-stocks', {'page': page, 'pageSize': listSize(30), 'category': cf, 'search': q}); // round 36: 30 at a time; round 66: desktop "Show N"
+        // round 36: 30 at a time; round 66: desktop "Show N"; round 178: after an edit the rows shown load again in place
+        final k = await pageKeeping(data, page, listSize(30), (p, s) => Api.report('products-stocks', {'page': p, 'pageSize': s, 'category': cf, 'search': q}));
         if (still('list', key)) {
           setS(() {
-            data = more(data, listOf(r));
+            data = k.into(data);
             got = true;
             failed = false;
           });

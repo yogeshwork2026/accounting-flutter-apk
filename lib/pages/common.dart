@@ -1,6 +1,7 @@
 // Shared bits for the screens: page arguments, and "refetch when the key or the data version changes"
 // (React's useEffect(..., [deps, dv]) with useDataVersion()).
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -116,7 +117,7 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
 
   // round 11: the page redraws (and so refetches) whenever data changes anywhere: a delete, a save from the + menu,
   // an approval… The dashboard and every list showed old data until the page was opened again.
-  int _dv = store.dataVersion, _pv = -1;
+  int _dv = store.dataVersion;
   bool _full = store.full;
   void _onStore() {
     if (mounted && (store.dataVersion != _dv || store.full != _full)) {
@@ -138,34 +139,13 @@ mixin Refetch<W extends StatefulWidget> on State<W> {
     super.dispose();
   }
 
-  /// round 11: lists that load more rows as you scroll start again from page 1 after any change, so a deleted or
-  /// edited row on an earlier page is not left on screen
-  dynamic keepPage(dynamic page) {
-    final v = store.dataVersion;
-    // round 162: a page that is not in front (a page opened over it, e.g. Party Summary or a ledger, or a page kept for
-    // Back) keeps the rows it has loaded – only the page it is on is read again – so Back finds it as it was left
-    if (_pv != -1 && v != _pv && !_inFront()) {
-      _pv = v;
-      return page;
-    }
-    // round 65: desktop page numbers – an edit or delete keeps you on the page you were on
-    if (!scrollPaging) {
-      _pv = v;
-      return page;
-    }
-    if (_pv == -1 || v == _pv) {
-      _pv = v;
-      return page;
-    }
-    _pv = v;
-    return 1;
-  }
-
-  bool _inFront() {
-    if (!TickerMode.valuesOf(context).enabled) return false;
-    final r = ModalRoute.of(context);
-    return r == null || r.isCurrent;
-  }
+  /// round 11: lists that load more rows as you scroll started again from page 1 after any change, so a deleted or
+  /// edited row on an earlier page was not left on screen.
+  /// round 178: they no longer do. Going back to page 1 cut a long list down to its first rows: the list jumped to the
+  /// top and the rows the user had scrolled to were gone. The page number now stays, and the page loads every row it
+  /// shows again in one go ([pageKeeping]) – so each row gets its new details, a deleted row goes, and the list keeps
+  /// its length, order, filters and scroll place. Desktop page numbers stay on their page as before (round 65).
+  dynamic keepPage(dynamic page) => page;
 
   /// runs [f] once for every new [key] (and again after any save anywhere in the app)
   void want(String slot, String key, Future<void> Function() f) {
@@ -196,6 +176,73 @@ M more(M old, M neu, [int? pageSize]) {
   final ps = sp > 0 ? sp : (pageSize ?? n0(old['pageSize']).toInt());
   final keep = ps > 0 ? maps(old['rows']).take((p - 1) * ps).toList() : maps(old['rows']);
   return {...neu, 'rows': [...keep, ...maps(neu['rows'])]};
+}
+
+/// round 178: the rows of a list loaded again keep the order they had on screen. An edited row stays where it was
+/// (even when its new date or amount would sort it elsewhere), a row that is gone leaves, and a row that is new to the
+/// list goes where the server puts it (a new receipt at the top). Rows without an id (or with the same id twice) are
+/// left in the server's order.
+List<M> keepRowOrder(List<M> old, List<M> fresh) {
+  String id(M r) => str(r['id']);
+  final at = <String, int>{};
+  for (var i = 0; i < old.length; i++) {
+    final k = id(old[i]);
+    if (k.isEmpty || at.containsKey(k)) return fresh;
+    at[k] = i;
+  }
+  final seen = <String>{};
+  for (final r in fresh) {
+    if (id(r).isEmpty || !seen.add(id(r))) return fresh;
+  }
+  final kept = [for (final r in fresh) if (at.containsKey(id(r))) r]..sort((a, b) => at[id(a)]!.compareTo(at[id(b)]!));
+  var k = 0;
+  return [for (final r in fresh) at.containsKey(id(r)) ? kept[k++] : r];
+}
+
+/// round 178: one answer for a list page, and how it goes into the rows on screen ([into])
+class Kept {
+  final M d;
+  final bool all; // true: [d] holds every row shown (pages 1 … N) and replaces them
+  final int? ps;
+  const Kept(this.d, this.all, [this.ps]);
+  M into(M cur) => all ? d : more(cur, d, ps);
+}
+
+/// round 178: the largest number of rows one list call asks for (the server's lists allow 200)
+const KEEP_MAX = 200;
+
+/// round 178 (lists keep their place after an edit): page [page] of [ps] rows, asked with [ask] (page, size).
+/// When the list on screen already shows pages 1 … [page] (a phone list scrolled down) and is loaded again – after an
+/// edit, a delete, an approval or a save elsewhere – all of those rows come again in as few calls as possible (up to
+/// [KEEP_MAX] rows a call) and replace the rows on screen: the list keeps its length and order, every row gets its new
+/// details, a deleted row goes. Before, the list went back to its first page (the scroll place and the rows below
+/// were lost). A first load, the next page while scrolling, or a new filter ask for one page as before.
+/// [grows]: the list adds pages under the rows shown (default: phone lists, which load more as you scroll).
+/// [order]: the rows already on screen keep their order (see [keepRowOrder]); off for ledgers and the Day Book, whose
+/// running balances and date groups follow the server's order.
+Future<Kept> pageKeeping(M old, int page, int ps, Future<dynamic> Function(int page, int size) ask, {bool? grows, bool order = true}) async {
+  final again = page > 1 && ps > 0 && (grows ?? (scrollPaging || phoneLayout)) && n0(old['page']).toInt() >= page && maps(old['rows']).isNotEmpty;
+  if (!again) return Kept(listOf(await ask(page, ps)), false, ps);
+  final want = page * ps;
+  final chunk = ps >= KEEP_MAX ? ps : ps * (KEEP_MAX ~/ ps);
+  final calls = (want / chunk).ceil();
+  var parts = await Future.wait([for (var k = 1; k <= calls; k++) ask(k, math.min(chunk, want)).then(listOf)]);
+  // a server that sends fewer rows a call than asked (its own limit): every page on screen, one call each
+  final got = n0(parts.first['pageSize']).toInt();
+  if (got > 0 && got < math.min(chunk, want)) {
+    parts = await Future.wait([for (var k = 1; k <= page; k++) ask(k, ps).then(listOf)]);
+  }
+  var rows = [for (final x in parts) ...maps(x['rows'])];
+  if (order) rows = keepRowOrder(maps(old['rows']), rows);
+  final total = n0(parts.first['total'] ?? rows.length).toInt();
+  final pages = math.max(1, (total / ps).ceil());
+  return Kept({
+    ...parts.first,
+    'rows': rows.length > want ? rows.take(want).toList() : rows,
+    'page': math.min(page, pages),
+    'pageSize': ps,
+    'pages': pages,
+  }, true, ps);
 }
 
 M listOf(dynamic d) {
@@ -487,7 +534,7 @@ Widget partyWho(M db, dynamic id, String name, {String? s, M? row}) {
 final Map<String, M> dueDash = {};
 void noteDueDebtors(M dd, {bool all = true}) {
   if (all) dueDash.clear();
-  for (final k in const ['due', 'locked']) {
+  for (final k in const ['due', 'high', 'locked']) { // round 178: + High Due
     for (final p in maps(asMap(dd[k])['parties'])) {
       if (str(p['id']).isNotEmpty) dueDash[str(p['id']).toLowerCase()] = {'dueDays': p['days'], 'dueSince': p['since'], 'dueLevel': p['level']};
     }

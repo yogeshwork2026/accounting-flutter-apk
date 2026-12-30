@@ -23,7 +23,7 @@ http.Response js(Object body, [int code = 200]) => http.Response(jsonEncode(body
 final sent = <String>[];
 var rateRows = <M>[
   {'id': 'r1', 'party': 'a', 'pid': 'x1', 'rate': 92, 'by': 'Admin', 'partyName': 'Sharma Traders', 'productName': 'Gurjan Ply 18mm'},
-  {'id': 'r2', 'party': 'a', 'pid': 'x2', 'rate': 40, 'by': 'Admin', 'partyName': 'Sharma Traders', 'productName': 'Hinges SS'},
+  {'id': 'r2', 'party': 'a', 'pid': 'x2', 'rate': 45, 'by': 'Admin', 'partyName': 'Sharma Traders', 'productName': 'Hinges SS'},
 ];
 
 M summary(bool all) => {
@@ -101,7 +101,7 @@ void main() {
     store.db = book();
     store.full = true;
     stpHidden = () => false;
-    rateRows = [rateRows.isEmpty ? {'id': 'r1', 'party': 'a', 'pid': 'x1', 'rate': 92} : rateRows.first, {'id': 'r2', 'party': 'a', 'pid': 'x2', 'rate': 40}];
+    rateRows = [rateRows.isEmpty ? {'id': 'r1', 'party': 'a', 'pid': 'x1', 'rate': 92} : rateRows.first, {'id': 'r2', 'party': 'a', 'pid': 'x2', 'rate': 45}];
     PartyRates.setForTest(rateRows);
     sent.clear();
     Api.clearCache();
@@ -174,13 +174,13 @@ void main() {
 
   testWidgets('Saved party rates: press and hold → select; Select All; Delete removes only the party rates', (t) async {
     await http.runWithClient(() async {
-      await show(t, const SizedBox(height: 1300, child: PartyRatesOfParty(party: 'a')), phone: true, scroll: false);
+      await show(t, const SizedBox(height: 1300, child: PartyRatesOfParty(party: 'a', cat: 'c1')), phone: true, scroll: false);
       await settle(t);
       expect(find.byKey(const ValueKey('propPickBar')), findsNothing);
       await t.longPress(find.byKey(const ValueKey('prRate-r1')));
       await t.pump();
       expect(find.byKey(const ValueKey('propPickBar')), findsOneWidget);
-      expect(find.byKey(const ValueKey('prMenu-r1')), findsNothing, reason: 'no ⋮ while selecting');
+      expect(find.byKey(const ValueKey('prRate-r1-Edit')), findsNothing, reason: 'no Share / Edit / Delete while selecting');
       final st = t.state<PartyRatesOfPartyState>(find.byType(PartyRatesOfParty));
       expect(st.picked, {'r1'});
       await t.tap(find.byKey(const ValueKey('prRate-r2')));

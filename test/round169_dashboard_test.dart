@@ -79,11 +79,11 @@ void main() {
     });
   }
 
-  testWidgets('older server (no entryDates): First Entry still shows, Last Entry "—"', (t) async {
+  testWidgets('older server or no approved entry: First Entry still shows, no Last Entry (round 177)', (t) async {
     entryDates = null;
     await http.runWithClient(() async {
       await open(t, phone: false);
-      expect(rowText(t), 'First Entry 07 Nov 2026 | Last Entry —');
+      expect(rowText(t), 'First Entry 07 Nov 2026'); // round 177: no made-up / placeholder Last Entry
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

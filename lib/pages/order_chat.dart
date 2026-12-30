@@ -1057,7 +1057,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
       child: Row(children: [
         const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
         const SizedBox(width: 10),
-        Expanded(child: Text(reading > 1 ? 'Reading the text of $reading photos… (usually 10–30 s)' : 'Reading the text of the photo… (usually 10–30 s)', style: ts(size: 13, w: FontWeight.w600, color: C.acTx))),
+        // round 177: no time note (it was "usually 10–30 s")
+        Expanded(child: Text(reading > 1 ? 'Reading the text of $reading photos…' : 'Reading the text of the photo…', style: ts(size: 13, w: FontWeight.w600, color: C.acTx))),
         LinkBtn('Cancel', onTap: _cancelRead),
       ]),
     );

@@ -45,6 +45,23 @@ void openPendingEdit(String tab, M r, {VoidCallback? done}) async {
   }
 }
 
+/// round 177: the rows on screen keep their order. A row the server no longer lists goes (it is complete now), the
+/// others get their new details, and a row the server lists that is not on screen yet goes at the end.
+List<M> keepOrder(List<M>? onScreen, List<M> fresh) {
+  final byId = {for (final f in fresh) str(f['id']): f};
+  final seen = <String>{};
+  final out = <M>[];
+  for (final o in onScreen ?? const <M>[]) {
+    final id = str(o['id']);
+    final f = byId[id];
+    if (f != null && seen.add(id)) out.add(f);
+  }
+  for (final f in fresh) {
+    if (seen.add(str(f['id']))) out.add(f);
+  }
+  return out;
+}
+
 class PendingActionsPage extends StatefulWidget {
   final PageArgs a;
   const PendingActionsPage(this.a, {super.key});
@@ -158,14 +175,9 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
     try {
       final x = await Api.report('pending-actions', {'tab': t});
       if (x is! Map || !mounted) return;
-      final fresh = {for (final f in maps(x[_key(t)])) str(f['id']): f};
       setS(() {
         counts = asMap(x['counts']);
-        // the rows on screen keep their order: a row the server no longer lists goes, the others get their new details
-        lists[t] = [
-          for (final o in lists[t] ?? const <M>[])
-            if (fresh.containsKey(str(o['id']))) fresh[str(o['id'])]!,
-        ];
+        lists[t] = keepOrder(lists[t], maps(x[_key(t)]));
         _hay.remove(t);
         _lastIn = null;
       });
@@ -179,13 +191,21 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
   Widget build(BuildContext context) {
     final key = '$tab|$reload';
     want('pa', key, () async {
-      setS(() => busy = true);
+      // round 177: the book changes after every save (a dealer updated on its Edit page), and that reloaded the whole
+      // list here: it went back to the server's order (most missing first) and the spinner replaced it, so the list
+      // jumped. A list already on screen now keeps its order and its scroll position: only the rows that changed get
+      // their new details, a row that is complete now goes, a new incomplete row is added at the end. The server's order
+      // is used when the page is opened (or the tab is first shown).
+      final t = tab, had = lists[t] != null;
+      if (!had) setS(() => busy = true);
       try {
-        final r = await Api.report('pending-actions', {'tab': tab});
+        final r = await Api.report('pending-actions', {'tab': t});
         if (r is Map) {
           setS(() {
             counts = asMap(r['counts']);
-            lists[tab] = maps(r[_key(tab)]);
+            lists[t] = had ? keepOrder(lists[t], maps(r[_key(t)])) : maps(r[_key(t)]);
+            _hay.remove(t);
+            _lastIn = null;
           });
         }
       } catch (e) {

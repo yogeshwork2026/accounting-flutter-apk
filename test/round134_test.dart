@@ -47,7 +47,7 @@ MockClient server() => MockClient((req) async {
       'sale': 5000, 'saleCount': 3, 'purchase': 2000, 'purchaseCount': 1, 'receipts': 700, 'payments': 300, 'cash': 50, 'netProfit': 900, 'profit': 1000,
       'gstNet': 120, 'gstOutput': 200, 'gstInput': 80, 'stockValue': 9000, 'stockQtyPcs': 10, 'stockQtySqft': 0, 'products': 4,
       'capital': {'value': 15000, 'name': '', 'assets': 20000, 'liabilities': 5000},
-      'dueDebtors': {'due': {'count': 2, 'amount': 3000, 'parties': []}, 'locked': {'count': 1, 'amount': 900, 'parties': []}},
+      'dueDebtors': {'due': {'count': 2, 'amount': 3000, 'parties': []}, 'high': {'count': 1, 'amount': 500, 'parties': []}, 'locked': {'count': 1, 'amount': 900, 'parties': []}},
       'counts': {}, 'pendingActions': {},
     };
   }
@@ -88,12 +88,12 @@ void main() {
       // round 153: the updated template has no body_5 – no Warm Regards box; it sends the statement PDF
       expect(find.byKey(const ValueKey('waBody2-due')), findsNothing);
       expect(find.textContaining('account statement PDF'), findsOneWidget);
-      expect(find.textContaining('2 parties due 40–59 days now'), findsOneWidget);
-      expect(find.textContaining('locked at 60 days (the lock rule is not changed)'), findsOneWidget);
+      expect(find.textContaining('2 parties due 30 days or more now'), findsOneWidget); // round 178: from 30 days
+      expect(find.textContaining('Locked Debtors (60 days and more)'), findsOneWidget); // round 178: the three Dashboard cards
       await t.tap(find.text('View parties'));
       await t.pump(const Duration(milliseconds: 400));
       expect(find.text('Shiv Shakti Jaipur'), findsOneWidget);
-      expect(find.textContaining('45 days'), findsOneWidget);
+      expect(find.textContaining('45 days · locks on'), findsOneWidget); // round 178: the description also says 30–45 days
       expect(find.textContaining('no WhatsApp number'), findsOneWidget);
       await t.pump(const Duration(seconds: 5));
     }, server);
@@ -107,7 +107,7 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await t.pump(const Duration(milliseconds: 200));
     }
-    const names = ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST'];
+    const names = ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30–45 Days)', 'High Due Debtors (46–59 Days)', 'Locked Debtors (60+ Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST'];
     final at = <String, Offset>{};
     for (final n in names) {
       final f = find.text(n);
@@ -117,11 +117,11 @@ void main() {
     return l;
   }
 
-  testWidgets('Dashboard (wide screen): rows 6 / 4 / 4 in the order asked (round 170: + Today\'s Sales); no Net profit / Capital card', (t) async {
+  testWidgets('Dashboard (wide screen): rows 7 / 4 / 4 in the order asked (round 170: + Today\'s Sales; round 178: + High Due Debtors); no Net profit / Capital card', (t) async {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       final o = await cardOrder(t, const Size(1600, 2400));
-      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
+      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30–45 Days)', 'High Due Debtors (46–59 Days)', 'Locked Debtors (60+ Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
       expect(find.text('Net profit'), findsNothing);
       expect(find.textContaining('Capital'), findsNothing);
       await t.pump(const Duration(seconds: 5));
@@ -132,18 +132,19 @@ void main() {
     await http.runWithClient(() async {
       Api.bookView.value = 'all';
       final o = await cardOrder(t, const Size(1600, 2400));
-      expect(o.sublist(10), ['Total sale', 'Total purchase', 'Bank balance', 'STP', 'Net GST']);
+      expect(o.sublist(11), ['Total sale', // round 178: + High Due Debtors in row 1
+        'Total purchase', 'Bank balance', 'STP', 'Net GST']);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });
 
-  testWidgets('Dashboard (phone): Due and Locked Debtors are shown, same order', (t) async {
+  testWidgets('Dashboard (phone): Due, High Due and Locked Debtors are shown, same order', (t) async {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       final o = await cardOrder(t, const Size(400, 3000));
-      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30 & 40 Days)', 'Locked Debtors (50 to 60 Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
-      // two to a row with no gap (round 170: Today's Sales after Day Book, so Due and Locked Debtors share a row)
-      expect((t.getTopLeft(find.text('Locked Debtors (50 to 60 Days)')).dy - t.getTopLeft(find.text('Due Debtors (30 & 40 Days)')).dy).abs() < 30, isTrue);
+      expect(o, ['Challans', 'Day Book', "Today's Sales", 'Stock in godown', 'Due Debtors (30–45 Days)', 'High Due Debtors (46–59 Days)', 'Locked Debtors (60+ Days)', 'Outstanding receivable', 'Outstanding payable', 'Receipt (received)', 'Payment (paid)', 'Total sale', 'Total purchase', 'Bank balance', 'Net GST']);
+      // two to a row with no gap (round 178: Due and High Due Debtors share a row, Locked Debtors starts the next)
+      expect((t.getTopLeft(find.text('High Due Debtors (46–59 Days)')).dy - t.getTopLeft(find.text('Due Debtors (30–45 Days)')).dy).abs() < 30, isTrue);
       await t.pump(const Duration(seconds: 5));
     }, server);
   });

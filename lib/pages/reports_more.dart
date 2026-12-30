@@ -792,13 +792,15 @@ class _DebtorsCreditorsPageState extends State<DebtorsCreditorsPage> with Refetc
     want('dc', key, () async {
       setS(() => busyAll = true);
       try {
-        final r = await Api.report('debtors-creditors', {..._params(gf), 'groups': 1, 'page': catView0 ? 1 : page, 'pageSize': catView0 ? 1 : ps, '_fix': 1});
+        // round 178: after an edit the parties already shown load again in place (the list keeps its place)
+        final k = catView0
+            ? Kept(listOf(await Api.report('debtors-creditors', {..._params(gf), 'groups': 1, 'page': 1, 'pageSize': 1, '_fix': 1})), true)
+            : await pageKeeping(data, page, ps, (p, s) => Api.report('debtors-creditors', {..._params(gf), 'groups': 1, 'page': p, 'pageSize': s, '_fix': 1}));
         if (!still('dc', key)) return;
-        final m = listOf(r);
+        final m = k.d;
         setS(() {
           _allSm = asMap(m['summary']);
-          final p = n0(m['page']).toInt();
-          data = catView0 ? {...m, 'rows': <M>[]} : (p > 1 ? more(data, m, ps) : m);
+          data = catView0 ? {...m, 'rows': <M>[]} : k.into(data);
         });
       } finally {
         if (still('dc', key)) setS(() => busyAll = false);

@@ -78,7 +78,10 @@ class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
   Future<void> _load(String side, int page) async {
     final l = lists[side]!, key = _listKey(side);
     if (l.busy && l.key == key && page > 1) return;
-    if (page <= 1) {
+    // round 178: the same list loaded again after an edit or a save elsewhere: its rows stay on screen and every page
+    // shown comes again in one go (the list keeps its length and scroll place; only changed rows change)
+    final again = page <= 1 && l.key == key && l.rows.isNotEmpty && l.page >= 1;
+    if (page <= 1 && !again) {
       l.key = key;
       l.rows = [];
       l.page = 0;
@@ -88,17 +91,18 @@ class ProductSummaryState extends State<ProductSummary> with Refetch, StepBack {
     }
     setS(() => l.busy = true);
     try {
-      final r = asMap(await Api.api('/reports/product-summary/items', params: {
+      final k = await pageKeeping(again ? {'rows': l.rows, 'page': l.page} : const {}, again ? l.page : page, _per, (p, s) => Api.api('/reports/product-summary/items', params: {
         ...params,
         'side': side,
         'level': _level(side),
         if (party[side] != null) 'party': party[side]!['id'],
-        'page': page,
-        'pageSize': _per,
-      }));
+        'page': p,
+        'pageSize': s,
+      }), grows: true);
+      final r = asMap(k.d);
       if (l.key != key) return; // the filter or the level changed meanwhile
       setS(() {
-        l.rows = [...(page <= 1 ? const <M>[] : l.rows), ...maps(r['rows'])];
+        l.rows = [...(page <= 1 || k.all ? const <M>[] : l.rows), ...maps(r['rows'])];
         l.page = n0(r['page']).toInt();
         l.pages = n0(r['pages']).toInt();
         l.total = n0(r['total']).toInt();

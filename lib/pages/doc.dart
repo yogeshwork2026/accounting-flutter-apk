@@ -2592,8 +2592,8 @@ class _QuotationsPageState extends State<QuotationsPage> with Refetch {
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.quotations.list({'page': page, 'pageSize': 10, ..._params});
-        if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        final k = await pageKeeping(data, page, 10, (p, s) => Api.quotations.list({'page': p, 'pageSize': s, ..._params})); // round 178
+        if (still('list', key)) setS(() => data = k.into(data));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }

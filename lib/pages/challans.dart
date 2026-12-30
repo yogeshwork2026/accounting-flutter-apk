@@ -105,8 +105,8 @@ class _ChallanListState extends State<ChallanList> with Refetch {
     }
     // round 71: the Pending tab keeps the rows it has loaded after an approve / any save (they are fetched again below),
     // so the list does not shrink back to its first page and the screen stays where it was
-    final kp = keepPage(page);
-    if (tab != 'pending') page = kp;
+    // round 178: every tab does that now (Approved, All, Sales…): an edit keeps the list as it was
+    page = keepPage(page);
     final key = jsonOf([page, tab, q, reload, party, from, to, billF]);
     // the page number is left out: a list that loads more rows as it scrolls goes back to page 1 after a change,
     // and that is still a refresh of the same rows
@@ -118,7 +118,7 @@ class _ChallanListState extends State<ChallanList> with Refetch {
       final refresh = view == _shownView && (page == _shownPage || dv != _shownDv || rl != _shownReload);
       if (!refresh) setS(() => busy = true);
       // round 71: where the Pending list was scrolled to (put back once the new rows are in)
-      final pos = tab == 'pending' && refresh ? Scrollable.maybeOf(context)?.position : null;
+      final pos = refresh ? Scrollable.maybeOf(context)?.position : null; // round 178: every tab
       final at = _keepAt ?? (pos != null && pos.hasPixels ? pos.pixels : null);
       final status = tab == 'all' || tab == 'deleted'
           ? null
@@ -142,10 +142,11 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           // round 89: Pending is newest first too (the latest made challan at the top) – no 'order': 'oldest'
         }));
         M d;
-        if (tab == 'pending' && refresh && page > 1 && (scrollPaging || phoneLayout)) {
+        if (refresh && page > 1 && (scrollPaging || phoneLayout)) { // round 178: every tab, not only Pending
           // round 71: a refresh of a Pending list scrolled down: every page on screen again, in one swap
           final parts = await Future.wait([for (var p = 1; p <= page; p++) one(p)]);
-          d = {...parts.last, 'page': 1, 'rows': [for (final x in parts) ...maps(x['rows'])]};
+          // round 178: the challans on screen keep their order (an edited one stays where it was)
+          d = {...parts.last, 'page': 1, 'rows': keepRowOrder(maps(data['rows']), [for (final x in parts) ...maps(x['rows'])])};
           final ps = n0(parts.first['pageSize']).toInt();
           final pages = n0(parts.last['pages']).toInt();
           d = {...d, 'page': math.min(page, math.max(pages, 1)), if (ps > 0) 'pageSize': ps};
@@ -153,14 +154,14 @@ class _ChallanListState extends State<ChallanList> with Refetch {
           d = await one(page);
         }
         if (still('list', key)) setS(() {
-          data = d['rows'] is List && tab == 'pending' && refresh && page > 1 && (scrollPaging || phoneLayout) ? d : more(data, d);
+          data = d['rows'] is List && refresh && page > 1 && (scrollPaging || phoneLayout) ? d : more(data, d);
           _shownView = view;
           _shownPage = page;
           _shownDv = dv;
           _shownReload = rl;
         });
         // round 71: back to the same place on the Pending list (no jump to the top after an approve)
-        if (tab == 'pending' && at != null && still('list', key)) {
+        if (at != null && still('list', key)) {
           _keepAt = null;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             final p = mounted ? Scrollable.maybeOf(context)?.position : null;

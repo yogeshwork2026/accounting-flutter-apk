@@ -158,16 +158,17 @@ class _ExpensesPageState extends State<ExpensesPage> with Refetch {
       want('list', key, () async {
         setS(() => busy = true);
         try {
-          final d = await Api.vouchers.list({
+          // round 178: after an edit the entries already shown load again in place (the list keeps its place)
+          final k = await pageKeeping(data, page, 10, (p, s) => Api.vouchers.list({
             'type': kind,
-            'page': page,
-            'pageSize': 10,
+            'page': p,
+            'pageSize': s,
             if (truthy(fl['from'])) 'from': fl['from'],
             if (truthy(fl['to'])) 'to': fl['to'],
             if (cf.isNotEmpty) 'category': cf,
             if (q.isNotEmpty) 'search': q,
-          });
-          if (still('list', key)) setS(() => data = more(data, listOf(d)));
+          }));
+          if (still('list', key)) setS(() => data = k.into(data));
         } finally {
           if (still('list', key)) setS(() => busy = false);
         }

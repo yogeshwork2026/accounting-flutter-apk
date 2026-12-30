@@ -834,7 +834,9 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
     want('sr', rk, () async {
       setS(() => busy = true);
       try {
-        final x = await Api.report('sales-register', {'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to, 'search': q, 'only': only, 'page': page, 'pageSize': ps, '_fix': 1});
+        // round 178: after an edit the bills already shown load again in place (the list keeps its place)
+        dynamic x;
+        final k = await pageKeeping({'rows': data, ...pg}, page, ps, (p, s) async => x = await Api.report('sales-register', {'bill': bf == 'ALL' ? '' : bf, 'from': from, 'to': to, 'search': q, 'only': only, 'page': p, 'pageSize': s, '_fix': 1}));
         if (!still('sr', rk)) return;
         if (x is List) {
           // an older server (before round 116) sends every bill: shown a page at a time here, totals worked out once
@@ -849,10 +851,10 @@ class _SalesRegisterPageState extends State<SalesRegisterPage> with Refetch {
           });
           return;
         }
-        final m = listOf(x);
+        final m = k.d;
         setS(() {
           final p = n0(m['page']).toInt();
-          data = p > 1 && (scrollPaging || phoneLayout) ? maps(more({'rows': data, 'pageSize': ps}, m)['rows']) : maps(m['rows']);
+          data = maps(k.into({'rows': data, 'pageSize': ps})['rows']);
           pg = {'page': p < 1 ? 1 : p, 'pages': n0(m['pages']).toInt(), 'total': n0(m['total']).toInt(), 'pageSize': n0(m['pageSize']).toInt()};
           sm = asMap(m['summary']);
         });
@@ -1254,7 +1256,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
   Future<void> _dueRun() async {
     final r0 = await openModal<bool>(
       (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Send the payment reminder now to every Debtor due 40 to 59 days (with a WhatsApp number)? A party already reminded today gets nothing again.', style: ts(size: 14)),
+        Text('Send the payment reminder now to every Due, High Due and Locked Debtor (30 days and more, with a WhatsApp number)? All three get the same message. A party already reminded today gets nothing again.', style: ts(size: 14)),
         const SizedBox(height: 16),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
@@ -1299,7 +1301,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 520),
         child: all.isEmpty
-            ? Text('No Debtor is due 40 to 59 days now.', style: ts(size: 13, color: C.mu))
+            ? Text('No Debtor is due 30 days or more now.', style: ts(size: 13, color: C.mu))
             : l.isEmpty
             ? Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text('No party matches "${q.trim()}".', style: ts(size: 13, color: C.mu)))
             : ListView.separated(
@@ -1314,7 +1316,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(str(p['name']), style: ts(size: 13.5, w: FontWeight.w600)),
-                          Text('${n0(p['days']).toInt()} days · locks on ${fmtD(p['lockOn'])}${str(p['mobile']).isEmpty ? ' · no WhatsApp number' : ''}', style: ts(size: Z.fsXs, color: str(p['mobile']).isEmpty ? C.warn : C.mu)),
+                          Text('${n0(p['days']).toInt()} days${truthy(p['locked']) ? ' · locked' : ''}${str(p['mobile']).isEmpty ? ' · no WhatsApp number' : ''}', style: ts(size: Z.fsXs, color: str(p['mobile']).isEmpty ? C.warn : C.mu)),
                           if (last.isNotEmpty) Text('Last reminder ${fmtD(last['day'])} · ${str(last['status'])}${str(last['error']).isNotEmpty ? ' – ${str(last['error'])}' : ''}', style: ts(size: Z.fsXs, color: C.mu)),
                         ]),
                       ),
@@ -1344,10 +1346,10 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(34, 0, 0, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Sent with the party statement PDF to Debtors you have money to receive from, whose payment is pending 40 days or more, every Tuesday, Thursday and Saturday at 10:30 AM, until the account is locked at 60 days (the lock rule is not changed). Creditors (Suppliers), Personal parties and parties with a zero or settled balance get no reminder. The message gives the outstanding amount, the days pending and the date the account will be locked.', style: ts(size: Z.fsXs, color: C.mu)),
+        Text('Sent with the party statement PDF every Tuesday, Thursday and Saturday at 10:30 AM to the parties of the three Dashboard cards: Due Debtors (30–45 days), High Due Debtors (46–59) and Locked Debtors (60 days and more). Creditors (Suppliers), Personal parties and parties with a zero or settled balance get no reminder; a party that pays drops out at once. All three get the same message (template payment_due_reminder) with the outstanding amount, the days pending and your shop name – no lock date.', style: ts(size: Z.fsXs, color: C.mu)),
         const SizedBox(height: 6),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${n == 1 ? '1 party' : '$n parties'} due 40–59 days now${str(d['next']).isNotEmpty ? ' · next run ${fmtD(d['next'])}, 10:30 AM' : ''}', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+          Text('${n == 1 ? '1 party' : '$n parties'} due 30 days or more now${str(d['next']).isNotEmpty ? ' · next run ${fmtD(d['next'])}, 10:30 AM' : ''}', style: ts(size: Z.fsXs, w: FontWeight.w600)),
           Btn('View parties', icon: 'Users', sm: true, onTap: _dueList),
           if (admin) Btn(_dueBusy ? 'Sending…' : 'Send now', icon: 'Send', sm: true, onTap: _dueBusy || !_waOn('due') ? null : _dueRun),
         ]),
@@ -1415,7 +1417,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           if (k == 'due')
             Padding(
               padding: const EdgeInsets.fromLTRB(34, 0, 0, 10),
-              child: Text('Sends the party\'s account statement PDF (GST + STP, last 90 days) with: party name · outstanding · days pending · lock date.', style: ts(size: 12, color: C.mu)),
+              child: Text('Sends the party\'s account statement PDF (GST + STP, last 90 days) with: party name · outstanding · days pending · your shop name. The same message to Due, High Due and Locked Debtors.', style: ts(size: 12, color: C.mu)),
             ),
           if (k == 'birthday' || k == 'anniversary' || (_stKinds.contains(k) && k != 'due'))
             Padding(

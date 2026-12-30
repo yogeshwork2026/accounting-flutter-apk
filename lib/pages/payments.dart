@@ -553,17 +553,18 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> with Refetc
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.vouchers.list({
+        // round 178: after an edit the receipts already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(data, page, 10, (p, s) => Api.vouchers.list({
           'type': 'Receipt',
-          'page': page,
-          'pageSize': 10,
+          'page': p,
+          'pageSize': s,
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
           if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
           if (gf != 'ALL') 'bill': gf,
           if (q.isNotEmpty) 'search': q,
-        });
-        if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        }));
+        if (still('list', key)) setS(() => data = k.into(data));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }
@@ -1429,16 +1430,17 @@ class _SupplierPaymentsPageState extends State<SupplierPaymentsPage> with Refetc
     want('list', key, () async {
       setS(() => busy = true);
       try {
-        final d = await Api.vouchers.list({
+        // round 178: after an edit the payments already shown load again in place (the list keeps its place)
+        final k = await pageKeeping(data, page, 10, (p, s) => Api.vouchers.list({
           'type': 'Payment',
-          'page': page,
-          'pageSize': 10,
+          'page': p,
+          'pageSize': s,
           if (truthy(fl['from'])) 'from': fl['from'],
           if (truthy(fl['to'])) 'to': fl['to'],
           if (truthy(fl['party'])) 'account': 'P:${fl['party']}',
           if (q.isNotEmpty) 'search': q,
-        });
-        if (still('list', key)) setS(() => data = more(data, listOf(d)));
+        }));
+        if (still('list', key)) setS(() => data = k.into(data));
       } finally {
         if (still('list', key)) setS(() => busy = false);
       }

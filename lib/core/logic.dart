@@ -133,6 +133,8 @@ const ALWAYS_PAGES = {'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant
 const ADMIN_ONLY_PAGES = {'Users', 'Settings', 'WhatsApp Activity'};
 String pageModKey(String page) => 'pg_${page.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '')}';
 bool isPageMod(String key) => key.startsWith('pg_');
+/// round 178: the Party-Wise Product Rates module – its own page module, with Add / Edit / Delete ticks as well as View
+const PR_MOD = 'pg_party_wise_product_rates';
 
 /// the pages of the menu that no module covers (each becomes its own module)
 List<String> autoPages() {
@@ -2626,7 +2628,9 @@ const DUE_ORANGE_DAYS = 30, DUE_RED_DAYS = 40, DUE_BLINK_DAYS = 50, DUE_STOP_DAY
 
 String partyGroup(M? p) => str(p?['group']).ifEmpty(str(p?['area'])).trim();
 /// round 136: every Personal category ("Personal", "Personal A/c", "Staff Personal" …), as on the server
-bool isPersonal(M? p) => RegExp(r'\bpersonal\b', caseSensitive: false).hasMatch(partyGroup(p));
+// round 177: the same rule as the server (lib/engine.js) – also "Personel", "Persnal", "PersonalAc", पर्सनल, निजी
+final _personalRx = RegExp(r'p\s*e\s*r\s*s\s*o?\s*n\s*n?\s*[ae]\s*l|पर्सनल|परसनल|पर्शनल|निजी', caseSensitive: false);
+bool isPersonal(M? p) => _personalRx.hasMatch(partyGroup(p));
 
 class _DueIdx {
   final Object? ch, vs;

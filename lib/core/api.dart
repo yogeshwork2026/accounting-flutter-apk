@@ -387,6 +387,7 @@ class Api {
       resetClient();
       throw _NetError();
     }
+    noteSalesRev(r.headers['x-sales-rev']); // round 175
     if (tag != null) {
       tag.got = r.headers['etag'];
       tag.rev = r.headers['x-book-rev'];
@@ -533,6 +534,16 @@ class Api {
   /// round 40: set by the store – puts a saved record into the book; true when it did (the book is then up to date)
   static bool Function(WriteInfo w)? onWrite;
 
+  /// round 175: the server's change number for SALES only (challans and sales, with their products, categories and
+  /// parties). Today's Sales (card and page) reload when it moves – not on every receipt, payment or other change.
+  /// Heard from every answer (X-Sales-Rev), from GET /rev and from the live 'rev' nudge (another phone's sale).
+  /// null: an older server that does not send it (then those pages reload on any change, as before).
+  static final salesRev = ValueNotifier<String?>(null);
+  static void noteSalesRev(dynamic v) {
+    final s = str(v);
+    if (s.isNotEmpty && s != salesRev.value) salesRev.value = s;
+  }
+
   static void _noteRev(String r) {
     final old = _rev;
     _rev = r;
@@ -567,6 +578,7 @@ class Api {
         if (r.statusCode != 200) return null;
         final d = jsonDecode(utf8.decode(r.bodyBytes));
         final v = str(d is Map ? (d['data'] is Map ? d['data']['rev'] : d['rev']) : '');
+        if (d is Map && d['data'] is Map) noteSalesRev(d['data']['salesRev']); // round 175
         if (v.isEmpty) return null;
         _noteRev(v);
         return v;

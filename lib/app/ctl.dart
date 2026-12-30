@@ -414,6 +414,7 @@ class AppCtl extends ChangeNotifier {
     } else if (e.type == 'rev') {
       // round 86: another phone changed the shop's data (a challan made / approved …) → this app's copy is checked
       // now, not at the next 30-second check, so the Challans › Pending list shows it at once
+      Api.noteSalesRev(d['salesRev']); // round 175: Today's Sales reloads only when a sale changed
       Api.checkRev(force: true);
       if (d['challan'] == true) _countsSoon();
     } else if (e.type == 'chat') {

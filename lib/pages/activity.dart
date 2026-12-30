@@ -477,8 +477,8 @@ class _ActivityLogState extends State<ActivityLog> with Refetch {
       setS(() => busy = true);
       try {
         // round 159: one page at a time from the server (20 rows), never the whole log
-        final d = await Api.api('/logs', params: {'page': page, 'pageSize': 20, if (who.isNotEmpty) 'user': who, if (who == 'manager' && uid.isNotEmpty) 'uid': uid, 'search': q, 'from': widget.from, 'to': widget.to});
-        if (still('logs', key)) setS(() => data = more(data, listOf(d)));
+        final k = await pageKeeping(data, page, 20, (p, s) => Api.api('/logs', params: {'page': p, 'pageSize': s, if (who.isNotEmpty) 'user': who, if (who == 'manager' && uid.isNotEmpty) 'uid': uid, 'search': q, 'from': widget.from, 'to': widget.to})); // round 178
+        if (still('logs', key)) setS(() => data = k.into(data));
       } finally {
         setS(() => busy = false);
       }
