@@ -47,14 +47,20 @@ void openPendingEdit(String tab, M r, {VoidCallback? done}) async {
 
 /// round 177: the rows on screen keep their order. A row the server no longer lists goes (it is complete now), the
 /// others get their new details, and a row the server lists that is not on screen yet goes at the end.
-List<M> keepOrder(List<M>? onScreen, List<M> fresh) {
+/// round 182: [keepDone] (Incomplete Dealers) – a row that is complete now stays in its place too, marked complete
+/// (`_done`), so no row on screen moves after a party is updated. It leaves when the page is opened again.
+List<M> keepOrder(List<M>? onScreen, List<M> fresh, {bool keepDone = false}) {
   final byId = {for (final f in fresh) str(f['id']): f};
   final seen = <String>{};
   final out = <M>[];
   for (final o in onScreen ?? const <M>[]) {
     final id = str(o['id']);
     final f = byId[id];
-    if (f != null && seen.add(id)) out.add(f);
+    if (f != null && seen.add(id)) {
+      out.add(f);
+    } else if (f == null && keepDone && seen.add(id)) {
+      out.add({...o, 'missing': const [], '_done': true});
+    }
   }
   for (final f in fresh) {
     if (seen.add(str(f['id']))) out.add(f);
@@ -105,7 +111,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
   String _gd(M r) => maps(r['godowns']).map((g) => '${g['name']}: ${numStr(n0(g['qty']))}').join(', ');
 
   Future<void> export() async {
-    final l = rows;
+    final l = rows.where((r) => r['_done'] != true).toList(); // round 182: rows completed since the page opened are left out
     if (tab == 'products') {
       await csv(
         'incomplete-products',
@@ -177,13 +183,14 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
       if (x is! Map || !mounted) return;
       setS(() {
         counts = asMap(x['counts']);
-        lists[t] = keepOrder(lists[t], maps(x[_key(t)]));
+        lists[t] = keepOrder(lists[t], maps(x[_key(t)]), keepDone: t == 'dealers');
         _hay.remove(t);
         _lastIn = null;
       });
     } catch (_) {
       // offline: take the saved entry off; it comes back on the next visit if it is still incomplete
-      setS(() => lists[t] = [for (final o in lists[t] ?? const <M>[]) if (!eqId(o['id'], r['id'])) o]);
+      // round 182: Incomplete Dealers – the row stays in its place (the list does not move); it is checked on the next visit
+      if (t != 'dealers') setS(() => lists[t] = [for (final o in lists[t] ?? const <M>[]) if (!eqId(o['id'], r['id'])) o]);
     }
   }
 
@@ -203,7 +210,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
         if (r is Map) {
           setS(() {
             counts = asMap(r['counts']);
-            lists[t] = had ? keepOrder(lists[t], maps(r[_key(t)])) : maps(r[_key(t)]);
+            lists[t] = had ? keepOrder(lists[t], maps(r[_key(t)]), keepDone: t == 'dealers') : maps(r[_key(t)]);
             _hay.remove(t);
             _lastIn = null;
           });
@@ -256,8 +263,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
                   str(r['unit']).ifEmpty('–'),
                   sqTx(r),
                   Text(
-                    asList(r['missing']).map(str).join(', '),
-                    style: ts(size: 12.5, color: C.bad, w: FontWeight.w600),
+                    r['_done'] == true ? 'Complete – nothing missing now' : asList(r['missing']).map(str).join(', '), // round 182
+                    style: ts(size: 12.5, color: r['_done'] == true ? C.ok : C.bad, w: FontWeight.w600),
                   ),
                 ],
             ],
@@ -301,8 +308,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
                   str(r['area']).ifEmpty('–'),
                   str(r['address']).ifEmpty('–'),
                   Text(
-                    asList(r['missing']).map(str).join(', '),
-                    style: ts(size: 12.5, color: C.bad, w: FontWeight.w600),
+                    r['_done'] == true ? 'Complete – nothing missing now' : asList(r['missing']).map(str).join(', '), // round 182
+                    style: ts(size: 12.5, color: r['_done'] == true ? C.ok : C.bad, w: FontWeight.w600),
                   ),
                 ],
             ],
@@ -343,6 +350,7 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
           // now the first 30 are drawn and the next ones as you scroll (GrowList)
           GrowList(
             key: ValueKey('pa-$tab-$q-$reload'),
+            keep: true, // round 182: after a party is updated the rows already drawn stay (the list no longer jumps back to 30)
             count: l.length,
             item: (_, i) {
               final r = l[i];
@@ -401,8 +409,8 @@ class _PendingActionsPageState extends State<PendingActionsPage> with Refetch {
                             Text('${str(r['name'])} · ${str(r['type'])}', style: ts(w: FontWeight.w700)),
                             Text([str(r['mobile'])].where((x) => x.isNotEmpty).join(' · ').ifEmpty('No details'), style: ts(size: 11.5, color: C.mu)),
                             Text(
-                              'Missing: ${asList(r['missing']).map(str).join(', ')}',
-                              style: ts(size: 12, color: C.bad, w: FontWeight.w600),
+                              r['_done'] == true ? 'Complete – nothing missing now' : 'Missing: ${asList(r['missing']).map(str).join(', ')}', // round 182
+                              style: ts(size: 12, color: r['_done'] == true ? C.ok : C.bad, w: FontWeight.w600),
                             ),
                           ],
                         ),

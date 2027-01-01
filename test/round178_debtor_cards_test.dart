@@ -52,7 +52,7 @@ void main() {
     store.db = {'parties': [], 'challans': [], 'products': [], 'vouchers': [], 'settings': [settings()]};
   });
 
-  testWidgets('Dashboard: Due (orange), High Due (orange, blinking) and Locked (red) cards', (t) async {
+  testWidgets('Dashboard: Due, High Due and Locked cards, plain like the others (round 181)', (t) async {
     await http.runWithClient(() async {
       Api.bookView.value = 'gst';
       t.view.physicalSize = const Size(1600, 2400);
@@ -66,13 +66,11 @@ void main() {
         expect(find.text(k), findsOneWidget, reason: k);
       }
       Stat card(String k) => t.widget<Stat>(find.ancestor(of: find.text(k), matching: find.byType(Stat)).first);
-      expect(card('Due Debtors (30–45 Days)').fill, 'warn');
-      expect(card('High Due Debtors (46–59 Days)').fill, 'warn');
-      expect(card('Locked Debtors (60+ Days)').fill, 'bad');
-      expect(card('Outstanding receivable').fill, isNull);
-      expect(find.ancestor(of: find.text('High Due Debtors (46–59 Days)'), matching: find.byType(Blink)), findsOneWidget);
-      expect(find.ancestor(of: find.text('Due Debtors (30–45 Days)'), matching: find.byType(Blink)), findsNothing);
-      expect(find.ancestor(of: find.text('Locked Debtors (60+ Days)'), matching: find.byType(Blink)), findsNothing);
+      // round 181: the three cards look like every other card – no fill, no blinking
+      for (final k in ['Due Debtors (30–45 Days)', 'High Due Debtors (46–59 Days)', 'Locked Debtors (60+ Days)', 'Outstanding receivable']) {
+        expect(card(k).fill, isNull, reason: k);
+        expect(find.ancestor(of: find.text(k), matching: find.byType(Blink)), findsNothing, reason: k);
+      }
       expect(find.text('3 debtors'), findsOneWidget);
       await t.pump(const Duration(seconds: 5));
     }, server);
@@ -128,5 +126,25 @@ void main() {
     expect(bytes, isNotNull);
     expect(String.fromCharCodes(bytes!.take(4)), '%PDF');
     expect(bytes.length > 1000, isTrue);
+  });
+
+  testWidgets('round 181: High Due list – every party name blinks; Due list – only by its own step', (t) async {
+    t.view.physicalSize = const Size(900, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(navigatorKey: navKey, theme: buildTheme(), home: const Scaffold(body: SizedBox())));
+    openDueDebtors('High Due Debtors (46–59 Days)', rows, key: 'high');
+    await t.pump(const Duration(milliseconds: 500));
+    for (final r in rows) {
+      expect(find.ancestor(of: find.text(str(r['name'])), matching: find.byType(Blink)), findsOneWidget, reason: str(r['name']));
+    }
+    Navigator.of(navKey.currentContext!).pop();
+    await t.pump(const Duration(milliseconds: 500));
+    openDueDebtors('Due Debtors (30–45 Days)', [
+      {'id': 'D', 'name': 'Thirty Five Ply', 'area': '', 'days': 35, 'since': '2026-11-25', 'level': 'orange', 'amount': 1000},
+    ], key: 'due');
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('Thirty Five Ply'), findsOneWidget);
+    expect(find.ancestor(of: find.text('Thirty Five Ply'), matching: find.byType(Blink)), findsNothing);
   });
 }

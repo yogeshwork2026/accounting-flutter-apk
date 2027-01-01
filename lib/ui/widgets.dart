@@ -2239,7 +2239,9 @@ class LazyRows extends StatelessWidget {
 class GrowList extends StatefulWidget {
   final int count, step;
   final Widget Function(BuildContext context, int i) item;
-  const GrowList({super.key, required this.count, required this.item, this.step = 30});
+  /// round 182: keep the rows already drawn when the count goes down (a new search / tab gets a new key instead)
+  final bool keep;
+  const GrowList({super.key, required this.count, required this.item, this.step = 30, this.keep = false});
   @override
   State<GrowList> createState() => _GrowListState();
 }
@@ -2263,7 +2265,7 @@ class _GrowListState extends State<GrowList> {
   void didUpdateWidget(GrowList old) {
     super.didUpdateWidget(old);
     // a new search / tab: start again from the top rows
-    if (widget.count < old.count && shown > widget.step) shown = widget.step;
+    if (!widget.keep && widget.count < old.count && shown > widget.step) shown = widget.step;
   }
 
   void _check() {

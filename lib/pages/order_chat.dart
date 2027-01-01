@@ -864,6 +864,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
         ),
       );
 
+  /// round 182: the background of an edited message – light orange (solid, so it looks the same on every background)
+  static Color get _editedBg => Color.alphaBlend(C.warnBg, C.card);
+
   Widget _bubble(M m, bool phone) {
     final mine = str(m['userId']) == myId;
     final lock = m['lock'] is Map ? asMap(m['lock']) : null;
@@ -908,6 +911,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
         Flexible(child: Text(mine ? 'You' : str(m['userName']), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12.5, w: FontWeight.w700, color: mine ? C.acTx : C.vio))),
         const SizedBox(width: 8),
         Text(istTime(m['createdAt']) + (m['edited'] == true ? ' · edited' : ''), style: ts(size: 11, color: C.mu)),
+        // round 179: the message came in from WhatsApp (sent / forwarded to the shop's MSG91 number)
+        if (str(m['source']) == 'whatsapp') ...[const SizedBox(width: 6), WaBadge(fwd: m['fwd'] == true)],
       ]),
       if (img && maps(m['photos']).isNotEmpty) ...[
         // round 96: several photos in one message – a grid; tap one to see it big
@@ -966,9 +971,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
         margin: EdgeInsets.only(top: 4, bottom: 4, left: mine ? side : 0, right: mine ? 0 : side),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         decoration: BoxDecoration(
-          color: light ? C.warnBg : (mine ? C.acSoft : C.card),
+          // round 182: an edited message is light orange, so it is easy to see it was changed
+          color: light ? C.warnBg : m['edited'] == true ? _editedBg : (mine ? C.acSoft : C.card),
           borderRadius: BorderRadius.only(topLeft: const Radius.circular(14), topRight: const Radius.circular(14), bottomLeft: Radius.circular(mine ? 14 : 4), bottomRight: Radius.circular(mine ? 4 : 14)),
-          border: Border.all(color: light ? C.warn : picked ? C.ac : (lock != null ? C.bdIn : C.bd), width: light || picked ? 2 : 1),
+          border: Border.all(color: light ? C.warn : picked ? C.ac : m['edited'] == true ? C.warnBd : (lock != null ? C.bdIn : C.bd), width: light || picked ? 2 : 1),
           boxShadow: picked ? [BoxShadow(color: C.ac.withValues(alpha: .22), blurRadius: 8)] : null,
         ),
         // round 151 (desktop app): one click picks the order, a double click opens its thread (phone: one tap opens)
@@ -1929,4 +1935,25 @@ String copyTextOf(M m) {
   final f = m['file'] is Map ? asMap(m['file']) : const <String, dynamic>{};
   final caps = [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])].where((c) => c.trim().isNotEmpty).toList();
   return caps.join('\n');
+}
+
+/// round 179: the small badge on a chat message that came in from WhatsApp (MSG91 inbound webhook)
+class WaBadge extends StatelessWidget {
+  final bool fwd;
+  const WaBadge({super.key, this.fwd = false});
+  static const green = Color(0xFF128C4A);
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: fwd ? 'Forwarded on WhatsApp to the shop\'s number' : 'Sent on WhatsApp to the shop\'s number',
+        child: Container(
+          key: const ValueKey('waBadge'),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(color: const Color(0x1A25D366), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0x6625D366))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Ic('MessageCircle', size: 11, color: green),
+            const SizedBox(width: 3),
+            Text(fwd ? 'WhatsApp · Forwarded' : 'WhatsApp', style: ts(size: 10.5, w: FontWeight.w700, color: green)),
+          ]),
+        ),
+      );
 }

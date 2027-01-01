@@ -140,11 +140,21 @@ extension on double {
 M relLine(M db, M l, String k, String v) {
   if (!truthy(l['pid']) || (k != 'uu' && k != 'rm')) return {...l, k: v};
   final p = prod(db, l['pid']), cur = lineVals(p, l), n = {...l, k: v}, f = _fac(p, n['uu']);
+  final rv = str(l['rv']).isEmpty ? '' : numRaw(r4(n['rm'] == 's' && sqPer(p) != 0 ? n0(cur['rate']) / sqPer(p) : n0(cur['rate']) * f));
   return {
     ...n,
     'uq': str(l['uq']).isEmpty ? '' : numRaw(r4(n0(cur['qty']) / f)),
-    'rv': str(l['rv']).isEmpty ? '' : numRaw(r4(n['rm'] == 's' && sqPer(p) != 0 ? n0(cur['rate']) / sqPer(p) : n0(cur['rate']) * f)),
+    'rv': rv,
+    // round 182: a rate the form filled by itself stays "filled by itself" in the new unit, so a party rate that comes
+    // later still replaces it (before, changing the unit made it look typed by hand and the party rate was skipped)
+    if (l['_src'] != null && l['_rv'] == l['rv']) '_rv': rv,
   };
+}
+
+/// round 182: a rate per the product's own unit (per sq.ft for a sq.ft product) shown in the line's unit / "rate per"
+String autoLineRv(M p, M l, double r) {
+  if (l['rm'] == 's' && sqPer(p) != 0) return numRaw(r4(r / sqPer(p)));
+  return numRaw(r4(r * _fac(p, l['uu'])));
 }
 
 /// Tax Challan / Cash Challan picker
@@ -979,8 +989,21 @@ class _DocFormState extends State<DocForm> {
       for (final l in items)
         truthy(l['pid']) && sqPcs(prod(d, l['pid'])) && (l['uu'] != prod(d, l['pid'])['alt'] || l['rm'] != 's') ? relLine(d, relLine(d, l, 'uu', str(prod(d, l['pid'])['alt'])), 'rm', 's') : l,
     ];
+    if (kind == 'challan' && init != null) items = [for (final l in items) _autoOnEdit(d, l)];
     _draftRestore();
     _oneBill();
+  }
+
+  /// round 182: an existing challan opened to edit – a line whose rate is still the product's selling price (the rate
+  /// the form filled by itself when the challan was made) counts as filled by itself, so the party's fixed rate
+  /// replaces it. A rate that was typed by hand (anything else) stays as it is.
+  M _autoOnEdit(M d, M l) {
+    if (!truthy(l['pid']) || str(l['rv']).isEmpty || l['_src'] != null) return l;
+    final p = prod(d, l['pid']), sell = n0(p['sell']).toDouble();
+    if (!(sell > 0)) return l;
+    final def = n0(autoLineRv(p, l, r2(sell)));
+    if ((n0(l['rv']) - def).abs() > 0.011) return l;
+    return {...l, '_rv': l['rv'], '_src': 'sell', '_srcv': sell};
   }
 
   /// round 103 (desktop): only one bill type (GST mode → Tax Challan) – it is picked by itself
@@ -1049,7 +1072,7 @@ class _DocFormState extends State<DocForm> {
           () {
             final g = l['gst'] ?? 18, v = n0(l['_srcv']).toDouble();
             final r = l['_src'] == 'sell' ? r2(v) : r4(v * (incl2 ? 1 + n0(g) / 100 : 1));
-            final rv = numRaw(r);
+            final rv = autoLineRv(prod(db, l['pid']), l, r); // round 182: in the line's unit
             return {...l, 'rv': rv, '_rv': rv};
           }(),
     ];
@@ -1113,19 +1136,23 @@ class _DocFormState extends State<DocForm> {
 
   /// round 156: the party changed, or the party rates came from the server: a rate the form filled by itself (not typed)
   /// is filled again – the new party's own rate, else the selling price. Called at the start of build.
-  String _rpParty = '';
+  String _rpParty = '', _rpBill = '';
   int _rpGen = -1;
   bool? _rpInc;
-  void _syncPartyRates() {
-    if (kind != 'challan') return;
+  /// → true when a rate was changed
+  bool _syncPartyRates() {
+    if (kind != 'challan') return false;
     // round 165: the GST type follows the party's rates of the products on the challan – only Excluding-GST rates →
     // Exclusive, Including or both → Inclusive – until Inclusive / Exclusive is picked by hand
     if (bill == 'GST' && !_incTouched && party.isNotEmpty) {
       final want = PartyRates.incFor(party, items.where((l) => truthy(l['pid'])).map((l) => l['pid']));
       if (want != null && want != inc) inc = want;
     }
-    if (_rpParty == party && _rpGen == PartyRates.changed.value && _rpInc == inc) return;
+    if (_rpParty == party && _rpGen == PartyRates.changed.value && _rpInc == inc && _rpBill == bill) return false;
+    // round 182: the party rates did not load (no network when the form opened): asked again when a party is picked
+    if (_rpParty != party && party.isNotEmpty && !PartyRates.loaded) PartyRates.load();
     _rpParty = party;
+    _rpBill = bill;
     _rpGen = PartyRates.changed.value;
     _rpInc = inc;
     final d = db;
@@ -1139,13 +1166,14 @@ class _DocFormState extends State<DocForm> {
             final p = prod(d, l['pid']), g = gstOfP(p), fromSell = n0(p['sell']) > 0 || (partyRateOf(l['pid']) ?? 0) > 0;
             final r0 = rateOf(d, l['pid']);
             if (r0 == null) return l;
-            final r = fromSell ? r2(r0 * sellMul(g)) : r4(r0 * incMul(g)), rv = numRaw(r);
+            final r = fromSell ? r2(r0 * sellMul(g)) : r4(r0 * incMul(g)), rv = autoLineRv(p, l, r); // round 182: in the line's unit
             if (rv == l['rv']) return l;
             any = true;
             return {...l, 'rv': rv, '_rv': rv, '_src': fromSell ? 'sell' : 'avg', '_srcv': r0};
           }(),
     ];
     if (any) items = n;
+    return any;
   }
 
   void useRate(int i, double r) => setState(
@@ -1179,6 +1207,17 @@ class _DocFormState extends State<DocForm> {
     if (bill.isEmpty) return notify('Select the bill type first: Tax Challan or STP Challan');
     if (date.isEmpty) return notify('Select the date');
     if (party.isEmpty) return notify('Select the customer');
+    // round 182: the party-wise rates are still loading (slow network): wait for them, and when they change a rate the
+    // form filled by itself, show it first instead of saving the old rate
+    if (kind == 'challan') {
+      await PartyRates.load();
+      if (!mounted) return;
+      _rpGen = -1;
+      if (_syncPartyRates()) {
+        setState(() {});
+        return notify('Party rates applied to the products – check the rates and press Save again');
+      }
+    }
     // round 119: the dues / credit limit / sale entries of this customer (and of the one it was before) are checked on
     // its own rows
     if (!await store.need(parties: [party, if (truthy(init?['party'])) init!['party']])) return;

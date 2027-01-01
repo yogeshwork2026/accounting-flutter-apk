@@ -314,9 +314,10 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
       final pa = asMap(dd['pendingActions']);
       // round 134: Net profit and Capital are in the left menu now (not Dashboard cards)
       // round 131: the desktop app's cards, made once and placed in its own order below
-      // round 178: three cards – Due (30–45 days, orange), High Due (46–59, orange, blinking) and Locked (60 days and
-      // more, red; the account lock starts on day 60). The server works the lists out from the whole book each time the
-      // Dashboard loads, so a party that has paid is no longer in its card.
+      // round 178: three cards – Due (30–45 days), High Due (46–59) and Locked (60 days and more; the account lock
+      // starts on day 60). Round 181: they look like every other Dashboard card – no orange / red fill, no blinking;
+      // in the High Due Debtors list every party name blinks instead. The server works the lists out from the whole
+      // book each time the Dashboard loads, so a party that has paid is no longer in its card.
       Widget dueTile(String k, String key, String sub) {
         final b = asMap(asMap(dd['dueDebtors'])[key]);
         final n = n0(b['count']).toInt();
@@ -324,8 +325,6 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
         return tile(k, '$n ${n == 1 ? 'debtor' : 'debtors'}',
             ic: red ? 'Lock' : key == 'high' ? 'AlertTriangle' : 'Clock',
             tone: n > 0 ? (red ? 'bad' : 'warn') : 'ok',
-            fill: n > 0 ? (red ? 'bad' : 'warn') : null,
-            blink: key == 'high' && n > 0,
             sub: n > 0 ? '${money(b['amount'])} due · $sub' : sub,
             on: () => openDueDebtors(k, maps(b['parties']), key: key));
       }
@@ -592,7 +591,8 @@ void openDueDebtors(String title, List<M> rows0, {String? key}) {
             rows: [
               for (final r in shown)
                 [
-                  Who(str(r['name']), level: str(r['level']), tip: dueNoteOf(n0(r['days']).toInt(), r['since'])),
+                  Who(str(r['name']), level: key == 'high' ? 'blink' : str(r['level']), tip: // round 181: High Due – every name blinks
+                      dueNoteOf(n0(r['days']).toInt(), r['since'])),
                   str(r['area']).ifEmpty('—'),
                   Text('${n0(r['days']).toInt()}', style: ts(w: FontWeight.w700, color: dueTone(str(r['level'])))),
                   dmy(r['since']),

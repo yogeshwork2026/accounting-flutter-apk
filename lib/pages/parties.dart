@@ -239,6 +239,8 @@ class _PartyFormState extends State<PartyForm> {
           if (str(r['tradeName']).isNotEmpty && str(r['tradeName']) != str(r['legalName'])) 'Trade name: ${r['tradeName']}',
           if (str(r['status']).isNotEmpty) str(r['status']),
           if (str(r['state']).isNotEmpty) str(r['state']),
+          // round 182: answered from the app's own database (this GSTIN was fetched or saved before) – no GST API call
+          if (r['source'] == 'db' || r['source'] == 'party') 'from saved details',
         ].join(' · ');
       });
     } catch (e) {

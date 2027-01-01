@@ -420,14 +420,17 @@ class AppCtl extends ChangeNotifier {
     } else if (e.type == 'chat') {
       final t = str(d['type']);
       if (t == 'new' || t == 'gone' || t == 'counts' || t == 'state') _countsSoon();
-      if (t != 'new') return;
+      // round 182: a message edited by another member – the same notice as a new message, saying it was edited
+      final edit = t == 'state' && d['edited'] == true;
+      if (t != 'new' && !edit) return;
       final m = asMap(d['msg']);
-      if (str(m['userId']) == str(me?['id'])) return;
+      if (str(edit ? d['by'] : m['userId']) == str(me?['id'])) return;
       fetchAlerts();
       final page = ORDER_PAGES[str(d['grp'])] ?? 'Pending Orders';
       final body = orderPreview(m);
-      if (tab != page) Toasts.push('$page · ${str(m['userName'])}: $body', 'info');
-      Push.desktop('$page · ${str(m['userName'])}', body);
+      final who = edit ? '${str(d['byName']).ifEmpty(str(m['editedName'])).ifEmpty('A member')} (edited)' : str(m['userName']);
+      if (tab != page) Toasts.push('$page · $who: $body', 'info');
+      Push.desktop('$page · $who', body);
     }
   }
 

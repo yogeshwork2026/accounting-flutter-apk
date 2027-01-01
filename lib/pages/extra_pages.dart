@@ -1389,6 +1389,129 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     if (mounted) setState(() => _b2.remove(k));
   }
 
+  // ───────── round 179: Incoming WhatsApp → Pending Orders ─────────
+  // A WhatsApp message sent (or forwarded) to the shop's MSG91 number by an Admin / Manager whose WhatsApp number is
+  // saved in Users goes into the chosen group as their message. MSG91 sends it to the server's webhook address, which
+  // the Admin pastes once in MSG91 (Webhook (New) › On Inbound Request Received).
+  Widget _inbound(M d) {
+    final w = asMap(f['waInbound']);
+    final on = w['on'] == true;
+    final grp = str(w['grp']).ifEmpty('pending');
+    final url = str(w['url']);
+    final list = maps(w['list']);
+    final num = str(f['waNumber']).ifEmpty(str(d['number'])).ifEmpty('919358500150');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _tick(
+        key: const ValueKey('waInboundTick'),
+        value: on,
+        title: 'Incoming WhatsApp → ${grp == 'sph' ? 'SPH Orders' : 'Pending Orders'}',
+        sub: 'An order sent or forwarded on WhatsApp to $num goes into the group by itself – no copy-paste',
+        onChanged: (v) => _patch({'waInbound': {'on': v, 'grp': grp, 'list': list}}, v ? 'Incoming WhatsApp turned on' : 'Incoming WhatsApp turned off'),
+      ),
+      if (on)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(34, 0, 0, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('Group', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+              Select(
+                key: const ValueKey('waInboundGrp'),
+                ns: true,
+                width: 180,
+                v: grp,
+                c: admin ? (v) => _patch({'waInbound': {'on': true, 'grp': v, 'list': list}}, 'Incoming WhatsApp goes to ${v == 'sph' ? 'SPH Orders' : 'Pending Orders'}') : (_) {},
+                o: const [['pending', 'Pending Orders'], ['sph', 'SPH Orders']],
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Text('Only the numbers in this list come in, under the name you give (they do not need to be users of the app). Every message from a listed number comes in, even "ok". Others are ignored. Nothing is sent back on WhatsApp.', style: ts(size: Z.fsXs, color: C.mu)),
+            const SizedBox(height: 8),
+            _inboundList(list, w['saved'] == true, grp),
+            if (admin && url.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Paste this address once in MSG91 › Webhook (New) › On Inbound Request Received:', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: SelectableText(url, key: const ValueKey('waInboundUrl'), style: ts(size: 12, color: C.acTx)),
+                ),
+                Btn('Copy', key: const ValueKey('waInboundCopy'), icon: 'Copy', sm: true, onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: url));
+                  notify('Webhook address copied', 'ok');
+                }),
+              ]),
+            ] else if (admin && w['ready'] == false)
+              Text('The webhook address needs PUBLIC_API_URL and MSG91_WEBHOOK_SECRET in the server\'s .env.', style: ts(size: Z.fsXs, color: C.warn)),
+          ]),
+        ),
+    ]);
+  }
+
+  /// round 180: the names and numbers whose WhatsApp messages come in (saved at once on every add / remove)
+  Widget _inboundList(List<M> list, bool saved, String grp) {
+    Future<void> save(List<M> l, String ok) => _patch({'waInbound': {'on': true, 'grp': grp, 'list': [for (final e in l) {'name': str(e['name']), 'number': str(e['number'])}]}}, ok);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Numbers (${list.length})', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+      const SizedBox(height: 4),
+      if (list.isEmpty) Text('No number yet – add the numbers whose orders should come in.', style: ts(size: Z.fsXs, color: C.warn)),
+      for (final e in list)
+        Padding(
+          key: ValueKey('waIn-${str(e['number'])}'),
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(str(e['name']), style: ts(size: 13, w: FontWeight.w600)),
+            Text(waShow(str(e['number'])), style: ts(size: 13, color: C.mu)),
+            if (admin) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _inboundEdit(list, e, grp)),
+            if (admin)
+              Btn.bad('Remove', key: ValueKey('waInDel-${str(e['number'])}'), icon: 'Trash', sm: true, onTap: () async {
+                if (!await askConfirm('Remove ${str(e['name'])} (${waShow(str(e['number']))})? Their WhatsApp messages will not come in any more.')) return;
+                await save(list.where((x) => x['number'] != e['number']).toList(), 'Removed ${str(e['name'])}');
+              }),
+          ]),
+        ),
+      if (admin)
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          Btn('Add number', key: const ValueKey('waInAdd'), icon: 'Plus', sm: true, onTap: () => _inboundEdit(list, null, grp)),
+          // the numbers came from Users (round 179) and are not saved in the list yet
+          if (!saved && list.isNotEmpty) Btn.primary('Save list', key: const ValueKey('waInSave'), icon: 'Save', sm: true, onTap: () => save(list, 'Saved the list')),
+        ]),
+      if (!saved && list.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('These numbers were given on Users before. Press Save list to keep them here.', style: ts(size: Z.fsXs, color: C.mu))),
+    ]);
+  }
+
+  /// round 180: add a name + number (e == null) or change one
+  Future<void> _inboundEdit(List<M> list, M? e, String grp) async {
+    var name = str(e?['name']), num = e == null ? '' : waShow(str(e['number']));
+    final others = list.where((x) => e == null || x['number'] != e['number']).toList();
+    final ok = await openModal<bool>(
+      (ctx) => StatefulBuilder(builder: (ctx, ss) {
+        final err = num.trim().isEmpty ? '' : waNumberError(num, others);
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Fld(key: const ValueKey('waInName'), l: 'Name', v: name, autoFocus: true, c: (v) => ss(() => name = v), ph: 'e.g. Yogesh Pandya'),
+          Fld(key: const ValueKey('waInNumber'), l: 'WhatsApp number', e: err.isEmpty ? null : err, v: num, c: (v) => ss(() => num = v), ph: 'e.g. 98765 43210'),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            Btn('Cancel', onTap: () => Navigator.of(ctx).pop(false)),
+            const SizedBox(width: 8),
+            Btn.primary('Save', key: const ValueKey('waInOk'), icon: 'Save', onTap: () {
+              final m = waNumberError(num, others);
+              if (m.isNotEmpty) return notify(m, 'bad');
+              Navigator.of(ctx).pop(true);
+            }),
+          ]),
+        ]);
+      }),
+      title: e == null ? 'Add WhatsApp number' : 'Edit WhatsApp number',
+      maxWidth: 420,
+    );
+    if (ok != true) return;
+    final n = waNorm(num), nm = name.replaceAll(RegExp(r'\s+'), ' ').trim().ifEmpty(waShow(n));
+    final l = [for (final x in list) if (e != null && x['number'] == e['number']) {'name': nm, 'number': n} else x];
+    if (e == null) l.add({'name': nm, 'number': n});
+    await _patch({'waInbound': {'on': true, 'grp': grp, 'list': [for (final x in l) {'name': str(x['name']), 'number': str(x['number'])}]}}, e == null ? 'Added $nm' : 'Saved $nm');
+  }
+
   Widget _whatsapp() {
     final d = asMap(f['waDefaults']);
     final blocked = f['waAllowed'] == false; // round 111: the Super Admin turned WhatsApp off for this shop / user
@@ -1402,6 +1525,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
         const SizedBox(height: 8),
+        if (shopModOn(ctl.me, 'waInbound')) _inbound(d), // round 180: the Super Admin allows it for the shop
         for (final (k, label, name) in _waKinds.where((x) => shopTplOn(ctl.me, x.$1))) ...[ // round 140: templates allowed for the shop
           _tick(
             key: ValueKey('waOn-$k'),
@@ -2241,3 +2365,28 @@ class _GodownsState extends State<Godowns> with Refetch {
 
 /// round 108: a button lined up with the inputs of a field row
 Widget btnFldW(Widget b) => Padding(padding: const EdgeInsets.only(top: 21), child: b);
+
+/// round 179: a WhatsApp number as the server keeps it – digits with the 91 country code ('' when it is not a number)
+String waNorm(String v) {
+  var d = v.replaceAll(RegExp(r'\D'), '');
+  if (d.startsWith('00')) d = d.substring(2);
+  if (d.length == 11 && d.startsWith('0')) d = d.substring(1);
+  if (d.length == 10) return '91$d';
+  return d.length >= 11 && d.length <= 15 ? d : '';
+}
+
+/// round 179: 919876543210 → +91 98765 43210 (for the list)
+String waShow(String v) {
+  final d = v.replaceAll(RegExp(r'\D'), '');
+  if (d.length == 12 && d.startsWith('91')) return '+91 ${d.substring(2, 7)} ${d.substring(7)}';
+  return d.isEmpty ? '' : '+$d';
+}
+
+/// round 180: '' when the number is fine; otherwise what is wrong (others = the list without the row being edited)
+String waNumberError(String v, List<M> others) {
+  if (v.trim().isEmpty) return 'Enter the WhatsApp number';
+  final d = waNorm(v);
+  if (d.isEmpty) return 'Enter a valid WhatsApp number (10 digits)';
+  final o = others.where((u) => str(u['number']) == d).firstOrNull;
+  return o != null ? 'This number is already in the list (${str(o['name'])})' : '';
+}
