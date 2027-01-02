@@ -59,6 +59,7 @@ const DASH_QUICK = <(String, List<String>)>[
   ('Total purchase', ['totalpurchase', 'purchase']),
   ('Bank balance', ['bank', 'bankbalance']),
   ('SPH Orders', ['sph', 'sphorders']),
+  ('Receipt', ['receiptchat', 'rchat']), // round 183: the Receipt chat card
 ];
 
 /// the quick keys as shown in the shortcut list (F1 / Settings › Keyboard Shortcuts)
@@ -519,7 +520,7 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
                 // round 86: two counts – orders still to be dispatched, and their challans still waiting for approval
                 num('Dispatch Remaining', 'dispatchPending', C.warn),
                 Divider(height: 1, color: C.bd),
-                num('Pending Challan', 'pendingChallans', C.bad),
+                num(key == 'receipt' ? 'Pending Receipt' : 'Pending Challan', 'pendingChallans', C.bad), // round 183
               ]),
             ),
           ),
@@ -531,12 +532,26 @@ class _DashboardPageState extends State<DashboardPage> with Refetch {
     // round 140: + the shop's Dashboard cards (Super Admin › Module access)
     final showP = canOrder(me, 'pending') && shopCardOn(me, 'orderPending') && (g.isEmpty || g.containsKey('pending'));
     final showS = canOrder(me, 'sph') && shopCardOn(me, 'orderSph') && (g.isEmpty || g.containsKey('sph'));
-    if (!showP && !showS) return const SizedBox.shrink();
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (showP) Expanded(child: card('Pending Challan', 'Pending Orders', 'pending', 'purple')),
-      if (showP && showS) SizedBox(width: phone ? 8 : 14),
-      if (showS) Expanded(child: card('SPH Orders', 'SPH Orders', 'sph', 'rose')),
-      if (showP != showS) const Expanded(child: SizedBox.shrink()),
+    // round 183: the Receipt chat – a third card (only with its permission tick for a Manager)
+    final showR = canOrder(me, 'receipt') && shopCardOn(me, 'orderReceipt') && (g.isEmpty || g.containsKey('receipt'));
+    final cards = [
+      if (showP) card('Pending Challan', 'Pending Orders', 'pending', 'purple'),
+      if (showS) card('SPH Orders', 'SPH Orders', 'sph', 'rose'),
+      if (showR) card('Receipt', 'Receipt Chat', 'receipt', 'green'),
+    ];
+    if (cards.isEmpty) return const SizedBox.shrink();
+    final gap = SizedBox(width: phone ? 8 : 14);
+    // two cards per row (as before); a third goes on the next row, half width, on a phone, and in the same row on a wide screen
+    if (cards.length <= 2 || !phone) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var i = 0; i < cards.length; i++) ...[if (i > 0) gap, Expanded(child: cards[i])],
+        if (cards.length == 1) ...[gap, const Expanded(child: SizedBox.shrink())],
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cards[0]), gap, Expanded(child: cards[1])]),
+      SizedBox(height: phone ? 8 : 14),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cards[2]), gap, const Expanded(child: SizedBox.shrink())]),
     ]);
   }
 }

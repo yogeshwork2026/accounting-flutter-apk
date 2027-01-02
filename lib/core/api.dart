@@ -427,7 +427,7 @@ class Api {
       final m = d is Map ? (d['message'] ?? d['error']) : null;
       // round 140: a module the Super Admin turned off for the shop → the app reads the shop's modules again (menu, cards)
       if (r.statusCode == 403 && d is Map && d['module'] != null) onModuleOff?.call();
-      throw ApiError(str(m).trim().isNotEmpty ? str(m) : _plain(r.statusCode), status: r.statusCode);
+      throw ApiError(str(m).trim().isNotEmpty ? str(m) : r.statusCode == 404 ? _plain404(method, path) : _plain(r.statusCode), status: r.statusCode);
     }
     // round 45: a Manager's change that waits for the Admin is not in the books yet – it is not put into the app's copy
     if (method != 'GET' && r.headers['x-approval'] == 'pending') {
@@ -869,6 +869,12 @@ class _Tag {
   bool notModified = false;
   _Tag(this.sent);
 }
+
+/// round 186: a 404 with no message of the server's own did not come from this software's backend (it always says
+/// what was not found) – the web server in front answered. The message names the address, so it can be found in the
+/// server's settings (nginx) or the backend can be updated.
+String _plain404(String method, String path) =>
+    'The server did not find $method ${path.split('?').first} (404 from the web server). Update the backend on the server and restart it.';
 
 /// round 24: a short, clear message for a server reply that carried no message of its own
 String _plain(int code) => switch (code) {

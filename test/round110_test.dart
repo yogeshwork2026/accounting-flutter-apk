@@ -224,9 +224,9 @@ void main() {
       await t.pumpWidget(MaterialApp(theme: buildTheme(), home: const Scaffold(body: SingleChildScrollView(child: SettingsPage(PageArgs(nav: {'tab': 'printing'}))))));
       await t.pump(const Duration(milliseconds: 300));
       expect(find.text('Settings'), findsWidgets);
-      expect(find.text('A. Printing Setup'), findsOneWidget);
-      expect(find.text('B. WhatsApp Message Settings'), findsOneWidget);
-      expect(find.text('C. GST Data API Settings'), findsOneWidget);
+      expect(find.text('A. Printing'), findsOneWidget);
+      expect(find.text('B. WhatsApp Templates'), findsOneWidget);
+      expect(find.text('D. GST Data'), findsOneWidget);
       expect(find.text('Challan Approved'), findsOneWidget);
       // untick WhatsApp on "Challan approved" (round 125: the challan template's own tick)
       await t.ensureVisible(find.byKey(const ValueKey('waOn-challan')));

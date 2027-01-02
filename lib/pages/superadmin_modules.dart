@@ -120,7 +120,7 @@ class ModuleAccessEditor extends StatelessWidget {
         Text('A card of a module that is off is never shown.', style: ts(size: Z.fsXs, color: C.mu)),
         cols([for (final c in cards) _tick('cards', str(c['key']), str(c['label']))]),
         _head('WhatsApp templates', 'waTpl', [for (final t in tpls) str(t['key'])]),
-        Text('Only the ticked templates are sent for this shop (and shown in its Settings › WhatsApp Message Settings).', style: ts(size: Z.fsXs, color: C.mu)),
+        Text('Only the ticked templates are sent for this shop (and shown in its Settings › WhatsApp Templates).', style: ts(size: Z.fsXs, color: C.mu)),
         cols([for (final t in tpls) _tick('waTpl', str(t['key']), str(t['label']), note: str(t['name']))]),
       ],
     ]);

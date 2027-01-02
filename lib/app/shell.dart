@@ -1300,7 +1300,7 @@ class _ShellState extends State<Shell> {
     }
     // round 25: the AI Assistant fills the page (its own scrolling chat + the message box at the bottom)
     // round 81: so do the Pending Orders / SPH Orders group chats
-    if (denied == null && view != null && (cur == 'AI Assistant' || cur == 'Pending Orders' || cur == 'SPH Orders')) {
+    if (denied == null && view != null && (cur == 'AI Assistant' || cur == 'Pending Orders' || cur == 'SPH Orders' || cur == 'Receipt Chat')) {
       return Container(
         color: C.bg,
         child: KeyedSubtree(key: ValueKey('ai|${ctl.pageKey}'), child: view(PageArgs(nav: nav))),
@@ -1332,7 +1332,7 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  static const _notKept = {'AI Assistant', 'Pending Orders', 'SPH Orders'};
+  static const _notKept = {'AI Assistant', 'Pending Orders', 'SPH Orders', 'Receipt Chat'};
   Widget _keptPages() {
     final cur = _curE;
     final kept = <PageEntry>[];

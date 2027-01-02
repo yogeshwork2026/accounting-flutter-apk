@@ -1696,7 +1696,7 @@ String rangeLabel(String from, String to) {
 /// the server sends in the background and writes the result to the WhatsApp API log. The approval is never affected.
 final Set<String> _waBusy = {};
 
-/// round 144: is WhatsApp after approval on? (Settings › WhatsApp Message Settings › "Challan approved" ticked, set up
+/// round 144: is WhatsApp after approval on? (Settings › WhatsApp Templates › "Challan approved" ticked, set up
 /// on the server, and allowed by the Super Admin) – only then is the Admin asked.
 bool approvalWhatsappOn() {
   final co = firstSettings(store.db) ?? {};

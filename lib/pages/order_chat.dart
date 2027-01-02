@@ -36,9 +36,15 @@ import 'assistant.dart' show AiChat, showImagePreview, cropForAi;
 import '../ui/photo_viewer.dart';
 import 'common.dart';
 import 'challan_review.dart'; // round 100
+import 'receipt_review.dart'; // round 183
 import 'print.dart' show printNewChallan; // round 133: Create + Print
 
-const ORDER_GROUPS = {'Pending Orders': 'pending', 'SPH Orders': 'sph'};
+const ORDER_GROUPS = {'Pending Orders': 'pending', 'SPH Orders': 'sph', 'Receipt Chat': 'receipt'}; // round 183: + Receipt
+const ORDER_TITLES = {'pending': 'Pending Orders', 'sph': 'SPH Orders', 'receipt': 'Receipt'};
+String orderTitle(String g) => ORDER_TITLES[g] ?? 'Pending Orders';
+bool isReceiptGrp(String g) => g == 'receipt';
+/// round 184: the four entries of the Receipt chat
+String entryName(String module) => const {'Payment': 'Payment', 'TransferMoney': 'Bank Transfer', 'GeneralEntry': 'General Entry', 'Expense': 'Expense', 'Income': 'Income'}[module] ?? 'Receipt';
 
 /// the photo / document of a message (downloaded once per app run)
 class OrderFiles {
@@ -64,6 +70,7 @@ class OrderFiles {
 String dispatchPrompt(M m, String grp, {String party = ''}) {
   final t = str(m['text']).trim();
   final k = str(m['kind']);
+  if (grp == 'receipt') return 'Receipt banao: ${t.isNotEmpty ? t : str(asMap(m['file'])['name'])}'; // round 183 (the server builds the same)
   final who = grp == 'sph' && party.isNotEmpty ? ' ($party ke liye)' : '';
   if (k == 'image' || (k == 'doc' && _readable(m))) return 'Is document se challan banao$who${t.isNotEmpty ? '\n$t' : ''}';
   return 'Challan banao$who: ${t.isNotEmpty ? t : str(asMap(m['file'])['name'])}';
@@ -104,7 +111,8 @@ class _OrderChatPageState extends State<OrderChatPage> {
   bool listOn = false;
 
   String get grp => widget.grp;
-  String get title => grp == 'sph' ? 'SPH Orders' : 'Pending Orders';
+  String get title => orderTitle(grp);
+  bool get rcp => isReceiptGrp(grp);
   String get myId => str(ctl.me?['id']);
 
   @override
@@ -133,6 +141,9 @@ class _OrderChatPageState extends State<OrderChatPage> {
 
   @override
   void dispose() {
+    for (final c in conv.values) {
+      c.dispose();
+    }
     sub?.cancel();
     _readT?.cancel();
     dict.dispose();
@@ -262,10 +273,10 @@ class _OrderChatPageState extends State<OrderChatPage> {
     } else if (t == 'gone') {
       final id = str(d['id']);
       final had = rows.any((r) => r['id'] == id);
-      if (_mine.remove(id) && str(d['reason']) == 'dispatched') Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+      if (_mine.remove(id) && str(d['reason']) == 'dispatched') Toasts.push(rcp ? 'Entry ${str(d['challanNo'])} saved' : 'Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
       setState(() => rows = rows.where((r) => r['id'] != id).toList());
       if (had && str(d['reason']) == 'dispatched' && str(d['by']) != str(ctl.me?['name'])) {
-        notify('${str(d['by']).ifEmpty('A member')} dispatched an order → challan ${str(d['challanNo'])} (Pending)', 'info');
+        notify(rcp ? '${str(d['by']).ifEmpty('A member')} made entry ${str(d['challanNo'])}' : '${str(d['by']).ifEmpty('A member')} dispatched an order → challan ${str(d['challanNo'])} (Pending)', 'info');
       }
     }
   }
@@ -521,7 +532,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
   /// round 170: the photos are read by the AI (/ai/photo-text) and their text goes into the message box – after
   /// what is already typed there, the photos one after the other (a blank line between them). A photo that could not
   /// be read is kept as a photo, so nothing is lost.
-  Future<void> _convert(List<M> photos) async {
+  Future<void> _convert(List<M> photos, {bool stageFailed = true}) async {
     final gen = ++_readGen;
     setState(() => reading = photos.length);
     List<M> failed = [];
@@ -543,7 +554,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
       }
       if (!mounted || gen != _readGen) return;
       // the server answers within its own limit (about a minute per photo, photos read side by side)
-      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: {'images': imgs}, timeout: Duration(seconds: 130 + 10 * photos.length)));
+      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: {'images': imgs, if (isReceiptGrp(grp)) 'kind': 'receipt'}, timeout: Duration(seconds: 130 + 10 * photos.length)));
       if (!mounted || gen != _readGen) return;
       final texts = maps(r['texts']);
       final parts = <String>[], warns = <String>[];
@@ -576,10 +587,82 @@ class _OrderChatPageState extends State<OrderChatPage> {
     if (!mounted || gen != _readGen) return;
     setState(() {
       reading = 0;
-      if (failed.isNotEmpty) staged = mergeStaged(staged, failed, max: maxPhotos).files;
+      if (failed.isNotEmpty && stageFailed) staged = mergeStaged(staged, failed, max: maxPhotos).files;
     });
     notify(note, 'info'); // never 'ok': that would also go into the activity log
     focus.requestFocus();
+  }
+
+  /// round 183 / 184: Convert to Text on a photo already in the chat (sent here or come in from WhatsApp): the AI reads
+  /// its photos and the text takes the photo's place IN THE SAME MESSAGE, to check and correct. Nothing is changed on
+  /// the server yet: Back to Photo shows the photo again; Save Text replaces the photo with the text for good.
+  final Map<String, TextEditingController> conv = {}; // message id → the text read (shown instead of the photo)
+  final Set<String> convBusy = {}, convSaving = {};
+
+  Future<void> convertSent(M m) async {
+    final id = str(m['id']);
+    if (convBusy.contains(id)) return;
+    final f = asMap(m['file']);
+    final ids = [id, for (final p in maps(m['photos'])) str(p['id'])];
+    setState(() => convBusy.add(id));
+    try {
+      final imgs = <String>[];
+      for (var i = 0; i < ids.length && i < 10; i++) {
+        var b = await OrderFiles.bytes(ids[i]);
+        var mime = _mimeOf(b);
+        if (b.length > 700 * 1024) {
+          final small = await AiChat.shrinkPhoto(b, max: 2000, quality: 85);
+          if (small != null && small.length < b.length) {
+            b = small;
+            mime = 'image/jpeg';
+          }
+        }
+        imgs.add('data:$mime;base64,${base64Encode(b)}');
+      }
+      final r = asMap(await Api.api('/ai/photo-text', method: 'POST', body: {'images': imgs, if (isReceiptGrp(grp)) 'kind': 'receipt'}, timeout: Duration(seconds: 130 + 10 * imgs.length)));
+      if (!mounted) return;
+      final texts = maps(r['texts']);
+      final parts = [for (final t in texts) if (t['ok'] == true && str(t['text']).trim().isNotEmpty) str(t['text']).trim()];
+      if (parts.isEmpty) {
+        notify(texts.isNotEmpty ? str(texts.first['error']).ifEmpty('No writing could be read on this photo') : 'No writing could be read on this photo');
+        return;
+      }
+      final cap = [str(f['caption']), for (final p in maps(m['photos'])) str(p['caption'])].where((c) => c.trim().isNotEmpty).join('\n');
+      setState(() => conv[id] = TextEditingController(text: [parts.join('\n\n'), if (cap.isNotEmpty) cap].join('\n')));
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not read the text: $e');
+    } finally {
+      if (mounted) setState(() => convBusy.remove(id));
+    }
+  }
+
+  /// round 184: Back to Photo – the text read is dropped, the photo is shown again (it was never changed)
+  void backToPhoto(String id) => setState(() => conv.remove(id)?.dispose());
+
+  /// round 184: Save Text – the photo (and the other photos of the message) is replaced by the text, for everybody
+  Future<void> saveConverted(M m) async {
+    final id = str(m['id']);
+    final t = conv[id]?.text.trim() ?? '';
+    if (t.isEmpty) return notify('There is no text – press Back to Photo');
+    if (!await askConfirm('The photo will be replaced by this text for everybody, and cannot be brought back. Save the text?', title: 'Save Text', okText: 'Save Text', danger: false)) return;
+    setState(() => convSaving.add(id));
+    try {
+      final msg = asMap(await Api.api('/order-chat/messages/$id/to-text', method: 'POST', body: {'text': t}));
+      if (!mounted) return;
+      setState(() => conv.remove(id)?.dispose());
+      if (msg.isNotEmpty) _put(msg);
+      Toasts.push('Photo replaced by its text', 'ok');
+    } catch (e) {
+      notify(e is ApiError ? e.message : 'Could not save the text: $e');
+    } finally {
+      if (mounted) setState(() => convSaving.remove(id));
+    }
+  }
+
+  static String _mimeOf(Uint8List b) {
+    if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return 'image/png';
+    if (b.length > 11 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) return 'image/webp';
+    return 'image/jpeg';
   }
 
   void _cancelRead() => setState(() {
@@ -890,7 +973,7 @@ class _OrderChatPageState extends State<OrderChatPage> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(color: C.okBg, border: Border.all(color: C.okBd), borderRadius: BorderRadius.circular(10)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text('✅ Challan ${str(ds['challanNo'])}', style: ts(size: 12.5, w: FontWeight.w700, color: C.ok)),
+                Text('✅ ${rcp ? 'Saved' : 'Challan'} ${str(ds['challanNo'])}', style: ts(size: 12.5, w: FontWeight.w700, color: C.ok)),
                 Text('ID ${str(ds['challanId']).split('-').first.toUpperCase()} · by ${str(ds['by']).ifEmpty('–')}', style: ts(size: 11, color: C.mu)),
               ]),
             ),
@@ -914,7 +997,19 @@ class _OrderChatPageState extends State<OrderChatPage> {
         // round 179: the message came in from WhatsApp (sent / forwarded to the shop's MSG91 number)
         if (str(m['source']) == 'whatsapp') ...[const SizedBox(width: 6), WaBadge(fwd: m['fwd'] == true)],
       ]),
-      if (img && maps(m['photos']).isNotEmpty) ...[
+      if (img && conv[id] != null) ...[
+        // round 184: the text read from the photo, in its place – check / correct it, then Save Text or Back to Photo
+        const SizedBox(height: 6),
+        Container(
+          key: ValueKey('ocConvText-$id'),
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+          decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: C.ac.withValues(alpha: .4))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Text('📝 Text of the photo – check it, correct it if needed, then Save Text', style: ts(size: 11.5, w: FontWeight.w600, color: C.acTx)),
+            TextField(key: ValueKey('ocConvField-$id'), controller: conv[id], maxLines: null, minLines: 2, style: ts(size: 14, height: 1.35), decoration: const InputDecoration(isDense: true, border: InputBorder.none)),
+          ]),
+        ),
+      ] else if (img && maps(m['photos']).isNotEmpty) ...[
         // round 96: several photos in one message – a grid; tap one to see it big
         const SizedBox(height: 6),
         _PhotoGrid(
@@ -955,6 +1050,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
       const SizedBox(height: 8),
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
         dispatchBtn,
+        // round 183: a photo → its text into the message box (the photo stays as it is)
+        if (img && m['sending'] != true && conv[id] == null)
+          _SmallBtn(key: ValueKey('ocConvert-$id'), focusable: false, icon: convBusy.contains(id) ? 'Clock' : 'Type', label: convBusy.contains(id) ? 'Reading…' : 'Convert to Text', onTap: convBusy.contains(id) || !canDelete ? null : () => convertSent(m), tip: 'The AI reads the writing on this photo and shows it in place of the photo'),
+        // round 184: the text is shown instead of the photo – keep it (for good) or go back to the photo
+        if (img && conv[id] != null) ...[
+          _SmallBtn(key: ValueKey('ocConvSave-$id'), focusable: false, icon: 'Save', label: convSaving.contains(id) ? 'Saving…' : 'Save Text', primary: true, onTap: convSaving.contains(id) ? null : () => saveConverted(m), tip: 'Replace the photo with this text'),
+          _SmallBtn(key: ValueKey('ocConvBack-$id'), focusable: false, icon: 'Image', label: 'Back to Photo', onTap: convSaving.contains(id) ? null : () => backToPhoto(id), tip: 'Show the photo again (nothing is changed)'),
+        ],
         // round 167: Copy – the whole message text, line breaks and spacing as written
         if (copyTextOf(m).isNotEmpty)
           _SmallBtn(key: ValueKey('ocCopy-$id'), focusable: false, icon: 'Copy', label: phone ? '' : 'Copy', onTap: () => copyMessage(m), tip: 'Copy this message'),
@@ -1029,11 +1132,11 @@ class _OrderChatPageState extends State<OrderChatPage> {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Tile('MessageCircle', c: grp == 'sph' ? 'purple' : 'teal', box: 48, icon: 22),
+                        Tile('MessageCircle', c: rcp ? 'green' : grp == 'sph' ? 'purple' : 'teal', box: 48, icon: 22),
                         const SizedBox(height: 10),
-                        Text('No orders here yet', style: ts(w: FontWeight.w700, size: 15)),
+                        Text(rcp ? 'No receipts here yet' : 'No orders here yet', style: ts(w: FontWeight.w700, size: 15)),
                         const SizedBox(height: 4),
-                        Text('Send an order as a message, photo or PDF. Anyone can press Dispatch on it to make its challan with the AI Assistant.', textAlign: TextAlign.center, style: ts(size: 13, color: C.mu)),
+                        Text(rcp ? 'Send a receipt, payment, bank transfer or general entry as a message, photo or PDF (party, amount, account). Anyone can press Dispatch on it to make the entry with the AI Assistant.' : 'Send an order as a message, photo or PDF. Anyone can press Dispatch on it to make its challan with the AI Assistant.', textAlign: TextAlign.center, style: ts(size: 13, color: C.mu)),
                       ]),
                     ),
                   )
@@ -1257,14 +1360,14 @@ class _OrderChatPageState extends State<OrderChatPage> {
         ],
         // phone: the app bar already shows the page name
         if (!phone) ...[
-          Tile('MessageCircle', c: grp == 'sph' ? 'purple' : 'teal', box: 42, icon: 20),
+          Tile('MessageCircle', c: rcp ? 'green' : grp == 'sph' ? 'purple' : 'teal', box: 42, icon: 20),
           const SizedBox(width: 10),
         ],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (!phone) Text(title, style: ts(size: Z.fsH - 1, w: FontWeight.w700)),
             Text(
-              grp == 'sph' ? 'Customer: ${party.ifEmpty('SPH 31/10/2026')} · Dispatch makes the challan for this customer' : 'All Admins and Managers · press Dispatch on an order to make its challan',
+              rcp ? 'Receipt, Payment, Bank Transfer, General Entry, Expense, Income · press Dispatch on a message to make its entry' : grp == 'sph' ? 'Customer: ${party.ifEmpty('SPH 31/10/2026')} · Dispatch makes the challan for this customer' : 'All Admins and Managers · press Dispatch on an order to make its challan',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: ts(size: 12, color: C.mu),
@@ -1665,6 +1768,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
 
   /// round 100: the challan is ready to save → its details are shown INSIDE the AI's last message of the thread, with
   /// Save as shown (or Checked – Save) and Make Any Changes right below it (no pop-up, no new screen)
+  bool get _rcp => isReceiptGrp(widget.grp);
   bool get _canReview => status == 'pending' && st['canSave'] == true && st['form'] is Map;
 
   Future<void> _reviewDone(M? r, List<String> checks) async {
@@ -1688,8 +1792,11 @@ class _DispatchThreadState extends State<_DispatchThread> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Text('AI', style: ts(size: 11.5, w: FontWeight.w700, color: C.vio)),
           const SizedBox(height: 2),
-          Text('📋 Please check the challan, then save', style: ts(size: 13.5, w: FontWeight.w600)),
+          Text(_rcp ? '📋 Please check the ${entryName(str(asMap(st['form'])['module'])).toLowerCase()}, then save' : '📋 Please check the challan, then save', style: ts(size: 13.5, w: FontWeight.w600)),
           const SizedBox(height: 8),
+          if (_rcp && const ['Receipt', 'Payment', 'TransferMoney', 'GeneralEntry', 'Expense', 'Income'].contains(str(asMap(st['form'])['module'])))
+            ReceiptReview(key: ValueKey('rreview-${widget.id}-$i'), form: asMap(st['form']), enabled: !working, onDone: (r) => _reviewDone(r, const []))
+          else
           ChallanReview(
             key: ValueKey('review-${widget.id}-$i'),
             form: asMap(st['form']),
@@ -1727,7 +1834,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
       _DispatchThread.cache[widget.id] = d;
       setState(() => st = d);
       if (str(d['status']) == 'done') {
-        Toasts.push('Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
+        Toasts.push(_rcp ? 'Entry ${str(d['challanNo'])} saved' : 'Challan ${str(d['challanNo'])} created (Pending approval)', 'ok');
         // round 133: Create + Print – the new challan's print opens by itself, 2 copies
         if (print) printNewChallan(str(d['challanId']), str(d['challanNo']));
       }
@@ -1780,12 +1887,12 @@ class _DispatchThreadState extends State<_DispatchThread> {
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.bd))),
       child: Row(children: [
-        Tile('Truck', c: widget.grp == 'sph' ? 'rose' : 'purple', box: 34, icon: 17, radius: 9),
+        Tile(_rcp ? 'Wallet' : 'Truck', c: _rcp ? 'green' : widget.grp == 'sph' ? 'rose' : 'purple', box: 34, icon: 17, radius: 9),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Dispatch → Challan', style: ts(size: 15, w: FontWeight.w700)),
-            Text('Order from ${widget.from} · ${widget.grp == 'sph' ? 'SPH Orders' : 'Pending Orders'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
+            Text(_rcp ? 'Dispatch → ${st['form'] is Map ? entryName(str(asMap(st['form'])['module'])) : 'Entry'}' : 'Dispatch → Challan', style: ts(size: 15, w: FontWeight.w700)),
+            Text('${_rcp ? 'Message' : 'Order'} from ${widget.from} · ${orderTitle(widget.grp)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, color: C.mu)),
           ]),
         ),
         IconBtn('X', tip: 'Close', onTap: () => Navigator.of(context).pop()),
@@ -1796,7 +1903,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
             margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: C.okBg, border: Border.all(color: C.okBd), borderRadius: BorderRadius.circular(10)),
-            child: Text('✅ Challan ${str(st['challanNo'])} created · ID ${str(st['challanId']).split('-').first.toUpperCase()} · Pending approval', style: ts(size: 13.5, w: FontWeight.w700, color: C.ok)),
+            child: Text(_rcp ? '✅ Entry ${str(st['challanNo'])} saved' : '✅ Challan ${str(st['challanNo'])} created · ID ${str(st['challanId']).split('-').first.toUpperCase()} · Pending approval', style: ts(size: 13.5, w: FontWeight.w700, color: C.ok)),
           )
         : const SizedBox.shrink();
     final first = <String, dynamic>{'role': 'user', 'by': widget.from, 'text': str(widget.msg['text']).ifEmpty(str(asMap(widget.msg['file'])['name']))};
@@ -1829,7 +1936,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
                 if (notYet && !working)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Text(status == 'retry' ? 'The message was changed. Press Try Again to make its challan with the new text.' : 'Press Dispatch to make the challan of this order.', style: ts(size: 13, color: C.mu)),
+                    child: Text(status == 'retry' ? 'The message was changed. Press Try Again to make its ${_rcp ? 'entry' : 'challan'} with the new text.' : _rcp ? 'Press Dispatch to make the entry of this message (Receipt, Payment, Bank Transfer, General Entry, Expense or Income).' : 'Press Dispatch to make the challan of this order.', style: ts(size: 13, color: C.mu)),
                   ),
                 if (working)
                   Padding(
@@ -1859,7 +1966,7 @@ class _DispatchThreadState extends State<_DispatchThread> {
                                     ? _SmallBtn(icon: 'CheckCircle', label: 'Checked – Save', primary: true, main: true, onTap: () => _checkedSave(asList(st['checks']).map(str).toList()))
                                     : _SmallBtn(icon: 'Save', label: 'Create', primary: true, main: true, onTap: () => _reply({'confirm': true})),
                               // round 133: Create + Print (2 copies)
-                              if (st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
+                              if (!_rcp && st['canSave'] == true && !(st['form'] is Map && view.isNotEmpty && str(view.last['role']) != 'user'))
                                 _SmallBtn(key: const ValueKey('threadCreatePrint'), icon: 'Printer', label: 'Create + Print', onTap: () => st['needCheck'] == true ? _checkedSave(asList(st['checks']).map(str).toList(), print: true) : _reply({'confirm': true, 'label': '🖨️ Create + Print'}, print: true)),
               // round 96: not sure what to do next (a GST / STP mode message, a question that is not clear …) → the AI reads
               // the whole order again from the start, in the mode the app is in now

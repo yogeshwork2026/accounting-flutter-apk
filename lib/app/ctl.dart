@@ -18,7 +18,7 @@ final ctl = AppCtl();
 const NO_ACCESS = 'You do not have permission to access this feature.';
 
 const ICONS = {
-  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale', 'Net Profit': 'TrendingUp', 'Pending Orders': 'MessageCircle', 'SPH Orders': 'MessageCircle',
+  'Approvals': 'CheckCircle', 'Pending Actions': 'AlertTriangle', 'Capital': 'Scale', 'Net Profit': 'TrendingUp', 'Pending Orders': 'MessageCircle', 'SPH Orders': 'MessageCircle', 'Receipt Chat': 'MessageCircle',
   'Day Book': 'BookOpen', "Today's Sales": 'IndianRupee', 'AI Assistant': 'Wand', 'GST Summary': 'Percent', 'Activity Log': 'Clock', 'WhatsApp Activity': 'MessageCircle', 'Debtors & Creditors': 'Scale', 'Products & Stocks': 'Package', 'Party-Wise Product Rates': 'Banknote', 'Stock Journal': 'Layers',
   'Customer Payments': 'ArrowDownLeft', 'Supplier Payments': 'ArrowUpRight', 'Opening Balance': 'Scale', 'Challan Report': 'FileChart', 'Categories': 'Tag', 'Products': 'Package',
   'Customers': 'Users', 'Suppliers': 'Truck', 'Purchases': 'ShoppingCart', 'Stock': 'Layers', 'Dashboard': 'LayoutDashboard', 'Quotations': 'FileText', 'Challans': 'Receipt', 'Sales': 'IndianRupee',
@@ -26,7 +26,7 @@ const ICONS = {
   'Ledger': 'BookMarked', 'Receivables': 'Clock', 'Bank Details': 'Landmark', 'Sales Register': 'Table', 'Users': 'KeyRound', 'Settings': 'Settings',
 };
 const TINTS = {
-  'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green', 'Net Profit': 'green', 'Pending Orders': 'teal', 'SPH Orders': 'purple',
+  'Approvals': 'amber', 'Pending Actions': 'rose', 'Capital': 'green', 'Net Profit': 'green', 'Pending Orders': 'teal', 'SPH Orders': 'purple', 'Receipt Chat': 'green',
   'Day Book': 'teal', "Today's Sales": 'green', 'AI Assistant': 'purple', 'GST Summary': 'amber', 'Activity Log': 'purple', 'WhatsApp Activity': 'green', 'Debtors & Creditors': 'amber', 'Products & Stocks': 'blue', 'Party-Wise Product Rates': 'green', 'Stock Journal': 'teal', 'Dashboard': 'blue',
   'Quotations': 'teal', 'Challans': 'blue', 'Sales': 'green', 'Categories': 'teal', 'Products': 'blue', 'Stock': 'blue', 'Customers': 'green', 'Suppliers': 'amber', 'Purchases': 'amber',
   'Customer Payments': 'green', 'Supplier Payments': 'amber', 'Opening Balance': 'purple', 'Expenses': 'rose', 'Incomes': 'teal', 'Transfer': 'blue', 'General Entry': 'blue',
@@ -35,7 +35,7 @@ const TINTS = {
 const DESC = {
   'Approvals': 'Managers\' changes waiting for the admin – they count only after approval',
   'Pending Orders': 'Group chat of all Admins and Managers – send orders, Dispatch one to make its challan',
-  'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Pending Actions': 'Negative stock, and dealers and products with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital', 'Net Profit': 'Profit on sales − expenses + incomes (Profit & Loss)',
+  'SPH Orders': 'Group chat for the SPH customer – Dispatch makes the challan for SPH directly', 'Receipt Chat': 'Group chat for money received – Dispatch makes the Receipt', 'Pending Actions': 'Negative stock, and dealers and products with missing details', 'Capital': 'Capital = Assets − Liabilities, and the year\'s profit carried to capital', 'Net Profit': 'Profit on sales − expenses + incomes (Profit & Loss)',
   'Day Book': 'Every entry date-wise, latest first', "Today's Sales": 'Products sold, their quantity and the parties who bought them', 'AI Assistant': 'Ask questions, see reports and make entries by chat', 'GST Summary': 'GST collected vs GST paid, month by month', 'Activity Log': 'Who did what, and when', 'WhatsApp Activity': 'Every WhatsApp message sent: challans, birthday and anniversary wishes',
   'Products & Stocks': 'Products, live stock, average cost and value', 'Party-Wise Product Rates': 'A party\'s own rate for a product – used on that party\'s challans', 'Stock Journal': 'Alt + F7 – move stock from one product into another, manufacturing, consumption and stock adjustment', 'Dashboard': 'Business overview for the selected period', 'Quotations': 'Price quotes you can convert into challans',
   'Challans': 'Made by managers, approved by admin', 'Sales': 'Sales without challan – a direct sale entry, approved by admin', 'Categories': 'Categories and optional sub-categories', 'Products': 'Product master: HSN, GST %, unit and opening stock',
@@ -149,7 +149,7 @@ class AppCtl extends ChangeNotifier {
   /// round 138: Pending Orders / SPH Orders open with the left menu minimized; the menu comes back as it was when
   /// another page opens (unless the user opened / closed it there themselves)
   bool? _colBefore;
-  static const _miniPages = {'Pending Orders', 'SPH Orders'};
+  static const _miniPages = {'Pending Orders', 'SPH Orders', 'Receipt Chat'};
   void _autoCollapse(String t) {
     if (_miniPages.contains(t)) {
       _colBefore ??= collapsed;
@@ -355,7 +355,7 @@ class AppCtl extends ChangeNotifier {
   /// {groups: {pending: {count, unread, title}, sph: {…, party}}} for the Dashboard cards
   M orderInfo = {};
   StreamSubscription<LiveEvent>? _liveSub;
-  static const ORDER_PAGES = {'pending': 'Pending Orders', 'sph': 'SPH Orders'};
+  static const ORDER_PAGES = {'pending': 'Pending Orders', 'sph': 'SPH Orders', 'receipt': 'Receipt Chat'};
 
   /// the live connection, the phone's push token and the order chat counts (after login / at start)
   void startLive() {

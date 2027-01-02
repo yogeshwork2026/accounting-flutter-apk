@@ -126,7 +126,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       expect(find.text('Printing Setup'), findsNothing, reason: 'the tab is renamed');
       expect(find.text('Settings'), findsWidgets);
-      expect(find.text('B. WhatsApp Message Settings'), findsOneWidget);
+      expect(find.text('B. WhatsApp Templates'), findsOneWidget);
       expect(find.text('Challan Approved'), findsOneWidget);
       expect(find.text('MSG91 template with the challan PDF'), findsNothing, reason: 'no help line under the tick');
       expect(find.textContaining('Each event below'), findsNothing);

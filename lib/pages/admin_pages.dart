@@ -323,7 +323,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
     // a list saved before round 45 is shown as the rights the server gave it when it moved the user
     final on = <String>{...(saved.contains(R45) ? saved : r45Default()).where((p) => p != R45 && p != R84)};
     // round 84: Dashboard cards – ticked until the Admin saves them once (as before)
-    if (!saved.contains(R84)) on.addAll([for (final c in ORDER_CARDS) 'v.${c[0]}']);
+    if (!saved.contains(R84)) on.addAll([for (final c in ORDER_CARDS_DEFAULT) 'v.$c']); // round 183: not the Receipt chat
     final keys = [for (final m in permModules) m[0] as String]; // round 167: + a module per uncovered page
     openModal((ctx) => StatefulBuilder(
         builder: (ctx, ss) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -336,7 +336,7 @@ class _UsersPageState extends State<UsersPage> with Refetch {
                 LinkBtn('Default', onTap: () => ss(() => on
                   ..clear()
                   ..addAll(r45Default().where((p) => p != R45))
-                  ..addAll([for (final c in ORDER_CARDS) 'v.${c[0]}']))),
+                  ..addAll([for (final c in ORDER_CARDS_DEFAULT) 'v.$c']))),
                 Text(' · ', style: ts(color: C.mu)),
                 LinkBtn('Select all', onTap: () => ss(() {
                       for (final k in keys) {

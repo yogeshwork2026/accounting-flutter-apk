@@ -28,6 +28,7 @@ const TABS = {
     'AI Assistant',
     'Pending Orders', // round 81: Dashboard › Pending Orders group chat (every user)
     'SPH Orders', // round 81: Dashboard › SPH Orders group chat (every user)
+    'Receipt Chat', // round 183: Dashboard › Receipt group chat (Dispatch makes a receipt)
     'Quotations',
     'Challans',
     'Sales',
@@ -65,6 +66,7 @@ const TABS = {
     'AI Assistant',
     'Pending Orders',
     'SPH Orders',
+    'Receipt Chat',
     'Challans',
     'Sales',
     'Quotations',
@@ -129,7 +131,7 @@ List<String> r45Default() => [
 /// Users › Permissions and a row on the Super Admin's Module access – so a page added to the software later never needs
 /// its permission added by hand. Key: 'pg_' + the page name (e.g. 'pg_party_wise_product_rates').
 /// Not listed: the pages every user has, and the Admin's own pages (the server lets only the Admin use them).
-const ALWAYS_PAGES = {'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', 'Pending Orders', 'SPH Orders'};
+const ALWAYS_PAGES = {'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', 'Pending Orders', 'SPH Orders', 'Receipt Chat'};
 const ADMIN_ONLY_PAGES = {'Users', 'Settings', 'WhatsApp Activity'};
 String pageModKey(String page) => 'pg_${page.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_').replaceAll(RegExp(r'^_+|_+$'), '')}';
 bool isPageMod(String key) => key.startsWith('pg_');
@@ -175,7 +177,13 @@ const R84 = 'r84';
 const ORDER_CARDS = [
   ['orderPending', 'pending', 'View Pending Challan', 'Allow the manager to view and open the Pending Challan card (Pending Orders chat)'],
   ['orderSph', 'sph', 'View SPH Orders', 'Allow the manager to view and open the SPH Orders card'],
+  // round 183: the Receipt chat – off for every Manager until the Admin ticks it (never given by default)
+  ['orderReceipt', 'receipt', 'Receipt', 'Allow the manager to view and open the Receipt card (Receipt chat)'],
 ];
+/// round 183: the order chats a Manager keeps until the Admin saves the permissions once (not the Receipt chat)
+const ORDER_CARDS_DEFAULT = ['orderPending', 'orderSph'];
+/// round 183: the group → its module / permission key
+String orderMod(String grp) => grp == 'sph' ? 'orderSph' : grp == 'receipt' ? 'orderReceipt' : 'orderPending';
 /// round 91: Users › Permissions › STP View – may switch to the GST + STP view (the Admin always may)
 const STP_PERM = 'v.stp';
 bool mayViewStp(M? u) => u != null && shopModOn(u, 'stp') && (isAdmin(u) || truthy(u['canStp']) || asList(u['perms']).map(str).contains(STP_PERM));
@@ -194,11 +202,12 @@ bool shopPermOn(M? u, String mod) => !_offIn(u, 'permsOff', mod) && !(isPageMod(
 bool shopCustom(M? u) => str(_shopMods(u)['mode']) == 'custom';
 
 bool canOrder(M? u, String grp) {
-  if (u != null && !shopModOn(u, grp == 'sph' ? 'orderSph' : 'orderPending')) return false; // round 140
+  if (u != null && !shopModOn(u, orderMod(grp))) return false; // round 140
   if (u == null || isAdmin(u)) return true;
   final p = asList(u['perms']).map(str).toList();
+  if (grp == 'receipt') return p.contains('v.orderReceipt'); // round 183: only with its tick
   if (!p.contains(R84)) return true;
-  return p.contains('v.${grp == 'sph' ? 'orderSph' : 'orderPending'}');
+  return p.contains('v.${orderMod(grp)}');
 }
 
 /// may [u] do [act] ('a' add, 'v' view, 'e' edit, 'd' delete) in module [mod]?
@@ -231,7 +240,7 @@ bool waitsForApproval(M? u, String mod) => !isAdmin(u) && APPROVAL_MODULES.conta
 List<String> pagesOf(M u, [M? db]) {
   // round 140: a page of a module the Super Admin turned off for the shop is nobody's (not even the Admin's)
   if (isAdmin(u)) return TABS['admin']!.where((p) => shopPageOn(u, p)).toList();
-  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', if (canOrder(u, 'pending')) 'Pending Orders', if (canOrder(u, 'sph')) 'SPH Orders'}; // round 81/84: the order chats (Dashboard card ticks)
+  final set = <String>{'Dashboard', 'Approvals', 'Pending Actions', 'AI Assistant', if (canOrder(u, 'pending')) 'Pending Orders', if (canOrder(u, 'sph')) 'SPH Orders', if (canOrder(u, 'receipt')) 'Receipt Chat'}; // round 81/84: the order chats (Dashboard card ticks)
   for (final m in permModules) {
     if (can(u, m[0] as String, 'v')) set.addAll((m[2] as List).cast<String>());
   }

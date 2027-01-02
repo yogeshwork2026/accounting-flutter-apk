@@ -46,6 +46,7 @@ final Map<String, PageBuilder> _views = {
   // round 81: Dashboard › Pending Orders / SPH Orders group chats
   'Pending Orders': (a) => OrderChatPage(a, grp: 'pending'),
   'SPH Orders': (a) => OrderChatPage(a, grp: 'sph'),
+  'Receipt Chat': (a) => OrderChatPage(a, grp: 'receipt'), // round 183
   // round 25: the AI Assistant (same backend as the website)
   'AI Assistant': (a) => AssistantPage(a),
   'Categories': (a) => CategoriesPage(a),
@@ -91,7 +92,7 @@ final Map<String, PageBuilder> _views = {
 /// round 116: pages that work without the whole book (their figures come from their own server APIs; names and
 /// dropdowns from the masters). Every other page shows its own small loader until the whole book is in.
 const bookFree = {
-  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', "Today's Sales", 'Activity Log', 'WhatsApp Activity', 'Pending Orders', 'SPH Orders',
+  'Dashboard', 'Debtors & Creditors', 'Sales Register', 'Day Book', "Today's Sales", 'Activity Log', 'WhatsApp Activity', 'Pending Orders', 'SPH Orders', 'Receipt Chat',
   'Capital', 'GST Summary', 'Challan Report', 'Users',
   // round 117: the server sends each row with the figures the phone used to work out from the whole book
   'Challans', 'Sales', 'Purchases', 'Customer Payments', 'Supplier Payments', 'Expenses', 'Incomes', 'Transfer',

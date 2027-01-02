@@ -1094,9 +1094,9 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 }
 
-/// round 110: Settings › Printing Setup – A. Printing Setup (paper / printer, bank details and terms printed on the
-/// invoice, the STP logo tick), B. WhatsApp Message Settings (every event that sends a WhatsApp, each with its own
-/// tick) and C. GST Data API Settings (the GST details lookup on / off). Only the Admin can change them (the server
+/// round 110 / 183: Settings › Printing Setup – A. Printing (paper / printer, bank details and terms printed on the
+/// invoice, the STP logo tick), B. WhatsApp Templates (every event that sends a WhatsApp, each with its own tick),
+/// C. Incoming WhatsApp Messages (Number 1 MSG91, Number 2 Meta) and D. GST Data (the GST details lookup on / off). Only the Admin can change them (the server
 /// checks); a failed save shows a message and the tick goes back.
 class PrintingSetupTab extends StatefulWidget {
   const PrintingSetupTab({super.key});
@@ -1187,7 +1187,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
   }
 
   Widget _printing() => AppCard(
-    title: 'A. Printing Setup',
+    title: 'A. Printing',
     ic: 'Printer',
     action: printDirty ? toneTag('Unsaved changes', 'warn') : null,
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1389,72 +1389,160 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     if (mounted) setState(() => _b2.remove(k));
   }
 
-  // ───────── round 179: Incoming WhatsApp → Pending Orders ─────────
-  // A WhatsApp message sent (or forwarded) to the shop's MSG91 number by an Admin / Manager whose WhatsApp number is
-  // saved in Users goes into the chosen group as their message. MSG91 sends it to the server's webhook address, which
-  // the Admin pastes once in MSG91 (Webhook (New) › On Inbound Request Received).
-  Widget _inbound(M d) {
+  // ───────── round 179 / 183: C. Incoming WhatsApp Messages – two numbers, each on its own ─────────
+  // Number 1 (MSG91): a WhatsApp sent (or forwarded) to the shop's MSG91 number comes to the server's MSG91 webhook.
+  // Number 2 (Meta): a WhatsApp sent to the number on Meta's own WhatsApp Cloud API comes to the server's Meta webhook.
+  // Each number has its own tick, group, list of numbers and webhook address. The address (and Number 2's verify token)
+  // hold the secret: they are never shown, only copied (Admin only).
+  static const _inGroups = [['pending', 'Pending Orders'], ['sph', 'SPH Orders'], ['receipt', 'Receipt']];
+  static String _grpName(String g) => g == 'sph' ? 'SPH Orders' : g == 'receipt' ? 'Receipt' : 'Pending Orders';
+
+  /// the settings of one number: 1 = f['waInbound'], 2 = f['waInbound']['two']
+  M _line(int n) => n == 1 ? asMap(f['waInbound']) : asMap(asMap(f['waInbound'])['two']);
+
+  /// saves one number's settings ({on, grp, list} – Number 2 also {number}); the card changes at once and goes back if not saved
+  Future<void> _put(int n, M v, String ok) async {
+    if (n == 1) return _patch({'waInbound': v}, ok);
+    final key = 'waInbound2';
+    if (!_busy.add(key)) return;
+    final old = f['waInbound'];
     final w = asMap(f['waInbound']);
+    setState(() => f = {...f, 'waInbound': {...w, 'two': {...asMap(w['two']), ...v}}});
+    try {
+      final saved = await Api.settingsUpdate({'waInbound2': v});
+      if (mounted && saved is Map) setState(() => f = {...f, ...Map<String, dynamic>.from(saved)});
+      await store.up();
+      if (ok.isNotEmpty) notify(ok, 'ok');
+    } catch (e) {
+      if (mounted) setState(() => f = {...f, 'waInbound': old});
+      notify(_err(e, 'Could not update the setting'));
+    } finally {
+      _busy.remove(key);
+    }
+  }
+
+  Widget _incoming() {
+    final d = asMap(f['waDefaults']);
+    return AppCard(
+      key: const ValueKey('waIncomingCard'),
+      title: 'C. Incoming WhatsApp Messages',
+      ic: 'MessageCircle',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('A WhatsApp sent or forwarded to one of these numbers goes into the chosen chat group by itself – no copy-paste. Each number has its own settings.', style: ts(size: Z.fsXs, color: C.mu)),
+        const SizedBox(height: 10),
+        _numberBox(1, d),
+        const SizedBox(height: 12),
+        _numberBox(2, d),
+      ]),
+    );
+  }
+
+  Widget _numberBox(int n, M d) {
+    final w = _line(n);
     final on = w['on'] == true;
     final grp = str(w['grp']).ifEmpty('pending');
-    final url = str(w['url']);
     final list = maps(w['list']);
-    final num = str(f['waNumber']).ifEmpty(str(d['number'])).ifEmpty('919358500150');
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _tick(
-        key: const ValueKey('waInboundTick'),
-        value: on,
-        title: 'Incoming WhatsApp → ${grp == 'sph' ? 'SPH Orders' : 'Pending Orders'}',
-        sub: 'An order sent or forwarded on WhatsApp to $num goes into the group by itself – no copy-paste',
-        onChanged: (v) => _patch({'waInbound': {'on': v, 'grp': grp, 'list': list}}, v ? 'Incoming WhatsApp turned on' : 'Incoming WhatsApp turned off'),
-      ),
-      if (on)
+    final url = str(w['url']);
+    final num = n == 1 ? str(f['waNumber']).ifEmpty(str(w['number'])).ifEmpty(str(d['number'])).ifEmpty('919358500150') : str(w['number']).ifEmpty('919770194565');
+    M body({bool? o, String? g, List<M>? l}) => {'on': o ?? on, 'grp': g ?? grp, 'list': [for (final e in l ?? list) {'name': str(e['name']), 'number': str(e['number'])}]};
+    // round 184: Number 1 can come through Meta too (WA1_VIA=meta in the server's .env); what comes from .env is shown, not saved
+    // round 186: both numbers are on Meta's WhatsApp Cloud API (Number 1 only stays on MSG91 with WA1_VIA=msg91)
+    final meta = n == 2 || str(w['via']) != 'msg91';
+    final tag = meta ? 'Meta WhatsApp Cloud API' : 'MSG91';
+    final env = asMap(w['env']);
+    bool fromEnv(String k) => env[k] == true;
+    return Container(
+      key: ValueKey('waLine$n'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(color: C.bg, border: Border.all(color: on ? C.okBd : C.bd), borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('Number $n', style: ts(size: 15, w: FontWeight.w800)),
+          Text(num.isEmpty ? '(number not saved yet)' : waShow(num), key: ValueKey('waLineNum$n'), style: ts(size: 14, w: FontWeight.w600, color: num.isEmpty ? C.warn : C.acTx)),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: C.mutedBg, borderRadius: BorderRadius.circular(99)), child: Text(tag, style: ts(size: 11.5, w: FontWeight.w700, color: C.mu))),
+        ]),
+        const SizedBox(height: 6),
+        if (['number', 'on', 'grp', 'list'].any(fromEnv))
+          Padding(
+            key: ValueKey('waLineEnv$n'),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('🔒 Set in the server\'s .env: ${[if (fromEnv('number')) 'number', if (fromEnv('on')) 'on / off', if (fromEnv('grp')) 'group', if (fromEnv('list')) 'numbers list'].join(', ')} – kept after every restart, no need to save here.', style: ts(size: Z.fsXs, color: C.mu)),
+          ),
+        IgnorePointer(
+          ignoring: fromEnv('on'),
+          child: _tick(
+            key: ValueKey(n == 1 ? 'waInboundTick' : 'waInbound2Tick'),
+            value: on,
+            title: 'Enable · messages go to ${_grpName(grp)}',
+            sub: 'Only the numbers in the list below come in, under the name you give. Others are ignored. Nothing is sent back on WhatsApp.',
+            onChanged: (v) => _put(n, body(o: v), v ? 'Number $n turned on' : 'Number $n turned off'),
+          ),
+        ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(34, 0, 0, 12),
+          padding: const EdgeInsets.only(left: 34),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Text('Group', style: ts(size: Z.fsXs, w: FontWeight.w600)),
               Select(
-                key: const ValueKey('waInboundGrp'),
+                key: ValueKey(n == 1 ? 'waInboundGrp' : 'waInbound2Grp'),
                 ns: true,
                 width: 180,
                 v: grp,
-                c: admin ? (v) => _patch({'waInbound': {'on': true, 'grp': v, 'list': list}}, 'Incoming WhatsApp goes to ${v == 'sph' ? 'SPH Orders' : 'Pending Orders'}') : (_) {},
-                o: const [['pending', 'Pending Orders'], ['sph', 'SPH Orders']],
+                c: admin && !fromEnv('grp') ? (v) => _put(n, body(g: v), 'Number $n messages go to ${_grpName(v)}') : (_) {},
+                o: _inGroups,
               ),
             ]),
-            const SizedBox(height: 6),
-            Text('Only the numbers in this list come in, under the name you give (they do not need to be users of the app). Every message from a listed number comes in, even "ok". Others are ignored. Nothing is sent back on WhatsApp.', style: ts(size: Z.fsXs, color: C.mu)),
             const SizedBox(height: 8),
-            _inboundList(list, w['saved'] == true, grp),
-            if (admin && url.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text('Paste this address once in MSG91 › Webhook (New) › On Inbound Request Received:', style: ts(size: Z.fsXs, w: FontWeight.w600)),
+            _inboundList(list, n == 2 || w['saved'] == true || fromEnv('list'), (l, ok) => _put(n, body(l: l), ok), locked: fromEnv('list')),
+            if (admin) ...[
+              const SizedBox(height: 10),
+              if (url.isNotEmpty)
+                Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Btn('Copy Webhook URL', key: ValueKey(n == 1 ? 'waInboundCopy' : 'waInbound2Copy'), icon: 'Copy', sm: true, onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: url));
+                    notify('Webhook URL of Number $n copied', 'ok');
+                  }),
+                  if (meta && str(w['token']).isNotEmpty)
+                    Btn('Copy Verify Token', key: ValueKey(n == 2 ? 'waInbound2Token' : 'waInbound1Token'), icon: 'KeyRound', sm: true, onTap: () async {
+                      await Clipboard.setData(ClipboardData(text: str(w['token'])));
+                      notify('Verify token copied', 'ok');
+                    }),
+                ])
+              else if (w['ready'] == false)
+                Text('The webhook URL needs PUBLIC_API_URL and MSG91_WEBHOOK_SECRET in the server\'s .env.', style: ts(size: Z.fsXs, color: C.warn)),
               const SizedBox(height: 4),
-              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: SelectableText(url, key: const ValueKey('waInboundUrl'), style: ts(size: 12, color: C.acTx)),
+              Text(
+                !meta ? 'Paste it once in MSG91 › Webhook (New) › On Inbound Request Received.' : 'Paste it in Meta › WhatsApp › Configuration › Callback URL, with the Verify Token, then Verify and save and subscribe to "messages". One webhook for both numbers.',
+                style: ts(size: Z.fsXs, color: C.mu),
+              ),
+              if (n == 1)
+                Padding(
+                  key: const ValueKey('waSendVia'),
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    str(w['send']) == 'meta'
+                        ? 'Sending (challan, statements, reminders, wishes): Meta WhatsApp Cloud API${w['sendReady'] == false ? ' – not ready, check the server\'s .env' : ''}.'
+                        : 'Sending (challan, statements, reminders, wishes): still MSG91. For Meta add META_WA_PHONE_ID to the server\'s .env.',
+                    style: ts(size: Z.fsXs, color: str(w['send']) == 'meta' && w['sendReady'] != false ? C.mu : C.warn),
+                  ),
                 ),
-                Btn('Copy', key: const ValueKey('waInboundCopy'), icon: 'Copy', sm: true, onTap: () async {
-                  await Clipboard.setData(ClipboardData(text: url));
-                  notify('Webhook address copied', 'ok');
-                }),
-              ]),
-            ] else if (admin && w['ready'] == false)
-              Text('The webhook address needs PUBLIC_API_URL and MSG91_WEBHOOK_SECRET in the server\'s .env.', style: ts(size: Z.fsXs, color: C.warn)),
+              if (meta && w['media'] == false)
+                Padding(padding: const EdgeInsets.only(top: 4), child: Text('Photos and PDFs from Number $n need META_WA_TOKEN in the server\'s .env (text messages work without it).', style: ts(size: Z.fsXs, color: C.warn))),
+            ],
           ]),
         ),
-    ]);
+      ]),
+    );
   }
 
   /// round 180: the names and numbers whose WhatsApp messages come in (saved at once on every add / remove)
-  Widget _inboundList(List<M> list, bool saved, String grp) {
-    Future<void> save(List<M> l, String ok) => _patch({'waInbound': {'on': true, 'grp': grp, 'list': [for (final e in l) {'name': str(e['name']), 'number': str(e['number'])}]}}, ok);
+  /// round 183: for either number – [save] keeps the list of that number
+  Widget _inboundList(List<M> list, bool saved, Future<void> Function(List<M> l, String ok) save, {bool locked = false}) {
+    final admin = this.admin && !locked; // round 184: a list set in .env is shown, not changed here
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('Numbers (${list.length})', style: ts(size: Z.fsXs, w: FontWeight.w600)),
       const SizedBox(height: 4),
-      if (list.isEmpty) Text('No number yet – add the numbers whose orders should come in.', style: ts(size: Z.fsXs, color: C.warn)),
+      if (list.isEmpty) Text('No number yet – add the numbers whose messages should come in.', style: ts(size: Z.fsXs, color: C.warn)),
       for (final e in list)
         Padding(
           key: ValueKey('waIn-${str(e['number'])}'),
@@ -1462,7 +1550,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(str(e['name']), style: ts(size: 13, w: FontWeight.w600)),
             Text(waShow(str(e['number'])), style: ts(size: 13, color: C.mu)),
-            if (admin) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _inboundEdit(list, e, grp)),
+            if (admin) Btn('Edit', icon: 'Pencil', sm: true, onTap: () => _inboundEdit(list, e, save)),
             if (admin)
               Btn.bad('Remove', key: ValueKey('waInDel-${str(e['number'])}'), icon: 'Trash', sm: true, onTap: () async {
                 if (!await askConfirm('Remove ${str(e['name'])} (${waShow(str(e['number']))})? Their WhatsApp messages will not come in any more.')) return;
@@ -1472,7 +1560,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
         ),
       if (admin)
         Wrap(spacing: 8, runSpacing: 6, children: [
-          Btn('Add number', key: const ValueKey('waInAdd'), icon: 'Plus', sm: true, onTap: () => _inboundEdit(list, null, grp)),
+          Btn('Add Number', key: const ValueKey('waInAdd'), icon: 'Plus', sm: true, onTap: () => _inboundEdit(list, null, save)),
           // the numbers came from Users (round 179) and are not saved in the list yet
           if (!saved && list.isNotEmpty) Btn.primary('Save list', key: const ValueKey('waInSave'), icon: 'Save', sm: true, onTap: () => save(list, 'Saved the list')),
         ]),
@@ -1481,7 +1569,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
   }
 
   /// round 180: add a name + number (e == null) or change one
-  Future<void> _inboundEdit(List<M> list, M? e, String grp) async {
+  Future<void> _inboundEdit(List<M> list, M? e, Future<void> Function(List<M> l, String ok) save) async {
     var name = str(e?['name']), num = e == null ? '' : waShow(str(e['number']));
     final others = list.where((x) => e == null || x['number'] != e['number']).toList();
     final ok = await openModal<bool>(
@@ -1509,7 +1597,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     final n = waNorm(num), nm = name.replaceAll(RegExp(r'\s+'), ' ').trim().ifEmpty(waShow(n));
     final l = [for (final x in list) if (e != null && x['number'] == e['number']) {'name': nm, 'number': n} else x];
     if (e == null) l.add({'name': nm, 'number': n});
-    await _patch({'waInbound': {'on': true, 'grp': grp, 'list': [for (final x in l) {'name': str(x['name']), 'number': str(x['number'])}]}}, e == null ? 'Added $nm' : 'Saved $nm');
+    await save(l, e == null ? 'Added $nm' : 'Saved $nm');
   }
 
   Widget _whatsapp() {
@@ -1517,7 +1605,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     final blocked = f['waAllowed'] == false; // round 111: the Super Admin turned WhatsApp off for this shop / user
     final saved = asMap(f['waTemplates']);
     return AppCard(
-      title: 'B. WhatsApp Message Settings',
+      title: 'B. WhatsApp Templates',
       ic: 'Send',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [
@@ -1525,7 +1613,6 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
           if (admin) btnFldW(Btn('Save', icon: 'Save', onTap: () => _patch({'waNumber': str(f['waNumber']).trim()}, 'Saved WhatsApp number'))),
         ]),
         const SizedBox(height: 8),
-        if (shopModOn(ctl.me, 'waInbound')) _inbound(d), // round 180: the Super Admin allows it for the shop
         for (final (k, label, name) in _waKinds.where((x) => shopTplOn(ctl.me, x.$1))) ...[ // round 140: templates allowed for the shop
           _tick(
             key: ValueKey('waOn-$k'),
@@ -1576,7 +1663,7 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
   }
 
   Widget _gst() => AppCard(
-    title: 'C. GST Data API Settings',
+    title: 'D. GST Data',
     ic: 'Search',
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _tick(
@@ -1599,6 +1686,8 @@ class _PrintingSetupTabState extends State<PrintingSetupTab> {
     _printing(),
     // round 140: WhatsApp Message Settings / GST Data API only when the Super Admin allows them for the shop
     if (shopModOn(ctl.me, 'waSettings')) ...[const SizedBox(height: 14), _whatsapp()],
+    // round 183: Incoming WhatsApp Messages on its own (Number 1 MSG91, Number 2 Meta) – when the Super Admin allows it
+    if (shopModOn(ctl.me, 'waSettings') && shopModOn(ctl.me, 'waInbound')) ...[const SizedBox(height: 14), _incoming()],
     if (shopModOn(ctl.me, 'gstApi')) ...[const SizedBox(height: 14), _gst()],
     // round 148 (desktop app): the keyboard shortcuts – the Tally keys first, then the app's own (the same list as F1)
     if (desktopApp) ...[const SizedBox(height: 14), _keys()],
